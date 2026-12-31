@@ -96,6 +96,9 @@ pub(super) fn push_id(cm: &mut Cm, word: u64) {
 }
 /// The starting collection met the handle word `bits`.
 pub fn note_id(bits: u64) {
+    if !BUILT {
+        return;
+    }
     let cm = &mut heap().cm;
     if cm.edge_owner != 0 {
         keep_edge(cm, bits & ADDRESS_BITS);
@@ -132,6 +135,9 @@ pub fn ids_answered() {
 /// native code owns). `id`: only JS values own the record, and the trace after this
 /// collection releases it if it meets no word that names it.
 pub fn judged_edges_of(id: u64) {
+    if !BUILT {
+        return;
+    }
     let cm = &mut heap().cm;
     let kept = cm.starting && !cm.closing && cm.ids_on && cm.sab2 & S2_RECORDGIVES == 0;
     cm.edge_owner = if kept { id } else { 0 };
@@ -143,6 +149,9 @@ pub(super) fn keep_edge(cm: &mut Cm, word: u64) {
 /// an edge of a record, and not marked now. No young collection frees a malloc cell,
 /// and one with a young child is on the remembered list.
 pub fn keeps_malloc_edge(header: usize) -> bool {
+    if !BUILT {
+        return false;
+    }
     let cm = &mut heap().cm;
     if cm.edge_owner == 0 {
         return false;

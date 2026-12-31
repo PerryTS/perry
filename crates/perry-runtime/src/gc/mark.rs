@@ -601,6 +601,9 @@ pub(super) unsafe fn mark_decoded_field_edge(
 /// The full marker (`pheap::cmark`) counts and notes what this step marks in a
 /// collection that runs inside its cycle, ends it or checks it. One test here
 /// tells those collections from the others, whose step has none of it.
+///
+/// On wasm the slot walks call one copy: six expansions of this body were a twelfth
+/// of the code of a small module, which is loaded whole before it runs.
 #[inline(always)]
 pub(super) unsafe fn mark_decoded_field_edge_in(
     facts: &crate::pheap::EdgeFacts,
@@ -609,13 +612,14 @@ pub(super) unsafe fn mark_decoded_field_edge_in(
     worklist: &mut TraceList,
     proxy_trace_active: bool,
 ) -> EdgeMark {
-    if facts.marker {
+    if facts.marker || cfg!(target_family = "wasm") {
         return marker_edge_step(facts, ptr_val, valid_ptrs, worklist, proxy_trace_active);
     }
     edge_step::<false>(facts, ptr_val, valid_ptrs, worklist, proxy_trace_active)
 }
 
-/// [`edge_step`] of a collection the marker counts in: one copy, out of line.
+/// [`edge_step`] out of line, one copy: of a collection the marker counts in, and on a
+/// target without a marker of every collection.
 #[inline(never)]
 unsafe fn marker_edge_step(
     facts: &crate::pheap::EdgeFacts,
@@ -624,7 +628,13 @@ unsafe fn marker_edge_step(
     worklist: &mut TraceList,
     proxy_trace_active: bool,
 ) -> EdgeMark {
-    edge_step::<true>(facts, ptr_val, valid_ptrs, worklist, proxy_trace_active)
+    edge_step::<{ crate::pheap::cmark::BUILT }>(
+        facts,
+        ptr_val,
+        valid_ptrs,
+        worklist,
+        proxy_trace_active,
+    )
 }
 
 /// The body of [`mark_decoded_field_edge_in`]. `MARKER`: see `pheap::EdgeFacts::marker`.

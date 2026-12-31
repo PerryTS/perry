@@ -174,6 +174,9 @@ impl Inbox {
 /// of the same capacity back. Returns the number of words handed. `read_now`: a
 /// store filled the chunk (a drain asks from inside the marker's own calls).
 pub fn hand_over(chunk: &mut Vec<u64>, read_now: bool) -> usize {
+    if !BUILT {
+        return 0;
+    }
     let n = chunk.len();
     if n == 0 {
         return 0;
@@ -247,7 +250,7 @@ pub fn checking() -> bool {
 /// starting collection under the sabotage word that needs the parent.
 #[inline]
 pub(super) fn wants_parent(h: &Heap) -> bool {
-    h.cm.checking || (h.cm.starting && h.cm.sab & SAB_NOPROMOSLOTS != 0)
+    BUILT && (h.cm.checking || (h.cm.starting && h.cm.sab & SAB_NOPROMOSLOTS != 0))
 }
 pub fn ctx_phase(name: &'static str) {
     let h = heap();
@@ -264,6 +267,9 @@ pub(super) fn ctx_parent(h: *mut Heap, header: usize) {
 /// The exact trace marked `header` (check mode only).
 #[inline(never)]
 pub(super) fn reached(h: &mut Heap, header: usize) {
+    if !BUILT {
+        return;
+    }
     if h.cm.check >= 2 && h.cm.old_unmarked.binary_search(&header).is_ok() {
         let (phase, scanner, parent) = h.cm.ctx;
         h.cm.reach.push((header, parent, phase, scanner));
@@ -887,6 +893,9 @@ fn has_fmark(cm: &Cm, header: usize) -> bool {
 /// What cannot change while a slice runs is asked once: a provider, the check modes
 /// and the sabotage words have a loop of their own.
 pub(super) fn step(cm: &mut Cm, budget: usize) -> bool {
+    if !BUILT {
+        return true;
+    }
     if !cm.malloc_sorted {
         sort_malloc(cm);
     }
@@ -1018,6 +1027,9 @@ fn try_finish(h: &mut Heap) -> bool {
 /// would pay for a slice's entry. The marker is behind by less than a page's share.
 #[inline(always)]
 pub(super) fn slice(h: &mut Heap, bytes: usize) {
+    if !BUILT {
+        return;
+    }
     h.cm.handed += bytes;
     if h.cm.handed < h.cm.next_slice {
         return;
@@ -1070,6 +1082,9 @@ pub fn external_born(bytes: usize) {
 /// The marker run to completion (a synchronous full: `gc()`, out of memory).
 /// `why`: who could not wait, for the log.
 pub fn run_to_end(why: u32) {
+    if !BUILT {
+        return;
+    }
     let h = heap();
     match h.cm.phase {
         Phase::Marking => {
@@ -1105,6 +1120,9 @@ pub fn run_to_end(why: u32) {
 /// page of words at a time, what a refill pays for at most, and looks for a wake
 /// in between. True while marking is not complete.
 pub fn park_slice() -> bool {
+    if !BUILT {
+        return false;
+    }
     let h = heap();
     if h.cm.phase != Phase::Marking || h.mode != Mode::Idle || h.cm.late != 0 {
         return false;
@@ -1118,6 +1136,9 @@ pub fn park_slice() -> bool {
 /// Ask for a cycle: the next young collection is its start. False when the
 /// word is off or a cycle exists.
 pub fn request_start() -> bool {
+    if !BUILT {
+        return false;
+    }
     let h = heap();
     h.read_env();
     // A cycle starts on a swept heap: until then a request waits for the next one.
@@ -1135,7 +1156,7 @@ pub fn sabotaged(sab: u32) -> bool {
 
 /// [`sabotaged`] for the words of [`WORDS2`].
 pub fn sabotaged2(bit: u32) -> bool {
-    heap().cm.sab2 & bit != 0
+    BUILT && heap().cm.sab2 & bit != 0
 }
 
 /// Bytes handed out on this thread so far, heap and external.
@@ -1262,11 +1283,17 @@ pub fn on() -> bool {
     h.cm.on
 }
 pub fn phase() -> Phase {
+    if !BUILT {
+        return Phase::Idle;
+    }
     heap().cm.phase
 }
 
 /// `begin_young`, after the runs are closed.
 pub(super) fn at_begin_young(h: &mut Heap) {
+    if !BUILT {
+        return;
+    }
     if h.cm.phase == Phase::Idle
         && !h.sweeping()
         && h.cm.full_every != 0
@@ -1336,12 +1363,18 @@ pub(super) fn at_begin_young(h: &mut Heap) {
 /// to be asked for it.
 #[inline(always)]
 pub fn some_stay_young() -> bool {
+    if !BUILT {
+        return true;
+    }
     let h = heap();
     !h.cm.keeps || h.births_in_gc != h.cm.births_before
 }
 
 /// `finish_young`: t0. The program resumes with the log open.
 pub(super) fn at_finish_young(h: &mut Heap) {
+    if !BUILT {
+        return;
+    }
     if !h.cm.starting {
         return;
     }
@@ -1381,6 +1414,9 @@ pub(super) fn at_finish_young(h: &mut Heap) {
 /// one gets `fmark` and is pushed.
 #[inline(never)]
 pub fn start_edge(header: usize, root: bool) {
+    if !BUILT {
+        return;
+    }
     let h = heap();
     if h.cm.edge_owner != 0 {
         ids::keep_edge(&mut h.cm, (header + HEADER) as u64);
@@ -1395,6 +1431,9 @@ pub fn start_edge(header: usize, root: bool) {
 /// [`start_edge`] for a slot whose cell the edge step has looked up.
 #[inline(never)]
 pub(super) fn start_slot(start: super::pass::Start, header: usize) {
+    if !BUILT {
+        return;
+    }
     use super::pass::Start;
     let t = match start {
         Start::Small { pg, slot, .. } => Target::Small(pg, pg.geom(), slot),
@@ -1429,6 +1468,9 @@ fn start_target(h: &mut Heap, t: Target, header: usize, root: bool) {
 /// # Safety
 /// `header` is an allocated cell of this heap.
 pub(super) unsafe fn follow_row(cm: &mut Cm, header: usize) {
+    if !BUILT {
+        return;
+    }
     let ty = type_of(header);
     if cm.sab & SAB_NOROWS != 0
         || !(crate::gc_type_is_object!(ty) || ty == crate::gc::GC_TYPE_OBJECT_META)
@@ -1453,6 +1495,9 @@ pub(super) unsafe fn follow_row(cm: &mut Cm, header: usize) {
 /// `header` is an allocated cell this collection has reached.
 #[inline(always)]
 pub(super) unsafe fn young_scanned(h: *mut Heap, header: usize) {
+    if !BUILT {
+        return;
+    }
     let cell = &*(header as *const crate::gc::GcHeader);
     if !(*h).judge
         && crate::gc_type_is_object!(cell.obj_type)
@@ -1588,6 +1633,9 @@ pub fn owns_log() -> bool {
 /// (the start rule again); [`end_closing`] then scans what that added. Its work
 /// is the roots, the live young cells and the white old cells they name.
 pub fn begin_closing() -> bool {
+    if !BUILT {
+        return false;
+    }
     let h = heap();
     if h.cm.phase != Phase::Done || h.cm.closing || h.cm.sab & SAB_NOCLOSE != 0 {
         return false;
@@ -1601,6 +1649,9 @@ pub fn closing() -> bool {
     BUILT && heap().cm.closing
 }
 pub fn end_closing() {
+    if !BUILT {
+        return;
+    }
     let h = heap();
     if h.cm.starting {
         h.cm.starting = false;
@@ -1633,6 +1684,9 @@ pub fn end_closing() {
 /// The cycle cannot be closed (no young collection can run now): the full
 /// collection that follows finds it incomplete and drops it.
 pub fn abandon() {
+    if !BUILT {
+        return;
+    }
     let h = heap();
     if h.cm.phase == Phase::Done {
         h.cm.phase = Phase::Marking;
@@ -1709,6 +1763,9 @@ pub(super) fn young_log_line(h: &Heap) {
 /// and counts them when it is over ([`at_finish_young`]).
 #[inline]
 pub(super) fn born_small(h: &mut Heap, pg: Page, i: usize) {
+    if !BUILT {
+        return;
+    }
     if h.cm.marks_births() {
         pg.fmark(i >> 6).fetch_or(1u64 << (i & 63), Relaxed);
         h.cm.live_bytes += pg.cell_words() * 8;
@@ -1717,6 +1774,9 @@ pub(super) fn born_small(h: &mut Heap, pg: Page, i: usize) {
 }
 #[inline]
 pub(super) fn born_large(h: &mut Heap, run: usize) {
+    if !BUILT {
+        return;
+    }
     if h.cm.marks_births() {
         h.cm.live_bytes += run_pages(run) * PAGE;
         h.cm.old_born += run_pages(run) * PAGE;
@@ -1800,6 +1860,9 @@ fn bits(mut word: u64, f: &mut dyn FnMut(u32)) {
 /// `begin_full`, before a mark is cleared: the cycle ends here, complete
 /// (`Done`) or abandoned (a full collection arrived first).
 pub(super) fn close(h: &mut Heap) {
+    if !BUILT {
+        return;
+    }
     if !h.cm.live && h.cm.phase == Phase::Idle {
         return;
     }
@@ -1917,6 +1980,9 @@ pub(super) fn kept_at_end(parent: *mut u8) -> bool {
 /// a young cell notes its row. A cell born old is read by no young collection: whoever
 /// makes it the row's old carrier notes the row (`shapes::note_carrier_born_old`).
 pub fn owes_young_before_end() -> bool {
+    if !BUILT {
+        return false;
+    }
     let h = heap();
     matches!(h.cm.phase, Phase::Marking | Phase::Done)
         && !h.cm.closing
@@ -1937,6 +2003,9 @@ fn in_row(header: usize) -> bool {
 
 /// The thread's heap is gone: an open cycle is discarded, its log closed.
 pub(super) fn thread_exit(h: &mut Heap) {
+    if !BUILT {
+        return;
+    }
     if h.cm.starting {
         STARTING.fetch_sub(1, Relaxed);
     }
@@ -1957,6 +2026,9 @@ pub(super) fn thread_exit(h: &mut Heap) {
 /// cell one of these names that the marker does not have. The remembered list
 /// stays: it is the next young collection's. Returns the weak holders.
 pub fn begin_end() -> Vec<usize> {
+    if !BUILT {
+        return Vec::new();
+    }
     let h = heap();
     assert!(h.mode == Mode::Idle && ends_by_row());
     lap("begin");
@@ -1998,6 +2070,9 @@ pub fn begin_end() -> Vec<usize> {
 
 /// The ending collection is over (`sweep::finish_end`).
 pub(super) fn ended(h: &mut Heap) {
+    if !BUILT {
+        return;
+    }
     h.cm.live = false;
     let external = crate::gc::cmark_external_bytes().saturating_sub(h.cm.ext_t0);
     h.cm.growth = Some((h.cm.old_born, external));

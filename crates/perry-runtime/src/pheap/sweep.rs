@@ -35,7 +35,8 @@ impl Heap {
     /// Pages of the last cycle are still unswept.
     #[inline(always)]
     pub fn sweeping(&self) -> bool {
-        self.names_unjudged || !self.sweep_plain.is_empty() || !self.sweep_hooks.is_empty()
+        super::cmark::BUILT
+            && (self.names_unjudged || !self.sweep_plain.is_empty() || !self.sweep_hooks.is_empty())
     }
     /// The bit of a large run's state byte this collection marks in.
     #[inline(always)]
@@ -377,7 +378,7 @@ pub fn forget_pending() {
 }
 /// The running collection ends a marking cycle.
 pub fn judging() -> bool {
-    heap().judge
+    super::cmark::BUILT && heap().judge
 }
 
 /// The end of the collection that ends a cycle, in `finish_full`'s place. No

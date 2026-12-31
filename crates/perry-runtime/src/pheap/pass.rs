@@ -178,9 +178,10 @@ impl EdgeFacts {
     #[inline(always)]
     pub fn read() -> Self {
         let h = heap();
-        let (cm_start, judge) = (h.cm.starting, h.judge);
+        let built = super::cmark::BUILT;
+        let (cm_start, judge) = (built && h.cm.starting, built && h.judge);
         let cm_check = super::cmark::wants_parent(h);
-        let cm_young = super::cmark::BUILT && h.cm.live && (h.mode == Mode::Young || judge);
+        let cm_young = built && h.cm.live && (h.mode == Mode::Young || judge);
         Self {
             probe: crate::arena::PagedProbe::read(),
             heap: h,
@@ -189,7 +190,8 @@ impl EdgeFacts {
             cm_check,
             cm_young,
             judge,
-            marker: judge || cm_check || h.cm.checking || ((cm_start || cm_young) && !h.cm.keeps),
+            marker: built
+                && (judge || cm_check || h.cm.checking || ((cm_start || cm_young) && !h.cm.keeps)),
             parents: cm_check || cm_young,
         }
     }
