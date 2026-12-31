@@ -29,12 +29,13 @@ fn marks(ir: &str) -> Vec<String> {
 }
 
 /// A base made of the box `%o` plus `OFFSET`, read behind `CALL` in a loop.
+/// The load is volatile, or it moves behind the loop and the address with it.
 const LOOP: &str = "define double @f(i64 %n) {\n\
 entry:\n  %o = call double @make()\n  %bits = bitcast double %o to i64\n\
   %base = add i64 %bits, OFFSET\n  br label %loop\n\
 loop:\n  %i = phi i64 [ 0, %entry ], [ %next, %loop ]\n  call void CALL()\n\
   %off = shl i64 %i, 3\n  %at = add i64 %base, %off\n  %p = inttoptr i64 %at to ptr\n\
-  %v = load double, ptr %p\n  %next = add i64 %i, 1\n  %more = icmp ult i64 %next, %n\n\
+  %v = load volatile double, ptr %p\n  %next = add i64 %i, 1\n  %more = icmp ult i64 %next, %n\n\
   br i1 %more, label %loop, label %exit\n\
 exit:\n  ret double %v\n}\n";
 
