@@ -1,6 +1,8 @@
 use super::super::cjs_wrap::{is_commonjs_file, module_exports_is_opaque};
+use super::super::collect_modules::walk_view::WalkView;
 use super::CompilationContext;
 use super::export_table::{Availability, ExportTable, Space};
+use super::kept_links::Linked;
 use anyhow::{Result, bail};
 use perry_hir::walker::walk_expr_children;
 use perry_hir::{
@@ -22,8 +24,9 @@ fn enforce_import_redeclarations<'a>(
 ) -> Result<()> {
     let mut edges = Vec::new();
     for (importer, module) in &ctx.native_modules {
-        for local in &module.locally_redeclared_imports {
-            for import in &module.imports {
+        let module = Linked::of(module);
+        for local in module.redeclared_imports() {
+            for import in module.imports() {
                 let Some(target) = &import.resolved_path else {
                     continue;
                 };
@@ -86,7 +89,7 @@ pub(super) fn is_typescript_importer(path: &Path) -> bool {
 ///   `require()`s: packages routinely `require` optional peers inside a
 ///   `try` (`debug` → `supports-color`), which must stay non-fatal;
 /// * only bindings the module CALLS or CONSTRUCTS directly (see
-///   [`called_or_constructed_import_names`]). A property read on an unresolved
+///   [`ImportUses::called_or_constructed`]). A property read on an unresolved
 ///   binding still warns and continues, and a type-only use of an
 ///   uninstalled `@types`-style import still compiles.
 fn enforce_resolved_bare_imports(ctx: &CompilationContext) -> Result<()> {
@@ -98,8 +101,8 @@ fn enforce_resolved_bare_imports(ctx: &CompilationContext) -> Result<()> {
         {
             continue;
         }
-        let mut referenced: Option<HashSet<String>> = None;
-        for import in &module.imports {
+        let mut uses: Option<ImportUses> = None;
+        for import in Linked::of(module).imports() {
             if import.resolved_path.is_some()
                 || import.is_native
                 || import.type_only
@@ -118,8 +121,9 @@ fn enforce_resolved_bare_imports(ctx: &CompilationContext) -> Result<()> {
                     // Namespace imports already hard-error at collection (#629).
                     ImportSpecifier::Namespace { .. } => continue,
                 };
-                if referenced
-                    .get_or_insert_with(|| called_or_constructed_import_names(module))
+                if uses
+                    .get_or_insert_with(|| import_uses(module))
+                    .called_or_constructed
                     .contains(local)
                 {
                     missing.push((importer.clone(), import.source.clone(), local.clone()));
@@ -255,7 +259,7 @@ fn check_edge<'a>(
     // aliases), rejects ambiguous aliases, and prefers real TS wrappers.
     // Let that router validate only names actually backed by this import's
     // manifest; unrelated missing exports must still fail here.
-    let manifest_backed = ctx.native_libraries.iter().any(|library| {
+    let manifest_backed = WalkView::of(ctx).native_libraries().iter().any(|library| {
         library.module == *source
             && library.functions.iter().any(|function| {
                 function.name == *name
@@ -342,7 +346,7 @@ fn import_site(importer: &Path, source: &str, local: &str) -> String {
 /// module does not otherwise export (see
 /// `CompilationContext::cjs_demanded_exports`). Grows the current set.
 pub(super) fn opaque_cjs_demand(ctx: &CompilationContext) -> BTreeMap<PathBuf, BTreeSet<String>> {
-    let mut demand = ctx.cjs_demanded_exports.clone();
+    let mut demand = WalkView::of(ctx).cjs_demanded_exports().clone();
     let mut opaque: HashMap<PathBuf, bool> = HashMap::new();
     let edges = static_named_edges(ctx);
     let mut exports = ExportTable::of(ctx);
@@ -352,7 +356,7 @@ pub(super) fn opaque_cjs_demand(ctx: &CompilationContext) -> BTreeMap<PathBuf, B
             continue;
         }
         let is_opaque = *opaque.entry(target.clone()).or_insert_with(|| {
-            std::fs::read_to_string(&target).is_ok_and(|source| {
+            perry_parser::reads::read_to_string(&target).is_ok_and(|source| {
                 is_commonjs_file(&source, &target) && module_exports_is_opaque(&source)
             })
         });
@@ -369,9 +373,9 @@ type NamedEdge = (PathBuf, String, String, String, String);
 /// Every value-bearing static named import between compiled modules, sorted.
 fn static_named_edges(ctx: &CompilationContext) -> Vec<NamedEdge> {
     let mut edges = Vec::new();
-    let mut value_refs: HashMap<PathBuf, HashSet<String>> = HashMap::new();
     for (importer, module) in &ctx.native_modules {
-        for import in &module.imports {
+        let mut uses: Option<ImportUses> = None;
+        for import in Linked::of(module).imports() {
             if import.type_only
                 || import.runtime_erased
                 || import.is_dynamic
@@ -387,9 +391,9 @@ fn static_named_edges(ctx: &CompilationContext) -> Vec<NamedEdge> {
             for specifier in &import.specifiers {
                 if let ImportSpecifier::Named { imported, local } = specifier {
                     if is_typescript_importer(importer)
-                        && !value_refs
-                            .entry(importer.clone())
-                            .or_insert_with(|| value_reference_names(module))
+                        && !uses
+                            .get_or_insert_with(|| import_uses(module))
+                            .values
                             .contains(local)
                     {
                         continue;
@@ -418,11 +422,12 @@ fn static_named_edges(ctx: &CompilationContext) -> Vec<NamedEdge> {
 fn link_edges(ctx: &CompilationContext) -> Vec<(NamedEdge, Space)> {
     let mut edges = Vec::new();
     for (importer, module) in &ctx.native_modules {
+        let module = Linked::of(module);
         if module.is_commonjs_wrap() {
             continue;
         }
         let typescript = is_typescript_importer(importer);
-        for import in &module.imports {
+        for import in module.imports() {
             if import.is_dynamic
                 || import.is_native
                 || import.is_adopted_require
@@ -473,19 +478,43 @@ pub(in crate::commands::compile) fn value_reference_names(module: &Module) -> Ha
     collect_refs(module).values
 }
 
-/// Imported bindings `module` CALLS (`nanoid()`, `uuidv4()`) or CONSTRUCTS
-/// (`new Simple()`) directly. A call lowers to an extern symbol named after the
-/// local binding, so an unresolved one fails in the linker (#11576). A `new`
-/// links instead: it builds a plain object whose every member reads `undefined`.
-/// A name the module also declares as a class is dropped, because `Expr::New`
-/// carries the name alone and a `new` on a local class shadowing the import
-/// reaches the same shape.
-fn called_or_constructed_import_names(module: &Module) -> HashSet<String> {
-    let mut names = collect_refs(module).called_or_constructed;
+/// What the import checks read of a module's code: which of its imported
+/// bindings it reads as values, and which of them it calls or constructs.
+#[derive(Hash)]
+pub(super) struct ImportUses {
+    values: BTreeSet<String>,
+    /// Imported bindings `module` CALLS (`nanoid()`, `uuidv4()`) or CONSTRUCTS
+    /// (`new Simple()`) directly. A call lowers to an extern symbol named after the
+    /// local binding, so an unresolved one fails in the linker (#11576). A `new`
+    /// links instead: it builds a plain object whose every member reads `undefined`.
+    /// A name the module also declares as a class is dropped, because `Expr::New`
+    /// carries the name alone and a `new` on a local class shadowing the import
+    /// reaches the same shape.
+    called_or_constructed: BTreeSet<String>,
+}
+
+pub(super) fn import_uses(module: &Module) -> ImportUses {
+    let mut refs = collect_refs(module);
     for class in &module.classes {
-        names.remove(&class.name);
+        refs.called_or_constructed.remove(&class.name);
     }
-    names
+    let specifiers = module.imports.iter().flat_map(|import| &import.specifiers);
+    let locals: BTreeSet<&String> = specifiers
+        .map(|specifier| match specifier {
+            ImportSpecifier::Named { local, .. }
+            | ImportSpecifier::Default { local }
+            | ImportSpecifier::Namespace { local } => local,
+        })
+        .collect();
+    let of = |names: HashSet<String>| {
+        let mut names: BTreeSet<String> = names.into_iter().collect();
+        names.retain(|name| locals.contains(name));
+        names
+    };
+    ImportUses {
+        values: of(refs.values),
+        called_or_constructed: of(refs.called_or_constructed),
+    }
 }
 
 #[derive(Default)]
@@ -682,10 +711,10 @@ fn visit_stmt(stmt: &Stmt, out: &mut Refs) {
 mod unresolved_import_tests {
     use super::{is_bare_package_specifier, package_name};
 
-    fn constructed_imports(source: &str) -> std::collections::HashSet<String> {
+    fn constructed_imports(source: &str) -> std::collections::BTreeSet<String> {
         let parsed = perry_parser::parse_typescript(source, "import-new.ts").unwrap();
         let hir = perry_hir::lower::lower_module(&parsed, "import-new", "import-new.ts").unwrap();
-        super::called_or_constructed_import_names(&hir)
+        super::import_uses(&hir).called_or_constructed
     }
 
     #[test]

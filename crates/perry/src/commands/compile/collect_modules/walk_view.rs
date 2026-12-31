@@ -17,7 +17,7 @@ use super::super::foreign_native_census;
 use super::super::is_in_compile_package_dir;
 use super::super::module_tdz;
 use super::super::native_files::NativeFiles;
-use super::super::resolve::ResolveScope;
+use super::super::resolve::{ResolveScope, resolve_import_known};
 use super::super::types::CompilationContext;
 use super::MAX_CROSS_MODULE_INLINE_PRIOR_MODULES;
 use super::assigned_imports::Assigned;
@@ -107,7 +107,7 @@ pub(crate) struct ExportCounts {
 }
 
 impl<'a> WalkView<'a> {
-    pub(super) fn of(ctx: &'a CompilationContext) -> Self {
+    pub(crate) fn of(ctx: &'a CompilationContext) -> Self {
         Self { ctx }
     }
 
@@ -508,6 +508,24 @@ impl<'a> WalkView<'a> {
         });
     }
 
+    /// Where `source` in the finished module at `importer` leads, for a check of
+    /// the walked program. The files a new answer reads are part of this
+    /// question.
+    pub(crate) fn leads_to(&self, source: &str, importer: &Path) -> Resolved {
+        self.ask(
+            (source.to_owned(), importer.to_owned()),
+            |ctx, (source, importer)| {
+                reads::within_question(|| resolve_import_known(source, importer, ctx))
+            },
+            digest_of_text,
+        )
+    }
+
+    /// The exports of CommonJS modules the program demands so far.
+    pub(crate) fn cjs_demanded_exports(&self) -> &'a BTreeMap<PathBuf, BTreeSet<String>> {
+        self.ask_part((), |ctx, ()| &ctx.cjs_demanded_exports, digest_of)
+    }
+
     /// The answer an earlier module got.
     pub(super) fn known_import(&self, key: &(String, PathBuf)) -> Option<&'a Resolved> {
         self.ask_entry(
@@ -565,7 +583,7 @@ impl<'a> WalkView<'a> {
 
     // Native code.
 
-    pub(super) fn native_libraries(&self) -> &'a [NativeLibraryManifest] {
+    pub(crate) fn native_libraries(&self) -> &'a [NativeLibraryManifest] {
         self.ask_part(
             (),
             |ctx, ()| ctx.native_libraries.as_slice(),
