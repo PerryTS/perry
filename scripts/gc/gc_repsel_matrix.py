@@ -68,6 +68,7 @@ CHECKED = {**CHECKERS, **OFTEN}
 # are checked at exit instead (PHEAP_EXIT_REPORT); freed cells are poisoned as everywhere.
 VERIFY_AT_EXIT = {
     "language/array/gc/pop-while-marking",
+    "language/function/gc/runtime-loops-collect",
     "language/loops/gc/number-over-reference-while-marking",
     "language/loops/gc/numeric-store-loop-while-marking",
     "language/object/gc/index-set-bounded-globalthis-ta-rooting",
