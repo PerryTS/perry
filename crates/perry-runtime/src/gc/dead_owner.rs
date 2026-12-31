@@ -402,6 +402,13 @@ pub(super) const DEAD_KEY_PRUNES: &[DeadKeyPrune] = &[
         full_only: false,
         young_prune: None,
     },
+    DeadKeyPrune {
+        table: "LAST_FIRE_BY_CLOSURE (onFrame closure -> last fire time)",
+        owner: DeadKeyOwner::Any,
+        prune: crate::frame::prune_dead_frame_closures,
+        full_only: false,
+        young_prune: None,
+    },
 ];
 
 /// The tables a program without objects fills, for `object_support`. A copy of

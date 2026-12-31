@@ -210,7 +210,7 @@ pub(crate) fn closure_frame(
     rooted: bool,
 ) -> String {
     let size = closure_size(ctx, words.len());
-    let slot = if rooted && !unrooted_sabotage() {
+    let slot = if rooted {
         assert!(
             words.len() as u64 <= FRAME_CAPTURE_WORDS,
             "frame closure capture cap"
@@ -231,15 +231,6 @@ pub(crate) fn closure_frame(
         words,
         0,
     )
-}
-
-/// The negative control of the S2 fixtures (`PERRY_FACTS_SABOTAGE=frame-unrooted`,
-/// compile time only): a pointer-capturing frame closure takes the plain slot,
-/// so no statepoint lists its words. A fixture whose captured young object a
-/// moving minor relocates must then fail; that proves it sees the roots.
-fn unrooted_sabotage() -> bool {
-    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *S.get_or_init(|| std::env::var("PERRY_FACTS_SABOTAGE").is_ok_and(|v| v == "frame-unrooted"))
 }
 
 /// The most capture words a frame closure holds: wpfacts `frame_closures`

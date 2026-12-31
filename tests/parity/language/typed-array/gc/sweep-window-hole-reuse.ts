@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=41 PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_BUDGETED_OLD_RECLAIM=1 PERRY_GC_MAJOR_PACING_FLOOR_MB=1 PERRY_GC_MAJOR_PACING_GROWTH=1
+// parity-gc: stress
 // #11842: a swept old-generation hole handed out while a budgeted full sweep
 // is still walking the heap.
 //

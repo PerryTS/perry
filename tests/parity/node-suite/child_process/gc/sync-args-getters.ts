@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=41
+// parity-gc: stress
 // The sync child_process forms check and copy the argument list one element
 // at a time, and an element can be an accessor. Each getter here allocates
 // enough to collect, so the argument array and the options move between two
