@@ -104,3 +104,13 @@ try {
 } catch (error) {
   console.log("alone", describe(error));
 }
+// Also one without a connection calls a replaced `writeHead`.
+const mended = new ServerResponse(new IncomingMessage(null as any));
+const writeHead = mended.writeHead;
+mended.writeHead = function (this: ServerResponse, code: any) {
+  console.log("alone replaced", code);
+  return writeHead.call(this, 201);
+} as any;
+mended.statusCode = 1000;
+mended.end("body");
+console.log("alone", mended.statusCode, mended.statusMessage, mended.headersSent);

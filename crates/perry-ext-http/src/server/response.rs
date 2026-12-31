@@ -307,7 +307,7 @@ pub(crate) fn status_code(status: f64) -> Option<u16> {
 }
 
 #[cold]
-pub(crate) fn throw_invalid_status(status: f64) -> ! {
+fn throw_invalid_status(status: f64) -> ! {
     unsafe extern "C" {
         fn js_util_format(args: *const perry_ffi::ArrayHeader) -> f64;
     }
@@ -960,7 +960,7 @@ pub unsafe extern "C" fn js_node_http_res_write_head(
 /// the head itself (`_header`) is stored where its bytes are encoded
 /// ([`store_encoded_head`]), once the body framing is known: `end()` without
 /// a head still picks `Content-Length` (node sets `_contentLength` first).
-fn heap_implicit_head(handle: i64) {
+pub(crate) fn heap_implicit_head(handle: i64) {
     let scope = perry_ffi::TransientRootScope::enter();
     let owner = scope.root_addr(handle);
     implicit_header(owner.get());
@@ -1009,7 +1009,7 @@ unsafe extern "C" {
 /// `writeHead` is the intrinsic, only its message rule runs here
 /// (`statusMessage ||= STATUS_CODES[statusCode]`): the caller's native commit
 /// is that call.
-pub(crate) fn implicit_header(handle: i64) {
+fn implicit_header(handle: i64) {
     let scope = perry_ffi::TransientRootScope::enter();
     let owner = scope.root_addr(handle);
     let headless =
