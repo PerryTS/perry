@@ -49,6 +49,7 @@ pub(super) fn emit_member_value_installs(ctx: &mut FnCtx<'_>, expr: &Expr) {
     } = expr
         && matches!(property.as_str(), "process" | "console")
         && !matches!(object.as_ref(), Expr::GlobalGet(_))
+        && !(ctx.is_strict_fn && matches!(object.as_ref(), Expr::This))
         && !ctx.process_stdio_unlinked.get()
     {
         emit_global_value_installs(ctx, property);

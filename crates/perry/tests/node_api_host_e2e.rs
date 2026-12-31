@@ -191,11 +191,14 @@ fn compile_addon_from(root: &Path, package: &Path, code: &str, link: &[&str]) {
     {
         let definition = root.join("addon.def");
         let import_library = root.join("app.lib");
+        let words: BTreeSet<_> = code
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .collect();
         let named: Vec<_> = HOST_SYMBOLS
             .lines()
             .filter(|line| !line.starts_with('#'))
             .filter_map(|line| line.split_whitespace().next())
-            .filter(|name| code.contains(name))
+            .filter(|name| words.contains(name))
             .collect();
         std::fs::write(
             &definition,

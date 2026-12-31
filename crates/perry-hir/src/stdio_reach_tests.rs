@@ -35,6 +35,8 @@ fn value_uses_hold_a_stream() {
         "f(process.stdout); function f(s: any) { s.write('x'); }",
         "console.log(typeof (console as any)._stdout);",
         "const c: any = console; c._stderr.write('x');",
+        "const key = '_stdout'; const c: any = console; c[key].write('x');",
+        "function f(k: string) { return (console as any)[k]; } f('_stderr');",
     ] {
         assert!(reaches(source), "{source}");
     }

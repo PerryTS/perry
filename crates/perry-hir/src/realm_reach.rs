@@ -256,6 +256,7 @@ fn scan_resolved(module: &ast::Module, entries: &[RealmEntry], out: &mut RealmRe
             constants: &constants.0,
             loaders: &loaders,
             called_makers: BTreeSet::new(),
+            in_class_member: false,
         });
     });
 }
@@ -565,6 +566,9 @@ struct Scan<'a> {
     constants: &'a BTreeMap<ast::Id, String>,
     loaders: &'a Loaders<'a>,
     called_makers: BTreeSet<swc_common::Span>,
+    /// In a class member: strict code, whose `this` no plain call binds to the
+    /// global object.
+    in_class_member: bool,
 }
 
 impl Scan<'_> {
@@ -869,10 +873,30 @@ impl Visit for Scan<'_> {
             ast::MemberProp::Computed(c) => self.static_key(&c.expr),
             _ => None,
         };
-        if let Some(key) = key {
+        let class_this = self.in_class_member
+            && matches!(
+                crate::patched_builtins::peel(&member.obj),
+                ast::Expr::This(_)
+            );
+        if let Some(key) = key
+            && !class_this
+        {
             self.global_member(&key);
         }
         self.member(member, true);
+    }
+
+    fn visit_class_member(&mut self, member: &ast::ClassMember) {
+        let outer = std::mem::replace(&mut self.in_class_member, true);
+        member.visit_children_with(self);
+        self.in_class_member = outer;
+    }
+
+    fn visit_prop_name(&mut self, name: &ast::PropName) {
+        // The computed key of a class member reads the `this` around the class.
+        let outer = std::mem::replace(&mut self.in_class_member, false);
+        name.visit_children_with(self);
+        self.in_class_member = outer;
     }
 
     fn visit_simple_assign_target(&mut self, target: &ast::SimpleAssignTarget) {
@@ -1005,7 +1029,14 @@ impl Visit for Scan<'_> {
     fn visit_lit(&mut self, lit: &ast::Lit) {
         match lit {
             ast::Lit::Regex(_) => self.add("RegExp"),
-            ast::Lit::Str(_) => self.add("String"),
+            ast::Lit::Str(s) => {
+                self.add("String");
+                // The key of a computed read may be this string.
+                let text = s.value.to_string_lossy();
+                if matches!(&*text, "_stdout" | "_stderr") {
+                    self.global_member(&text);
+                }
+            }
             ast::Lit::Num(_) => self.add("Number"),
             ast::Lit::Bool(_) => self.add("Boolean"),
             ast::Lit::BigInt(_) => self.add("BigInt"),

@@ -156,15 +156,10 @@ extern "C" fn napi_callback_thunk(
     f64::from_bits(returned_bits)
 }
 
-/// Make the function created last a member of a class, or its constructor when
-/// `class` is `None`. Returns the class.
-pub(super) fn bind_last_function(env: NapiEnv, class: Option<usize>) -> Option<usize> {
-    with_env_mut(env, |env| {
-        let index = env.callbacks.len().checked_sub(1)?;
-        env.callbacks[index].class = class.or(Some(index));
-        env.callbacks[index].class
-    })
-    .flatten()
+/// Bind the function `create_function` numbered `index` to a native class: a
+/// method to the number of its constructor, a constructor to its own.
+pub(super) fn bind_class(env: NapiEnv, index: usize, class: usize) {
+    with_env_mut(env, |env| env.callbacks[index].class = Some(class));
 }
 
 #[unsafe(no_mangle)]
@@ -183,6 +178,30 @@ pub(crate) unsafe extern "C" fn napi_create_function(
             "result and callback must not be null",
         );
     }
+    match create_function(env, utf8name, length, callback, data) {
+        Ok((function, _)) => {
+            *result = function;
+            ok(env)
+        }
+        Err(status) => status,
+    }
+}
+
+/// The function and the index of its callback record.
+pub(super) unsafe fn create_function(
+    env: NapiEnv,
+    utf8name: *const c_char,
+    length: usize,
+    callback: NapiCallback,
+    data: *mut c_void,
+) -> Result<(NapiValue, usize), NapiStatus> {
+    let Some(callback) = callback else {
+        return Err(set_status(
+            env,
+            NapiStatus::InvalidArg,
+            "callback must not be null",
+        ));
+    };
     let name = if utf8name.is_null() {
         Vec::new()
     } else {
@@ -192,16 +211,16 @@ pub(crate) unsafe extern "C" fn napi_create_function(
             length
         };
         if length > i32::MAX as usize {
-            return set_status(
+            return Err(set_status(
                 env,
                 NapiStatus::InvalidArg,
                 "function name length exceeds i32",
-            );
+            ));
         }
         std::slice::from_raw_parts(utf8name.cast::<u8>(), length).to_vec()
     };
-    let callback = callback.unwrap() as usize;
-    let callback_index = match with_env_mut(env, |env| {
+    let callback = callback as usize;
+    let Some(callback_index) = with_env_mut(env, |env| {
         let index = env.callbacks.len();
         env.callbacks.push(NativeCallbackRecord {
             callback,
@@ -210,9 +229,8 @@ pub(crate) unsafe extern "C" fn napi_create_function(
             class: None,
         });
         index
-    }) {
-        Some(index) => index,
-        None => return NapiStatus::InvalidArg,
+    }) else {
+        return Err(NapiStatus::InvalidArg);
     };
 
     let closure = crate::closure::js_closure_alloc(
@@ -226,23 +244,16 @@ pub(crate) unsafe extern "C" fn napi_create_function(
         1,
     );
     crate::closure::closure_set_capture_word(closure, 0, callback_index as i64);
-    let handle = match add_handle(env, JSValue::pointer(closure.cast()).bits()) {
-        Ok(handle) => handle,
-        Err(status) => return status,
-    };
+    let handle = add_handle(env, JSValue::pointer(closure.cast()).bits())?;
 
     if !name.is_empty() {
         let name_ptr = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
         let name_value = f64::from_bits(JSValue::string_ptr(name_ptr).bits());
-        let closure_bits = match value_bits(env, handle) {
-            Ok(bits) => bits,
-            Err(status) => return status,
-        };
+        let closure_bits = value_bits(env, handle)?;
         let closure_ptr = JSValue::from_bits(closure_bits).as_pointer::<u8>() as usize;
         crate::closure::closure_define_dynamic_prop(closure_ptr, "name", name_value);
     }
-    *result = handle;
-    ok(env)
+    Ok((handle, callback_index))
 }
 
 #[unsafe(no_mangle)]
