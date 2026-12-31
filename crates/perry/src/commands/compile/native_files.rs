@@ -356,9 +356,6 @@ pub(crate) fn library_triple(output_type: &str, target: Option<&str>) -> Result<
             target.unwrap_or("this system")
         );
     };
-    if triple.contains("windows") {
-        bail!("--output-type {output_type} is not available for Windows yet");
-    }
     Ok(triple)
 }
 

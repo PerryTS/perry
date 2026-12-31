@@ -81,8 +81,11 @@ pub(super) fn requested_output_path(
 
 /// The file of a static C library (`--output-type cstaticlib`) when no `-o`
 /// was given.
-pub(super) fn c_archive_path(stem: &str) -> PathBuf {
-    PathBuf::from(format!("lib{stem}.a"))
+pub(super) fn c_archive_path(target: Option<&str>, stem: &str) -> PathBuf {
+    match is_windows_target(target) {
+        true => PathBuf::from(format!("{stem}.lib")),
+        false => PathBuf::from(format!("lib{stem}.a")),
+    }
 }
 
 /// The file of a C library (`--output-type cdylib`) when no `-o` was given:
@@ -171,13 +174,15 @@ mod tests {
         assert_eq!(path("linux"), PathBuf::from("libcalc.so"));
         assert_eq!(path("android"), PathBuf::from("libcalc.so"));
         assert_eq!(path("windows"), PathBuf::from("calc.dll"));
+        let archive = |target| super::c_archive_path(Some(target), "calc");
+        assert_eq!(archive("linux"), PathBuf::from("libcalc.a"));
+        assert_eq!(archive("windows"), PathBuf::from("calc.lib"));
         let here = match cfg!(target_os = "macos") {
             true => "libcalc.dylib",
+            false if cfg!(windows) => "calc.dll",
             false => "libcalc.so",
         };
-        if !cfg!(windows) {
-            assert_eq!(c_library_path(None, "calc"), PathBuf::from(here));
-        }
+        assert_eq!(c_library_path(None, "calc"), PathBuf::from(here));
     }
 
     #[test]
