@@ -87,6 +87,7 @@ pub(super) fn old_reclaim_at_allocation_point() {
     {
         return;
     }
+    let whole = GC_OLD_RECLAIM_VALVE_TEST_OVERRIDE.with(|forced| forced.replace(false));
     let _reentry = OldReclaimReentryGuard::enter();
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
     GC_OLD_RECLAIM_DEFER_BASE.with(|base| base.set(None));
@@ -96,14 +97,23 @@ pub(super) fn old_reclaim_at_allocation_point() {
     let _scan = super::roots::ManualGcScanGuard::force_full_scan(
         super::ConservativeScanSite::OldReclaimAllocPoint,
     );
-    gc_collect_old_reclaim(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes))
+    if whole {
+        // What the test asked for: the trace, not the start of a cycle whose end has it.
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+            GcTriggerKind::Emergency,
+        ))
         .emit_after_current();
+    } else {
+        gc_collect_old_reclaim(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes))
+            .emit_after_current();
+    }
     probe.end(0, super::diag_sites::ChargeKind::SyncFull);
 }
 
 /// Test-only control surface for separately compiled extension-crate tests
 /// (#11873): the next allocation point that finds an old reclaim owed runs it
-/// there, through the valve, instead of deferring it to the next safepoint.
+/// there, through the valve, instead of deferring it to the next safepoint, and
+/// to the end of its trace, instead of starting a marking cycle there.
 /// For tests of native code that must survive a full trace inside one of its
 /// own allocations; thread-local and consumed by that allocation point.
 #[doc(hidden)]
