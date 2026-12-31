@@ -76,6 +76,8 @@ Fastify:
 **Servers**
 
 - `createServer` takes the option `ServerResponse`, but not `IncomingMessage`.
+- A server refuses an HTTP/1.1 request with two `Host` fields with status 400, also with
+  `requireHostHeader: false`. Node.js takes the first one.
 - `maxHeaderSize` counts the same bytes as in Node.js: the request target and the names and values of
   the fields, 16 KiB by default, as the server has it when a connection starts. A server also refuses
   a request with more than 128 fields, with more than 16 KiB of bytes that do not count, such as the

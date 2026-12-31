@@ -309,6 +309,9 @@ pub struct HttpPendingRequest {
     /// channel goes stale across a moving collection, so the dispatcher
     /// re-reads them from the server handle (#8082).
     pub(crate) expect: Expect,
+    /// An HTTP/1.1 request without a `Host` field, which `requireHostHeader`
+    /// refuses.
+    pub(crate) hostless: bool,
 }
 
 /// What a request's `Expect` header asks of node's `parserOnIncoming`.
@@ -1582,6 +1585,33 @@ pub(crate) fn connection_of(req: f64) -> Option<RootedSocket> {
         .then(|| RootedSocket::new(socket))
 }
 
+/// Node's answer to an HTTP/1.1 request without a `Host`, if the server's
+/// `requireHostHeader` asks for one.
+///
+/// # Safety
+/// Both arguments are live values on this agent.
+unsafe fn refuse_hostless(owner: f64, response: f64) -> bool {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let response = scope.root_nanbox(response);
+    // SAFETY: every value is read from its root after each allocation.
+    unsafe {
+        let required = perry_ffi::runtime_get(owner.get(), b"requireHostHeader");
+        if !crate::server::response_payload::truthy(required) {
+            return false;
+        }
+        let name = scope.root_nanbox(constructor::key("Connection"));
+        let close = scope.root_nanbox(constructor::key("close"));
+        let headers = perry_ffi::js_array_alloc(2);
+        let headers = perry_ffi::js_array_push(headers, JsValue::from_bits(name.get().to_bits()));
+        let headers = perry_ffi::js_array_push(headers, JsValue::from_bits(close.get().to_bits()));
+        let headers = f64::from_bits(JsValue::from_object_ptr(headers.cast::<u8>()).bits());
+        perry_ffi::runtime_call(response.get(), b"writeHead", &[400.0, headers]);
+        perry_ffi::runtime_call(response.get(), b"end", &[]);
+    }
+    true
+}
+
 /// Construct the response of an exchange on a server object and deliver both
 /// messages, as node's `parserOnIncoming`. A throw anywhere in it is an
 /// uncaught exception that stops the connection's parser. The response, unless
@@ -1633,6 +1663,9 @@ fn dispatch_exchange(
 
     let delivered = unsafe {
         call_catching(|| {
+            if pending.hostless && refuse_hostless(owner.get(), response.get()) {
+                return undefined;
+            }
             if crate::server::response::limit_exchange(owner.get(), socket.get(), response.get()) {
                 let event = constructor::key("dropRequest");
                 perry_ffi::runtime_call(owner.get(), b"emit", &[event, req.get(), socket.get()]);

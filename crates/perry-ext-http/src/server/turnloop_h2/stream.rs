@@ -422,6 +422,7 @@ fn dispatch_request(conn: &mut H2Conn, i: usize, head: Vec<Header>) {
         route: None,
         h2_stream_handle: stream_handle,
         h2_stream_headers: block,
+        hostless: false,
         expect: crate::server::http_server::Expect::Nothing,
     });
 }

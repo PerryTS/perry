@@ -189,6 +189,7 @@ fn an_upgrade_or_connect_waits_for_its_end() {
         upgrade,
         websocket: false,
         body_limit: None,
+        hostless: false,
     };
     assert!(streams(&building("POST", false)));
     assert!(!streams(&building("GET", true)));
@@ -279,6 +280,10 @@ fn a_head_without_host_is_refused_unless_it_tunnels() {
         "GET / HTTP/1.1\r\nX: Host: a\r\n\r\n",
         "GET / HTTP/1.1\r\nConnection: upgrade\r\nUpgrade: x\r\n\r\n",
         "GET / HTTP/1.1\r\nHost: a\r\nhost: b\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost:\r\nhost: b\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost:\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost:  \r\nX-A: b\r\n\r\n",
+        "CONNECT a:1 HTTP/1.1\r\nHost: \r\n\r\n",
         "CONNECT a:1 HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n",
     ] {
         let Step::Failed(error) = receive(&mut conn(), refused.as_bytes()) else {
