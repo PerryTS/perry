@@ -495,6 +495,12 @@ pub(crate) fn sync_head_fields(handle: i64) -> Option<f64> {
     let get = |name: &'static [u8]| unsafe { perry_ffi::runtime_get(owner.get(), name) };
     let status = roots.root_nanbox(get(b"statusCode"));
     let code = super::response::status_code(status.get());
+    if let Some(code) = code
+        && !JsValue::from_bits(status.get().to_bits()).is_number()
+    {
+        // node's `this.statusCode = statusCode`: a later read converts nothing.
+        unsafe { perry_ffi::runtime_set(owner.get(), b"statusCode", f64::from(code)) };
+    }
     let message = JsValue::from_bits(get(b"statusMessage").to_bits()).to_owned_string();
     let send_date = truthy(get(b"sendDate"));
     let strict = truthy(get(b"strictContentLength"));

@@ -1012,35 +1012,29 @@ unsafe extern "C" {
 pub(crate) fn implicit_header(handle: i64) {
     let scope = perry_ffi::TransientRootScope::enter();
     let owner = scope.root_addr(handle);
-    // The status of record is the response's own `statusCode` field.
     let headless =
         |sr: &&ResponseState| !(sr.headers_sent || sr.header_committed || sr.writable_ended);
-    let mut refused = None;
-    if response_state(owner.get()).is_some_and(|sr| headless(&sr)) {
-        refused = heap::sync_head_fields(owner.get()).map(|status| scope.root_nanbox(status));
-    }
-    let Some(code) = response_state(owner.get())
-        .filter(headless)
-        .map(|sr| f64::from(sr.status_code))
-    else {
+    if response_state(owner.get()).filter(headless).is_none() {
         return;
+    }
+    let read = |name: &'static [u8]| {
+        // SAFETY: a property read on the live response value; `owner` keeps the
+        // response current across any collection the read runs.
+        unsafe {
+            js_get_property(
+                handle_to_pointer_f64(owner.get()),
+                name.as_ptr() as i64,
+                name.len() as i64,
+            )
+        }
     };
-    let name = b"writeHead";
-    // SAFETY: a property read on the live response value; `owner` keeps the
-    // response current across any collection the read runs.
-    let method = unsafe {
-        js_get_property(
-            handle_to_pointer_f64(owner.get()),
-            name.as_ptr() as i64,
-            name.len() as i64,
-        )
-    };
+    let method = scope.root_nanbox(read(b"writeHead"));
     // SAFETY: `method` is the value just read; only a closure is inspected.
-    if unsafe { js_value_is_closure(method.to_bits() as i64) } == 0
-        || unsafe { super::response_methods::is_intrinsic_write_head(method) }
+    if unsafe { js_value_is_closure(method.get().to_bits() as i64) } == 0
+        || unsafe { super::response_methods::is_intrinsic_write_head(method.get()) }
     {
-        if let Some(status) = refused {
-            throw_invalid_status(status.get());
+        if let Some(status) = heap::sync_head_fields(owner.get()) {
+            throw_invalid_status(status);
         }
         // The intrinsic `writeHead(this.statusCode)` the caller commits
         // natively: it carries no reason.
@@ -1049,10 +1043,15 @@ pub(crate) fn implicit_header(handle: i64) {
         }
         return;
     }
+    // The replacement gets the program's value as it is, and may mend it.
+    let status = if heap::is_response(owner.get()) {
+        read(b"statusCode")
+    } else {
+        response_state(owner.get()).map_or(200.0, |sr| f64::from(sr.status_code))
+    };
     let this = perry_ffi::JsThis::from_f64(handle_to_pointer_f64(owner.get()));
-    let status = refused.map_or(code, |status| status.get());
-    // SAFETY: `method` is a live closure read above with no allocation since.
-    unsafe { perry_ffi::call_value(method, this, &[status]) };
+    // SAFETY: `method` is a live closure in its root.
+    unsafe { perry_ffi::call_value(method.get(), this, &[status]) };
 }
 
 /// `ServerResponse.prototype._implicitHeader`, called by a program

@@ -72,13 +72,29 @@ answer = (res) => {
   // A replaced `writeHead` gets the value as it is, and may mend it.
   const writeHead = res.writeHead;
   res.writeHead = function (this: ServerResponse, code: any) {
-    console.log("  replaced", typeof code, code);
+    console.log("  replaced", typeof code, String(code));
     return writeHead.call(this, 299);
   } as any;
   res.statusCode = status;
   res.end("mended");
 };
 await show("replaced");
+for (status of [404n, "404", Symbol("s")] as any[]) await show("replaced");
+const ways: Record<string, (res: ServerResponse) => void> = {
+  end: (res) => { res.end("body"); },
+  write: (res) => { res.write("body"); res.end(); },
+  flushHeaders: (res) => { res.flushHeaders(); res.end("body"); },
+};
+for (const way of Object.keys(ways)) {
+  // An object is converted once.
+  let calls = 0;
+  answer = (res) => {
+    (res as any).statusCode = { valueOf: () => (++calls === 1 ? 201 : 404) };
+    ways[way](res);
+  };
+  await show(way);
+  console.log("  conversions", calls);
+}
 server.close();
 
 const alone = new ServerResponse(new IncomingMessage(null as any));
