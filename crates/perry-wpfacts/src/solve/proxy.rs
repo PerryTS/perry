@@ -200,6 +200,10 @@ pub enum ProxyOp {
     ForwardValue(Atom, NodeId),
 }
 
+/// The negative control `Model::proxy_fwd_sabotage` joins the forwards again
+/// at this many call sites: a solve that no limit stops still ends.
+pub(crate) const PROXY_FWD_CUT_CALLS: usize = 2_000_000;
+
 impl Model {
     /// `new Proxy( t, h )` at `call`: the Proxy object of the call's birth
     /// context, its parts fed by this call's arguments.
@@ -1834,6 +1838,8 @@ impl Model {
     /// A call site the solver makes for a forward of `call`: its
     /// arguments, `this` and result `ret`.
     fn proxy_fwd_call(&mut self, call: CallId, this: ThisArg, ret: NodeId) -> CallId {
+        // The negative control ends its cycle at `PROXY_FWD_CUT_CALLS`.
+        let cut = self.proxy_fwd_sabotage && self.calls.len() < PROXY_FWD_CUT_CALLS;
         let c = self.calls[call as usize].clone();
         let call2 = self.calls.len() as CallId;
         self.calls.push(CallSite {
@@ -1847,7 +1853,7 @@ impl Model {
             ret,
             site: c.site,
             region: c.region,
-            fwd_of: Some(c.fwd_of.unwrap_or(call)),
+            fwd_of: (!cut).then(|| c.fwd_of.unwrap_or(call)),
             own_to: None,
         });
         self.why_mint(call2, None, u32::MAX);

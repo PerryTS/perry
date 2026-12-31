@@ -773,6 +773,7 @@ fn generate<'a>(
     g.m.thrown_call_sabotage = cfg.sabotage.as_deref() == Some("throwncall");
     g.m.protodef_sabotage = sabotage_names(cfg, "protodef");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
+    g.m.proxy_fwd_sabotage = cfg.sabotage.as_deref() == Some("proxyfwd");
     g.m.sets.stale_id_sabotage = matches!(
         cfg.sabotage.as_deref(),
         Some("submemo-stale" | "offered-stale")
