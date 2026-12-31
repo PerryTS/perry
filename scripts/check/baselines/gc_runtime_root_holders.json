@@ -325,6 +325,12 @@
     },
     {
       "file": "crates/perry-runtime/src/closure/shape.rs",
+      "name": "ONCE_WRAPPER_SHAPE",
+      "verdict": "not_a_gc_pointer",
+      "why": "Two u32 ShapeIds: the shape of a fresh once wrapper before and after its bag is installed. A shape identity is an index the agent keeps for its life, never a heap address."
+    },
+    {
+      "file": "crates/perry-runtime/src/closure/shape.rs",
       "name": "FUNCTION_PROTOTYPE_SLOT",
       "verdict": "covered_elsewhere",
       "scanner": "object::scan_object_cache_roots_mut -> closure::shape::scan_function_prototype_roots_mut",

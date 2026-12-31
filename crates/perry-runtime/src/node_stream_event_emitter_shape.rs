@@ -413,6 +413,19 @@ fn emitter_state(
     ))
 }
 
+/// `target[kShapeMode]` of an emitter on a node instance layout, which holds
+/// it at a fixed slot. `None` when that slot holds the hole.
+pub(super) fn layout_shape_mode(target: f64) -> Option<f64> {
+    use crate::object::runtime_layouts::emitter_slot;
+    let (obj, _) = ordinary_object(target)?;
+    // SAFETY: a live ordinary object; a layout's emitter slots are inline.
+    let bits = unsafe {
+        crate::object::native_instance_layout::instance_layout(obj)?;
+        slot_bits(obj, emitter_slot::SHAPE_MODE)
+    };
+    (bits != crate::value::TAG_HOLE).then_some(f64::from_bits(bits))
+}
+
 /// `target` as an ordinary emitter whose state keys are own plain data (or
 /// whose count is its layout's hole) and whose `_events` is an ordinary
 /// object with no meta-event listener named `meta` (`newListener` /
@@ -479,6 +492,27 @@ fn chain_lacks_meta_events(events: *const crate::object::ObjectHeader) -> bool {
         )
 }
 
+/// `obj[slot] = number` over a Number in a slot of any type: neither word names
+/// a cell. `false`, having changed nothing, for any other slot.
+///
+/// # Safety
+/// `slot` is an inline own writable data slot of the live ordinary `obj`.
+unsafe fn overwrite_number(obj: *mut crate::object::ObjectHeader, slot: u32, number: f64) -> bool {
+    unsafe {
+        let plain = JSValue::from_bits(slot_bits(obj, slot)).is_number()
+            && crate::object::shapes::shape_record_of_receiver((*obj).shape_word())
+                .is_some_and(|record| record.lane(slot) == crate::object::field_rep::REP_ANY);
+        if plain {
+            // GC_STORE_AUDIT(POINTER_FREE): a Number over a Number.
+            crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj))
+                .cast::<u64>()
+                .add(slot as usize)
+                .write(number.to_bits());
+        }
+        plain
+    }
+}
+
 impl EmitterView {
     /// node's `this._eventsCount`: the own count, or the inherited 0 when the
     /// count is the layout's hole, the chain intercepts none of the layout's
@@ -516,6 +550,9 @@ impl EmitterView {
             Count::Slot(slot) => slot,
             Count::Hole => crate::object::runtime_layouts::emitter_slot::EVENTS_COUNT,
         };
+        if self.on_layout && unsafe { overwrite_number(self.target.0, slot, count) } {
+            return;
+        }
         // SAFETY: an own plain data position of the live emitter, or its
         // layout's hole that `count` proved fills in place.
         unsafe { state_store(self.target.0, slot, count.to_bits()) };
@@ -593,13 +630,14 @@ fn overflow_place(
         {
             return None;
         }
-        match overflow::find_bytes(table, bytes) {
+        match overflow::find_text(table, key_bits, bytes) {
             None => Some(None),
             Some(entry) => {
                 let attrs = overflow::entry_attrs(table as *const crate::array::ArrayHeader, entry);
-                (crate::object::key_attrs::entry_is_plain_writable_data(attrs)
-                    && overflow::get_from(table, map, entry)
-                        .is_some_and(|bits| bits != crate::value::TAG_HOLE))
+                (overflow::plain_writable_value(table, entry)
+                    || crate::object::key_attrs::entry_is_plain_writable_data(attrs)
+                        && overflow::get_from(table, map, entry)
+                            .is_some_and(|bits| bits != crate::value::TAG_HOLE))
                 .then_some(Some(Place::Entry(entry)))
             }
         }
@@ -614,7 +652,12 @@ impl Place {
         f64::from_bits(match self {
             Place::Slot(slot) => slot_bits(map, slot),
             Place::Entry(entry) => {
-                crate::object::overflow::get(map, entry).unwrap_or(crate::value::TAG_UNDEFINED)
+                let table = crate::object::overflow::table(map);
+                if crate::object::overflow::plain_writable_value(table, entry) {
+                    *crate::object::overflow::value_at(table, entry)
+                } else {
+                    crate::object::overflow::get(map, entry).unwrap_or(crate::value::TAG_UNDEFINED)
+                }
             }
         })
     }
@@ -802,7 +845,9 @@ fn add_absent_key(
         key.is_some_and(|key| {
             crate::object::overflow::table(map).is_null()
                 && crate::object::add_absent_key_to_null_proto_object(map, key, listener)
-        }) || crate::object::shape_store::try_dynamic_store(map, event, listener).is_some()
+        }) || (crate::object::shapes::object_prototype_word(map) == crate::value::TAG_NULL
+            && crate::object::shape_store::append_absent_key(map, event, listener))
+            || crate::object::shape_store::try_dynamic_store(map, event, listener).is_some()
     }
 }
 
@@ -989,10 +1034,7 @@ pub(super) fn reset_events_fast(target: f64, events: f64) -> bool {
     if flags & crate::gc::OBJ_FLAG_FROZEN != 0 {
         return false;
     }
-    let (Some(events_slot), Some(count_slot)) = (
-        state_slot_in(obj, flags, EVENTS_KEY),
-        state_slot_in(obj, flags, EVENTS_COUNT_KEY),
-    ) else {
+    let Some((events_slot, Some(Count::Slot(count_slot)), _)) = emitter_state(obj, flags) else {
         return false;
     };
     // SAFETY: own plain data slots of the live emitter; the funnel checks

@@ -723,6 +723,9 @@ pub extern "C" fn js_node_http_response_enter_shape_mode(response: f64) {
 /// Read the same symbol that a program can obtain from an emitter.
 pub(super) fn keeps_removed_keys(target: f64) -> bool {
     use crate::object::runtime_layouts::{NP_SYMBOL_SHAPE_MODE, runtime_symbol_value};
+    if let Some(mode) = layout_shape_mode(target) {
+        return crate::value::js_is_truthy(mode) != 0;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let key = runtime_symbol_value(&NP_SYMBOL_SHAPE_MODE);
@@ -986,14 +989,18 @@ unsafe extern "C" fn ns_once_wrapper(
         std::slice::from_raw_parts(args, argc)
     };
     let arg_handles = RootedArgs::new(&scope, args);
-    let removal = [event.get_nanbox_f64(), wrapper.get_nanbox_f64()];
-    if call_method(
+    let method = get_named(
         target.get_nanbox_f64(),
         crate::runtime_state_key!(b"removeListener"),
-        &removal,
-    )
-    .is_none()
-    {
+    );
+    if is_callable_value(method) {
+        call_registration(
+            method,
+            target.get_nanbox_f64(),
+            event.get_nanbox_f64(),
+            wrapper.get_nanbox_f64(),
+        );
+    } else {
         remove_stream_listener_for_event(
             target.get_nanbox_f64(),
             event.get_nanbox_f64(),
@@ -1006,13 +1013,39 @@ unsafe extern "C" fn ns_once_wrapper(
         return undefined_value();
     }
     arg_handles.with_live(|live_args| {
-        crate::closure::native_call_value_this(
+        call_listener_args(
+            target.get_nanbox_f64(),
             listener.get_nanbox_f64(),
-            crate::closure::JsThis::from_f64(target.get_nanbox_f64()),
-            live_args.as_ptr(),
-            live_args.len(),
+            live_args,
         )
     })
+}
+
+/// `method.call(target, event, listener)` for a method that adds or removes a
+/// listener. The emitter's own bodies are entered as they are.
+fn call_registration(method: f64, target: f64, event: f64, listener: f64) -> f64 {
+    type Body = extern "C" fn(*const ClosureHeader, crate::closure::JsThis, f64, f64) -> f64;
+    const OWN: [Body; 5] = [
+        ns_on2,
+        ns_off2,
+        ns_remove_listener2,
+        ns_readable_on,
+        ns_prepend_listener2,
+    ];
+    let this = crate::closure::JsThis::from_f64(target);
+    // SAFETY: a live value.
+    let own = |body: &Body| unsafe { crate::object::enters_body(method, *body as *const u8) };
+    if let Some(body) = OWN.into_iter().find(own) {
+        return body(
+            JSValue::from_bits(method.to_bits()).as_pointer(),
+            this,
+            event,
+            listener,
+        );
+    }
+    let args = [event, listener];
+    // SAFETY: live arguments.
+    unsafe { crate::closure::native_call_value_this(method, this, args.as_ptr(), args.len()) }
 }
 
 /// node's `_onceWrap(target, type, listener)`.
@@ -1022,10 +1055,18 @@ fn once_wrap(target: f64, event: f64, listener: f64) -> f64 {
     let event = scope.root_nanbox_f64(event);
     let listener = scope.root_nanbox_f64(listener);
     let wrapper = js_closure_alloc(crate::fn_info!(native_args ns_once_wrapper, 0), 4);
-    js_closure_set_capture_f64(wrapper, 0, target.get_nanbox_f64());
-    js_closure_set_capture_f64(wrapper, 1, event.get_nanbox_f64());
-    js_closure_set_capture_f64(wrapper, 2, listener.get_nanbox_f64());
-    js_closure_set_capture_f64(wrapper, 3, f64::from_bits(super::TAG_FALSE));
+    // SAFETY: a fresh closure of four captures; the roots are read after its birth.
+    unsafe {
+        crate::closure::closure_install_boxed_captures(
+            wrapper,
+            &[
+                target.get_nanbox_u64(),
+                event.get_nanbox_u64(),
+                listener.get_nanbox_u64(),
+                super::TAG_FALSE,
+            ],
+        );
+    }
     let wrapper = scope.root_nanbox_f64(super::box_pointer(wrapper as *const u8));
     // `.listener` is observable through rawListeners(): node's `function
     // wrapper` with `wrapper.listener = listener`. The bag is born whole on
@@ -1033,14 +1074,14 @@ fn once_wrap(target: f64, event: f64, listener: f64) -> f64 {
     // is re-stamped for it, so a read whose site saw a bag-less listener in
     // the same list still finds the wrapper's `listener`.
     use crate::object::runtime_layouts as rl;
-    use crate::object::slot_value::{Arg, Num, Str, init_key};
+    use crate::object::slot_value::{Arg, Num, Str, init_key, init_leaf_key};
     use rl::STREAM_ONCE_WRAPPER as layout;
     // The listener and wrapper handles span the allocation. Each typed
     // initialization uses the same nonallocating field-store funnel.
     let bag = unsafe {
         let bag = crate::object::layout_desc::perry_alloc_layout(layout::desc());
-        init_key::<layout::SE_ATOM_LENGTH>(bag, Num(0.0));
-        init_key::<layout::SE_ATOM_NAME>(bag, Str::new(rl::SE_ATOM_WRAPPER.string));
+        init_leaf_key::<layout::SE_ATOM_LENGTH>(bag, Num(0.0));
+        init_leaf_key::<layout::SE_ATOM_NAME>(bag, Str::new(rl::SE_ATOM_WRAPPER.string));
         init_key::<layout::SE_ATOM_LISTENER>(bag, Arg::of(listener.get_nanbox_f64()));
         bag
     };
@@ -1079,15 +1120,12 @@ fn register_once(
         event.get_nanbox_f64(),
         cb.get_nanbox_f64(),
     );
-    let args = [event.get_nanbox_f64(), wrapper];
-    unsafe {
-        crate::closure::native_call_value_this(
-            method.get_nanbox_f64(),
-            crate::closure::JsThis::from_f64(target.get_nanbox_f64()),
-            args.as_ptr(),
-            args.len(),
-        );
-    }
+    call_registration(
+        method.get_nanbox_f64(),
+        target.get_nanbox_f64(),
+        event.get_nanbox_f64(),
+        wrapper,
+    );
     target.get_nanbox_f64()
 }
 
@@ -2018,17 +2056,18 @@ pub(super) fn call_listener_args(stream: f64, listener: f64, args: &[f64]) -> f6
     } {
         return result;
     }
+    let this = crate::closure::JsThis::from_f64(stream);
+    // SAFETY: a live value; the wrapper's body takes the arguments as they are.
+    unsafe {
+        if crate::object::enters_body(listener, ns_once_wrapper as *const u8) {
+            let wrapper = JSValue::from_bits(listener.to_bits()).as_pointer();
+            return ns_once_wrapper(wrapper, this, args.as_ptr(), args.len());
+        }
+    }
     if !is_callable_value(listener) {
         return f64::from_bits(super::TAG_UNDEFINED);
     }
-    unsafe {
-        crate::closure::native_call_value_this(
-            listener,
-            crate::closure::JsThis::from_f64(stream),
-            args.as_ptr(),
-            args.len(),
-        )
-    }
+    unsafe { crate::closure::native_call_value_this(listener, this, args.as_ptr(), args.len()) }
 }
 
 /// node's `emitUnhandledRejectionOrErr`: a captured listener rejection goes to
