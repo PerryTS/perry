@@ -387,9 +387,7 @@ pub(crate) unsafe fn define_class_object_own_properties(
     obj: *mut ObjectHeader,
     static_field_mask: u32,
 ) {
-    use super::super::class_value::{
-        INTRINSIC_ATTRS, intrinsic_own_data_value, static_member_owns,
-    };
+    use super::super::class_value::{INTRINSIC_ATTRS, intrinsic_own_data_value};
     let class_id = (*obj).class_id;
     if class_id == 0 {
         return;
@@ -414,13 +412,8 @@ pub(crate) unsafe fn define_class_object_own_properties(
     };
     let define = |name: &str, value: f64, attrs| define_bytes(name.as_bytes(), value, attrs);
     for (bit, key) in [(1, "length"), (2, "name")] {
-        // A static method of this name replaces the value (and the attributes)
-        // in the same position, below; a static accessor leaves nothing here.
-        let method_replaces =
-            super::super::class_registry::class_has_own_static_method(class_id, key);
-        if static_member_owns(class_id, key) && !method_replaces {
-            continue;
-        }
+        // A static method or accessor of this name replaces the value (and the
+        // attributes) in the same position, below.
         if static_field_mask & bit != 0 {
             // The class body's static field of this name stores over it next:
             // it keeps this position, and takes the field's ordinary attributes.
