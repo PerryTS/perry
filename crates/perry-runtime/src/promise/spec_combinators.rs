@@ -196,7 +196,9 @@ pub(super) fn installed_promise_capability(c: f64) -> Capability {
 
     // Fast path: the intrinsic `Promise` constructor. Build a native capability
     // directly (the generic construct path does not model `new Promise`).
-    if use_standalone_default_fast_path(ctor_h.get_nanbox_f64()) {
+    // A subclass that only runs `Promise` differs in the object around it.
+    let subclass = !use_standalone_default_fast_path(ctor_h.get_nanbox_f64());
+    if !subclass || super::subclass::makes_plain_instances(ctor_h.get_nanbox_f64()) {
         let promise_h = scope.root_nanbox_f64(boxed_ptr(js_promise_new()));
         // `make_resolving_functions` allocates two closures,
         // and their `length` 1 comes with the function kind (#10521).
@@ -204,6 +206,12 @@ pub(super) fn installed_promise_capability(c: f64) -> Capability {
             super::combinators::make_resolving_functions(unboxed_ptr(promise_h.get_nanbox_f64()));
         let resolve_h = scope.root_nanbox_f64(boxed_ptr(resolve));
         let reject_h = scope.root_nanbox_f64(boxed_ptr(reject));
+        if subclass {
+            promise_h.set_nanbox_f64(super::subclass::instance_over(
+                ctor_h.get_nanbox_f64(),
+                unboxed_ptr(promise_h.get_nanbox_f64()),
+            ));
+        }
         return Capability {
             promise: promise_h.get_nanbox_f64(),
             resolve: resolve_h.get_nanbox_f64(),
@@ -1180,6 +1188,10 @@ pub extern "C" fn js_promise_reject_spec(this_ctor: f64, reason: f64) -> f64 {
         let p = crate::promise::js_promise_rejected(reason_h.get_nanbox_f64());
         return js_nanbox_pointer(p as i64);
     }
+    if super::subclass::makes_plain_instances(ctor_h.get_nanbox_f64()) {
+        let p = crate::promise::js_promise_rejected(reason_h.get_nanbox_f64());
+        return super::subclass::instance_over(ctor_h.get_nanbox_f64(), p);
+    }
     let cap = new_promise_capability(ctor_h.get_nanbox_f64());
     let cap_promise_h = scope.root_nanbox_f64(cap.promise);
     if let Err(thrown) = call_with_this(cap.reject, undef(), &[reason_h.get_nanbox_f64()]) {
@@ -1219,16 +1231,21 @@ pub extern "C" fn js_promise_resolve_spec(this_ctor: f64, value: f64) -> f64 {
     if crate::promise::js_value_is_promise(value_h.get_nanbox_f64()) != 0
         || super::subclass::own_backing_promise(value_h.get_nanbox_f64()).is_some()
     {
-        let xctor = unsafe {
-            crate::value::js_dynamic_object_get_property(
-                value_h.get_nanbox_f64(),
-                b"constructor".as_ptr() as *const i8,
-                11,
-            )
-        };
+        let xctor = super::then::constructor_of(value_h.get_nanbox_f64());
         if xctor.to_bits() == ctor_h.get_nanbox_f64().to_bits() {
             return value_h.get_nanbox_f64();
         }
+    }
+    if super::subclass::makes_plain_instances(ctor_h.get_nanbox_f64()) {
+        let promise_h = scope.root_nanbox_f64(boxed_ptr(js_promise_new()));
+        super::assimilate::promise_resolve_assimilating(
+            unboxed_ptr(promise_h.get_nanbox_f64()),
+            value_h.get_nanbox_f64(),
+        );
+        return super::subclass::instance_over(
+            ctor_h.get_nanbox_f64(),
+            unboxed_ptr(promise_h.get_nanbox_f64()),
+        );
     }
     let cap = new_promise_capability(ctor_h.get_nanbox_f64());
     let cap_promise_h = scope.root_nanbox_f64(cap.promise);

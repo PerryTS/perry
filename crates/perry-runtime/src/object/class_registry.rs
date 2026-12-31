@@ -39,6 +39,7 @@ mod builtin_alias_construct;
 mod class_meta;
 mod construct;
 pub(crate) use builtin_alias_construct::construct_weak;
+pub(crate) use construct::allocate_plain_instance;
 pub(crate) use construct::construct_collection;
 #[cfg(feature = "regex-engine")]
 pub(crate) use construct::construct_two_rooted;

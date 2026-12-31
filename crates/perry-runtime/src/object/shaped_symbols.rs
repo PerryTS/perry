@@ -76,6 +76,72 @@ fn note_scan(_keys: usize) {
     SCANNED.with(|scanned| scanned.set(scanned.get() + _keys));
 }
 
+/// An object's own `@@species`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Species {
+    /// Not there.
+    Absent,
+    /// The accessor every builtin constructor is born with: it returns `this`.
+    Intrinsic,
+    /// Anything else.
+    Other,
+}
+
+/// [`Species`] of `obj`. Where a layout keeps the key is remembered by layout
+/// word: an ordinary word names one key list and one inline bound for ever.
+pub(crate) unsafe fn species_of(obj: *const ObjectHeader) -> Species {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    const NOT_LISTED: u32 = u32::MAX;
+    const SITES: usize = 64;
+    // The layout word, then the slot and the inline bound (16 bits each). An
+    // empty site is no layout word.
+    static LISTED: [AtomicU64; SITES] = [const { AtomicU64::new(0) }; SITES];
+
+    let word = shapes::object_shape_stamp(obj).0;
+    let site = &LISTED[word as usize % SITES];
+    let known = site.load(Relaxed);
+    let value = if word != 0 && (known >> 32) as u32 == word {
+        let place = known as u32;
+        if place == NOT_LISTED {
+            return Species::Absent;
+        }
+        object_field_at_with_live(obj, place >> 16, place & 0xffff)
+    } else {
+        let learn = |place: u32| {
+            if shapes::is_site_matchable_layout_word(word) {
+                site.store(u64::from(word) << 32 | u64::from(place), Relaxed);
+            }
+        };
+        let symbol = crate::symbol::well_known_symbol("species") as usize;
+        let (keys, live) = object_keys_and_live_slot_count(obj);
+        let Some(at) = position_in(keys, symbol) else {
+            learn(NOT_LISTED);
+            return Species::Absent;
+        };
+        if !key_attrs::key_is_accessor_at(keys.arr(), at) {
+            return Species::Other;
+        }
+        if let Some(slot) = key_attrs::list_storage_slot(keys.arr(), at)
+            && slot < 0xffff
+            && live <= 0xffff
+        {
+            learn(slot << 16 | live);
+        }
+        object_key_field_at_with_keys(obj, keys.arr(), at, live)
+    };
+    let value = value.bits();
+    if value == crate::value::TAG_HOLE {
+        return Species::Absent;
+    }
+    let getter = accessor_pair::pair_of_value(value).map_or(0, |pair| pair.get);
+    let getter = (getter & crate::value::POINTER_MASK) as *const crate::closure::ClosureHeader;
+    let intrinsic = super::global_this::builtin_species_getter_thunk as *const u8;
+    match crate::closure::closure_info(getter) {
+        Some(info) if info.code == intrinsic => Species::Intrinsic,
+        _ => Species::Other,
+    }
+}
+
 pub(crate) unsafe fn get(addr: usize, symbol: usize) -> Option<u64> {
     let obj = match owner(addr)? {
         KeyTarget::Object(o) => o,

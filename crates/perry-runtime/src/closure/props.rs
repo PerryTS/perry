@@ -130,6 +130,21 @@ pub(crate) unsafe fn fn_sym_has(ptr: usize, symbol: usize) -> bool {
     crate::object::shaped_symbols::position(born_bag_of(ptr), symbol).is_some()
 }
 
+/// What the function's store says about `@@species`. A lazy constructor that
+/// is not born yet answers `Other`.
+#[inline]
+pub(crate) unsafe fn fn_species(ptr: usize) -> crate::object::shaped_symbols::Species {
+    use crate::object::shaped_symbols::{Species, species_of};
+    let bag = bag_of(ptr);
+    if !bag.is_null() {
+        species_of(bag)
+    } else if fn_has_key_store(ptr) {
+        Species::Other
+    } else {
+        Species::Absent
+    }
+}
+
 /// Learn the ConstFn lanes of a native prototype function's own store.
 #[inline(never)]
 pub(crate) unsafe fn fn_learn_constfn(ptr: usize) {

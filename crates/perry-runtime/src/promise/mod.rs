@@ -751,8 +751,8 @@ pub(crate) enum Task {
         u64,
     ),
     /// NewPromiseResolveThenableJob(outer, inner, %Promise.prototype.then%)
-    /// for a native `inner` whose `then` is the intrinsic (27.2.2.2): the
-    /// resolving functions are unobservable, so the job names both promises.
+    /// for a native `inner`, or a subclass instance, whose `then` is the
+    /// intrinsic (27.2.2.2): the job names both promises.
     /// `inner` is the boxed promise; the ids are the job's async resource.
     Adopt {
         inner: f64,
