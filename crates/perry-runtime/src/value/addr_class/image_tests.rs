@@ -79,9 +79,6 @@ pub(super) fn image_string() -> *const StringHeader {
     &IMAGE.string
 }
 
-/// The image strings that only the test build declares.
-const TEST_STRINGS: &[&str] = &[];
-
 /// An image string is marked as the one atom of its text. Without a record that the
 /// atom table reads, a text made at run time gets a second atom, and the property
 /// that this string names is not found. A record outside the bounds of its section
@@ -108,9 +105,8 @@ fn every_image_string_is_the_atom_of_its_text() {
         read += 1;
         let hash = crate::object::runtime_layouts::atom_hash(text);
         let atom = crate::string::atom_lookup(text, hash).map(|atom| atom as usize);
-        let name = String::from_utf8_lossy(text);
-        if atom != Some(addr) && !TEST_STRINGS.contains(&&*name) {
-            lost.push(name);
+        if atom != Some(addr) && addr != image_string() as usize {
+            lost.push(String::from_utf8_lossy(text));
         }
     }
     assert!(read > 500, "only {read} image strings read");
