@@ -694,6 +694,42 @@ fn require_used_as_a_value_is_top() {
 }
 
 #[test]
+fn import_meta_require_is_require_for_reach() {
+    for source in [
+        "import.meta.require(\"fs\");",
+        "import.meta[\"require\"](\"node:fs\");",
+        "const load = import.meta.require; load(\"fs\");",
+        "const { require } = import.meta; require(\"fs\");",
+        "const { url, require: load } = import.meta; load(\"fs\");",
+    ] {
+        assert_loads_fs("import.meta.require", source);
+    }
+    for source in [
+        "import.meta.require(name);",
+        "export const load = import.meta.require;",
+        "export const { require } = import.meta;",
+        "const load = import.meta.require; export { load };",
+        "const f = () => import.meta.require;",
+        "const meta = import.meta; meta.require(\"fs\");",
+        "helper(import.meta);",
+        "import.meta[name](\"fs\");",
+        "const { url, ...rest } = import.meta;",
+    ] {
+        assert_escapes(source, source);
+    }
+    for source in [
+        "console.log(import.meta.url, import.meta.dirname);",
+        "console.log(new URL(\"./a\", import.meta.url), import.meta?.url);",
+        "if (typeof import.meta !== \"undefined\" && import.meta.main) console.log(1);",
+        "const { url, filename: file } = import.meta; console.log(url, file);",
+        "import.meta.resolve(\"./a\");",
+    ] {
+        let partial = reach(source);
+        assert!(!partial.is_full(), "{source}: {partial:?}");
+    }
+}
+
+#[test]
 fn a_declaration_without_a_value_leaves_the_global() {
     let reach = |source: String| {
         let module = perry_parser::parse_typescript(&source, "realm.ts").expect(&source);

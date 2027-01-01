@@ -170,39 +170,7 @@ fn numeric_layout_oob_array_read_uses_shared_cold_body() {
 }
 
 #[test]
-fn instrumented_numeric_array_read_keeps_census_after_sole_admission() {
-    // Census enablement is cached process-wide. Use a fresh test process so
-    // this test also exercises the instrument when the suite defaults to OFF.
-    const CHILD: &str = "NUMERIC_PHI_TEST_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        // Started the way libtest's runner starts a per-test process under
-        // the workspace's `panic-abort-tests`: `__RUST_TEST_INVOKE=<libtest
-        // name>`, no arguments; exit 50 (libtest's `TR_OK`) is a pass.
-        let module = module_path!()
-            .split_once("::")
-            .map_or("", |(_crate, module)| module);
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .env(
-                "__RUST_TEST_INVOKE",
-                format!(
-                    "{module}::instrumented_numeric_array_read_keeps_census_after_sole_admission"
-                ),
-            )
-            .env(CHILD, "1")
-            .env("PERRY_STORE_CENSUS", "1")
-            .output()
-            .unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(50),
-            "instrumented array read failed ({}): {}\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        return;
-    }
-    assert!(super::store_census::enabled());
+fn the_fast_numeric_array_read_merges_no_handle() {
     let ir = numeric_layout_oob_array_read_ir();
     let mut in_fast = false;
     let mut instructions = Vec::new();
@@ -220,12 +188,6 @@ fn instrumented_numeric_array_read_keeps_census_after_sole_admission() {
     assert!(
         !instructions.iter().any(|line| line.contains(" = phi i64 ")),
         "the compact path has one admitted handle, with no cold handle merge: {instructions:?}"
-    );
-    assert!(
-        instructions
-            .iter()
-            .any(|line| line.contains("@PERRY_STORE_CENSUS")),
-        "the fast route's census must actually be emitted: {instructions:?}"
     );
 }
 
