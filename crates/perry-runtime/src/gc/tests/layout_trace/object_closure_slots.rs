@@ -19,7 +19,7 @@ fn test_trace_closure_uses_pointer_layout_mask() {
     assert_eq!(test_layout_pointer_slot_count(numeric as usize, 8), Some(0));
     assert_eq!(test_heap_child_slot_count(numeric as *mut u8), 0);
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     assert!(try_mark_value(
         POINTER_TAG | (numeric as u64 & POINTER_MASK),
         &valid_ptrs
@@ -42,7 +42,7 @@ fn test_trace_closure_uses_pointer_layout_mask() {
     crate::closure::js_closure_set_capture_ptr(mixed, 2, 7);
     assert_eq!(test_layout_pointer_slot_count(mixed as usize, 8), None);
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     assert!(try_mark_value(
         POINTER_TAG | (mixed as u64 & POINTER_MASK),
         &valid_ptrs

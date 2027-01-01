@@ -37,7 +37,6 @@ fn explicit_disposal_preserves_a_nonzero_origin_exception_before_local_cleanup_f
     for historical_error in [false, true] {
         let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         crate::gc::gc_init();
         let _ops = host::TestOpsGuard::install(&OPS);
         let scope = RuntimeHandleScope::new();

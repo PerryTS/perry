@@ -199,19 +199,18 @@ pub(crate) unsafe extern "C" fn napi_create_reference(
     };
     let weak = initial_refcount == 0 && weak_reference_target(bits);
     let reference = with_env_mut(env, |env| {
-        let mut record = Box::new(ReferenceRecord {
+        let token = fresh_token();
+        let record = Box::new(ReferenceRecord {
+            token,
             env_serial: env.serial,
             value_bits: bits,
             weak,
             refcount: initial_refcount,
-            deleted: false,
             finalizer_link: None,
         });
-        let ptr = (&mut *record) as *mut ReferenceRecord as NapiRef;
-        env.reference_lookup
-            .insert(ptr as usize, env.references.len());
+        env.reference_lookup.insert(token, env.references.len());
         env.references.push(record);
-        ptr
+        token as NapiRef
     });
     let Some(reference) = reference else {
         return NapiStatus::InvalidArg;
@@ -225,15 +224,9 @@ pub(crate) unsafe extern "C" fn napi_delete_reference(
     env: NapiEnv,
     reference: NapiRef,
 ) -> NapiStatus {
-    let deleted = with_env_mut(env, |env| {
-        let Some(reference) = env.reference_mut(reference) else {
-            return Err(env.set_status(NapiStatus::InvalidArg, "reference is not live"));
-        };
-        let finalizer_link = reference.finalizer_link.take();
-        reference.deleted = true;
-        reference.value_bits = crate::value::TAG_UNDEFINED;
-        reference.weak = false;
-        Ok(finalizer_link)
+    let deleted = with_env_mut(env, |env| match env.take_reference(reference) {
+        Some(record) => Ok(record.finalizer_link),
+        None => Err(env.set_status(NapiStatus::InvalidArg, "reference is not live")),
     });
     match deleted {
         Some(Ok(link)) => {

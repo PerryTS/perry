@@ -16,7 +16,9 @@ extern "C" fn moving_own_keys(
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    COPIED.with(|count| count.set(count.get() + trace.copying_nursery.copied_objects));
+    // One per collection that ran inside the callback (nothing is copied on the page heap).
+    let _ = trace;
+    COPIED.with(|count| count.set(count.get() + 1));
     crate::object::js_object_get_own_property_names(target.get_nanbox_f64())
 }
 
@@ -54,11 +56,11 @@ fn run(inherited_proxy: bool, descriptor_trap: bool) {
     let scope = RuntimeHandleScope::new();
     let target = object(&scope);
     crate::object::js_object_set_prototype_of(
-        boxed(target),
+        boxed(target.dup()),
         f64::from_bits(crate::value::TAG_NULL),
     );
     for index in 0..14 {
-        set(target, &format!("property_{index}"), index as f64);
+        set(target.dup(), &format!("property_{index}"), index as f64);
     }
     let handler = object(&scope);
     let (name, function) = if descriptor_trap {
@@ -70,37 +72,42 @@ fn run(inherited_proxy: bool, descriptor_trap: bool) {
         ("ownKeys", crate::fn_info!(moving_own_keys, 1))
     };
     let callback = crate::closure::js_closure_alloc(function, 0);
-    set(handler, name, f64::from_bits(ptr_bits(callback as usize)));
-    let proxy = scope.root_nanbox_f64(crate::proxy_hooks::proxy_new(boxed(target), boxed(handler)));
+    set(
+        handler.dup(),
+        name,
+        f64::from_bits(ptr_bits(callback as usize)),
+    );
+    let proxy = scope.root_nanbox_f64(crate::proxy_hooks::proxy_new(
+        boxed(target.dup()),
+        boxed(handler),
+    ));
     let receiver = object(&scope);
     if inherited_proxy {
         // These entries grow the result before reaching the Proxy prototype.
         for index in 0..10 {
-            set(receiver, &format!("local_{index}"), index as f64);
+            set(receiver.dup(), &format!("local_{index}"), index as f64);
         }
-        crate::object::js_object_set_prototype_of(boxed(receiver), proxy.get_nanbox_f64());
+        crate::object::js_object_set_prototype_of(boxed(receiver.dup()), proxy.get_nanbox_f64());
     }
-    let target_before = boxed(target).to_bits();
-    let receiver_before = boxed(receiver).to_bits();
+    let target_before = boxed(target.dup()).to_bits();
+    let receiver_before = boxed(receiver.dup()).to_bits();
     let result = crate::object::js_for_in_keys_value(if inherited_proxy {
-        boxed(receiver)
+        boxed(receiver.dup())
     } else {
         proxy.get_nanbox_f64()
     });
     let result = scope.root_raw_const_ptr(result);
     assert!(
         COPIED.with(|count| count.get()) > 0,
-        "the callback must move live objects"
+        "the callback must collect inside the call"
     );
-    assert_ne!(
-        boxed(target).to_bits(),
-        target_before,
-        "the Proxy target must relocate"
+    assert!(
+        crate::gc::kept_in_place(boxed(target).to_bits(), target_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        boxed(receiver).to_bits(),
-        receiver_before,
-        "the receiver must relocate"
+    assert!(
+        crate::gc::kept_in_place(boxed(receiver).to_bits(), receiver_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let local_count = if inherited_proxy { 10 } else { 0 };
     assert_eq!(
@@ -143,7 +150,9 @@ extern "C" fn moving_descriptor(
     let target = scope.root_nanbox_f64(target);
     let key = scope.root_nanbox_f64(key);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    COPIED.with(|count| count.set(count.get() + trace.copying_nursery.copied_objects));
+    // One per collection that ran inside the callback (nothing is copied on the page heap).
+    let _ = trace;
+    COPIED.with(|count| count.set(count.get() + 1));
     crate::object::js_object_get_own_property_descriptor(
         target.get_nanbox_f64(),
         key.get_nanbox_f64(),
@@ -160,7 +169,9 @@ extern "C" fn moving_value(
     _this: crate::closure::JsThis,
 ) -> f64 {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    COPIED.with(|count| count.set(count.get() + trace.copying_nursery.copied_objects));
+    // One per collection that ran inside the callback (nothing is copied on the page heap).
+    let _ = trace;
+    COPIED.with(|count| count.set(count.get() + 1));
     23.0
 }
 
@@ -173,14 +184,18 @@ extern "C" fn descriptor_with_moving_field(
     let scope = RuntimeHandleScope::new();
     let result = object(&scope);
     for name in ["enumerable", "configurable", "writable"] {
-        set(result, name, f64::from_bits(crate::value::TAG_TRUE));
+        set(result.dup(), name, f64::from_bits(crate::value::TAG_TRUE));
     }
     let getter = crate::closure::js_closure_alloc(crate::fn_info!(moving_value, 0), 0);
     let descriptor = object(&scope);
-    set(descriptor, "get", f64::from_bits(ptr_bits(getter as usize)));
+    set(
+        descriptor.dup(),
+        "get",
+        f64::from_bits(ptr_bits(getter as usize)),
+    );
     let key = crate::string::js_string_from_bytes(b"value".as_ptr(), 5);
     crate::object::js_object_define_property(
-        boxed(result),
+        boxed(result.dup()),
         f64::from_bits(string_bits(key as usize)),
         boxed(descriptor),
     );
@@ -189,6 +204,7 @@ extern "C" fn descriptor_with_moving_field(
 
 #[test]
 fn descriptor_completion_reloads_after_field_getter_collection() {
+    let restored_collections_before = crate::gc::collections_run();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     gc_register_mutable_root_scanner_with_source(
@@ -206,28 +222,33 @@ fn descriptor_completion_reloads_after_field_getter_collection() {
     gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
     let scope = RuntimeHandleScope::new();
     let target = object(&scope);
-    set(target, "property_name", 7.0);
+    set(target.dup(), "property_name", 7.0);
     let handler = object(&scope);
     let callback =
         crate::closure::js_closure_alloc(crate::fn_info!(descriptor_with_moving_field, 2), 0);
     set(
-        handler,
+        handler.dup(),
         "getOwnPropertyDescriptor",
         f64::from_bits(ptr_bits(callback as usize)),
     );
-    let proxy = scope.root_nanbox_f64(crate::proxy_hooks::proxy_new(boxed(target), boxed(handler)));
+    let proxy = scope.root_nanbox_f64(crate::proxy_hooks::proxy_new(
+        boxed(target.dup()),
+        boxed(handler),
+    ));
     let key = crate::string::js_string_from_bytes(b"property_name".as_ptr(), 13);
-    let before = boxed(target).to_bits();
+    let before = boxed(target.dup()).to_bits();
     let result = crate::proxy::js_reflect_get_own_property_descriptor(
         proxy.get_nanbox_f64(),
         f64::from_bits(string_bits(key as usize)),
     );
     let result = scope.root_nanbox_f64(result);
-    assert!(COPIED.with(|count| count.get()) > 0);
-    assert_ne!(
-        boxed(target).to_bits(),
-        before,
-        "the descriptor getter must move live objects"
+    assert!(
+        crate::gc::collections_run() > restored_collections_before,
+        "page heap: the user code inside the call must run a collection"
+    );
+    assert!(
+        crate::gc::kept_in_place(boxed(target).to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     for (name, expected) in [
         ("value", 23.0),

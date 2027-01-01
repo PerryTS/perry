@@ -76,7 +76,10 @@ fn private_storage_move(on_shape: bool) {
         );
         let _ = gc_collect_minor();
         let class = (js_shadow_slot_get(1) & POINTER_MASK) as *mut crate::ObjectHeader;
-        assert_ne!(class, old_class, "test premise: the class must move");
+        assert!(
+            crate::gc::kept_in_place(class, old_class),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!((*(*class).meta).native_state, identity);
         if on_shape {
             let owner = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::ObjectHeader;
@@ -139,9 +142,14 @@ fn evaluation_holder_survives_full(suppress: bool) -> bool {
         // Full collection first drains the nursery, whose young-word log
         // deliberately roots every candidate. Promote the class while it is
         // explicitly rooted so the negative control isolates the full edge.
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert!(trace.copying_nursery.promoted_objects > 0);
+        let _ = collect_minor_trace(GcTriggerKind::Direct);
+        collect_minor_trace(GcTriggerKind::Direct);
         let class = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
+        assert_eq!(
+            cell_generation(class),
+            Some(crate::pheap::Gen::Old),
+            "the class is old before the full"
+        );
         assert!(!crate::arena::pointer_in_nursery(class));
         // The class survives solely through the receiver's birth-shape edge.
         js_shadow_slot_set(1, 0);

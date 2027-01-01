@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=41 PERRY_GC_SCHEDULE_ALLOC_KB=0
+// parity-gc: stress
 // Receivers whose store must NEVER take the static-key store IC's inline
 // path, fed through sites that were first primed on plain receivers of the
 // same key. A frozen / sealed-but-writable / non-writable / accessor receiver

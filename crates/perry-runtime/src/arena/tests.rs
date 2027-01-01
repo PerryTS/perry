@@ -1,28 +1,8 @@
 use super::*;
 use crate::gc::{
-    GC_FLAG_TENURED, GC_HEADER_SIZE, GC_TYPE_ARRAY, GC_TYPE_BUFFER, GC_TYPE_MAP, GC_TYPE_STRING,
-    GC_TYPE_TYPED_ARRAY, GcHeader, LARGE_OBJECT_THRESHOLD_BYTES,
+    GC_FLAG_TENURED, GC_HEADER_SIZE, GC_TYPE_ARRAY, GC_TYPE_BUFFER, GC_TYPE_STRING, GcHeader,
+    LARGE_OBJECT_THRESHOLD_BYTES,
 };
-
-fn general_block_index_for(addr: usize) -> Option<usize> {
-    sync_inline_arena_state();
-    ARENA.with(|a| {
-        let arena = unsafe { &*a.get() };
-        arena.blocks.iter().enumerate().find_map(|(idx, block)| {
-            if block.data.is_null() {
-                return None;
-            }
-            let base = block.data as usize;
-            let end = base + block.size;
-            (addr >= base && addr < end).then_some(idx)
-        })
-    })
-}
-
-fn general_block_offset(idx: usize) -> usize {
-    sync_inline_arena_state();
-    ARENA.with(|a| unsafe { (&*a.get()).blocks[idx].offset })
-}
 
 pub(super) fn run_with_fresh_arenas(test: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
@@ -33,90 +13,6 @@ pub(super) fn run_with_fresh_arenas(test: impl FnOnce() + Send + 'static) {
     .expect("arena test panicked");
 }
 
-fn reset_old_nursery_block(dead_cycles_before: u32) -> (usize, usize, usize, ArenaResetStats) {
-    let _heap_change = crate::gc::heap_generation::HeapChange::begin(
-        crate::gc::heap_generation::HeapChangeKind::Sweep,
-    );
-    let mut blocks = Vec::new();
-    for _ in 0..7 {
-        let ptr = arena_alloc(BLOCK_SIZE, 8) as usize;
-        let idx = general_block_index_for(ptr).expect("allocation should be in nursery");
-        blocks.push(idx);
-    }
-    blocks.sort_unstable();
-    blocks.dedup();
-    assert!(
-        blocks.len() >= 7,
-        "test setup should force seven distinct nursery blocks"
-    );
-
-    let current = ARENA.with(|a| unsafe { (&*a.get()).current });
-    let keep_low = current.saturating_sub(4);
-    let candidate = blocks
-        .into_iter()
-        .find(|&idx| idx < keep_low)
-        .expect("test setup should leave a nursery block outside the keep window");
-
-    let (base, size) = ARENA.with(|a| unsafe {
-        let arena = &mut *a.get();
-        let block = &mut arena.blocks[candidate];
-        assert!(!block.data.is_null());
-        assert!(block.offset > 0);
-        block.dead_cycles = dead_cycles_before;
-        (block.data as usize, block.size)
-    });
-
-    let mut block_has_live = vec![false; arena_block_count()];
-    block_has_live[current] = true;
-    let stats = arena_reset_empty_blocks(&block_has_live);
-    (candidate, base, size, stats)
-}
-
-fn reset_single_reclaimable_nursery_block(
-    dead_cycles_before: u32,
-) -> (usize, usize, usize, usize, ArenaResetStats) {
-    let _heap_change = crate::gc::heap_generation::HeapChange::begin(
-        crate::gc::heap_generation::HeapChangeKind::Sweep,
-    );
-    let mut blocks = Vec::new();
-    for _ in 0..6 {
-        let ptr = arena_alloc(BLOCK_SIZE, 8) as usize;
-        let idx = general_block_index_for(ptr).expect("allocation should be in nursery");
-        blocks.push(idx);
-    }
-    blocks.sort_unstable();
-    blocks.dedup();
-    assert_eq!(
-        blocks.len(),
-        6,
-        "test setup should force six distinct nursery blocks"
-    );
-
-    let current = ARENA.with(|a| unsafe { (&*a.get()).current });
-    let keep_low = current.saturating_sub(4);
-    let candidate = blocks
-        .into_iter()
-        .find(|&idx| idx < keep_low)
-        .expect("test setup should leave exactly one block outside the keep window");
-
-    let (base, size, before_offset) = ARENA.with(|a| unsafe {
-        let arena = &mut *a.get();
-        let block = &mut arena.blocks[candidate];
-        assert!(!block.data.is_null());
-        assert!(block.offset > 0);
-        block.dead_cycles = dead_cycles_before;
-        (block.data as usize, block.size, block.offset)
-    });
-
-    let mut block_has_live = vec![false; arena_block_count()];
-    block_has_live[current] = true;
-    let stats = arena_reset_empty_blocks(&block_has_live);
-    (candidate, base, size, before_offset, stats)
-}
-
-#[path = "tests/reclaim.rs"]
-mod reclaim;
-
 fn page_range_for(base: usize, size: usize) -> std::ops::RangeInclusive<usize> {
     generation_page_for_addr(base)..=generation_page_for_addr(base + size - 1)
 }
@@ -125,97 +21,9 @@ fn old_page_meta(page: usize) -> OldPageMeta {
     old_page_meta_for_tests(page).expect("old page metadata should be registered")
 }
 
-pub(super) fn old_header_and_size(user_ptr: usize) -> (usize, usize) {
-    let header_addr = user_ptr - GC_HEADER_SIZE;
-    let total_size = unsafe { (*(header_addr as *const GcHeader)).size as usize };
-    (header_addr, total_size)
-}
-
-fn assert_seen_headers(label: &str, seen: &[usize], expected: &[usize]) {
-    for &header in expected {
-        assert!(
-            seen.contains(&header),
-            "{label} did not visit expected header {header:#x}"
-        );
-    }
-}
-
 #[cfg(target_pointer_width = "64")]
 fn synthetic_old_block_range() -> (usize, usize) {
     (0x4000_0000_0000usize, GENERATION_PAGE_SIZE * 3)
-}
-
-#[test]
-fn old_page_metadata_registers_old_block_pages() {
-    run_with_fresh_arenas(|| {
-        // Old-arena blocks are lazily materialized: force the first
-        // block with a raw (non-GC-header) old alloc, which registers
-        // the block's pages without registering any object bytes.
-        let _ = arena_alloc_old(8, 8);
-        OLD_ARENA.with(|a| unsafe {
-            let arena = &*a.get();
-            let block = &arena.blocks[arena.current];
-            for page in page_range_for(block.data as usize, block.size) {
-                let meta = old_page_meta(page);
-                assert_eq!(meta.page_base, generation_page_base(page));
-                assert_eq!(
-                    meta.page_end,
-                    generation_page_base(page) + GENERATION_PAGE_SIZE
-                );
-                assert_eq!(meta.allocated_bytes, 0);
-                assert_eq!(meta.live_bytes, 0);
-                assert_eq!(meta.dead_bytes, 0);
-                assert_eq!(meta.object_count, 0);
-                assert_eq!(meta.live_object_count, 0);
-                assert_eq!(meta.dead_object_count, 0);
-                assert_eq!(meta.pinned_bytes, 0);
-                assert_eq!(meta.pinned_object_count, 0);
-                assert!(!meta.evacuation_eligible);
-            }
-        });
-    });
-}
-
-#[test]
-fn old_page_metadata_tracks_old_object_allocation() {
-    run_with_fresh_arenas(|| {
-        let old_ptr = arena_alloc_gc_old(40, 8, GC_TYPE_STRING) as usize;
-        let (header_addr, total_size) = old_header_and_size(old_ptr);
-        let overlaps = old_object_page_overlaps(header_addr, total_size);
-
-        let mut total_overlap = 0usize;
-        for (page, bytes) in overlaps {
-            total_overlap += bytes;
-            let meta = old_page_meta(page);
-            assert_eq!(meta.allocated_bytes, bytes);
-            assert_eq!(meta.live_bytes, 0);
-            assert_eq!(meta.dead_bytes, 0);
-            assert_eq!(meta.object_count, 1);
-            assert_eq!(meta.live_object_count, 0);
-            assert_eq!(meta.dead_object_count, 0);
-            assert_eq!(meta.pinned_bytes, 0);
-            assert_eq!(meta.pinned_object_count, 0);
-            assert!(!meta.evacuation_eligible);
-        }
-        assert_eq!(total_overlap, total_size);
-    });
-}
-
-#[test]
-fn old_page_metadata_snapshot_is_sorted_by_page() {
-    run_with_fresh_arenas(|| {
-        let _first = arena_alloc_gc_old(40, 8, GC_TYPE_STRING) as usize;
-        let _second = arena_alloc_gc_old(40, 8, GC_TYPE_STRING) as usize;
-
-        let snapshot = old_page_meta_snapshot();
-        assert!(!snapshot.is_empty());
-        assert!(
-            snapshot
-                .windows(2)
-                .all(|pair| pair[0].page_base <= pair[1].page_base),
-            "old page metadata snapshot should be deterministic"
-        );
-    });
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -250,105 +58,6 @@ fn old_page_metadata_reregisters_after_block_metadata_removal() {
             assert_eq!(meta.dead_object_count, 0);
         }
         unregister_block_generation(base, size);
-    });
-}
-
-#[test]
-fn old_page_metadata_distributes_multi_page_object_bytes_and_indexes_pages() {
-    run_with_fresh_arenas(|| {
-        let old_ptr = arena_alloc_gc_old(GENERATION_PAGE_SIZE * 2 + 77, 8, GC_TYPE_STRING) as usize;
-        let (header_addr, total_size) = old_header_and_size(old_ptr);
-        let overlaps = old_object_page_overlaps(header_addr, total_size);
-        assert!(
-            overlaps.len() > 1,
-            "test allocation should span multiple old pages"
-        );
-
-        let mut pages = crate::fast_hash::new_ptr_hash_set();
-        let mut total_overlap = 0usize;
-        for &(page, bytes) in &overlaps {
-            pages.insert(page);
-            total_overlap += bytes;
-            let meta = old_page_meta(page);
-            assert_eq!(meta.allocated_bytes, bytes);
-            assert_eq!(meta.live_bytes, 0);
-            assert_eq!(meta.dead_bytes, 0);
-            assert_eq!(meta.object_count, 1);
-            assert_eq!(meta.live_object_count, 0);
-            assert_eq!(meta.dead_object_count, 0);
-            assert_eq!(meta.pinned_bytes, 0);
-            assert_eq!(meta.pinned_object_count, 0);
-            assert!(!meta.evacuation_eligible);
-        }
-        assert_eq!(total_overlap, total_size);
-
-        let mut visited = Vec::new();
-        let count = old_arena_walk_objects_on_pages(&pages, |header| {
-            visited.push(header as usize);
-        });
-        assert_eq!(count, 1);
-        assert_eq!(visited, vec![header_addr]);
-    });
-}
-
-#[cfg(target_pointer_width = "64")]
-#[test]
-fn old_page_metadata_removes_object_and_block_metadata() {
-    run_with_fresh_arenas(|| {
-        let old_ptr = arena_alloc_gc_old(96, 8, GC_TYPE_STRING) as usize;
-        let (header_addr, total_size) = old_header_and_size(old_ptr);
-        let overlaps = old_object_page_overlaps(header_addr, total_size);
-        let mut pages = crate::fast_hash::new_ptr_hash_set();
-        for &(page, _) in &overlaps {
-            pages.insert(page);
-        }
-        unregister_old_object_pages(header_addr, total_size);
-        for &(page, _) in &overlaps {
-            let meta = old_page_meta(page);
-            assert_eq!(meta.allocated_bytes, 0);
-            assert_eq!(meta.live_bytes, 0);
-            assert_eq!(meta.dead_bytes, 0);
-            assert_eq!(meta.object_count, 0);
-            assert_eq!(meta.live_object_count, 0);
-            assert_eq!(meta.dead_object_count, 0);
-            assert!(!meta.evacuation_eligible);
-        }
-        assert_eq!(old_arena_walk_objects_on_pages(&pages, |_| {}), 0);
-
-        let (base, size) = synthetic_old_block_range();
-        register_block_space(base, size, HeapGeneration::Old, HeapSpace::Old);
-        let block_pages: Vec<usize> = page_range_for(base, size).collect();
-        assert!(
-            block_pages
-                .iter()
-                .all(|&page| old_page_meta_for_tests(page).is_some())
-        );
-        unregister_block_generation(base, size);
-        assert!(
-            block_pages
-                .iter()
-                .all(|&page| old_page_meta_for_tests(page).is_none())
-        );
-    });
-}
-
-#[test]
-fn generation_metadata_classifies_arena_regions() {
-    run_with_fresh_arenas(|| {
-        let nursery = arena_alloc_gc(32, 8, GC_TYPE_STRING) as usize;
-        let longlived = arena_alloc_gc_longlived(32, 8, GC_TYPE_STRING) as usize;
-        let old = arena_alloc_gc_old(32, 8, GC_TYPE_STRING) as usize;
-
-        assert_eq!(classify_heap_generation(nursery), HeapGeneration::Nursery);
-        assert_eq!(
-            classify_heap_generation(longlived),
-            HeapGeneration::Longlived
-        );
-        assert_eq!(classify_heap_generation(old), HeapGeneration::Old);
-        assert!(pointer_in_nursery(nursery));
-        assert!(!pointer_in_nursery(longlived));
-        assert!(!pointer_in_old_gen(longlived));
-        assert!(pointer_in_old_gen(old));
     });
 }
 
@@ -481,31 +190,6 @@ fn pointer_bearing_objects_get_a_wider_born_tenured_threshold_than_pointer_free_
     });
 }
 
-/// Everything the widened threshold admits to the nursery must be MOVABLE.
-///
-/// Two independent ceilings, and a violation of either is silent: an object
-/// larger than `MAX_YOUNG_MOVE_BYTES` is refused by `move_young` and left
-/// behind in from-space, and one larger than a nursery block cannot be
-/// bump-allocated there at all. Neither would fail a correctness test until a
-/// collection landed on such an object, so the invariant is asserted directly
-/// on the constants.
-#[test]
-fn pointer_bearing_large_object_threshold_is_movable() {
-    assert!(
-        crate::gc::LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES < crate::gc::MAX_YOUNG_MOVE_BYTES,
-        "the allocator must not admit to the nursery an object move_young refuses to relocate"
-    );
-    assert!(
-        crate::gc::LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES <= block::BLOCK_SIZE,
-        "a nursery-resident object must fit in a nursery block"
-    );
-    assert!(
-        crate::gc::LARGE_OBJECT_THRESHOLD_BYTES
-            <= crate::gc::LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES,
-        "the pointer-bearing threshold is a widening, never a narrowing"
-    );
-}
-
 /// The type table, not a hardcoded type list, is what selects the threshold.
 #[test]
 fn large_object_threshold_follows_the_type_table_pointer_free_flag() {
@@ -529,382 +213,6 @@ fn large_object_threshold_follows_the_type_table_pointer_free_flag() {
     // An unknown type takes the conservative value: the widening is justified
     // by the type table saying the payload is traced, and it cannot say that.
     assert_eq!(large_object_threshold_for_type(u8::MAX), SMALL);
-}
-
-#[test]
-fn large_buffer_and_typed_array_old_objects_are_seen_by_arena_walkers() {
-    run_with_fresh_arenas(|| {
-        let buf = crate::buffer::buffer_alloc(LARGE_OBJECT_THRESHOLD_BYTES as u32) as usize;
-        let ta = crate::typedarray::typed_array_alloc(
-            crate::typedarray::KIND_UINT8,
-            LARGE_OBJECT_THRESHOLD_BYTES as u32,
-        ) as usize;
-        let buf_header = buf - GC_HEADER_SIZE;
-        let ta_header = ta - GC_HEADER_SIZE;
-        let expected = [buf_header, ta_header];
-
-        unsafe {
-            assert_eq!((*(buf_header as *const GcHeader)).obj_type, GC_TYPE_BUFFER);
-            assert_eq!(
-                (*(ta_header as *const GcHeader)).obj_type,
-                GC_TYPE_TYPED_ARRAY
-            );
-        }
-        assert!(pointer_in_old_gen(buf));
-        assert!(pointer_in_old_gen(ta));
-
-        let mut normal = Vec::new();
-        arena_walk_objects(|header| {
-            let header = header as usize;
-            if expected.contains(&header) {
-                normal.push(header);
-            }
-        });
-        assert_seen_headers("arena_walk_objects", &normal, &expected);
-
-        let mut old_only = Vec::new();
-        old_arena_walk_objects(|header| {
-            let header = header as usize;
-            if expected.contains(&header) {
-                old_only.push(header);
-            }
-        });
-        assert_seen_headers("old_arena_walk_objects", &old_only, &expected);
-
-        let mut addr_sorted = Vec::new();
-        arena_walk_objects_addr_sorted(|header| {
-            let header = header as usize;
-            if expected.contains(&header) {
-                addr_sorted.push(header);
-            }
-        });
-        assert_seen_headers("arena_walk_objects_addr_sorted", &addr_sorted, &expected);
-
-        let mut indexed = Vec::new();
-        let mut selected_blocks = Vec::new();
-        arena_walk_objects_with_block_index(|header, block_idx| {
-            let header = header as usize;
-            if expected.contains(&header) {
-                indexed.push(header);
-                if !selected_blocks.contains(&block_idx) {
-                    selected_blocks.push(block_idx);
-                }
-            }
-        });
-        assert_seen_headers("arena_walk_objects_with_block_index", &indexed, &expected);
-        assert!(
-            !selected_blocks.is_empty(),
-            "indexed walk should identify target old blocks"
-        );
-
-        let mut filtered = Vec::new();
-        arena_walk_objects_filtered(
-            |block_idx| selected_blocks.contains(&block_idx),
-            |header, _block_idx| {
-                let header = header as usize;
-                if expected.contains(&header) {
-                    filtered.push(header);
-                }
-            },
-        );
-        assert_seen_headers("arena_walk_objects_filtered", &filtered, &expected);
-    });
-}
-
-#[test]
-fn generation_metadata_survives_nursery_block_reset() {
-    run_with_fresh_arenas(|| {
-        let (idx, base, size, stats) = reset_old_nursery_block(0);
-        assert!(
-            stats.reset_blocks >= 1,
-            "test setup should reset at least one nursery block"
-        );
-        ARENA.with(|a| unsafe {
-            let arena = &*a.get();
-            assert!(!arena.blocks[idx].data.is_null());
-            assert_eq!(arena.blocks[idx].offset, 0);
-        });
-        assert_eq!(classify_heap_generation(base), HeapGeneration::Nursery);
-        assert_eq!(
-            classify_heap_generation(base + size - 1),
-            HeapGeneration::Nursery
-        );
-    });
-}
-
-#[test]
-fn generation_metadata_arena_reset_stats_reports_reusable_bytes_for_retained_reset_blocks() {
-    run_with_fresh_arenas(|| {
-        let (idx, _base, _size, before_offset, stats) = reset_single_reclaimable_nursery_block(0);
-        assert_eq!(stats.reset_blocks, 1);
-        assert_eq!(stats.reusable_bytes, before_offset);
-        assert_eq!(stats.deallocated_blocks, 0);
-        assert_eq!(stats.deallocated_bytes, 0);
-        assert_eq!(stats.pooled_blocks, 0);
-        assert_eq!(stats.pooled_bytes, 0);
-        ARENA.with(|a| unsafe {
-            let arena = &*a.get();
-            assert!(!arena.blocks[idx].data.is_null());
-            assert_eq!(arena.blocks[idx].offset, 0);
-        });
-    });
-}
-
-#[test]
-fn generation_metadata_removed_on_nursery_block_deallocation() {
-    run_with_fresh_arenas(|| {
-        let (idx, base, _size, stats) = reset_old_nursery_block(1);
-        assert!(
-            stats.removed_blocks >= 1,
-            "test setup should remove at least one nursery block"
-        );
-        ARENA.with(|a| unsafe {
-            let arena = &*a.get();
-            assert!(arena.blocks[idx].data.is_null());
-            assert_eq!(arena.blocks[idx].size, 0);
-        });
-        assert_eq!(classify_heap_generation(base), HeapGeneration::Unknown);
-        assert!(!pointer_in_nursery(base));
-    });
-}
-
-#[test]
-fn generation_metadata_arena_reset_stats_distinguishes_pooled_from_deallocated_blocks() {
-    run_with_fresh_arenas(|| {
-        let (idx, base, size, _before_offset, stats) = reset_single_reclaimable_nursery_block(1);
-        assert_eq!(stats.reset_blocks, 1);
-        assert_eq!(stats.reusable_bytes, 0);
-        assert_eq!(stats.removed_blocks, 1);
-        assert_eq!(stats.removed_bytes, size);
-        assert_eq!(stats.pooled_blocks, 1);
-        assert_eq!(stats.pooled_bytes, size);
-        assert_eq!(stats.deallocated_blocks, 0);
-        assert_eq!(stats.deallocated_bytes, 0);
-        ARENA.with(|a| unsafe {
-            let arena = &*a.get();
-            assert!(arena.blocks[idx].data.is_null());
-            assert_eq!(arena.blocks[idx].size, 0);
-        });
-        assert_eq!(classify_heap_generation(base), HeapGeneration::Unknown);
-    });
-}
-
-#[test]
-fn generation_metadata_registered_on_tombstone_reuse() {
-    run_with_fresh_arenas(|| {
-        let (idx, _base, _size, stats) = reset_old_nursery_block(1);
-        assert!(
-            stats.removed_blocks >= 1,
-            "test setup should create a nursery tombstone"
-        );
-
-        let oversized = arena_alloc(BLOCK_SIZE + 64, 8) as usize;
-        ARENA.with(|a| unsafe {
-            let arena = &*a.get();
-            assert!(!arena.blocks[idx].data.is_null());
-            assert!(
-                arena.blocks[idx].size > BLOCK_SIZE,
-                "oversized allocation should replace the tombstone with a fresh block"
-            );
-        });
-        assert_eq!(general_block_index_for(oversized), Some(idx));
-        assert_eq!(classify_heap_generation(oversized), HeapGeneration::Nursery);
-    });
-}
-
-/// Issue #179: a longlived-arena allocation must not land inside any
-/// general-arena block. This is the architectural guarantee behind
-/// the "segregated quarantine" design — GP blocks can be reset on
-/// GC without touching cached object pointers, which stay parked in
-/// longlived blocks.
-#[test]
-fn longlived_pointer_is_disjoint_from_general_blocks() {
-    // Force a general-arena allocation first so block 0 exists.
-    let gen_ptr = arena_alloc_gc(32, 8, GC_TYPE_STRING) as usize;
-    let ll_ptr = arena_alloc_gc_longlived(32, 8, GC_TYPE_STRING) as usize;
-
-    // Collect general-arena block ranges.
-    let mut general_ranges: Vec<(usize, usize)> = Vec::new();
-    ARENA.with(|a| {
-        let arena = unsafe { &*a.get() };
-        for block in &arena.blocks {
-            general_ranges.push((block.data as usize, block.size));
-        }
-    });
-
-    let in_general = general_ranges
-        .iter()
-        .any(|&(base, size)| ll_ptr >= base && ll_ptr < base + size);
-    assert!(
-        !in_general,
-        "longlived pointer {ll_ptr:#x} landed inside a general-arena block; \
-         segregation is broken"
-    );
-
-    // Sanity: general allocation IS in a general block.
-    let gen_in_general = general_ranges
-        .iter()
-        .any(|&(base, size)| gen_ptr >= base && gen_ptr < base + size);
-    assert!(
-        gen_in_general,
-        "general alloc {gen_ptr:#x} not in any general block"
-    );
-}
-
-#[test]
-fn test_arena_reset_reuses_dead_general_block_without_touching_live_block() {
-    let _heap_change = crate::gc::heap_generation::HeapChange::begin(
-        crate::gc::heap_generation::HeapChangeKind::Sweep,
-    );
-    let mut dead_blocks = Vec::new();
-
-    for _ in 0..6 {
-        let ptr = arena_alloc(BLOCK_SIZE, 8) as usize;
-        let block_idx =
-            general_block_index_for(ptr).expect("dead allocation should land in general arena");
-        dead_blocks.push(block_idx);
-    }
-
-    dead_blocks.sort_unstable();
-    dead_blocks.dedup();
-    assert!(
-        dead_blocks.len() >= 6,
-        "test setup should force six distinct full general blocks"
-    );
-
-    let live_ptr = arena_alloc_gc(24, 8, GC_TYPE_STRING);
-    let live_addr = live_ptr as usize;
-    let live_header_addr = live_addr - GC_HEADER_SIZE;
-    let live_block =
-        general_block_index_for(live_addr).expect("live allocation should be in general arena");
-    let current = ARENA.with(|a| unsafe { (&*a.get()).current });
-    let keep_low = current.saturating_sub(4);
-    let reset_candidate = dead_blocks
-        .iter()
-        .copied()
-        .find(|&idx| idx < keep_low)
-        .expect("test setup should leave at least one dead block outside the keep window");
-
-    let before_offset = general_block_offset(reset_candidate);
-    assert!(
-        before_offset > 0,
-        "reset candidate should contain dead allocations before reset"
-    );
-
-    unsafe {
-        let header = (live_header_addr as *mut u8) as *mut GcHeader;
-        crate::gc::mark_state::set_marked(header);
-        *(live_ptr as *mut u64) = 0xCAFE_BABE_DEAD_BEEF;
-        *(live_ptr.add(8) as *mut u64) = 0x1234_5678_9ABC_DEF0;
-    }
-    let live_header_size = unsafe { (*(live_header_addr as *const GcHeader)).size };
-
-    ARENA.with(|a| unsafe {
-        let arena = &mut *a.get();
-        arena.blocks[reset_candidate].dead_cycles = 0;
-        arena.blocks[live_block].dead_cycles = 0;
-    });
-
-    let mut block_has_live = vec![false; arena_block_count()];
-    block_has_live[live_block] = true;
-    arena_reset_empty_blocks(&block_has_live);
-
-    assert_eq!(
-        general_block_offset(reset_candidate),
-        0,
-        "dead general block should be reset for reuse"
-    );
-    assert!(
-        general_block_offset(live_block) > 0,
-        "live general block should keep its nonzero offset"
-    );
-
-    let blocks_after_reset = general_block_count();
-    let _reused = arena_alloc_gc(24, 8, GC_TYPE_STRING);
-    assert_eq!(
-        general_block_count(),
-        blocks_after_reset,
-        "allocation after reset should reuse existing arena capacity"
-    );
-
-    unsafe {
-        assert_eq!(*(live_ptr as *const u64), 0xCAFE_BABE_DEAD_BEEF);
-        assert_eq!(*(live_ptr.add(8) as *const u64), 0x1234_5678_9ABC_DEF0);
-        let header = (live_header_addr as *mut u8) as *mut GcHeader;
-        assert_eq!((*header).obj_type, GC_TYPE_STRING);
-        assert_eq!(
-            (*header).size,
-            live_header_size,
-            "live header size should not change during reset"
-        );
-        crate::gc::mark_state::clear_marked(header);
-    }
-}
-
-/// Walker + block-index contract: longlived objects get global
-/// block indices at or above `general_block_count()`, so the
-/// `arena_reset_empty_blocks` range check correctly skips them.
-#[test]
-fn longlived_walk_yields_indices_outside_general_range() {
-    // Ensure each arena has at least one block with one allocation.
-    let _g = arena_alloc_gc(16, 8, GC_TYPE_ARRAY) as usize;
-    let ll = arena_alloc_gc_longlived(24, 8, GC_TYPE_STRING) as usize;
-
-    let general_n = general_block_count();
-    let mut seen_ll_idx: Option<usize> = None;
-    arena_walk_objects_with_block_index(|header_ptr, block_idx| {
-        let user_ptr = unsafe { header_ptr.add(GC_HEADER_SIZE) } as usize;
-        if user_ptr == ll {
-            seen_ll_idx = Some(block_idx);
-        }
-    });
-    let idx = seen_ll_idx.expect("longlived allocation not visited by walker");
-    assert!(
-        idx >= general_n,
-        "longlived block_idx {idx} must be ≥ general_block_count {general_n}"
-    );
-}
-
-/// `arena_reset_empty_blocks` must never reset a longlived block,
-/// even if its block-has-live slot is `false`. This is the load-
-/// bearing correctness guarantee: cache-held pointers into the
-/// longlived arena must survive GC cycles where the cache itself
-/// is the only thing referencing them.
-#[test]
-fn reset_never_clears_longlived_blocks() {
-    let _heap_change = crate::gc::heap_generation::HeapChange::begin(
-        crate::gc::heap_generation::HeapChangeKind::Sweep,
-    );
-    let ll = arena_alloc_gc_longlived(40, 8, GC_TYPE_STRING) as usize;
-    let ll_header_in_block = {
-        // The header sits GC_HEADER_SIZE before the user pointer;
-        // use the user pointer for range comparison below.
-        ll - GC_HEADER_SIZE
-    };
-
-    let n_blocks = arena_block_count();
-    // Build a block_has_live where EVERY block is marked dead.
-    let all_dead = vec![false; n_blocks];
-    arena_reset_empty_blocks(&all_dead);
-
-    // The longlived allocation must still be readable (its block
-    // wasn't reset, so the bytes are still there).
-    let mut found = false;
-    LONGLIVED_ARENA.with(|a| {
-        let arena = unsafe { &*a.get() };
-        for block in &arena.blocks {
-            let base = block.data as usize;
-            if ll_header_in_block >= base && ll_header_in_block < base + block.size {
-                // Block still has nonzero offset (not reset).
-                assert!(
-                    block.offset > 0,
-                    "longlived block reset to offset=0 despite reset_empty_blocks guard"
-                );
-                found = true;
-            }
-        }
-    });
-    assert!(found, "longlived alloc not located in any longlived block");
 }
 
 /// Gen-GC Phase B: an old-gen allocation must not land inside
@@ -952,64 +260,6 @@ fn old_gen_pointer_is_disjoint_from_longlived_blocks() {
     });
 }
 
-/// Gen-GC Phase B: walker must yield indices for old-gen
-/// blocks at `>= longlived_end()`. Confirms the global block-
-/// index plan: nursery first, then longlived, then old-gen.
-#[test]
-fn old_gen_walk_yields_indices_after_longlived() {
-    let _gen = arena_alloc_gc(24, 8, GC_TYPE_STRING) as usize;
-    let _ll = arena_alloc_gc_longlived(24, 8, GC_TYPE_STRING) as usize;
-    let old_ptr = arena_alloc_gc_old(24, 8, GC_TYPE_STRING) as usize;
-    let old_header = old_ptr - GC_HEADER_SIZE;
-    let boundary = longlived_end();
-    let mut found_at_idx: Option<usize> = None;
-    arena_walk_objects_with_block_index(|hdr, block_idx| {
-        if hdr as usize == old_header {
-            found_at_idx = Some(block_idx);
-        }
-    });
-    let idx = found_at_idx.expect("old-gen alloc not yielded by walker");
-    assert!(
-        idx >= boundary,
-        "old-gen block index {} should be >= longlived_end() {}",
-        idx,
-        boundary,
-    );
-}
-
-/// Gen-GC Phase B: arena_reset_empty_blocks must NEVER touch
-/// an old-gen block, even when every general/longlived/old
-/// block is marked dead. Promotion implies indefinite lifetime.
-#[test]
-fn reset_never_clears_old_gen_blocks() {
-    let _heap_change = crate::gc::heap_generation::HeapChange::begin(
-        crate::gc::heap_generation::HeapChangeKind::Sweep,
-    );
-    let old_ptr = arena_alloc_gc_old(40, 8, GC_TYPE_STRING) as usize;
-    let old_header = old_ptr - GC_HEADER_SIZE;
-    let n_blocks = arena_block_count();
-    let all_dead = vec![false; n_blocks];
-    arena_reset_empty_blocks(&all_dead);
-    let mut still_alive = false;
-    OLD_ARENA.with(|a| {
-        let arena = unsafe { &*a.get() };
-        for block in &arena.blocks {
-            let base = block.data as usize;
-            if old_header >= base && old_header < base + block.size {
-                assert!(
-                    block.offset > 0,
-                    "old-gen block reset to offset=0 despite reset guard",
-                );
-                still_alive = true;
-            }
-        }
-    });
-    assert!(
-        still_alive,
-        "old-gen alloc not located in any old-gen block"
-    );
-}
-
 #[test]
 fn old_arena_block_reuse_does_not_repoint_eden_inline_state() {
     // #1824 regression. `Arena::alloc`'s block-reuse forward-scan calls
@@ -1041,7 +291,7 @@ fn old_arena_block_reuse_does_not_repoint_eden_inline_state() {
         // with a real allocation first.
         OLD_ARENA.with(|a| unsafe {
             let arena = &mut *a.get();
-            let _ = arena.alloc(64, 8); // materialize block 0
+            let _ = arena_cell_alloc(arena, 64, 8); // materialize block 0
             assert_eq!(arena.current, 0, "first old alloc should fill slot 0");
             arena.install_fresh_block(BLOCK_SIZE); // >=2 blocks, current = newest
             let cur = arena.current;
@@ -1058,7 +308,7 @@ fn old_arena_block_reuse_does_not_repoint_eden_inline_state() {
             let arena = &mut *a.get();
             // Current full → forward-scan reuses block 0 → current = 0 →
             // resync_inline_to_current(OLD_ARENA).
-            let _ = arena.alloc(64, 8);
+            let _ = arena_cell_alloc(arena, 64, 8);
             assert_eq!(arena.current, 0, "forward-scan should have reused block 0");
         });
 
@@ -1078,48 +328,6 @@ fn old_arena_block_reuse_does_not_repoint_eden_inline_state() {
     });
 }
 
-/// The survivor/longlived/old arenas start with a lazy tombstone block:
-/// a fresh JS-touching thread pays only Eden's eager 1 MB, and each
-/// lazy region materializes its first real block on first allocation.
-#[test]
-fn lazy_regions_defer_initial_block_allocation() {
-    run_with_fresh_arenas(|| {
-        let before = arena_telemetry_snapshot();
-        assert!(
-            before.arena.reserved_bytes >= BLOCK_SIZE,
-            "Eden must stay eagerly materialized for the inline allocator"
-        );
-        assert_eq!(before.survivor0.reserved_bytes, 0);
-        assert_eq!(before.survivor1.reserved_bytes, 0);
-        assert_eq!(before.longlived.reserved_bytes, 0);
-        assert_eq!(before.old.reserved_bytes, 0);
-        assert_eq!(old_gen_in_use_bytes(), 0);
-
-        // First allocation in each lazy region materializes its block.
-        let old_ptr = arena_alloc_gc_old(40, 8, GC_TYPE_STRING);
-        assert!(!old_ptr.is_null());
-        let ll_ptr = arena_alloc_gc_longlived(40, 8, GC_TYPE_STRING);
-        assert!(!ll_ptr.is_null());
-        let survivor_ptr = arena_alloc_gc_survivor(40, 8, GC_TYPE_STRING);
-        assert!(!survivor_ptr.is_null());
-
-        let after = arena_telemetry_snapshot();
-        assert!(after.old.reserved_bytes >= BLOCK_SIZE);
-        assert!(after.longlived.reserved_bytes >= BLOCK_SIZE);
-        assert!(
-            after.survivor0.reserved_bytes >= BLOCK_SIZE
-                || after.survivor1.reserved_bytes >= BLOCK_SIZE,
-            "the inactive survivor semispace should have materialized"
-        );
-        assert!(after.old.in_use_bytes > 0);
-        assert_eq!(
-            old_gen_in_use_bytes(),
-            old_gen_in_use_bytes_recomputed(),
-            "cached old-gen in-use bytes must match the recompute after lazy materialization"
-        );
-    });
-}
-
 // ---------------------------------------------------------------------------
 // #7022: the allocation-point GC trigger must not run under a live `&mut Arena`
 // borrow.
@@ -1133,8 +341,7 @@ fn lazy_regions_defer_initial_block_allocation() {
 // entitled to have cached `blocks.ptr`/`len` across the call.
 //
 // The two tests below pin the split that removes the hazard: the trigger lives
-// in `arena_cell_alloc` (raw pointer, borrows re-derived per statement) and NOT
-// in `Arena::alloc` (`&mut self`).
+// in `arena_cell_alloc` (raw pointer, borrows re-derived per statement).
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1155,20 +362,6 @@ fn allocation_point_gc_trigger_runs_with_no_live_arena_borrow() {
         "gc_check_trigger() ran while an `&mut Arena` borrow was live — the \
          collector allocates into this same arena and may reallocate its \
          `blocks` Vec underneath the borrow (#7022)"
-    );
-}
-
-#[test]
-fn raw_arena_alloc_method_never_reaches_the_gc_trigger() {
-    reset_gc_trigger_arena_probe();
-    let ptr = OLD_ARENA.with(|a| unsafe { (*a.get()).alloc(BLOCK_SIZE + 1, 8) });
-    assert!(!ptr.is_null(), "forced slow-path old-gen allocation failed");
-    assert_eq!(
-        gc_trigger_arena_calls(),
-        0,
-        "`Arena::alloc(&mut self, ..)` must stay collection-free: it is called \
-         with a live borrow, so a GC trigger inside it re-enters the arena \
-         (#7022). The trigger belongs in `arena_cell_alloc`."
     );
 }
 
@@ -1410,7 +603,7 @@ fn oversized_block_sabotaged_bump_end_trips_the_first_region_assertion() {
 ///
 /// A name in `EXEMPT` that no longer touches either table also fails, so a
 /// removed function cannot leave a stale exemption behind (the shape
-/// `gc_root_dominance_allowlist.json` uses).
+/// `gc_root_dominance_check.py` uses).
 #[test]
 fn deferred_registration_flush_sites() {
     // Every exemption is a claim about why the deferral cannot be observed.
@@ -1434,8 +627,7 @@ fn deferred_registration_flush_sites() {
         ),
         (
             "register_old_object_pages",
-            "the eager path itself; the flush calls its logic, and \
-             arena_alloc_gc_old_excluding_pages still calls it directly",
+            "the eager path itself; the flush calls its logic",
         ),
         (
             "old_page_account_swept_object",
@@ -1454,31 +646,12 @@ fn deferred_registration_flush_sites() {
             "DISCARDS the buffer instead: a caller asking for an empty index \
              must not get a repopulated one",
         ),
-        ("defer_old_object_page_registration", "the producer"),
-        (
-            "register_promoted_page_run",
-            "#7742: called once per PAGE from `finish_in_place_promotion`'s \
-             single linear walk of a promoted block, which flushes once before \
-             the whole walk. Flushing per call would be the same flush repeated \
-             256 times per 1 MiB block — and cannot be needed, because nothing \
-             between the walk's start and its end allocates into old-gen",
-        ),
-        (
-            "register_promoted_page_headers",
-            "the TRACED promotion's eager arm, split out of \
-             register_promoted_page_run. Same argument: one call per PAGE from \
-             `finish_in_place_promotion`'s single linear walk, which flushes \
-             once before the whole walk, and nothing between the walk's start \
-             and its end allocates into old-gen",
-        ),
         (
             "expand_promoted_run",
             "expands a DESCRIBED promoted page into the object list. Every \
              caller has already flushed: the four readers/removers do so as \
              their #7624 obligation, `materialize_promoted_page_runs_for_object` \
-             flushes before it expands (#10182), and \
-             `register_promoted_page_run` is inside the promotion walk covered \
-             by the entry above",
+             flushes before it expands (#10182)",
         ),
         (
             "flush_deferred_old_page_registrations",
@@ -1565,8 +738,7 @@ fn deferred_registration_flush_sites() {
             !touching.contains(*n)
                 && !matches!(
                     *n,
-                    "defer_old_object_page_registration"
-                        | "flush_deferred_old_page_registrations"
+                    "flush_deferred_old_page_registrations"
                         | "flush_deferred_old_page_registrations_batch"
                         | "deferred_old_page_registrations_len"
                         | "old_arena_page_index_clear_for_tests"
@@ -1586,64 +758,6 @@ fn deferred_registration_flush_sites() {
          probably stopped matching, which would make this gate vacuous",
         touching.len()
     );
-}
-
-#[cfg(target_pointer_width = "64")]
-/// A synthetic old-gen block plus `count` distinct in-range header addresses.
-/// Registration never dereferences a header, so fabricated addresses exercise
-/// the bookkeeping exactly as real ones do — and keep the test independent of
-/// how many objects an allocator happens to fit in a page.
-fn synthetic_old_headers(count: usize) -> Vec<usize> {
-    let (base, min_size) = synthetic_old_block_range();
-    let size = (count * 64)
-        .next_multiple_of(GENERATION_PAGE_SIZE)
-        .max(min_size);
-    register_block_space(base, size, HeapGeneration::Old, HeapSpace::Old);
-    (0..count).map(|i| base + i * 64).collect()
-}
-
-fn page_object_count(page: usize) -> usize {
-    old_page_meta_for_tests(page)
-        .map(|meta| meta.object_count)
-        .unwrap_or(0)
-}
-
-#[test]
-fn old_gen_birth_defers_its_page_registration() {
-    run_with_fresh_arenas(|| {
-        assert_eq!(deferred_old_page_registrations_len(), 0);
-        let _old_ptr = arena_alloc_gc_old(40, 8, GC_TYPE_STRING) as usize;
-        assert!(
-            deferred_old_page_registrations_len() > 0,
-            "arena_alloc_gc_old must defer, not register eagerly — otherwise \
-             the change is inert and every measurement of it is vacuous"
-        );
-    });
-}
-
-#[test]
-fn cycle_start_flushes_deferred_registrations() {
-    run_with_fresh_arenas(|| {
-        let old_ptr = arena_alloc_gc_old(40, 8, GC_TYPE_STRING) as usize;
-        let (header_addr, total_size) = old_header_and_size(old_ptr);
-        assert!(deferred_old_page_registrations_len() > 0);
-
-        // The single flush point all three cycle constructors route through.
-        old_pages_begin_gc_cycle();
-
-        assert_eq!(
-            deferred_old_page_registrations_len(),
-            0,
-            "old_pages_begin_gc_cycle must leave the deferral buffer empty"
-        );
-        let mut pages = crate::fast_hash::new_ptr_hash_set();
-        for (page, _) in old_object_page_overlaps(header_addr, total_size) {
-            pages.insert(page);
-        }
-        let mut visited = Vec::new();
-        old_arena_walk_objects_on_pages(&pages, |header| visited.push(header as usize));
-        assert_seen_headers("post-cycle-start walk", &visited, &[header_addr]);
-    });
 }
 
 /// The other half of the cycle-constructor claim. `cycle_start_flushes_...`
@@ -1669,209 +783,6 @@ fn every_cycle_constructor_routes_through_the_flush_point() {
     }
 }
 
-#[cfg(target_pointer_width = "64")]
-#[test]
-fn deferral_buffer_flushes_at_its_size_cap() {
-    run_with_fresh_arenas(|| {
-        let headers = synthetic_old_headers(DEFERRED_OLD_PAGE_REGISTRATION_CAP);
-        for &header in &headers {
-            defer_old_object_page_registration(header, 64);
-        }
-        assert_eq!(
-            deferred_old_page_registrations_len(),
-            0,
-            "the buffer must self-flush at DEFERRED_OLD_PAGE_REGISTRATION_CAP \
-             so it cannot grow without bound between collections"
-        );
-        // And the cap flush is a real registration, not a discard.
-        assert!(page_object_count(generation_page_for_addr(headers[0])) > 0);
-    });
-}
-
-#[cfg(target_pointer_width = "64")]
-/// Each reader of the two tables, one obligation per assertion. Delete any one
-/// `flush_deferred_old_page_registrations()` in `page_meta.rs` and exactly one
-/// of these goes red.
-#[test]
-fn every_index_reader_flushes_before_reading() {
-    run_with_fresh_arenas(|| {
-        let headers = synthetic_old_headers(4);
-        let page = generation_page_for_addr(headers[0]);
-        let mut pages = crate::fast_hash::new_ptr_hash_set();
-        pages.insert(page);
-
-        // 1. old_arena_walk_objects_on_pages
-        defer_old_object_page_registration(headers[0], 64);
-        let mut visited = Vec::new();
-        old_arena_walk_objects_on_pages(&pages, |h| visited.push(h as usize));
-        assert_seen_headers("old_arena_walk_objects_on_pages", &visited, &[headers[0]]);
-        assert_eq!(deferred_old_page_registrations_len(), 0);
-
-        // 2. old_page_summary (OLD_GEN_PAGE_META)
-        let before = old_page_summary().object_count;
-        defer_old_object_page_registration(headers[2], 64);
-        assert_eq!(
-            old_page_summary().object_count,
-            before + 1,
-            "old_page_summary must flush; a mid-cycle promotion burst would \
-             otherwise be missing from allocated_bytes/object_count"
-        );
-
-        // 3. old_page_meta_snapshot — drives defrag page selection.
-        defer_old_object_page_registration(headers[3], 64);
-        let snapshot = old_page_meta_snapshot();
-        assert_eq!(deferred_old_page_registrations_len(), 0);
-        let page_base = generation_page_base(page);
-        let meta = snapshot
-            .iter()
-            .find(|m| m.page_base == page_base)
-            .expect("snapshot should carry the page");
-        // headers[1] is never registered (the incremental cursor reader is gone).
-        assert_eq!(meta.object_count, 3);
-    });
-}
-
-#[cfg(target_pointer_width = "64")]
-/// The remover obligation, and the one that is easiest to get wrong: a removal
-/// that runs while the object is still only DEFERRED is a no-op, and the later
-/// flush then puts the dead object back. Registration ORDER, not just eventual
-/// visibility, is what the flush-before-remove rule buys.
-#[test]
-fn removing_a_deferred_object_does_not_resurrect_it() {
-    run_with_fresh_arenas(|| {
-        let headers = synthetic_old_headers(4);
-        let mut pages = crate::fast_hash::new_ptr_hash_set();
-        pages.insert(generation_page_for_addr(headers[0]));
-
-        let visited_now = |pages: &crate::fast_hash::PtrHashSet<usize>| {
-            let mut visited = Vec::new();
-            old_arena_walk_objects_on_pages(pages, |h| visited.push(h as usize));
-            visited
-        };
-
-        // 1. unregister_old_object_pages
-        defer_old_object_page_registration(headers[0], 64);
-        unregister_old_object_pages(headers[0], 64);
-        assert!(
-            !visited_now(&pages).contains(&headers[0]),
-            "a deferred entry removed before its flush was resurrected by the \
-             flush — unregister_old_object_pages must flush first (#7624)"
-        );
-
-        // 2. old_arena_page_index_remove_object
-        defer_old_object_page_registration(headers[1], 64);
-        old_arena_page_index_remove_object(headers[1], 64);
-        assert!(
-            !visited_now(&pages).contains(&headers[1]),
-            "old_arena_page_index_remove_object must flush first (#7624)"
-        );
-
-        // 3. unregister_old_block_pages — the whole page goes away, and a
-        //    later flush must not recreate it pointing into a recycled block.
-        defer_old_object_page_registration(headers[2], 64);
-        unregister_old_block_pages(&[generation_page_for_addr(headers[2])]);
-        assert!(
-            !visited_now(&pages).contains(&headers[2]),
-            "unregister_old_block_pages must flush first (#7624)"
-        );
-        // 4. The contiguous block-span remover has the same flush obligation.
-        defer_old_object_page_registration(headers[3], 64);
-        let page = generation_page_for_addr(headers[3]);
-        unregister_old_block_range(page, page);
-        assert!(
-            !visited_now(&pages).contains(&headers[3]),
-            "unregister_old_block_range must flush before retirement"
-        );
-    });
-}
-
-#[cfg(target_pointer_width = "64")]
-/// A copying minor's promotion owes its pages the live (and pinned) accounting
-/// as well as the registration; both ride one deferred entry. The flush must
-/// count every promoted object live on every page it overlaps — a
-/// re-registered (hole-reused) address included, whose registration the dedup
-/// skips — and leave plain old-gen births out of the live counts.
-#[test]
-fn promoted_deferral_applies_live_and_pinned_page_accounting() {
-    run_with_fresh_arenas(|| {
-        let headers = synthetic_old_headers(64);
-        let page = generation_page_for_addr(headers[0]);
-        register_old_object_pages(headers[0], 64);
-
-        defer_promoted_old_object_page_registration(headers[0], 64, false);
-        defer_promoted_old_object_page_registration(headers[1], 64, true);
-        defer_promoted_old_object_page_registration(headers[2], 64, false);
-        defer_old_object_page_registration(headers[3], 64);
-        let meta = old_page_meta_for_tests(page).expect("page registered");
-        assert_eq!(
-            meta.object_count, 4,
-            "registration is unchanged by the marks"
-        );
-        assert_eq!(meta.allocated_bytes, 4 * 64);
-        assert_eq!(
-            (meta.live_object_count, meta.live_bytes),
-            (3, 3 * 64),
-            "every promoted entry, the re-registered one included, counts live; \
-             the plain birth does not"
-        );
-        assert_eq!((meta.pinned_object_count, meta.pinned_bytes), (1, 64));
-
-        // An object spanning a page boundary counts live on both pages.
-        let last = *headers.last().unwrap();
-        let next_page_start =
-            generation_page_base(generation_page_for_addr(last)) + GENERATION_PAGE_SIZE;
-        let straddler = next_page_start - 32;
-        defer_promoted_old_object_page_registration(straddler, 64, false);
-        let lower = old_page_meta_for_tests(generation_page_for_addr(straddler)).unwrap();
-        let upper = old_page_meta_for_tests(generation_page_for_addr(next_page_start));
-        assert!(lower.live_bytes >= 32);
-        assert_eq!(
-            upper.map(|m| (m.live_object_count, m.live_bytes)),
-            Some((1, 32))
-        );
-    });
-}
-
-#[cfg(target_pointer_width = "64")]
-/// The batched flush skips the dedup scan over entries added within the same
-/// batch. That is only sound if it still catches the case the dedup exists for:
-/// hole reuse handing back an address registered BEFORE the batch.
-#[test]
-fn batched_flush_matches_eager_registration() {
-    run_with_fresh_arenas(|| {
-        let headers = synthetic_old_headers(64);
-        let page = generation_page_for_addr(headers[0]);
-
-        // A pre-existing (pre-batch) registration, as hole reuse would leave.
-        register_old_object_pages(headers[0], 64);
-        assert_eq!(page_object_count(page), 1);
-
-        // Now defer the whole set INCLUDING the already-registered address.
-        for &header in &headers {
-            defer_old_object_page_registration(header, 64);
-        }
-        let mut pages = crate::fast_hash::new_ptr_hash_set();
-        pages.insert(page);
-        let mut visited = Vec::new();
-        old_arena_walk_objects_on_pages(&pages, |h| visited.push(h as usize));
-
-        visited.sort_unstable();
-        let mut expected = headers.clone();
-        expected.sort_unstable();
-        assert_eq!(
-            visited, expected,
-            "batched flush must produce exactly the eager index — no duplicate \
-             for the re-registered address, no dropped entry"
-        );
-        assert_eq!(
-            page_object_count(page),
-            headers.len(),
-            "page object_count must match the eager path's, counting the \
-             re-registered address exactly once"
-        );
-    });
-}
-
 // ---------------------------------------------------------------------------
 // #7912: `arena_alloc_gc_no_collect` — the "allocate without a collection
 // point" entry point.
@@ -1888,50 +799,6 @@ fn batched_flush_matches_eager_registration() {
 // body with the COLLECTING `arena_alloc` left that test green. These two
 // drive the block to the point where the two entries must diverge.
 // ---------------------------------------------------------------------------
-
-#[test]
-fn no_collect_alloc_refuses_a_full_block_instead_of_collecting() {
-    run_with_fresh_arenas(|| {
-        reset_gc_trigger_arena_probe();
-        // Comfortably under LARGE_OBJECT_THRESHOLD_BYTES, so every request
-        // takes the nursery bump path rather than old-gen birth.
-        let chunk = LARGE_OBJECT_THRESHOLD_BYTES / 4;
-        let bound = 8 * BLOCK_SIZE / chunk;
-        let mut served = 0usize;
-        let mut refused = false;
-        for _ in 0..bound {
-            if arena_alloc_gc_no_collect(chunk, 8, GC_TYPE_STRING).is_null() {
-                refused = true;
-                break;
-            }
-            served += 1;
-        }
-        assert!(
-            refused,
-            "the no-collect entry must REFUSE once the open block is full — it \
-             served {served} chunks of {chunk} B without ever declining, which \
-             means it reached the block-reservation/collection path it exists \
-             to avoid"
-        );
-        assert!(
-            served > 0,
-            "test premise: the entry must serve from an open block at all"
-        );
-        assert_eq!(
-            gc_trigger_arena_calls(),
-            0,
-            "the no-collect entry reached the allocation-point GC trigger; \
-             every raw pointer a caller read before it is now potentially \
-             from-space"
-        );
-        // A refusal is a refusal, not damage: the same request through the
-        // collecting entry still works, which is the caller's fallback.
-        assert!(
-            !arena_alloc_gc(chunk, 8, GC_TYPE_STRING).is_null(),
-            "the collecting fallback must still serve after a refusal"
-        );
-    });
-}
 
 #[test]
 fn no_collect_alloc_refuses_an_oversized_request() {

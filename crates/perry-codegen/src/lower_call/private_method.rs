@@ -19,8 +19,9 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::logical_collections::{emit_private_site_cache, emit_private_site_guard};
-use crate::expr::{FnCtx, emit_string_literal_global, lower_expr};
+use crate::expr::{
+    FnCtx, emit_private_site_cache, emit_private_site_guard, emit_string_literal_global, lower_expr,
+};
 use crate::rooting::{Repr, any_operand_may_collect, with_rooted_group};
 use crate::types::{DOUBLE, I32, I64, PTR};
 
@@ -200,8 +201,7 @@ pub(super) fn try_lower_private_method_call(
         let direct_l = ctx.block_label(direct_idx);
         let slow_l = ctx.block_label(slow_idx);
         let join_l = ctx.block_label(join_idx);
-        let inert =
-            crate::expr::logical_collections::emit_private_template_inert(ctx.block(), class_id);
+        let inert = crate::expr::emit_private_template_inert(ctx.block(), class_id);
         ctx.block().cond_br(&inert, &direct_l, &slow_l);
 
         ctx.current_block = direct_idx;

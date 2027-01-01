@@ -38,12 +38,6 @@ const CLASSIFIED: &[(&str, &str, usize, &str)] = &[
     ),
     // ---- ArrayHeader: growth raises capacity.
     (
-        "array/push_pop/growth.rs",
-        "(*arr).capacity = new_capacity;",
-        1,
-        "in-place growth",
-    ),
-    (
         "array/push_pop.rs",
         "(*new_ptr).capacity = new_capacity;",
         1,
@@ -147,12 +141,6 @@ const CLASSIFIED: &[(&str, &str, usize, &str)] = &[
     (
         "buffer/store.rs",
         "(*cell).capacity = offset;",
-        1,
-        "BufferHeader",
-    ),
-    (
-        "buffer/store.rs",
-        "(*(addr as *mut BufferHeader)).capacity = cap;",
         1,
         "BufferHeader",
     ),

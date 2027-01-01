@@ -57,7 +57,7 @@ fn emit_public_arena_threaded_wrapper(
         wrapper
             .block_mut(0)
             .unwrap()
-            .call(PTR, "js_inline_arena_state", &[])
+            .call(PTR, "js_pheap_states", &[])
     };
     let entry = wrapper.block_mut(0).unwrap();
     call_args.push((PTR, arena_state));

@@ -218,11 +218,8 @@ fn entry_receiver_slot(body: &str) -> (String, String) {
         let Some((lhs, rhs)) = l.split_once(" = ") else {
             continue;
         };
-        let boxed = crate::function::root_box_operand(rhs)
-            .is_some_and(|b| names.iter().any(|n| AsRef::<str>::as_ref(n) == b));
-        if boxed
-            || (rhs.starts_with("bitcast ") || rhs.starts_with("inttoptr "))
-                && names.iter().any(|n| rhs.contains(&format!(" {n} to ")))
+        if (rhs.starts_with("bitcast ") || rhs.starts_with("inttoptr "))
+            && names.iter().any(|n| rhs.contains(&format!(" {n} to ")))
         {
             names.push(lhs.trim().to_string());
         }
@@ -233,7 +230,7 @@ fn entry_receiver_slot(body: &str) -> (String, String) {
             let l = l.trim();
             names.iter().find_map(|n| {
                 l.strip_prefix(&format!("store double {n}, ptr "))
-                    .or_else(|| l.strip_prefix(&format!("store ptr addrspace(1) {n}, ptr ")))
+                    .or_else(|| l.strip_prefix(&format!("store i64 {n}, ptr ")))
                     .map(|s| s.trim().to_string())
             })
         })

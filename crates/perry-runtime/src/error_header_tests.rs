@@ -61,28 +61,30 @@ fn an_error_born_in_a_dead_closure_slot_does_not_inherit_its_shape() {
         "the fixture needs a closure the exact size of an ErrorHeader"
     );
     unsafe {
-        // Several dead slots, not one: `alloc_error` allocates its name and
-        // frame strings first, and one of those may take a same-size slot.
-        let dead: Vec<*mut u8> = (0..8)
+        // Whole pages of them: closures and errors take their cells from
+        // different pages, and a page changes its use only when it is free.
+        let dead: Vec<*mut u8> = (0..4096)
             .map(|_| js_closure_alloc(std::ptr::null(), 6) as *mut u8)
             .collect();
-        {
-            let mut free_list = crate::gc::hot_arena_free_list().borrow_mut();
-            for &slot in &dead {
-                let header = crate::value::addr_class::try_read_gc_header(slot as usize)
-                    .expect("an arena closure carries a GC header");
-                free_list.insert(0, (slot, header.size as usize));
+        // Nothing roots them: a full that reads no stack word frees them all.
+        let cycles = crate::gc::testing::collections();
+        crate::gc::testing::rooted_only(|| crate::gc::js_gc_collect());
+        assert!(crate::gc::testing::collections() > cycles);
+        assert!(
+            dead.iter()
+                .all(|&slot| crate::pheap::cell_of(slot as usize).is_none()),
+            "premise: the full freed the dead closures"
+        );
+        // The heap hands a freed slot out again when its run comes round.
+        let dead: std::collections::HashSet<*mut u8> = dead.into_iter().collect();
+        let mut err = js_error_new();
+        for _ in 0..200_000 {
+            if dead.contains(&(err as *mut u8)) {
+                break;
             }
+            err = js_error_new();
         }
-        crate::gc::hot_arena_free_list_nonempty().set(true);
 
-        let err = js_error_new();
-
-        {
-            let mut free_list = crate::gc::hot_arena_free_list().borrow_mut();
-            free_list.retain(|(slot, _)| !dead.contains(slot));
-            crate::gc::hot_arena_free_list_nonempty().set(!free_list.is_empty());
-        }
         assert!(
             dead.contains(&(err as *mut u8)),
             "the Error must reuse a dead closure's slot, or this test proves nothing"

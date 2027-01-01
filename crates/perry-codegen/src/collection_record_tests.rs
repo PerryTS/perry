@@ -132,24 +132,26 @@ fn may_collect(instruction: &str) -> bool {
         && !instruction.contains("\"gc-leaf-function\"")
 }
 
-/// Whether `block` stores the double in `register` to a home. A root's store
-/// takes the bits through a pointer: `%rs4gc.b<n>`, then `%rs4gc.s<n>`.
+/// Whether `block` stores the double in `register` to a home. The home of a
+/// value that may be a reference is an `i64` on a target whose stack is
+/// scanned (`function::value_homes`): `%xnr.b<n>` holds the bits.
 fn stores(block: &[&str], register: &str) -> bool {
     let bits = format!(" = bitcast double {register} to i64");
     block.iter().any(|i| {
         let id = i
             .strip_suffix(bits.as_str())
-            .and_then(|name| name.strip_prefix("%rs4gc.b"));
+            .and_then(|name| name.strip_prefix("%xnr.b"));
         id.is_some_and(|id| {
-            let store = format!("store ptr addrspace(1) %rs4gc.s{id},");
+            let store = format!("store i64 %xnr.b{id}, ptr ");
             block.iter().any(|i| i.starts_with(&store))
         })
     })
 }
 
 /// A value read from an entry or from a word of the record lives in a register
-/// until its rooted home has it. A collection in between moves the object, and
-/// the home gets the old address.
+/// until its home has it. The home is a general register or a stack slot,
+/// which a collection scans; the `double` it comes from may sit in a vector
+/// register, so nothing may collect before the store.
 #[test]
 fn nothing_collects_before_an_entry_reaches_its_home() {
     let pairs = ir(

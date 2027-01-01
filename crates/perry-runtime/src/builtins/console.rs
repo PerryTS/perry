@@ -1043,11 +1043,11 @@ pub extern "C" fn js_console_new(options: f64) -> f64 {
             (
                 stdout_prop,
                 scope.root_nanbox_f64(object_property(options.get_nanbox_f64(), b"stderr")),
-                options,
+                options.dup(),
             )
         } else if has_write_method(options.get_nanbox_f64()) {
             (
-                options,
+                options.dup(),
                 scope.root_nanbox_f64(undefined_value()),
                 scope.root_nanbox_f64(undefined_value()),
             )
@@ -1055,7 +1055,7 @@ pub extern "C" fn js_console_new(options: f64) -> f64 {
             (
                 stdout_prop,
                 scope.root_nanbox_f64(object_property(options.get_nanbox_f64(), b"stderr")),
-                options,
+                options.dup(),
             )
         };
     let ignore_errors =
@@ -1140,12 +1140,12 @@ enum ConsoleInstanceAction<'scope> {
 
 fn format_console_instance_args(args: &[f64]) -> String {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let args: Vec<_> = args
+    let args: crate::gc::RootedSlice<'_> = args
         .iter()
         .map(|&value| scope.root_nanbox_f64(value))
         .collect();
     let arr = scope.root_raw_mut_ptr(crate::array::js_array_alloc(args.len() as u32));
-    for arg in args {
+    for arg in args.iter() {
         let next = arr.with_mut_ptr(|a| crate::array::js_array_push_f64(a, arg.get_nanbox_f64()));
         arr.set_raw_mut_ptr(next);
     }
@@ -1202,7 +1202,7 @@ pub(crate) unsafe fn try_console_instance_method_dispatch(
     };
 
     let scope = crate::gc::RuntimeHandleScope::new();
-    let args: Vec<_> = args
+    let args: crate::gc::RootedSlice<'_> = args
         .iter()
         .map(|&value| scope.root_nanbox_f64(value))
         .collect();

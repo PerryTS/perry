@@ -284,3 +284,18 @@ fn compiler_data_is_static_and_runtime_data_trips() {
         "trip:js_runtime_table"
     );
 }
+
+/// An inline birth names the class states of the page heap, its refill entry
+/// and the runtime birth behind them (`expr::inline_birth`): a module that
+/// allocates inline stays a candidate.
+#[test]
+fn an_inline_birth_is_declared() {
+    for s in [
+        "PERRY_PHEAP_STATES",
+        "js_pheap_refill",
+        "PERRY_INLINE_ARENA_STATE",
+        "js_inline_arena_slow_alloc",
+    ] {
+        assert_eq!(declared(s), Some(Class::Pure), "{s}");
+    }
+}

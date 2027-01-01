@@ -288,6 +288,7 @@ pub(crate) fn register_runtime_handle_root_scanner_for_tests() {
 /// object, hiding a missing precise mark.
 pub(super) struct ConservativeScanDisabledGuard {
     prev: Option<crate::gc::ConservativeStackScanMode>,
+    _no_stack: crate::pheap::scan::NoStackGuard,
 }
 
 impl ConservativeScanDisabledGuard {
@@ -296,6 +297,7 @@ impl ConservativeScanDisabledGuard {
             prev: crate::gc::set_conservative_stack_scan_override(Some(
                 crate::gc::ConservativeStackScanMode::Disabled,
             )),
+            _no_stack: crate::pheap::scan::NoStackGuard::new(),
         }
     }
 }
@@ -543,7 +545,6 @@ pub(super) fn reset_copying_nursery_runtime_test_state() {
     // earlier pinning test would otherwise leave every later copying test
     // running the preflight — masking the skip path entirely. Callers hold
     // the copying-nursery isolation lock, so this reset is not racy.
-    crate::gc::test_reset_young_pin_latch();
     activate_malloc_registry_for_tests();
     crate::object::test_clear_transition_cache_root();
     crate::object::test_clear_object_cache_roots();
@@ -667,28 +668,24 @@ pub(super) fn collect_minor_trace(trigger_kind: GcTriggerKind) -> GcCycleTrace {
     .expect("test requested GC trace capture")
 }
 
-pub(super) fn assert_copied_minor_trace(
-    trace: &GcCycleTrace,
-    eligible: bool,
-    fallback_reason: CopiedMinorFallbackReason,
-    malloc_sweep_due: bool,
-) {
-    assert_eq!(trace.copying_nursery.eligible, eligible);
-    assert_eq!(trace.copying_nursery.fallback_reason, fallback_reason);
-    assert_eq!(trace.copying_nursery.malloc_sweep_due, malloc_sweep_due);
+/// The minor request was answered by a young collection, not by a full.
+#[track_caller]
+pub(crate) fn assert_young_collection(trace: &GcCycleTrace) {
+    assert!(
+        matches!(trace.collection_kind, GcCollectionKind::Minor),
+        "the minor request must be answered by a young collection, not by a full"
+    );
 }
 
 // Tests never set a `PERRY_GC_*` knob through the process environment: it is shared by
-// every libtest thread, so a set in one test races every other test's read
-// (`PERRY_GC_FORCE_EVACUATE=1` turns in-place promotion off under
-// `gc::tests::promote_in_place`'s policy cases, #7946).
+// every libtest thread, so a set in one test races every other test's read (#7946).
 //
 // Knobs a test needs to move have a PER-THREAD override next to the reader that consults
 // them, the shape `barrier_arming`'s `TEST_ARMED_OVERRIDE`, `oldgen_defrag`'s
 // `OLD_DEFRAG_TEST_OVERRIDE` and `roots`'s `CONSERVATIVE_STACK_SCAN_OVERRIDE` use. A knob
 // whose *parse* or *precedence* is the subject gets a pure function taking the value, the
 // way `parse_promote_in_place` does.
-pub(super) use crate::gc::knob_overrides::{ForcedEvacuationTestGuard, VerifyEvacuationTestGuard};
+pub(super) use crate::gc::knob_overrides::VerifyEvacuationTestGuard;
 
 static GENERATED_BARRIER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -810,51 +807,10 @@ impl Drop for TemporaryCopyOnlyRootScanner {
     }
 }
 
-/// Placement changes can make a subject fit inside the current block. Start it
-/// at a nearly full block so its first allocation must reach the slow
-/// allocation path (and its trigger check), independently of its footprint.
-pub(super) fn prime_current_block_near_full() {
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    for _ in 0..100_000 {
-        let _ = young_leaf();
-        let state = crate::arena::js_inline_arena_state();
-        let remaining = unsafe { (*state).size.saturating_sub((*state).offset) };
-        if remaining < 256 {
-            return;
-        }
-    }
-    panic!("fixture could not position the current block near its end");
-}
-
 pub(super) fn young_leaf() -> usize {
     let id = YOUNG_LEAF_COUNTER.fetch_add(1, Ordering::Relaxed);
     let bytes = format!("young_leaf_{id:x}");
     crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32) as usize
-}
-
-/// A large container is born young (young large storage). A fixture whose
-/// subject is an OLD large parent promotes it first: one minor with the cell
-/// as a global root flips it old at its unchanged address, as a surviving
-/// program object is. Call it before allocating young cells the fixture
-/// keeps unrooted.
-pub(super) unsafe fn promote_young_large<T>(p: *mut T) -> *mut T {
-    let addr = p as usize;
-    assert!(
-        crate::arena::is_large_storage(addr) && crate::arena::pointer_in_nursery(addr),
-        "fixture: a young large cell"
-    );
-    let mut slot = Box::new(ptr_bits(addr));
-    let root: *mut u64 = &mut *slot;
-    register_global_root(root);
-    let _ = collect_minor_trace(GcTriggerKind::Direct);
-    GLOBAL_ROOTS.with(|roots| roots.borrow_mut().retain(|&r| r != root));
-    assert_eq!(
-        (*slot & POINTER_MASK) as usize,
-        addr,
-        "promoted at its address"
-    );
-    assert!(crate::arena::pointer_in_old_gen(addr));
-    p
 }
 
 pub(super) fn ptr_bits(addr: usize) -> u64 {
@@ -898,16 +854,6 @@ pub(super) fn remembered_coverage_pages() -> Vec<usize> {
 
 pub(super) fn remembered_coverage_page_count() -> usize {
     remembered_coverage_pages().len()
-}
-
-/// Is `page` covered by a recorded slot or an owner entry?
-pub(super) fn old_page_has_recorded_slot(page: usize) -> bool {
-    remembered_coverage_pages().contains(&page)
-}
-
-/// Drop the recorded slots of one page (a fixture premise: nothing covers it).
-pub(super) fn clear_recorded_slots_on_page(page: usize) {
-    crate::arena::remembered_range_clear(page << 12, crate::arena::GENERATION_PAGE_SIZE);
 }
 
 pub(super) extern "C" fn test_no_capture_singleton_func(
@@ -1130,16 +1076,6 @@ pub(super) unsafe fn alloc_nursery_test_symbol() -> usize {
     ptr as usize
 }
 
-pub(super) unsafe fn alloc_old_test_symbol() -> usize {
-    let ptr = crate::arena::arena_alloc_gc_old(
-        std::mem::size_of::<crate::symbol::SymbolHeader>(),
-        std::mem::align_of::<crate::symbol::SymbolHeader>(),
-        GC_TYPE_SYMBOL,
-    );
-    init_test_symbol(ptr);
-    ptr as usize
-}
-
 pub(super) fn alloc_tracked_test_symbol() -> *mut crate::symbol::SymbolHeader {
     let ptr = gc_malloc(
         std::mem::size_of::<crate::symbol::SymbolHeader>(),
@@ -1294,4 +1230,172 @@ pub(super) fn promote_young_space_for_tests() {
     for _ in 0..4 {
         let _ = gc_collect_minor();
     }
+}
+
+/// How many allocated page-heap cells hold an object `keep` accepts; `keep`
+/// gets the header and the user address. The page heap has no blocks to walk:
+/// this is the population of every object, young and old.
+pub(crate) fn count_cells(mut keep: impl FnMut(*const GcHeader, usize) -> bool) -> usize {
+    let mut count = 0;
+    crate::pheap::for_each_cell(&mut |cell| {
+        let header = cell.header as *const GcHeader;
+        if keep(header, header as usize + GC_HEADER_SIZE) {
+            count += 1;
+        }
+    });
+    count
+}
+
+/// The generation of the allocated page-heap cell that holds `addr`; `None`
+/// when no allocated cell does (never allocated, or freed by a collection).
+pub(crate) fn cell_generation(addr: usize) -> Option<crate::pheap::Gen> {
+    crate::pheap::cell_of(addr).map(|cell| cell.generation)
+}
+
+/// A collection reached the cell that holds `addr`: the page heap ages a cell
+/// in place, so a reached cell is a survivor or old, never new and never free.
+pub(crate) fn collection_reached(addr: usize) -> bool {
+    matches!(
+        cell_generation(addr),
+        Some(crate::pheap::Gen::Survivor | crate::pheap::Gen::Old)
+    )
+}
+
+pub(crate) use crate::gc::testing::{
+    Cells as CellWords, collections as collections_run, kept as kept_in_place,
+};
+
+/// The old-to-young record of the page heap names the PARENT: a parent that took a
+/// reference to a cell that is not old is on the remembered list, and its
+/// header carries `pheap::REMEMBERED` while it is.
+pub(crate) fn parent_remembered(parent: impl CellWords) -> bool {
+    let cells = parent.cells();
+    !cells.is_empty()
+        && cells.iter().all(|&user| unsafe {
+            (*((user - GC_HEADER_SIZE) as *const GcHeader)).gc_flags & crate::pheap::REMEMBERED != 0
+        })
+}
+
+/// The subject of every old-to-young store test on the page heap: the store
+/// left `parent` (an old cell, or a malloc object) remembered, and a young
+/// collection, which does not trace old cells from the roots, then reaches the
+/// new cell `child` through that record alone. `PHEAP_SABOTAGE=remembered`
+/// (the young collection skips the list) turns it red, as does a store done by
+/// a raw write.
+#[track_caller]
+pub(crate) fn assert_remembered_parent_keeps(
+    parent: impl CellWords,
+    child: impl CellWords,
+    what: &str,
+) {
+    let (parents, children) = (parent.cells(), child.cells());
+    assert!(
+        !parents.is_empty() && !children.is_empty(),
+        "{what}: the fixture names no cell"
+    );
+    for &p in &parents {
+        assert!(
+            !crate::pheap::is_young_cell(p),
+            "{what}: premise: the parent 0x{p:x} is old or outside the page heap"
+        );
+    }
+    for &c in &children {
+        assert!(
+            matches!(cell_generation(c), Some(crate::pheap::Gen::New)),
+            "{what}: premise: the child 0x{c:x} is a new cell before the collection"
+        );
+    }
+    assert!(
+        parent_remembered(&parents),
+        "{what}: the store did not remember its old parent"
+    );
+    {
+        let _no_stack = ConservativeScanDisabledGuard::new();
+        let _ = gc_collect_minor();
+    }
+    for &c in &children {
+        assert!(
+            collection_reached(c),
+            "{what}: the young collection did not reach the child 0x{c:x} of a remembered parent"
+        );
+    }
+}
+
+/// The negative of the store tests: this store owes no record, so `parent` is
+/// not on the remembered list.
+#[track_caller]
+pub(crate) fn assert_parent_not_remembered(parent: impl CellWords, what: &str) {
+    assert!(
+        !parent_remembered(parent),
+        "{what}: a store that owes no record remembered its parent"
+    );
+}
+
+/// A minor request on the page heap, judged by the precise roots alone (a
+/// stale stack word must not decide whether a weak target is dead): one young
+/// collection. Fails when the request was answered by a full (young
+/// collections off, a malloc sweep due, barriers off).
+#[track_caller]
+pub(crate) fn young_collection_trace() -> GcCycleTrace {
+    let trace = {
+        let _no_stack = ConservativeScanDisabledGuard::new();
+        collect_minor_trace(GcTriggerKind::Direct)
+    };
+    assert_young_collection(&trace);
+    trace
+}
+
+/// A minor request the page heap answers with a full collection (barriers
+/// off, or a malloc sweep due: a young collection sweeps no malloc object),
+/// judged by the precise roots alone.
+#[track_caller]
+pub(crate) fn minor_request_answered_by_full_trace() -> GcCycleTrace {
+    let trace = {
+        let _no_stack = ConservativeScanDisabledGuard::new();
+        collect_minor_trace(GcTriggerKind::Direct)
+    };
+    assert!(
+        matches!(trace.collection_kind, GcCollectionKind::Full),
+        "this minor request must be answered by a full collection"
+    );
+    trace
+}
+
+/// A full collection judged by the precise roots alone.
+pub(crate) fn full_collection_precise() {
+    let _no_stack = ConservativeScanDisabledGuard::new();
+    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+}
+
+/// Arms a young collection inside the next birth. The open runs are closed (a
+/// birth served from one asks nothing), the arena trigger is made due, and the
+/// nursery budget is spent (a no-collect birth is refused and falls back to
+/// its collecting entry).
+pub(super) fn arm_birth_collection(triggers: &GcTriggerThresholdTestGuard) {
+    crate::pheap::retire_all();
+    triggers.make_arena_trigger_due();
+    crate::pheap::set_young_budget(0);
+}
+
+/// A young large cell made old where it is: a cell is old after it survived two
+/// young collections.
+pub(super) unsafe fn age_young_large<T>(p: *mut T) -> *mut T {
+    let addr = p as usize;
+    assert!(
+        crate::arena::is_large_storage(addr) && crate::arena::pointer_in_nursery(addr),
+        "fixture: a young large cell"
+    );
+    let mut slot = Box::new(ptr_bits(addr));
+    let root: *mut u64 = &mut *slot;
+    register_global_root(root);
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
+    GLOBAL_ROOTS.with(|roots| roots.borrow_mut().retain(|&r| r != root));
+    assert_eq!((*slot & POINTER_MASK) as usize, addr, "aged at its address");
+    assert_eq!(
+        cell_generation(addr),
+        Some(crate::pheap::Gen::Old),
+        "fixture: old before the subject step"
+    );
+    p
 }

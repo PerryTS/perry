@@ -28,6 +28,7 @@ impl JsonParseAllocation {
             || input_bytes > allowance
             || !super::gen_gc_enabled()
             || !super::gc_moving_loop_polls_enabled()
+            || crate::pheap::scan::any_point()
             || super::gc_budgeted_cycle_active()
         {
             return Self(None);

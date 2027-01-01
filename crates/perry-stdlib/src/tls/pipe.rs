@@ -4,7 +4,7 @@
 
 use super::*;
 use perry_runtime::closure::JsThis;
-use perry_runtime::gc::{RuntimeHandle, RuntimeHandleScope};
+use perry_runtime::gc::{RootedSlice, RuntimeHandle, RuntimeHandleScope};
 
 /// What a listener of a pipe is for, which is also its place in
 /// [`Pipe::listeners`].
@@ -204,6 +204,7 @@ pub(super) unsafe fn unpipe(handle: i64, dest: f64) {
     let scope = RuntimeHandleScope::new();
     let socket = scope.root_nanbox_f64(nanbox_handle(handle));
     let all = js_is_undefined_or_null(dest);
+    let mut held = RootedSlice::new();
     let removed = flow::with_pipes(handle, |pipes| {
         let first = pipes
             .iter()
@@ -216,8 +217,8 @@ pub(super) unsafe fn unpipe(handle: i64, dest: f64) {
         let removed: Vec<_> = removed
             .iter()
             .map(|pipe| {
-                let root = |value| scope.root_nanbox_f64(value);
-                (root(pipe.dest), pipe.listeners.map(root), pipe.waits)
+                let mut root = |value| scope.root_nanbox_f64(value).held(&mut held);
+                (root(pipe.dest), pipe.listeners.map(&mut root), pipe.waits)
             })
             .collect();
         let stops = pipes.is_empty() && !removed.is_empty();

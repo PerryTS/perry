@@ -178,7 +178,7 @@ pub(super) unsafe fn invoke_for(
     let mut pending = false;
     let mut input = Value::Null;
     let mut request = None;
-    let mut roots = Vec::new();
+    let mut roots = crate::gc::RootedSlice::new();
     let mut values = Vec::new();
     let outcome = crate::exception::catch_thrown(|| {
         let interface = std::str::from_utf8(std::slice::from_raw_parts(interface, interface_len))

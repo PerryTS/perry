@@ -1007,6 +1007,8 @@ fn classify_inner(
                 throw_reach.class[i]
             },
             passes,
+            // `native_births::mark` sets it over the finished table.
+            births_native: false,
         }
     };
     // The join of the definitions: the weaker class and the OR of throws, so

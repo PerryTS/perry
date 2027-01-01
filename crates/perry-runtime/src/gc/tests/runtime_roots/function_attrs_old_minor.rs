@@ -5,7 +5,6 @@ fn old_builtin_attributes_survive_minor(promote_bag: bool) {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     let _verify = VerifyEvacuationTestGuard::on();
     let _tenuring = crate::gc::tenuring::set_survivals_for_test(1);
     register_runtime_handle_root_scanner_for_tests();
@@ -18,10 +17,12 @@ fn old_builtin_attributes_survive_minor(promote_bag: bool) {
     if promote_bag {
         crate::object::set_bound_native_closure_name(owner as *mut _, "before");
     }
+    // A cell is old after two young collections.
+    let _ = gc_collect_minor();
     let (trace, owner) = handle.across_const::<crate::closure::ClosureHeader, _>(|| {
         collect_minor_trace(GcTriggerKind::Direct)
     });
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let owner = owner as usize;
     assert!(
         !crate::arena::pointer_in_nursery(owner),
@@ -68,14 +69,17 @@ fn old_builtin_attributes_survive_minor(promote_bag: bool) {
     let (trace, owner_after) = handle.across_const::<crate::closure::ClosureHeader, _>(|| {
         collect_minor_trace(GcTriggerKind::Direct)
     });
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let owner_after = owner_after as usize;
     assert_eq!(owner_after, owner, "old closure must stay in place");
     let bag_after = unsafe { crate::closure::props::bag_of(owner_after) };
     if promote_bag {
         assert_eq!(bag_after, bag);
     } else {
-        assert_ne!(bag_after, bag, "closure bag slot must be rewritten");
+        assert!(
+            crate::gc::kept_in_place(bag_after as usize, bag as usize),
+            "the young bag of the old closure is reached through the remembered closure"
+        );
     }
     let after = unsafe { crate::object::shapes::object_shape_descriptor(bag_after) }.unwrap();
     assert_eq!(

@@ -158,13 +158,19 @@ fn array(values: &[f64]) -> f64 {
 }
 /// The list a header becomes when `value` is appended to `old`.
 pub(crate) fn appended(old: f64, value: f64) -> f64 {
-    let items: Vec<f64> = [old, value]
-        .into_iter()
-        .flat_map(|value| match is_array(value) {
-            true => (0..array_len(value)).map(|i| array_get(value, i)).collect(),
-            false => vec![value],
-        })
-        .collect();
+    // An element read of the program's array can run its code.
+    let scope = TransientRootScope::enter();
+    let mut items = Vec::new();
+    for value in [scope.root_nanbox(old), scope.root_nanbox(value)] {
+        if is_array(value.get()) {
+            for i in 0..array_len(value.get()) {
+                items.push(scope.root_nanbox(array_get(value.get(), i)));
+            }
+        } else {
+            items.push(value);
+        }
+    }
+    let items: Vec<f64> = items.iter().map(|item| item.get()).collect();
     array(&items)
 }
 fn object() -> f64 {

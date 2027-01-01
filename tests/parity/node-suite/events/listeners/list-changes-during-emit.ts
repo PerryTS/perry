@@ -1,3 +1,4 @@
+// parity-gc: stress
 // A list of listeners that changes while `emit` walks it, on every kind of emitter.
 import { EventEmitter } from "node:events";
 import { Readable, Writable } from "node:stream";

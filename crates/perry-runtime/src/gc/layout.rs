@@ -68,9 +68,7 @@ pub(crate) use test_accessors::{
 };
 #[cfg(test)]
 pub(in crate::gc) use test_accessors::{test_reset_trace_slot_reads, test_trace_slot_reads};
-#[cfg(any(test, debug_assertions))]
-pub(crate) use transfer::assert_no_record_to_move;
-pub(crate) use transfer::{layout_transfer, layout_transfer_moves_a_record};
+pub(crate) use transfer::layout_transfer;
 
 // NaN-boxing tag constants (duplicated from value.rs to avoid circular deps)
 
@@ -87,54 +85,6 @@ pub(super) unsafe fn header_from_user_ptr(user_ptr: *const u8) -> *mut GcHeader 
 pub(super) unsafe fn set_layout_state(header: *mut GcHeader, state: u16) {
     (*header)._reserved = ((*header)._reserved & !(GC_LAYOUT_STATE_MASK | GC_LAYOUT_ALL_POINTERS))
         | (state & GC_LAYOUT_STATE_MASK);
-}
-
-#[inline]
-pub(super) fn copied_survival_age(reserved: u16, flags: u8) -> u8 {
-    if flags & GC_FLAG_TENURED != 0 {
-        return GC_COPY_PROMOTION_SURVIVALS;
-    }
-    let encoded = ((reserved & GC_COPY_SURVIVAL_AGE_MASK) >> GC_COPY_SURVIVAL_AGE_SHIFT) as u8;
-    if encoded != 0 {
-        return encoded;
-    }
-    if flags & GC_FLAG_HAS_SURVIVED != 0 {
-        1
-    } else {
-        0
-    }
-}
-
-#[inline]
-pub(super) fn reserved_with_copied_survival_age(reserved: u16, age: u8) -> u16 {
-    // Only TENURED headers encode age >= 4; copied_survival_age reads their
-    // age from TENURED before inspecting this word.
-    let capped = age.min(GC_COPY_YOUNG_AGE_MAX) as u16;
-    (reserved & !GC_COPY_SURVIVAL_AGE_MASK) | (capped << GC_COPY_SURVIVAL_AGE_SHIFT)
-}
-
-/// Stamp a header the way `move_young`'s promoting arm stamps its to-space
-/// copy — except that whole-block promotion (#7742) has no copy, so the SAME
-/// header is aged in place.
-///
-/// Both halves matter. `GC_FLAG_TENURED` upholds the `Old ⟹ TENURED`
-/// invariant the generated write barrier's fast path is gated on (#7511):
-/// without it, a store into a promoted object would skip the remembering call
-/// entirely and its young child would be swept alive. Clearing
-/// `GC_FLAG_HAS_SURVIVED` and pinning the survival age to
-/// `GC_COPY_PROMOTION_SURVIVALS` keeps `copied_survival_age` reading the same
-/// value it would have read off an evacuated copy, so nothing downstream can
-/// tell a promoted-in-place object from a promoted-by-copy one.
-///
-/// # Safety
-/// `header` must point at a live `GcHeader` inside a block that is being
-/// promoted to old-gen this cycle.
-#[inline]
-pub(crate) unsafe fn stamp_header_promoted_in_place(header: *mut GcHeader) {
-    let flags = (*header).gc_flags;
-    (*header).gc_flags = (flags | GC_FLAG_TENURED) & !GC_FLAG_HAS_SURVIVED;
-    (*header)._reserved =
-        reserved_with_copied_survival_age((*header)._reserved, GC_COPY_PROMOTION_SURVIVALS);
 }
 
 #[inline]

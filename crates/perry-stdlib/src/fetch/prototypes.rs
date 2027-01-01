@@ -80,7 +80,7 @@ extern "C" fn response_text_stream(_: *const ClosureHeader, this: JsThis) -> f64
 struct FormCall<'a> {
     form: f64,
     this: perry_runtime::gc::RuntimeHandle<'a>,
-    args: Vec<perry_runtime::gc::RuntimeHandle<'a>>,
+    args: perry_runtime::gc::RootedSlice<'a>,
 }
 
 impl<'a> FormCall<'a> {

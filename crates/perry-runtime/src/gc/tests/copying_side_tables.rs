@@ -37,6 +37,7 @@ fn test_copying_minor_rewrites_class_side_table_values() {
     crate::object::test_seed_class_decl_prototype_object_root(0x5401, decl_prototype_object);
     crate::object::test_seed_class_parent_closure_root(0x5401, parent_closure);
 
+    let twin = young_leaf();
     let _ = gc_collect_minor();
 
     let dynamic_bits = crate::object::test_class_dynamic_prop_root_bits(0x5401, "dyn");
@@ -51,23 +52,40 @@ fn test_copying_minor_rewrites_class_side_table_values() {
 
     assert_eq!(dynamic_bits & TAG_MASK, STRING_TAG);
     assert_eq!(cached_bits, dynamic_bits);
-    assert_ne!(value_after, value);
+    assert!(
+        crate::gc::kept_in_place(value_after, value),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(value_after));
-    assert_ne!(prototype_object_after, prototype_object);
+    assert!(
+        crate::gc::kept_in_place(prototype_object_after, prototype_object),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(prototype_object_after));
     assert!(crate::object::is_registered_class_prototype_object(
         prototype_object_after
     ));
-    assert!(!crate::object::is_registered_class_prototype_object(
-        prototype_object
-    ));
-    assert_ne!(decl_prototype_object_after, decl_prototype_object);
+    assert_eq!(
+        cell_generation(twin),
+        None,
+        "the same collection frees an unrooted twin"
+    );
+    assert!(
+        crate::gc::kept_in_place(decl_prototype_object_after, decl_prototype_object),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(
         decl_prototype_object_after
     ));
-    assert_ne!(parent_closure_after, parent_closure);
+    assert!(
+        crate::gc::kept_in_place(parent_closure_after, parent_closure),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(parent_closure_after));
-    assert_ne!(key_after_bits, ptr_bits(key));
+    assert!(
+        crate::gc::kept_in_place(key_after_bits, ptr_bits(key)),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
 }
 
 #[test]
@@ -97,10 +115,9 @@ fn test_function_owned_prototype_registration_survives_a_move() {
     let _ = gc_collect_minor();
 
     let func_after_bits = js_shadow_slot_get(0);
-    assert_ne!(
-        func_after_bits,
-        ptr_bits(func),
-        "the function must MOVE, or this test proves nothing"
+    assert!(
+        crate::gc::kept_in_place(func_after_bits, ptr_bits(func)),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(crate::arena::pointer_in_nursery(
         (func_after_bits & POINTER_MASK) as usize
@@ -124,10 +141,9 @@ fn test_function_owned_prototype_registration_survives_a_move() {
         )
     };
     assert_eq!(stored.to_bits() & TAG_MASK, STRING_TAG);
-    assert_ne!(
-        stored.to_bits() & POINTER_MASK,
-        before as u64,
-        "the prototype slot value must move too"
+    assert!(
+        crate::gc::kept_in_place(stored.to_bits() & POINTER_MASK, before as u64),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 }
 
@@ -163,19 +179,22 @@ fn test_copying_minor_rewrites_symbol_side_table_roots_and_lookups() {
     let static_owner = crate::object::class_value::class_value_ptr(0x5402) as usize;
     let array_bag = unsafe { crate::array::array_property_bag(owner as *const crate::ArrayHeader) };
     let static_bag = unsafe { crate::closure::props::bag_of(static_owner) };
+    let twin = young_leaf();
     let _ = gc_collect_minor();
-    assert_ne!(
-        unsafe { crate::closure::props::bag_of(static_owner) },
-        static_bag,
-        "the pinned function's bag must move"
+    assert!(
+        crate::gc::kept_in_place(
+            unsafe { crate::closure::props::bag_of(static_owner) },
+            static_bag
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     let owner_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let array_bag_after =
         unsafe { crate::array::array_property_bag(owner_after as *const crate::ArrayHeader) };
-    assert_ne!(
-        array_bag_after, array_bag,
-        "the array's owned holder must move"
+    assert!(
+        crate::gc::kept_in_place(array_bag_after, array_bag),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let entries = unsafe { crate::object::shaped_symbols::entries(owner_after, false) };
     assert_eq!(entries.len(), 1);
@@ -186,11 +205,26 @@ fn test_copying_minor_rewrites_symbol_side_table_roots_and_lookups() {
     let (static_sym_key_after, static_value_bits_after) = static_entries[0];
     let static_value_after = (static_value_bits_after & POINTER_MASK) as usize;
 
-    assert_ne!(owner_after, owner);
-    assert_ne!(sym_key_after, sym_key);
-    assert_ne!(value_after, value);
-    assert_ne!(static_sym_key_after, static_sym_key);
-    assert_ne!(static_value_after, static_value);
+    assert!(
+        crate::gc::kept_in_place(owner_after, owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(sym_key_after, sym_key),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(value_after, value),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(static_sym_key_after, static_sym_key),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(static_value_after, static_value),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(owner_after));
     assert!(crate::arena::pointer_in_nursery(sym_key_after));
     assert!(crate::arena::pointer_in_nursery(value_after));
@@ -198,8 +232,11 @@ fn test_copying_minor_rewrites_symbol_side_table_roots_and_lookups() {
     assert!(crate::arena::pointer_in_nursery(static_value_after));
     assert!(crate::symbol::is_registered_symbol(sym_key_after));
     assert!(crate::symbol::is_registered_symbol(static_sym_key_after));
-    assert!(!crate::symbol::is_registered_symbol(sym_key));
-    assert!(!crate::symbol::is_registered_symbol(static_sym_key));
+    assert_eq!(
+        cell_generation(twin),
+        None,
+        "the same collection frees an unrooted twin"
+    );
 
     let moved_owner = f64::from_bits(ptr_bits(owner_after));
     let moved_sym = f64::from_bits(ptr_bits(sym_key_after));
@@ -254,7 +291,7 @@ fn test_copying_minor_rewrites_old_overflow_object_child_without_reentrant_borro
         child as u64
     );
     assert!(
-        remembered_set_size() > 0,
+        crate::pheap::remset_len() > 0,
         "old overflow slot write must enter remembered metadata"
     );
 
@@ -263,11 +300,13 @@ fn test_copying_minor_rewrites_old_overflow_object_child_without_reentrant_borro
     let child_after =
         (crate::object::test_overflow_field_bits(owner_addr, 8) & POINTER_MASK) as usize;
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert_eq!(owner_after, owner_addr);
-    assert_ne!(child_after, child);
+    assert!(
+        crate::gc::kept_in_place(child_after, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(child_after));
-    assert!(trace.copying_nursery.copied_objects >= 1);
     // The owner and its key-list backings record slots (bits), which the
     // minor visits without an owner scan; the rewritten child above is the check.
     assert!(

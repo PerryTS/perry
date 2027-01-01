@@ -302,8 +302,7 @@ unsafe fn derived(values: &[u64]) -> *mut ArrayHeader {
     let array = js_array_alloc_with_length(values.len() as u32);
     let elements = array_elements_ptr(array);
     for (i, &bits) in values.iter().enumerate() {
-        // GC_STORE_AUDIT(INIT): a just-allocated array nothing references yet;
-        // rebuild_array_layout below records the slots.
+        // GC_STORE_AUDIT(INIT): the elements of an array nothing else has seen.
         elements.add(i).write(bits);
     }
     rebuild_array_layout(array);
@@ -456,13 +455,16 @@ fn an_old_array_that_takes_a_run_keeps_its_young_elements() {
                 let young = source(crate::value::js_nanbox_pointer(child as i64));
                 let at = young.iter().position(|v| v.to_bits() >> 48 == 0x7FFD);
                 append(old, build(&young, 0));
-                let before = crate::gc::copying_minor_cycles();
+                let before = crate::gc::collections_run();
                 crate::gc::gc_collect_minor();
-                assert!(crate::gc::copying_minor_cycles() > before);
+                assert!(crate::gc::collections_run() > before);
                 let word = words(old)[at.expect("one element is an array")];
-                let moved = (word & crate::value::POINTER_MASK) as *const ArrayHeader;
-                assert_ne!(moved, child.cast_const(), "the element must move");
-                assert_eq!(js_array_get_f64(moved, 0), 42.0);
+                let kept = (word & crate::value::POINTER_MASK) as *const ArrayHeader;
+                assert!(
+                    crate::gc::kept_in_place(kept, child.cast_const()),
+                    "page heap: the element must name the same cell, and a collection must have reached it"
+                );
+                assert_eq!(js_array_get_f64(kept, 0), 42.0);
             }
         }
     }

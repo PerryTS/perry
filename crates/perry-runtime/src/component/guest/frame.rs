@@ -39,6 +39,10 @@ static FRAME: NativePayloadFamily = NativePayloadFamily {
 // Teardown may finalize the GC cell before a cancelled C task frees its frame.
 // This shared native flag outlives that cell; its Drop never touches JS or TLS.
 struct Anchor(Arc<AtomicBool>);
+/// Its drop clears a flag a native task reads.
+impl crate::native_payload::Payload for Anchor {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Foreign;
+}
 impl Drop for Anchor {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);

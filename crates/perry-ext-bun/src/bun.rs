@@ -1285,11 +1285,8 @@ fn run_build(options_value: f64) -> Result<Vec<BuildOutput>, Vec<BunDiagnostic>>
 }
 
 fn array_from_values(values: impl IntoIterator<Item = JsValue>) -> JsValue {
-    let values = values.into_iter().collect::<Vec<_>>();
-    // Every `js_array_push` can grow the array and drive a collection, which
-    // moves both the array and the elements still waiting in `values`. Root all
-    // of them and re-read through the handles at each use rather than holding
-    // raw addresses across the loop.
+    // The iterator allocates its values, and so does the array: each value is
+    // rooted before the next one is made.
     let scope = TransientRootScope::enter();
     let rooted: Vec<_> = values
         .into_iter()

@@ -1,0 +1,2 @@
+- Values that only a list in the runtime knew stay held while the program runs: the arguments of a timer under an `async_hooks` `before` hook, the entries of a `PerformanceObserver` after `clearMeasures()`, and the functions of a `v8.promiseHooks` hook that another hook stops. All three could read freed memory.
+- A module hook that is deregistered in a `resolve` hook no longer gets the `load` call, as in Node.

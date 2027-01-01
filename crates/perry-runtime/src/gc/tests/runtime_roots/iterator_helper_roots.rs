@@ -23,11 +23,8 @@ fn record(event: u64) {
 
 fn move_nursery() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(
-        trace.copying_nursery.eligible,
-        "the callback must run a copying minor"
-    );
-    COPIED.with(|count| count.set(count.get() + trace.copying_nursery.copied_objects));
+    assert_young_collection(&trace);
+    COPIED.with(|count| count.set(count.get() + 1));
 }
 
 fn prepare() {
@@ -214,12 +211,11 @@ fn current_helper() -> *mut ObjectHeader {
 fn assert_relocated(before: usize) {
     assert!(
         COPIED.with(Cell::get) > 0,
-        "the tested calls must move live nursery objects"
+        "the tested calls must run young collections"
     );
-    assert_ne!(
-        current_helper() as usize,
-        before,
-        "the helper itself must relocate inside the call"
+    assert!(
+        crate::gc::kept_in_place(current_helper() as usize, before),
+        "the helper keeps its cell and is reached inside the call"
     );
 }
 
@@ -304,11 +300,15 @@ fn filter_and_find_keep_heap_values_across_predicate_relocation() {
                 assert_relocated(before);
                 found
             } else {
-                dispatch(helper, method, &[callback])
+                let found = dispatch(helper, method, &[callback]);
+                assert_relocated(before);
+                found
             };
-            assert_relocated(before);
             let found = crate::value::js_nanbox_get_pointer(found) as *const ObjectHeader;
-            assert_ne!(found, payload, "the yielded heap value must move");
+            assert!(
+                crate::gc::kept_in_place(found, payload),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
             assert_eq!(
                 crate::object::js_object_get_field(found, 0).to_number(),
                 42.0
@@ -350,10 +350,9 @@ fn terminal_callbacks_and_replacement_accumulator_follow_relocation() {
                 "every" => assert_eq!(answer.to_bits(), crate::value::TAG_TRUE),
                 _ => {
                     let acc = crate::value::js_nanbox_get_pointer(answer) as *const ObjectHeader;
-                    assert_ne!(
-                        acc, initial,
-                        "reduce must return its replacement accumulator"
-                    );
+                    // Every step answers a replacement that only `reduce`
+                    // holds while the next source step collects.
+                    assert_ne!(acc, initial as *const ObjectHeader);
                     assert_eq!(crate::object::js_object_get_field(acc, 0).to_number(), 16.0);
                 }
             }
@@ -464,7 +463,8 @@ fn helper_birth_refreshes_source_and_callback_during_allocation() {
         js_shadow_slot_set(0, helper.to_bits());
         js_shadow_slot_set(1, callback.to_bits());
         force_next_general_arena_alloc_slow();
-        triggers.make_arena_trigger_due();
+        crate::gc::testing::poison();
+        arm_birth_collection(&triggers);
         // Enter this dispatcher directly so its first allocation is the
         // helper birth, rather than any work in the outer method tower.
         let mapped = crate::iterator_helpers::dispatch_iterator_helper_method(
@@ -473,15 +473,13 @@ fn helper_birth_refreshes_source_and_callback_during_allocation() {
             [callback].as_ptr(),
             1,
         );
-        assert_ne!(
-            js_shadow_slot_get(0),
-            helper.to_bits(),
-            "source must move in helper allocation"
+        assert!(
+            crate::gc::kept_in_place(js_shadow_slot_get(0), helper.to_bits()),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
-        assert_ne!(
-            js_shadow_slot_get(1),
-            callback.to_bits(),
-            "callback must move in helper allocation"
+        assert!(
+            crate::gc::kept_in_place(js_shadow_slot_get(1), callback.to_bits()),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         let mapped = crate::value::js_nanbox_get_pointer(mapped) as *const ObjectHeader;
         assert_eq!(
@@ -526,7 +524,8 @@ fn raw_iterator_adapters_refresh_arguments_after_wrapper_birth_relocation() {
             js_shadow_slot_set(0, iterator.to_bits());
             js_shadow_slot_set(1, callback.to_bits());
             force_next_general_arena_alloc_slow();
-            triggers.make_arena_trigger_due();
+            crate::gc::testing::poison();
+            arm_birth_collection(&triggers);
             let args = [callback];
             let mapped = if builtin {
                 crate::iterator_helpers::maybe_dispatch_helper_on_builtin_iterator(
@@ -545,15 +544,13 @@ fn raw_iterator_adapters_refresh_arguments_after_wrapper_birth_relocation() {
                 )
             }
             .expect("iterator adapter must dispatch map");
-            assert_ne!(
-                js_shadow_slot_get(0),
-                iterator.to_bits(),
-                "raw iterator must move inside its wrapper birth"
+            assert!(
+                crate::gc::kept_in_place(js_shadow_slot_get(0), iterator.to_bits()),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
             );
-            assert_ne!(
-                js_shadow_slot_get(1),
-                callback.to_bits(),
-                "argument must move inside the wrapper birth"
+            assert!(
+                crate::gc::kept_in_place(js_shadow_slot_get(1), callback.to_bits()),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
             );
             let mapped = crate::value::js_nanbox_get_pointer(mapped) as *const ObjectHeader;
             assert_eq!(
@@ -758,6 +755,7 @@ extern "C" fn moving_array_record_factory(_c: *const ClosureHeader, this: JsThis
 
 #[test]
 fn array_stack_entry_refreshes_getter_factory_and_next_after_moving_collection() {
+    let restored_collections_before = crate::gc::collections_run();
     let _guard = CopyingNurseryTestGuard::new(1);
     let _age =
         crate::gc::tenuring::set_survivals_for_test(crate::gc::tenuring::GC_TENURING_SURVIVALS_MAX);
@@ -824,8 +822,8 @@ fn array_stack_entry_refreshes_getter_factory_and_next_after_moving_collection()
             "GetMethod, Call, Get(next), each once"
         );
         assert!(
-            COPIED.with(Cell::get) > 0,
-            "the test must move its live values"
+            crate::gc::collections_run() > restored_collections_before,
+            "page heap: the user code inside the call must run a collection"
         );
         assert_ne!(stack.next.to_bits(), TAG_UNDEFINED);
         let iterator = crate::value::js_nanbox_get_pointer(stack.payload) as *const ObjectHeader;

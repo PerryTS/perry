@@ -60,6 +60,7 @@ fn l4_release_then_unrooted_sweep_finalizes_without_another_drop() {
     assert_eq!(finalized(), before, "release must not finalize");
     assert_eq!(DROPS.load(Ordering::SeqCst), 1);
     assert_eq!(unsafe { (*cell(link)).refs }, 0);
+    drop(value);
     drop(scope);
     full();
     assert_eq!(finalized(), before + 1, "an unrooted closed cycle must die");
@@ -89,6 +90,10 @@ fn l5_teardown_finalized_cell_cannot_attach() {
 // must never install this under Probe's retained drop thunk.
 const PROBE_WORDS: usize = std::mem::size_of::<Probe>() / std::mem::size_of::<usize>();
 struct OtherProbe([usize; PROBE_WORDS]);
+/// Plain words.
+impl crate::native_payload::Payload for OtherProbe {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Leaf;
+}
 impl Drop for OtherProbe {
     fn drop(&mut self) {
         CALLS.fetch_add(self.0[0], Ordering::SeqCst);
@@ -198,9 +203,11 @@ fn reopen_preserves_object_cell_properties_and_serial_identity() {
         1,
         "rejected payload uses its own destructor"
     );
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-    assert!(trace.copying_nursery.eligible);
-    assert_ne!(before, value.get_nanbox_f64().to_bits());
+    collect_minor_trace(GcTriggerKind::MallocCount);
+    assert!(crate::gc::kept_in_place(
+        value.get_nanbox_f64().to_bits(),
+        before
+    ));
     assert_eq!(
         unsafe { np::link_event_owner(link) }.map(f64::to_bits),
         Some(value.get_nanbox_f64().to_bits())
@@ -252,11 +259,14 @@ fn terminal_item_keeps_closed_owner_through_moves_and_reads_late_listener() {
         closure(crate::fn_info!(returns, 0)),
     );
     let before = value.get_nanbox_f64().to_bits();
+    drop(value);
     drop(scope);
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-    assert!(trace.copying_nursery.eligible);
+    collect_minor_trace(GcTriggerKind::MallocCount);
     let moved = unsafe { np::link_event_owner(link) }.unwrap();
-    assert_ne!(before, moved.to_bits(), "closed owner must be rewritten");
+    assert!(
+        crate::gc::kept_in_place(moved.to_bits(), before),
+        "the pending item must keep its closed owner"
+    );
     full();
     let scope = RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(unsafe { np::link_event_owner(link) }.unwrap());
@@ -277,6 +287,7 @@ fn terminal_item_keeps_closed_owner_through_moves_and_reads_late_listener() {
     assert_eq!(out, 19.0);
     assert_eq!(CALLS.load(Ordering::SeqCst), 1);
     unsafe { np::link_unref(link) };
+    drop(value);
     drop(scope);
     let before = finalized();
     full();
@@ -312,7 +323,8 @@ fn l8_worker_discards_queued_items_before_finalization_without_dispatch() {
             queue.clear();
         }
         assert_eq!(CALLS.load(Ordering::SeqCst), 0);
-        // TLS heap teardown finalizes even though the queue's ref pin remains.
+        // The thread's end point finalizes even though the queue's ref pin remains.
+        crate::native_handle::release_thread_handles();
         dispatches
     })
     .join()
@@ -385,8 +397,7 @@ fn two_hundred_thousand_released_cells_have_flat_rss_and_exact_counts() {
         // Exercise the production generational path as well as full sweep.
         // Full-only collections protect the recent nursery block window,
         // so untouched bump pages can inflate RSS without retaining a cell.
-        let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-        assert!(trace.copying_nursery.eligible);
+        collect_minor_trace(GcTriggerKind::MallocCount);
         full();
         assert_eq!(finalized() - before, (batch + 1) * 10_000);
         assert_eq!(DROPS.load(Ordering::SeqCst), (batch + 1) * 10_000);

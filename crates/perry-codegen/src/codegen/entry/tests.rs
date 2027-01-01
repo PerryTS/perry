@@ -783,7 +783,7 @@ fn dylib_closures_keep_native_roots() {
     // dylib keeps the same native-root lowering as an executable. Demoting
     // dylibs to shadow frames would leave the provider gate exercising a
     // lowering production never ships.
-    let _native = crate::codegen::helpers::NativeRootsPin::native();
+    let _native = crate::codegen::helpers::NativeRootsPin::scan();
     let mut module = empty_module();
     module.init.push(Stmt::Let {
         lexical: false,
@@ -830,8 +830,8 @@ fn dylib_closures_keep_native_roots() {
         .find(|body| body.starts_with("double @perry_closure_") && body.contains("__1("))
         .unwrap_or_else(|| panic!("missing closure body in dylib IR:\n{ir}"));
     assert!(
-        closure.contains("gc \"statepoint-example\""),
-        "dylib closure must keep the native statepoint lowering:\n{closure}"
+        closure.contains("\"perry-inline-carrier\""),
+        "dylib closure must keep the scan lowering:\n{closure}"
     );
     assert!(
         !closure.contains("call ptr @js_shadow_frame_enter(i32 "),

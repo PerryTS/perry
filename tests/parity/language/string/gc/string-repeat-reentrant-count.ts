@@ -4,7 +4,7 @@
 // borrow named retired from-space and the result was copied out of garbage
 // ("repeat [invalid utf8]" under the instruments below). Keep the reentrant
 // count shapes under moving-GC pressure so the ordering contract stays gated.
-// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_SCHEDULE_SEED=8427 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 
 // Allocate hard enough inside the callback to reach loop back-edge safepoints
 // while the receiver is still young.

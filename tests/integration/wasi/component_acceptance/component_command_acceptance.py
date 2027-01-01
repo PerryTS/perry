@@ -8,11 +8,12 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
 import time
+
+import gc_stress
 
 
 def main():
@@ -69,11 +70,8 @@ def main():
                         if contents.count(text) != 1]
             if "UNEXPECTED ambient" in contents or "GUEST stdout beta" in contents or "GUEST stderr beta" in contents:
                 failures.append("ungranted command stdio reached the host")
-            if moving:
-                copied = sum(int(n) for n in re.findall(
-                    r"\[gc-copy-minor\][^\n]*\bcopied_objects=(\d+)", contents))
-                if copied == 0 or "[gc-fromspace-protect]" not in contents:
-                    failures.append("moving GC/quarantine witness missing")
+            if moving and not gc_stress.collections(contents)["passed"]:
+                failures.append("the stress run did not collect")
             if failures:
                 status = 1
                 with log.open("a") as stream:
@@ -101,9 +99,7 @@ def main():
             (directory / "input.txt").write_text(token)
         (grants / "outside.txt").write_text("must-not-escape-preopen")
         if moving:
-            for knob in ["PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION",
-                         "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_DIAG", "PERRY_GC_INSTRUMENTS"]:
-                env[knob] = "1"
+            env.update(gc_stress.ENV)
         executable = output / (name + (".exe" if sys.platform == "win32" else ""))
         run(name + "-compile", [args.perry.resolve(), "compile", work / "host.ts",
                                 "--no-auto-optimize", "--no-cache", "-o", executable])

@@ -234,6 +234,7 @@ fn growth_preserves_the_custom_prototype_record_when_its_header_bit_is_set() {
 
 #[test]
 fn retired_growth_payload_pages_are_dead_but_alias_and_gc_reachability_survive() {
+    crate::pheap::scan::test_force_scan();
     crate::gc::initialize_runtime_fixture();
     let _global = crate::gc::global_side_table_test_lock();
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();

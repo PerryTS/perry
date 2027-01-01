@@ -174,6 +174,7 @@ fn a_tracking_view_becomes_a_fixed_uint8array() {
 /// survives a collection on its own root.
 #[test]
 fn source_and_result_survive_collection() {
+    crate::pheap::scan::test_force_scan();
     let _lock = crate::gc::global_side_table_test_lock();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -221,6 +222,7 @@ fn counted(len: usize) -> f64 {
 /// with the buffer that holds them last.
 #[test]
 fn native_bytes_move() {
+    crate::pheap::scan::test_force_scan();
     let Some(_isolated) = crate::test_support::isolated_process_guard() else {
         return;
     };

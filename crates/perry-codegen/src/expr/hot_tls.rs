@@ -5,7 +5,7 @@
 //! platform the pthread TSD array is addressable straight from
 //! `TPIDRRO_EL0`, which is how `pthread_getspecific` itself works. Runtime
 //! entries that do nothing but that lookup plus one load or store — the
-//! once-per-allocating-activation `js_inline_arena_state`, and the agent
+//! once-per-allocating-activation `js_pheap_states`, and the agent
 //! pointer block read (`agent_ptr.rs`) — have the lookup emitted here
 //! instead:
 //!
@@ -16,8 +16,7 @@
 //!   …    = load / store [hot + FIELD_OFFSET]
 //! ```
 //!
-//! Every miss — no key, unpublished slot, or (for the arena state) a state
-//! block the runtime has not lazily initialised — takes the runtime call it
+//! Every miss (no key, unpublished slot) takes the runtime call it
 //! replaces, so the two paths are equivalent by construction. The `mrs` is an
 //! `asm sideeffect`: LLVM must not hoist or CSE a thread pointer across a
 //! point where execution can resume on another thread (the same discipline
@@ -30,9 +29,6 @@
 
 use super::FnCtx;
 use crate::types::{I8, I64, PTR};
-
-/// `HotTls::inline_state` — see `tls_hot::HOT_TLS_INLINE_STATE_OFFSET`.
-pub(crate) const HOT_TLS_INLINE_STATE_OFFSET: &str = "8";
 
 /// Is the inline hot-cache access available for this compile's target?
 pub(crate) fn inline_hot_tls_enabled(ctx: &FnCtx<'_>) -> bool {
@@ -91,35 +87,4 @@ pub(crate) fn emit_hot_tls_lookup(ctx: &mut FnCtx<'_>, stem: &str) -> HotTlsLook
 /// Address of the cache field at `offset` bytes, in the current (fast) block.
 pub(crate) fn hot_tls_field(ctx: &mut FnCtx<'_>, hot: &str, offset: &str) -> String {
     ctx.block().gep(I8, hot, &[(I64, offset)])
-}
-
-#[cfg(test)]
-mod layout_tie_tests {
-    //! The offsets below are string literals in THIS crate, while the struct
-    //! they index lives in `perry-runtime`, which this crate does not depend
-    //! on. `tls_hot.rs`'s `const _: () = assert!(offset_of!(..) == ..)` pins the
-    //! runtime constant to the struct, so a field REORDER fails to compile —
-    //! but the natural fix is to update that constant, which leaves the string
-    //! here stale and still compiling. Generated code would then load the wrong
-    //! field of a GC-visible cell. Tie the two together by reading the source.
-
-    fn runtime_offset(name: &str) -> usize {
-        let src = include_str!("../../../perry-runtime/src/tls_hot.rs");
-        let needle = format!("pub const {name}: usize = ");
-        let rest = src
-            .split_once(&needle)
-            .unwrap_or_else(|| panic!("{name} not found in tls_hot.rs — was it renamed?"))
-            .1;
-        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        digits.parse().expect("offset is a decimal literal")
-    }
-
-    #[test]
-    fn hot_tls_layout_is_what_codegen_assumes() {
-        assert_eq!(
-            super::HOT_TLS_INLINE_STATE_OFFSET.parse::<usize>().unwrap(),
-            runtime_offset("HOT_TLS_INLINE_STATE_OFFSET"),
-            "codegen emits a stale HotTls::inline_state offset",
-        );
-    }
 }

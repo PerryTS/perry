@@ -84,3 +84,39 @@ fn each_thread_registers_its_own_scanner() {
         .join()
         .expect("the second thread finishes");
 }
+
+/// Asserts, on a fresh thread where nothing has registered a scanner, that a
+/// value only `hold` keeps survives a collection.
+pub(crate) fn survives(hold: fn(f64)) {
+    std::thread::spawn(move || {
+        allocate("held", hold);
+        allocate("control", |_| {});
+        let before = collections();
+        unsafe { js_gc_collect() };
+        unsafe { js_gc_collect() };
+        assert!(collections() >= before + 2, "the collections did not run");
+        assert!(!probe_is_live("control"), "the control was not collected");
+        assert!(probe_is_live("held"), "the value was collected");
+    })
+    .join()
+    .expect("the value perry-ui keeps survives");
+}
+
+/// A program makes its states and key handlers before it opens a window, and
+/// no backend has registered the scanner then.
+#[test]
+fn a_state_made_before_the_window_survives() {
+    survives(|value| {
+        state_create(value);
+    });
+}
+
+#[test]
+fn a_key_down_handler_set_before_the_window_survives() {
+    survives(|value| crate::key_dispatch::set_on_key_down(7, value));
+}
+
+#[test]
+fn a_key_up_handler_set_before_the_window_survives() {
+    survives(|value| crate::key_dispatch::set_on_key_up(7, value));
+}

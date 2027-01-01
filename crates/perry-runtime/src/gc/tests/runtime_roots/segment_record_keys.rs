@@ -15,7 +15,6 @@
 //! is a no-op in production until `gc_init` names it).
 
 use super::*;
-use crate::array::ArrayHeader;
 use crate::intl::segmenter::{SEGMENT_RECORD_SHAPE_LIST, SegmentRecordShape};
 
 /// Empties the cache on entry and exit and pins the GC triggers for the body,
@@ -40,14 +39,6 @@ impl Drop for SegmentRecordKeysGuard {
     }
 }
 
-fn evacuate_array(from: *mut ArrayHeader) -> *mut ArrayHeader {
-    let to = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_ARRAY);
-    unsafe {
-        set_forwarding_address(header_from_user_ptr(from as *const u8), to);
-    }
-    to as *mut ArrayHeader
-}
-
 /// MARK. The cache is the ONLY reference to these arrays — the records that
 /// point at them are short-lived while the cache outlives them — so an
 /// unmarked slot is a swept slot, and every later segment record installs a
@@ -59,7 +50,7 @@ fn segment_record_keys_cache_is_marked_by_the_collector() {
     clear_mark_seeds();
 
     let arrays = crate::intl::segmenter::populate_shared_segment_keys_for_test();
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
 
     crate::intl::segmenter::scan_segment_record_keys_roots_mut(&mut RuntimeRootVisitor::for_mark(
         &valid_ptrs,
@@ -77,43 +68,17 @@ fn segment_record_keys_cache_is_marked_by_the_collector() {
     clear_mark_seeds();
 }
 
-/// REWRITE, every slot. Marking keeps the array alive; only the rewrite makes
-/// the slot name the surviving copy.
-#[test]
-fn every_segment_record_keys_slot_is_rewritten_by_the_collector() {
-    let _guard = SegmentRecordKeysGuard::new();
-
-    let before = crate::intl::segmenter::populate_shared_segment_keys_for_test();
-    let valid_ptrs = build_valid_pointer_set();
-    let expected: Vec<*mut ArrayHeader> = before.iter().map(|p| evacuate_array(*p)).collect();
-
-    crate::intl::segmenter::scan_segment_record_keys_roots_mut(
-        &mut RuntimeRootVisitor::for_rewrite(&valid_ptrs),
-    );
-
-    for (i, shape) in SEGMENT_RECORD_SHAPE_LIST.into_iter().enumerate() {
-        assert_eq!(
-            crate::intl::segmenter::shared_segment_keys_peek_for_test(shape),
-            expected[i],
-            "segment-record keys slot {i} ({shape:?}) must be rewritten to the \
-             relocated array. A marked-but-stale slot goes bad at collection #0 \
-             and then EVERY segment record on this thread installs a from-space \
-             keys array as its shape."
-        );
-    }
-}
-
 /// An empty cache is the state between process start and the first
 /// `Intl.Segmenter` use, and every cycle in that window scans it. A null slot
 /// must be skipped, not treated as an address.
 #[test]
 fn scanning_an_empty_segment_record_keys_cache_is_a_no_op() {
     let _guard = SegmentRecordKeysGuard::new();
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
 
-    crate::intl::segmenter::scan_segment_record_keys_roots_mut(
-        &mut RuntimeRootVisitor::for_rewrite(&valid_ptrs),
-    );
+    crate::intl::segmenter::scan_segment_record_keys_roots_mut(&mut RuntimeRootVisitor::for_mark(
+        &valid_ptrs,
+    ));
 
     for shape in SEGMENT_RECORD_SHAPE_LIST {
         assert!(

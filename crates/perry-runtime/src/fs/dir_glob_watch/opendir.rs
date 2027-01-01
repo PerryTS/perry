@@ -70,7 +70,9 @@ fn js_fs_opendir_value_inner(
             }
             crate::cold_sort::sort_by(&mut items, |a, b| a.0.cmp(&b.0));
         }
-        let mut entries = Vec::new();
+        // The building of the next entry can collect: the list roots the finished ones.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let mut entries = crate::gc::RootedValues::new(&scope);
         for (name, parent, nested, kind) in &items {
             entries.push(build_dirent_object(
                 name,
@@ -80,6 +82,13 @@ fn js_fs_opendir_value_inner(
                 *kind,
             ));
         }
-        Ok(build_dir_object(alloc_dir_state(entries), &path))
+        Ok(build_dir_object(
+            alloc_dir_state(entries.iter().collect()),
+            &path,
+        ))
     }
 }
+
+#[cfg(test)]
+#[path = "opendir_birth_tests.rs"]
+mod birth_tests;

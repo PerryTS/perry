@@ -38,7 +38,7 @@ fn is_present(value: f64) -> bool {
 fn rooted_captures<'s>(
     scope: &'s perry_runtime::gc::RuntimeHandleScope,
     closure: *const ClosureHeader,
-) -> Vec<perry_runtime::gc::RuntimeHandle<'s>> {
+) -> perry_runtime::gc::RootedSlice<'s> {
     let values: Vec<f64> = (0..CAPTURES)
         .map(|slot| js_closure_get_capture_f64(closure, slot))
         .collect();

@@ -23,7 +23,7 @@ standard library and the extensions.
 ## The class of an entry
 
 The [sidecar](https://github.com/PerryTS/perry/blob/main/crates/perry-gc-effects/README.md) has the
-columns `throw_class` and `passes`. The class is the most that the runtime **itself** can throw when
+columns `throw_class`, `passes` and `births_native`. The class is the most that the runtime **itself** can throw when
 that function is called:
 
 `none` < `core` < `passes` < `open`

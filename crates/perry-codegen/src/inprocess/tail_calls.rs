@@ -124,25 +124,14 @@ struct Site {
 }
 
 enum Shape {
-    /// The `ret` follows the call, after dead stores and the frame pop.
-    Direct {
-        dead_stores: Vec<LLVMValueRef>,
-        pop: Option<FramePop>,
-    },
+    /// The `ret` follows the call, after dead stores.
+    Direct { dead_stores: Vec<LLVMValueRef> },
     /// Branches lead through blocks of phis to the `ret`, `first` being the
     /// call block's successor.
     Branch {
         dead_stores: Vec<LLVMValueRef>,
         first: LLVMBasicBlockRef,
-        pop: Option<FramePop>,
     },
-}
-
-/// A shadow frame's pop before its `ret`: the handle load and the call.
-#[derive(Clone, Copy)]
-struct FramePop {
-    load: LLVMValueRef,
-    pop: LLVMValueRef,
 }
 
 unsafe fn apply_function(f: LLVMValueRef) -> Vec<LLVMValueRef> {
@@ -161,48 +150,19 @@ unsafe fn apply_function(f: LLVMValueRef) -> Vec<LLVMValueRef> {
             }
             block = LLVMGetNextBasicBlock(block);
         }
-        // Every `ret` of a function with a shadow frame pops it, so either
-        // all sites pop or none does; only then may its slots be bound into
-        // the frame, which the pop releases before the jump.
-        let popped = sites.iter().all(|site| site.pops());
-        if sites.is_empty() || frame_escapes(f, popped) {
+        if sites.is_empty() || frame_escapes(f) {
             return Vec::new();
         }
         let ctx = LLVMGetModuleContext(LLVMGetGlobalParent(f));
-        let builder = LLVMCreateBuilderInContext(ctx);
         for site in &sites {
             let direct = match site.shape {
-                Shape::Direct {
-                    ref dead_stores,
-                    pop,
-                } => {
+                Shape::Direct { ref dead_stores } => {
                     dead_stores
                         .iter()
                         .for_each(|&s| LLVMInstructionEraseFromParent(s));
-                    if let Some(pop) = pop {
-                        // The frame ends before the jump: nothing of it is
-                        // read after the call, and the callee roots its own
-                        // arguments before it can collect.
-                        LLVMInstructionRemoveFromParent(pop.load);
-                        LLVMInstructionRemoveFromParent(pop.pop);
-                        LLVMPositionBuilderBefore(builder, site.call);
-                        LLVMInsertIntoBuilder(builder, pop.load);
-                        LLVMInsertIntoBuilder(builder, pop.pop);
-                    }
                     true
                 }
-                Shape::Branch {
-                    ref dead_stores,
-                    first,
-                    pop: Some(pop),
-                } => {
-                    dead_stores
-                        .iter()
-                        .for_each(|&s| LLVMInstructionEraseFromParent(s));
-                    return_here(builder, site.call, first, Some(pop));
-                    true
-                }
-                Shape::Branch { pop: None, .. } => false,
+                Shape::Branch { .. } => false,
             };
             let equal =
                 LLVMGlobalGetValueType(LLVMGetCalledValue(site.call)) == LLVMGlobalGetValueType(f);
@@ -214,17 +174,8 @@ unsafe fn apply_function(f: LLVMValueRef) -> Vec<LLVMValueRef> {
             LLVMSetTailCallKind(site.call, kind);
             add_gc_leaf(ctx, site.call);
         }
-        LLVMDisposeBuilder(builder);
     }
     sites.into_iter().map(|site| site.call).collect()
-}
-
-impl Site {
-    fn pops(&self) -> bool {
-        match self.shape {
-            Shape::Direct { pop, .. } | Shape::Branch { pop, .. } => pop.is_some(),
-        }
-    }
 }
 
 /// Return right after each `tail` call that the optimizer merged into a
@@ -240,7 +191,7 @@ pub(super) fn return_in_place(module: &Module<'_>) {
                 && has_fn_string_attr(f, crate::function::PROPER_TAIL_CALLS_ATTR)
             {
                 for (call, first) in merged_tail_calls(f) {
-                    return_here(builder, call, first, None);
+                    return_here(builder, call, first);
                 }
             }
             f = LLVMGetNextFunction(f);
@@ -259,11 +210,7 @@ unsafe fn merged_tail_calls(f: LLVMValueRef) -> Vec<(LLVMValueRef, LLVMBasicBloc
                 if !LLVMIsACallInst(inst).is_null()
                     && LLVMGetTailCallKind(inst) == LLVMTailCallKind::LLVMTailCallKindTail
                     && calls_js_body(f, inst)
-                    && let Some(Shape::Branch {
-                        dead_stores,
-                        first,
-                        pop: None,
-                    }) = returned(inst)
+                    && let Some(Shape::Branch { dead_stores, first }) = returned(inst)
                     && dead_stores.is_empty()
                 {
                     found.push((inst, first));
@@ -276,26 +223,13 @@ unsafe fn merged_tail_calls(f: LLVMValueRef) -> Vec<(LLVMValueRef, LLVMBasicBloc
     found
 }
 
-/// Give the call's block its own copy of the frame pop and `ret`, in place
-/// of the branch toward the shared ones, so the pop can precede the call.
-unsafe fn return_here(
-    builder: LLVMBuilderRef,
-    call: LLVMValueRef,
-    first: LLVMBasicBlockRef,
-    pop: Option<FramePop>,
-) {
+/// Give the call's block its own copy of the `ret`, in place of the branch
+/// toward the shared one.
+unsafe fn return_here(builder: LLVMBuilderRef, call: LLVMValueRef, first: LLVMBasicBlockRef) {
     unsafe {
         let block = LLVMGetInstructionParent(call);
         LLVMInstructionEraseFromParent(LLVMGetBasicBlockTerminator(block));
         drop_incoming(first, block);
-        if let Some(pop) = pop {
-            LLVMPositionBuilderBefore(builder, call);
-            let load = LLVMInstructionClone(pop.load);
-            LLVMInsertIntoBuilder(builder, load);
-            let popped = LLVMInstructionClone(pop.pop);
-            LLVMSetOperand(popped, 0, load);
-            LLVMInsertIntoBuilder(builder, popped);
-        }
         LLVMPositionBuilderAtEnd(builder, block);
         if LLVMGetTypeKind(LLVMTypeOf(call)) == llvm_sys::LLVMTypeKind::LLVMVoidTypeKind {
             LLVMBuildRetVoid(builder);
@@ -363,7 +297,7 @@ unsafe fn calls_js_body(f: LLVMValueRef, call: LLVMValueRef) -> bool {
 }
 
 /// Whether the caller returns `call`'s result and nothing else happens after
-/// it but stores into stack slots and the pop of its shadow frame.
+/// it but stores into stack slots.
 unsafe fn returned(call: LLVMValueRef) -> Option<Shape> {
     unsafe {
         let returns = |ret: LLVMValueRef, value: LLVMValueRef| {
@@ -372,25 +306,14 @@ unsafe fn returned(call: LLVMValueRef) -> Option<Shape> {
         };
         let mut dead_stores = Vec::new();
         let mut next = LLVMGetNextInstruction(call);
-        let mut slot_sets = false;
-        loop {
-            let slot_set = calls_named(next, b"js_shadow_slot_set");
-            let store = !LLVMIsAStoreInst(next).is_null()
-                && !LLVMIsAAllocaInst(LLVMGetOperand(next, 1)).is_null();
-            if !(store || slot_set) {
-                break;
-            }
-            slot_sets |= slot_set;
+        while !LLVMIsAStoreInst(next).is_null()
+            && !LLVMIsAAllocaInst(LLVMGetOperand(next, 1)).is_null()
+        {
             dead_stores.push(next);
             next = LLVMGetNextInstruction(next);
         }
-        let (pop, after) = frame_pop(next);
-        if returns(after, call) {
-            // A shadow slot write is dead only once its frame is popped.
-            if slot_sets && pop.is_none() {
-                return None;
-            }
-            return Some(Shape::Direct { dead_stores, pop });
+        if returns(next, call) {
+            return Some(Shape::Direct { dead_stores });
         }
         let mut from = LLVMGetInstructionParent(call);
         let mut value = call;
@@ -417,41 +340,15 @@ unsafe fn returned(call: LLVMValueRef) -> Option<Shape> {
             if !carried.is_null() {
                 value = carried;
             }
-            let (pop, after) = frame_pop(next);
-            if returns(after, value) {
-                if slot_sets && pop.is_none() {
-                    return None;
-                }
+            if returns(next, value) {
                 return Some(Shape::Branch {
                     dead_stores,
                     first: first?,
-                    pop,
                 });
             }
             from = to;
         }
         None
-    }
-}
-
-/// `%h = load i64, ptr %slot` and `call void @..shadow_frame_pop(i64 %h)` at
-/// `at`, and the instruction after them; else `None` and `at` itself.
-unsafe fn frame_pop(at: LLVMValueRef) -> (Option<FramePop>, LLVMValueRef) {
-    unsafe {
-        if LLVMIsALoadInst(at).is_null() || LLVMIsAAllocaInst(LLVMGetOperand(at, 0)).is_null() {
-            return (None, at);
-        }
-        let pop = LLVMGetNextInstruction(at);
-        if !(calls_named(pop, b"js_shadow_frame_pop")
-            || calls_named(pop, b"__perry_shadow_frame_pop"))
-            || LLVMGetOperand(pop, 0) != at
-        {
-            return (None, at);
-        }
-        (
-            Some(FramePop { load: at, pop }),
-            LLVMGetNextInstruction(pop),
-        )
     }
 }
 
@@ -482,13 +379,13 @@ unsafe fn has_fn_string_attr(f: LLVMValueRef, key: &str) -> bool {
 }
 
 /// Whether any stack slot's address leaves the frame.
-unsafe fn frame_escapes(f: LLVMValueRef, popped: bool) -> bool {
+unsafe fn frame_escapes(f: LLVMValueRef) -> bool {
     unsafe {
         let mut block = LLVMGetFirstBasicBlock(f);
         while !block.is_null() {
             let mut inst = LLVMGetFirstInstruction(block);
             while !inst.is_null() {
-                if !LLVMIsAAllocaInst(inst).is_null() && address_escapes(inst, popped) {
+                if !LLVMIsAAllocaInst(inst).is_null() && address_escapes(inst) {
                     return true;
                 }
                 inst = LLVMGetNextInstruction(inst);
@@ -499,7 +396,7 @@ unsafe fn frame_escapes(f: LLVMValueRef, popped: bool) -> bool {
     }
 }
 
-unsafe fn address_escapes(address: LLVMValueRef, popped: bool) -> bool {
+unsafe fn address_escapes(address: LLVMValueRef) -> bool {
     unsafe {
         let mut use_ = LLVMGetFirstUse(address);
         while !use_.is_null() {
@@ -508,9 +405,8 @@ unsafe fn address_escapes(address: LLVMValueRef, popped: bool) -> bool {
             // address inside it that is itself contained.
             let contained = !LLVMIsALoadInst(user).is_null()
                 || (!LLVMIsAStoreInst(user).is_null() && LLVMGetOperand(user, 0) != address)
-                || (!LLVMIsAGetElementPtrInst(user).is_null() && !address_escapes(user, popped))
-                || lent_for_the_call(user, address)
-                || (popped && bound_into_frame(user, address));
+                || (!LLVMIsAGetElementPtrInst(user).is_null() && !address_escapes(user))
+                || lent_for_the_call(user, address);
             if !contained {
                 return true;
             }
@@ -531,27 +427,6 @@ const BORROWING_HELPERS: &[&str] = &[
     // (`object/literal_constructor.rs`).
     "js_literal_shape_initialize",
 ];
-
-/// `user` binds `address` into the function's own shadow frame.
-unsafe fn bound_into_frame(user: LLVMValueRef, address: LLVMValueRef) -> bool {
-    unsafe { calls_named(user, b"js_shadow_slot_bind") && LLVMGetCalledValue(user) != address }
-}
-
-/// `inst` is a direct call to the function `name`.
-unsafe fn calls_named(inst: LLVMValueRef, name: &[u8]) -> bool {
-    unsafe {
-        if inst.is_null() || LLVMIsACallInst(inst).is_null() {
-            return false;
-        }
-        let callee = LLVMGetCalledValue(inst);
-        if LLVMIsAFunction(callee).is_null() {
-            return false;
-        }
-        let mut len = 0;
-        let found = LLVMGetValueName2(callee, &mut len);
-        std::slice::from_raw_parts(found.cast::<u8>(), len) == name
-    }
-}
 
 /// `user` is a call that passes `address` as an argument to a helper that
 /// borrows it, or a lifetime marker.

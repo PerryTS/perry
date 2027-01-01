@@ -1,8 +1,9 @@
-// parity-env: PERRY_GC_BUDGETED_OLD_RECLAIM=1 PERRY_GC_MAJOR_PACING_FLOOR_MB=1 PERRY_GC_MAJOR_PACING_GROWTH=1
+// parity-gc: verify
+// parity-env: PHEAP_STRESS=everyslow PHEAP_FULL_EVERY=3
 // #11929/#11960: the default crossover must select stable shadow homes.
-// Microtask turns advance budgeted full cycles; big() fills 200 homes with
-// fresh objects during intervening mutator windows. Its final reads and gc()
-// also exercise evacuation/rewrite. The runtime proof pins the marking phase.
+// Every third young collection opens a marking cycle; big() fills 200 homes
+// with fresh objects while cycles are open. Its final reads show whether a
+// home was missed.
 declare function gc(): void;
 function sink(x: any): any { return x; }
 const pressure: Uint8Array[] = [];

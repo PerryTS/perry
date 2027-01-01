@@ -779,58 +779,57 @@ mod by_name_method_closure_tests {
         );
     }
 
-    /// #8809: each method closure's root store must DOMINATE the
-    /// `js_object_set_field_by_name` that installs it, not follow it.
-    ///
-    /// The installer is a collection point — it can run a user setter or a
-    /// Proxy trap, and by the time it returns the closure is reachable from the
-    /// object, so an evacuating minor MOVES it. Rooting afterwards publishes
-    /// the pre-move register into a slot the collector scans, and the deferred
-    /// patch loop then writes the receiver into abandoned from-space: the
-    /// surviving copy's method runs with `this` unset. That was the shipped
-    /// state until this test existed.
-    ///
-    /// Asserted positionally over the emitted lines rather than by counting
-    /// calls: the count is identical in both orderings, which is exactly why
-    /// #7192's sweep did not catch this one.
+    /// #8809: a method closure is installed out of its root slot, so the slot
+    /// holds it before `js_object_set_field_by_name` can collect. Where a
+    /// target has no scan of registers (wasm), the slot is what keeps the
+    /// closure for the patch loop. The birth itself is inline and has a cold
+    /// arm at the end of the function, so the test reads the install and not
+    /// the text below the allocation call.
     #[test]
     fn a_method_closure_is_rooted_before_it_is_installed() {
         let _pin = pin_routing("0");
         let ir = build_fn(&method_literal_ir());
         let lines: Vec<&str> = ir.lines().collect();
-        let closure_allocs: Vec<usize> = lines
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| l.contains("@js_closure_alloc"))
-            .map(|(i, _)| i)
-            .collect();
-        assert_eq!(
-            closure_allocs.len(),
-            2,
-            "the fixture's two method closures must each be allocated here:\n{ir}"
-        );
-        for alloc in closure_allocs {
-            let root = lines[alloc..]
+        let mut slots = Vec::new();
+        for (at, line) in lines.iter().enumerate() {
+            if !line.contains("call void @js_object_set_field_by_name(") {
+                continue;
+            }
+            let value = line
+                .rsplit("double ")
+                .next()
+                .and_then(|v| v.strip_suffix(')'))
+                .expect("the installed value");
+            let block = lines[..at]
                 .iter()
-                .position(|l| {
-                    l.starts_with("store ptr addrspace(1) %") || l.starts_with("store i64 %")
-                })
-                .unwrap_or_else(|| {
-                    panic!("no root store below the closure allocation on line {alloc}:\n{ir}")
-                });
-            let install = lines[alloc..]
+                .rposition(|l| l.ends_with(':'))
+                .expect("the block of the install");
+            // A fresh object is installed from its register: nothing reads it later.
+            let reload = format!("{value}.xnr = load i64, ptr ");
+            let Some((read, slot)) = lines[block..at]
                 .iter()
-                .position(|l| l.contains("@js_object_set_field_by_name("))
-                .unwrap_or_else(|| {
-                    panic!("no by-name install below the closure allocation on line {alloc}:\n{ir}")
-                });
+                .enumerate()
+                .find_map(|(n, l)| Some((n, l.strip_prefix(reload.as_str())?)))
+            else {
+                continue;
+            };
             assert!(
-                root < install,
-                "the closure allocated on line {alloc} is installed before its root store \
-                 (root +{root}, install +{install}) — that is #7192's shape and it publishes \
-                 a moved-from address:\n{ir}"
+                lines[block..block + read]
+                    .iter()
+                    .any(|l| l.starts_with("store i64 %") && l.ends_with(&format!(", ptr {slot}"))),
+                "line {at} installs {slot} before the closure is stored there:\n{ir}"
             );
+            slots.push(slot);
         }
+        assert_eq!(
+            slots.len(),
+            2,
+            "each of the two method closures is installed out of its root slot:\n{ir}"
+        );
+        assert_ne!(
+            slots[0], slots[1],
+            "both closures are live to the end:\n{ir}"
+        );
     }
 
     /// The rooting shape, read off the IR. Three GC values are live across the
@@ -851,7 +850,7 @@ mod by_name_method_closure_tests {
         let releases: Vec<usize> = tail
             .lines()
             .enumerate()
-            .filter(|(_, l)| l.starts_with("store ptr addrspace(1) null, ptr %"))
+            .filter(|(_, l)| l.starts_with("%xnr.b") && l.ends_with("= bitcast double 0.0 to i64"))
             .map(|(i, _)| i)
             .collect();
         assert_eq!(

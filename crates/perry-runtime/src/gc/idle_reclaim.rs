@@ -205,6 +205,8 @@ impl StartReason {
 
 #[derive(Default)]
 struct IdleReclaimState {
+    /// The bytes in use when the reducer started the marking cycle that is open.
+    marker_attempt: Option<usize>,
     /// Collections not started by the reducer, as of the last observation.
     last_seen_external: u64,
     /// Reducer clock (ms) at the last time `last_seen_external` changed.
@@ -525,7 +527,6 @@ pub(super) fn note_cycle_completed(freed_bytes: u64) {
     let external = external_collections();
     // The sweep that just ran is what makes old-page `dead_bytes` current,
     // which is what the compaction's selection reads.
-    super::idle_compact::note_reclaim_full_completed();
     let after = old_gen_occupancy();
     STATE.with(|s| {
         let mut st = s.borrow_mut();
@@ -633,6 +634,34 @@ fn drive_active_cycle(deadline_ms: u64) -> ParkVerdict {
     }
 }
 
+/// The reducer's marking cycle is over, swept here or by the program's births.
+fn settle_marker_attempt() {
+    // The state is released first: `note_cycle_completed` borrows it.
+    let attempt = STATE.with(|s| s.borrow_mut().marker_attempt.take());
+    if let Some(before) = attempt {
+        note_cycle_completed(before.saturating_sub(crate::pheap::used_bytes()) as u64);
+    }
+}
+
+/// R-IDLE-SLICES: drive an open marking cycle and the sweep after it, one page at
+/// a time, until it is over, a wake arrives or the caller's timer is due.
+fn drive_marker(deadline_ms: u64) -> ParkVerdict {
+    while policy::park_marker::owes_work() {
+        if crate::event_pump::main_thread_wake_pending() {
+            YIELDS.fetch_add(1, Ordering::Relaxed);
+            return ParkVerdict::Resume;
+        }
+        if now_ms() >= deadline_ms {
+            return ParkVerdict::Resume;
+        }
+        policy::park_marker::step();
+        SLICES.fetch_add(1, Ordering::Relaxed);
+    }
+    settle_marker_attempt();
+    park_purge("park-marker");
+    ParkVerdict::Resume
+}
+
 /// The park's trim + forced purge after a full (completed in this park, by the
 /// park's synchronous full, or owed by one completed elsewhere): pays and
 /// clears R-COMPLETION-OWES-PURGE's flag.
@@ -644,6 +673,22 @@ fn park_purge(after: &'static str) {
     }
 }
 
+/// Memory owed to the system where no helper thread runs (`give_back`): a region
+/// at a time, as [`drive_marker`] sweeps. None: nothing is owed here.
+fn pay_give_back(deadline_ms: u64) -> Option<ParkVerdict> {
+    super::give_back::settle();
+    if !super::give_back::owed_here() {
+        return None;
+    }
+    while super::give_back::owed_here()
+        && !crate::event_pump::main_thread_wake_pending()
+        && now_ms() < deadline_ms
+    {
+        super::give_back::portion();
+    }
+    Some(ParkVerdict::Resume)
+}
+
 /// The park-site hook. `budget_ms` is how long the caller was about to park;
 /// the verdict says whether to park at all, and for how much of that budget.
 pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
@@ -652,6 +697,9 @@ pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
     }
     let mut now = now_ms();
     let deadline = now.saturating_add(budget_ms);
+    if let Some(verdict) = pay_give_back(deadline) {
+        return verdict;
+    }
     if !policy::gc_budgeted_cycle_active() && super::cycle_malloc_trim::park_purge_owed() {
         // R-COMPLETION-OWES-PURGE: a full completed outside a park (assists, a
         // safepoint step, a limit drain) left its pages to the allocator's
@@ -669,14 +717,10 @@ pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
         // cheapest time to finish it.
         return drive_active_cycle(deadline);
     }
-    // A full of ours has completed, so page `dead_bytes` are current. If the
-    // old-gen free list has outgrown what a non-moving sweep can hand back,
-    // this is where the moving collection that CAN hand it back runs
-    // (`gc/idle_compact.rs`); it is synchronous, so the timer budget computed
-    // by the caller is stale afterwards.
-    if super::idle_compact::maybe_compact(now) {
-        return ParkVerdict::Resume;
+    if policy::park_marker::owes_work() {
+        return drive_marker(deadline);
     }
+    settle_marker_attempt();
     // R-PARK-OWED (IDLEFULL1): old reclaim owed now, or owed by the next
     // activity period, is paid here in slices rather than by a synchronous full
     // inside that period. Not a reducer attempt: none of the reducer's gates
@@ -689,6 +733,9 @@ pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
                 "[gc-idle-reclaim] park-owed start why={why} old_in_use={} budget_ms={budget_ms}",
                 old_gen_occupancy()
             );
+        }
+        if policy::park_marker::owes_work() {
+            return drive_marker(deadline);
         }
         if !policy::gc_budgeted_cycle_active() {
             // R-PARK-AT-THRESHOLD-IS-SYNC: the arm was at its threshold and
@@ -703,6 +750,23 @@ pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
     let Some(reason) = start_reason(now) else {
         return ParkVerdict::Park(deadline.saturating_sub(now));
     };
+    // Full-only, the attempt is one synchronous full.
+    if crate::pheap::full_only() {
+        if !policy::gc_idle_reclaim_sync_may_start() {
+            START_BLOCKED.fetch_add(1, Ordering::Relaxed);
+            return ParkVerdict::Park(deadline.saturating_sub(now));
+        }
+        note_started(now, reason);
+        let before = crate::pheap::used_bytes();
+        if policy::park_marker::open(GcTriggerKind::IdleReclaim) {
+            STATE.with(|s| s.borrow_mut().marker_attempt = Some(before));
+            return drive_marker(deadline);
+        }
+        let freed = policy::gc_idle_reclaim_sync_full();
+        note_cycle_completed(freed);
+        park_purge("park-sync");
+        return ParkVerdict::Resume;
+    }
     if !policy::gc_idle_reclaim_try_start() {
         START_BLOCKED.fetch_add(1, Ordering::Relaxed);
         return ParkVerdict::Park(deadline.saturating_sub(now));

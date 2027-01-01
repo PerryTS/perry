@@ -36,8 +36,8 @@
     {
       "path": "crates/perry-runtime/src/string/concat.rs",
       "function": "append_chain_all_heap_strings",
-      "body_sha256": "71be2ae7d668877ca194ab56520140d8f8aeba63d5ad6469b366db1d6f169f92",
-      "claim": "Every non-heap operand returns through js_string_concat_chain before any header dereference; that full coercion path handles inline strings. Re-audited #13411: the numeric formatting helper extraction does not change these admission checks or the full-coercion chain fallback. Re-audited 2026-11-26 (string-length-cap): append_chain_all_heap_strings gains one check_string_length(total_u16) after the admission loop, so every non-heap operand has already returned through js_string_concat_chain; no header read or admission check changed.",
+      "body_sha256": "3322d8167ac4064bd416de3c8bf130b3e0d457488bc37ed25a1fc47b1aae2847",
+      "claim": "Every non-heap operand returns through js_string_concat_chain before any header dereference; that full coercion path handles inline strings. Re-audited #13411: the numeric formatting helper extraction does not change these admission checks or the full-coercion chain fallback. Re-audited 2026-11-26 (string-length-cap): append_chain_all_heap_strings gains one check_string_length(total_u16) after the admission loop, so every non-heap operand has already returned through js_string_concat_chain; no header read or admission check changed. Re-audited for the page heap: root handles are borrowed instead of copied; the heap-tag admission and the full-coercion fallback are unchanged.",
       "rule": "mask-cast",
       "support_files": [
         "crates/perry-runtime/src/string/concat.rs"
@@ -46,8 +46,8 @@
     {
       "path": "crates/perry-runtime/src/string/concat.rs",
       "function": "append_chain_all_heap_strings",
-      "body_sha256": "71be2ae7d668877ca194ab56520140d8f8aeba63d5ad6469b366db1d6f169f92",
-      "claim": "Every non-heap operand returns through js_string_concat_chain before any header dereference; that full coercion path handles inline strings. Re-audited #13411: the numeric formatting helper extraction does not change these admission checks or the full-coercion chain fallback. Re-audited 2026-11-26 (string-length-cap): append_chain_all_heap_strings gains one check_string_length(total_u16) after the admission loop, so every non-heap operand has already returned through js_string_concat_chain; no header read or admission check changed.",
+      "body_sha256": "3322d8167ac4064bd416de3c8bf130b3e0d457488bc37ed25a1fc47b1aae2847",
+      "claim": "Every non-heap operand returns through js_string_concat_chain before any header dereference; that full coercion path handles inline strings. Re-audited #13411: the numeric formatting helper extraction does not change these admission checks or the full-coercion chain fallback. Re-audited 2026-11-26 (string-length-cap): append_chain_all_heap_strings gains one check_string_length(total_u16) after the admission loop, so every non-heap operand has already returned through js_string_concat_chain; no header read or admission check changed. Re-audited for the page heap: root handles are borrowed instead of copied; the heap-tag admission and the full-coercion fallback are unchanged.",
       "rule": "heap-tag-only",
       "support_files": [
         "crates/perry-runtime/src/string/concat.rs"
@@ -148,8 +148,8 @@
     {
       "path": "crates/perry-runtime/src/object/canonical_keys.rs",
       "function": "prepare_old_parent_key",
-      "body_sha256": "ee48e2e2d7e0b330a1c258448e71acf16e4a825e225bf938e1e499556c332cb5",
-      "claim": "Only nursery heap strings need the existing GC tenure bit. Inline key slots have no object to tenure; their bits are retained.",
+      "body_sha256": "82e942589a33459aacaf149847dbd2dcf8353024efa2b8069aa8b64454830f2a",
+      "claim": "Takes the heap string address and does nothing with it: no header is read or written. An inline key slot returns first.",
       "rule": "heap-tag-only",
       "support_files": []
     },
@@ -232,8 +232,8 @@
     {
       "path": "crates/perry-runtime/src/string/concat_parts.rs",
       "function": "concat_parts_general",
-      "body_sha256": "4988fab7da266b81524278b8652f21be8eb1497329b6a3e9fc38799a68a27646",
-      "claim": "Only a part tagged exactly 0x7FFF (STRING_TAG) that passes is_valid_string_ptr is read as a StringHeader. Inline strings carry SHORT_STRING_TAG, miss that arm and the number arm, and reach js_jsvalue_to_string, which materializes a heap string that is then rooted; no inline payload is dereferenced as a header. Re-audited 2026-11-15 against d0f763f475 (#14658): the INT32 digit arm is deleted (a Number has one encoding); the exact-STRING_TAG arm and the js_jsvalue_to_string fallback are unchanged. Re-audited 2026-11-23 (raw-handle ratchet): the rooted piece is read through with_const_ptr at its use; the STRING_TAG + is_valid_string_ptr admission and the js_jsvalue_to_string fallback are unchanged. Re-audited 2026-11-26 (string-length-cap): one check_string_length(total_u16) after the part loop, before the allocation; no part read changed.",
+      "body_sha256": "596f22b5164db175feb233bfa46550605c10d6b7f60b1ea122d30ad64e134bf3",
+      "claim": "Only a part tagged exactly 0x7FFF (STRING_TAG) that passes is_valid_string_ptr is read as a StringHeader. Inline strings carry SHORT_STRING_TAG, miss that arm and the number arm, and reach js_jsvalue_to_string, which materializes a heap string that is then rooted; no inline payload is dereferenced as a header. Re-audited 2026-11-15 against d0f763f475 (#14658): the INT32 digit arm is deleted (a Number has one encoding); the exact-STRING_TAG arm and the js_jsvalue_to_string fallback are unchanged. Re-audited 2026-11-23 (raw-handle ratchet): the rooted piece is read through with_const_ptr at its use; the STRING_TAG + is_valid_string_ptr admission and the js_jsvalue_to_string fallback are unchanged. Re-audited 2026-11-26 (string-length-cap): one check_string_length(total_u16) after the part loop, before the allocation; no part read changed. Re-audited for the page heap: root handles are borrowed instead of copied; the STRING_TAG + is_valid_string_ptr admission and the js_jsvalue_to_string fallback are unchanged.",
       "rule": "mask-cast",
       "support_files": []
     },
@@ -342,8 +342,8 @@
     {
       "path": "crates/perry-runtime/src/string/concat_parts.rs",
       "function": "concat_parts_general",
-      "body_sha256": "4988fab7da266b81524278b8652f21be8eb1497329b6a3e9fc38799a68a27646",
-      "claim": "Only a part tagged exactly 0x7FFF (STRING_TAG) that passes is_valid_string_ptr is read as a StringHeader. Inline strings carry SHORT_STRING_TAG, miss that arm and the number arm, and reach js_jsvalue_to_string, which materializes a heap string that is then rooted; no inline payload is dereferenced as a header. Re-audited 2026-11-15 against d0f763f475 (#14658): the INT32 digit arm is deleted (a Number has one encoding); the exact-STRING_TAG arm and the js_jsvalue_to_string fallback are unchanged. Re-audited 2026-11-23 (raw-handle ratchet): the rooted piece is read through with_const_ptr at its use; the STRING_TAG + is_valid_string_ptr admission and the js_jsvalue_to_string fallback are unchanged. Re-audited 2026-11-26 (string-length-cap): one check_string_length(total_u16) after the part loop, before the allocation; no part read changed.",
+      "body_sha256": "596f22b5164db175feb233bfa46550605c10d6b7f60b1ea122d30ad64e134bf3",
+      "claim": "Only a part tagged exactly 0x7FFF (STRING_TAG) that passes is_valid_string_ptr is read as a StringHeader. Inline strings carry SHORT_STRING_TAG, miss that arm and the number arm, and reach js_jsvalue_to_string, which materializes a heap string that is then rooted; no inline payload is dereferenced as a header. Re-audited 2026-11-15 against d0f763f475 (#14658): the INT32 digit arm is deleted (a Number has one encoding); the exact-STRING_TAG arm and the js_jsvalue_to_string fallback are unchanged. Re-audited 2026-11-23 (raw-handle ratchet): the rooted piece is read through with_const_ptr at its use; the STRING_TAG + is_valid_string_ptr admission and the js_jsvalue_to_string fallback are unchanged. Re-audited 2026-11-26 (string-length-cap): one check_string_length(total_u16) after the part loop, before the allocation; no part read changed. Re-audited for the page heap: root handles are borrowed instead of copied; the STRING_TAG + is_valid_string_ptr admission and the js_jsvalue_to_string fallback are unchanged.",
       "rule": "heap-tag-only",
       "support_files": []
     },
@@ -517,11 +517,11 @@
     }
   ],
   "support_files": {
-    "crates/perry-runtime/src/node_stream_event_emitter.rs": "09bd9863bb553b0d8fc1784bf1c71cc91cc44a8f1803bf813b949db21588b442",
-    "crates/perry-runtime/src/string/concat.rs": "5901787fbd3b356c8befa7369fcf8be48981e6e517ca02eab231b384f6d8bf02",
-    "crates/perry-runtime/src/object/builtin_proto_entries.rs": "a92afbd58e8fbcafc030f18d47da2a1d729d96381d34e19068660c22fc483ad5",
-    "crates/perry-runtime/src/object/property_ops/put_value.rs": "045eadbbfcf6356b969e69f5435e4f4e9eb3018a2255208311bf43dfd3e52ca2",
-    "crates/perry-runtime/src/array/join.rs": "f1a13047a61d16c687ecdecf7359a126b70ac2b0b55e7536d587457e9ce618b6",
+    "crates/perry-runtime/src/node_stream_event_emitter.rs": "bf0107280f6142af3da7854f9c4535f65fc34ac9f32a895c975b16891c3529b2",
+    "crates/perry-runtime/src/string/concat.rs": "a573f27c598431e2f4207c85402aa57b057203cbc300f0094c6d054c096c80a7",
+    "crates/perry-runtime/src/object/builtin_proto_entries.rs": "5d6c600abb8cf12ec0754d95c47fcdc5ea7df3fa2421a61429e92a111c01f040",
+    "crates/perry-runtime/src/object/property_ops/put_value.rs": "b0f9907dc407b6c2e5fcb7478ae7397b74a844e95f62c4eaa965614d60a7d8c4",
+    "crates/perry-runtime/src/array/join.rs": "68f958899daa554a42678614fe16b061f61cbac9788d4dff7c8ffe1d75f444bc",
     "crates/perry-runtime/src/dgram/listeners.rs": "926230bb1d69e31fb51a579930c99cff2df195814584c8d3f91a6a0b39a67a4a",
     "crates/perry-codegen/src/expr/rest_fields.rs": "24091eaad7503a41772c030590e0db04235be4d99aa7ed73969ad934e0cc067c",
     "crates/perry-runtime/src/object/layout_probe/computed.rs": "13bc4928b29b57f8edcf6a791a06cee33754b6a08c9a8d08de90029be318b517",

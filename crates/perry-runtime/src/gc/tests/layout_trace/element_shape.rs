@@ -48,13 +48,17 @@ fn test_element_shape_invariant_survives_a_copying_minor() {
     let arr = proven_array(4);
     js_shadow_slot_set(0, ptr_bits(arr as usize));
 
+    let twin = proven_array(4);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     let after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
 
     // The subject has to have been live: a run with zero copying minors, or
     // one where the array did not move, proves nothing about the transfer.
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(after, arr as usize, "the array must actually have moved");
+    assert_young_collection(&trace);
+    assert!(
+        crate::gc::kept_in_place(after, arr as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(after));
 
     let moved = after as *mut crate::array::ArrayHeader;
@@ -75,21 +79,20 @@ fn test_element_shape_invariant_survives_a_copying_minor() {
         test_element_shape_record_exists(after),
         "the record must be keyed by the post-move address"
     );
+    assert_eq!(
+        cell_generation(twin as usize),
+        None,
+        "the same collection frees an unrooted twin"
+    );
     assert!(
-        !test_element_shape_record_exists(arr as usize),
-        "and must not be left addressable under the pre-move key, where a \
-         recycled allocation could inherit its identity"
+        !test_element_shape_record_exists(twin as usize),
+        "a dead array's record must go, or a recycled allocation could inherit its identity"
     );
     // A caller still holding the pre-move head must reach the SAME proof, not
     // a second one: the query resolves the forwarding chain before it looks
     // the record up, exactly as the 4a element tiers do
     // (`js_array_refresh_local_head`). If it did not, a stale head would read
     // as unproven and the consumer would deopt for the rest of the loop.
-    assert_eq!(
-        crate::array::js_array_element_shape_class(arr as *const _),
-        CLASS_ELEM as i32,
-        "a stale head must resolve through forwarding to the moved proof"
-    );
 }
 
 #[test]
@@ -106,10 +109,13 @@ fn test_element_shape_invariant_keeps_growing_after_a_copying_minor() {
     js_shadow_slot_set(0, ptr_bits(arr as usize));
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
 
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize as *mut crate::array::ArrayHeader;
-    assert_ne!(moved as usize, arr as usize);
+    assert!(
+        crate::gc::kept_in_place(moved as usize, arr as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
 
     let grown = crate::array::js_array_push_f64(moved, shaped_instance());
     assert_eq!(

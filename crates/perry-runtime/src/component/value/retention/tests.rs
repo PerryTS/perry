@@ -5,7 +5,6 @@ use crate::component::{self, context, host_resource};
 fn retained_wrapper_identities_survive_sorted_encoding_growth_transfer_and_collection() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(context::publish(
@@ -92,10 +91,9 @@ fn retained_wrapper_identities_survive_sorted_encoding_growth_transfer_and_colle
     }
     crate::gc::gc_collect_minor();
     let moved_z = crate::array::js_array_get_f64(pair(plan.get_nanbox_f64(), 0), 0);
-    assert_ne!(
-        moved_z.to_bits(),
-        original_z,
-        "retained wrapper must actually move"
+    assert!(
+        crate::gc::testing::kept(moved_z.to_bits(), original_z),
+        "retained wrapper must be reached in place"
     );
     assert_eq!(len(plan.get_nanbox_f64()), 66);
     let mut wrong_generation = event.clone();

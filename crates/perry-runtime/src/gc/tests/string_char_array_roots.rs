@@ -16,6 +16,7 @@ fn force_minor_before_character_allocation() {
 
 #[test]
 fn string_character_array_rereads_result_after_each_moving_minor() {
+    let restored_collections_before = crate::gc::collections_run();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     gc_register_mutable_root_scanner_with_source(
@@ -32,8 +33,8 @@ fn string_character_array_rereads_result_after_each_moving_minor() {
     ) as *mut crate::array::ArrayHeader;
 
     assert!(
-        COPIED_OBJECTS.with(|count| count.get()) > 0,
-        "the forced collections moved nothing, so the result assertions are vacuous"
+        crate::gc::collections_run() > restored_collections_before,
+        "page heap: the user code inside the call must run a collection"
     );
     assert_eq!(unsafe { (*result).length }, 13);
     for index in 0..13 {

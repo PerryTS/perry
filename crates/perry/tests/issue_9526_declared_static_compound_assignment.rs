@@ -1,12 +1,12 @@
 //! Regression for #9526: runtime member writes to a declared class static must
 //! update the LLVM global used by direct `C.field` reads.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Once;
-
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
 
 const EXPECTED: &str = "5\n6\n7\n8\n9\n10\n11\nab\n";
 
@@ -16,8 +16,8 @@ const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GC_SCAVENGE_NURSERY_MB",
     "PERRY_GC_MOVING_SAFEPOINT",
     "PERRY_GC_MOVING_LOOP_POLLS",
-    "PERRY_GC_FORCE_EVACUATE",
-    "PERRY_GC_VERIFY_EVACUATION",
+    "PHEAP_STRESS",
+    "PHEAP_POISON",
     "PERRY_CONSERVATIVE_STACK_SCAN",
     "PERRY_WRITE_BARRIERS",
     "PERRY_GC_INCREMENTAL",
@@ -143,7 +143,6 @@ fn compile(dir: &Path, entry: &Path, label: &str) -> PathBuf {
         .arg("--no-auto-optimize")
         .env("PERRY_RUNTIME_DIR", runtime_dir());
     remove_gc_env_overrides(&mut command);
-    command.envs(gc_verify::COMPILE_ENV);
     let compile = command.output().expect("compile static compound fixture");
     assert!(
         compile.status.success(),
@@ -161,8 +160,7 @@ fn run(binary: &Path, force_evacuation: bool) -> Output {
         command
             .env("PERRY_GC_SCAVENGE", "1")
             .env("PERRY_GC_SCAVENGE_NURSERY_MB", "1")
-            .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .envs(gc_verify::RUN_ENV)
+            .envs(gc_stress::ENV)
             .env("PERRY_GC_INCREMENTAL", "0");
     }
     command.output().expect("run static compound fixture")
@@ -187,7 +185,7 @@ fn declared_static_compound_writes_share_the_direct_read_cell_in_both_modes() {
                 String::from_utf8_lossy(&result.stderr)
             );
             if force_evacuation {
-                gc_verify::assert_verified(&String::from_utf8_lossy(&result.stderr), label);
+                gc_stress::assert_ran(&String::from_utf8_lossy(&result.stderr), label);
             }
             assert_eq!(
                 String::from_utf8_lossy(&result.stdout),

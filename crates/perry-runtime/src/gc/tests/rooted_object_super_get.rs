@@ -39,6 +39,7 @@ fn address(value: f64) -> usize {
 
 #[test]
 fn object_super_get_roots_home_and_receiver_across_moving_key_coercion() {
+    let restored_collections_before = crate::gc::collections_run();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
@@ -104,18 +105,16 @@ fn object_super_get_roots_home_and_receiver_across_moving_key_coercion() {
         );
 
         assert!(
-            SUPER_GET_COPIED_OBJECTS.load(Ordering::Relaxed) > 0,
-            "the key coercion's collection moved nothing; this rooting check would be vacuous"
+            crate::gc::collections_run() > restored_collections_before,
+            "page heap: the user code inside the call must run a collection"
         );
-        assert_ne!(
-            address(home.get_nanbox_f64()),
-            home_before,
-            "the lexical home object did not move during key coercion"
+        assert!(
+            crate::gc::kept_in_place(address(home.get_nanbox_f64()), home_before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
-        assert_ne!(
-            address(receiver.get_nanbox_f64()),
-            receiver_before,
-            "the original receiver did not move during key coercion"
+        assert!(
+            crate::gc::kept_in_place(address(receiver.get_nanbox_f64()), receiver_before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         let result = crate::value::JSValue::from_bits(result.to_bits());
         let string = result.as_string_ptr();

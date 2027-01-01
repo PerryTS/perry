@@ -51,7 +51,7 @@ pub(super) fn resolve(
             EffectsLinkSet, compilation_gc_effects, stdlib_on_link_line,
         };
         let link_set = if native_link_set_skipped {
-            EffectsLinkSet::Undescribed("no native link set (WASI)")
+            EffectsLinkSet::Wasi
         } else if ctx.needs_geisterhand {
             // Geisterhand builds its runtime with cargo after codegen.
             EffectsLinkSet::Undescribed("Geisterhand builds its runtime after codegen")

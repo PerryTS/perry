@@ -214,7 +214,7 @@ pub unsafe extern "C" fn js_perry_payload_owner_link(
     let Some(cell) = family_cell(value, family) else {
         return 0;
     };
-    if np::link_event_owner(np::OwnerLink(cell as usize)).is_none() {
+    if np::link_event_owner(np::OwnerLink::of_token(cell as usize)).is_none() {
         return 0;
     }
     assert!(
@@ -229,14 +229,14 @@ pub unsafe extern "C" fn js_perry_payload_owner_link(
 /// link names a live cell on this thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_link_ref(link: usize) {
-    np::link_ref(np::OwnerLink(link));
+    np::link_ref(np::OwnerLink::of_token(link));
 }
 /// Release one outstanding completion's reference.
 /// # Safety
 /// link names a live cell with a matching ref on this thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_link_unref(link: usize) {
-    np::link_unref(np::OwnerLink(link));
+    np::link_unref(np::OwnerLink::of_token(link));
 }
 /// Fetch an event owner even after close; never allocates or throws.
 /// # Safety
@@ -246,7 +246,7 @@ pub unsafe extern "C" fn js_perry_payload_link_event_owner(link: usize, out: *mu
     if link == 0 || out.is_null() {
         return 0;
     }
-    match np::link_event_owner(np::OwnerLink(link)) {
+    match np::link_event_owner(np::OwnerLink::of_token(link)) {
         Some(owner) => {
             // GC_STORE_AUDIT(STACK): caller's writable out-param. This helper
             // cannot allocate; the caller roots the owner before any safepoint.
@@ -356,7 +356,7 @@ unsafe fn link_family_cell(
     if link == 0 || link & 7 != 0 {
         return Err(-1);
     }
-    let cell = link as *mut crate::native_handle::NativeHandleHeader;
+    let cell = np::OwnerLink::of_token(link).cell();
     if (*cell).type_id != family_type_id(family)
         || crate::native_handle::cell_vtable(cell).map(|v| v as *const _) != Some(family.vtable)
     {
@@ -458,7 +458,7 @@ pub unsafe extern "C" fn js_perry_payload_link_reopen(
     ) else {
         return -1;
     };
-    let Some(owner) = np::link_event_owner(np::OwnerLink(link)) else {
+    let Some(owner) = np::link_event_owner(np::OwnerLink::of_token(link)) else {
         return 7;
     };
     if resource.is_null() {
@@ -492,7 +492,7 @@ pub unsafe extern "C" fn js_perry_payload_link_js_state(
     if link_family_cell(link, family).is_err() {
         return bytes_undefined();
     }
-    match np::link_event_owner(np::OwnerLink(link)) {
+    match np::link_event_owner(np::OwnerLink::of_token(link)) {
         Some(owner) => js_perry_payload_js_state(owner, family, create),
         None => bytes_undefined(),
     }
@@ -512,7 +512,7 @@ pub unsafe extern "C" fn js_perry_payload_link_born_state(
     if link_family_cell(link, family).is_err() {
         return 0;
     }
-    np::link_event_owner(np::OwnerLink(link))
+    np::link_event_owner(np::OwnerLink::of_token(link))
         .map_or(0, |owner| np::born_js_state(owner, state) as i32)
 }
 
@@ -664,6 +664,7 @@ mod tests {
     static VTABLE: np::PayloadVTable = np::PayloadVTable {
         drop: drop_bytes,
         stream: None,
+        release: np::ReleaseKind::Foreign,
     };
     fn family() -> PerryPayloadFamily {
         PerryPayloadFamily {
@@ -682,6 +683,7 @@ mod tests {
     }
     #[test]
     fn http_server_receiver_traces_private_child_across_collection() {
+        crate::pheap::scan::test_force_scan();
         crate::gc::initialize_runtime_fixture();
         for use_overflow in [false, true] {
             let scope = crate::gc::RuntimeHandleScope::new();

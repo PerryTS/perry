@@ -34,7 +34,6 @@ fn perex_glob_borrows_native_text_and_relocates_its_gc_program() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let input = "ab".repeat(32) + "z";
@@ -66,7 +65,10 @@ fn perex_glob_borrows_native_text_and_relocates_its_gc_program() {
             .unwrap()
     );
     assert!(polls > 2);
-    assert_ne!(program.program_words_address(), before);
+    assert!(
+        crate::gc::kept_in_place(program.program_words_address(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         subject
             .with_view(|s| s.ascii_bytes().unwrap().as_ptr())
@@ -184,7 +186,6 @@ fn perex_glob_filesystem_callbacks_reenter_collect_and_throw_without_lost_roots(
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let directory = Directory::new();
     let scope = RuntimeHandleScope::new();
@@ -210,7 +211,10 @@ fn perex_glob_filesystem_callbacks_reenter_collect_and_throw_without_lost_roots(
         bytes(result.with_const_ptr(|result| crate::array::js_array_get_f64(result, 0))),
         b"keep.txt"
     );
-    assert_ne!(callback.get_nanbox_f64().to_bits(), before);
+    assert!(
+        crate::gc::kept_in_place(callback.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(external_side_live_bytes(), live);
 
     let callback = scope.root_nanbox_f64(js_nanbox_pointer(crate::closure::js_closure_alloc(

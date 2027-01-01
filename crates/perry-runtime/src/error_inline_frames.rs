@@ -1,232 +1,238 @@
 //! R-INLINE-FRAMES: the frames inlining removed, for `.stack` rendering.
 //!
 //! The compiler inlines a body that can record frames only where each call in
-//! it that can reach the collector (and so can build an `Error`) names its
-//! inline chain: the functions inlined at that call, innermost first. The
-//! compact GC map's rewrite puts the chains in a cold table per function
-//! (`.perry_gcinl` / `__perry_gcinl`, `perry-codegen/src/gc_map.rs`
-//! `emit_cold_chains`), separate from the record stream the collector
-//! decodes. Only this file reads it, and only when a `.stack` is rendered: a
-//! return address, its function, the record whose offset it is (the map's own
-//! offset array gives the ordinal), the chain. Capture is unchanged.
+//! it that can build an `Error` names its inline chain: the functions inlined
+//! at that call, innermost first. At emission
+//! (`perry-codegen/src/inprocess/inline_frames.cpp`) every such call gets one
+//! record per inlined frame in a read-only section of the image:
 //!
-//! Entry layout, 32-bit words, offsets relative to the entry's start:
-//!   function, records blob, version << 24 | pairs, chains,
-//!   pairs as LEB128 bytes (record ordinal delta, chain), zero padding to 4,
-//!   chains x (length, length x function (0 = no nameable frame)).
+//!   i32 return address - address of this word
+//!   i32 function entry - address of this word
+//!
+//! Only this file reads the section, and only for a `.stack`. Nothing is
+//! registered, sorted or built at run time; an image without records renders
+//! physical frames only.
+//! - ELF (`perry_inl`): the section is link-ordered to the functions, so its
+//!   records ascend by return address (innermost frame first among equal
+//!   ones): a binary search between the linker's `__start_perry_inl` and
+//!   `__stop_perry_inl`.
+//! - Mach-O (`__TEXT,__perry_inl`) and COFF (`.pinl$m`): the linker promises
+//!   no order across objects, so the lookup reads the section from start to
+//!   end. A function's records are contiguous and in emission order, so the
+//!   frames of one return address still come innermost first.
 
-use std::sync::OnceLock;
+const RECORD: usize = 8;
 
-const VERSION: u32 = 2;
-
-struct Entry {
-    function: usize,
-    at: usize,
+fn target(at: usize) -> usize {
+    let word = unsafe { (at as *const i32).read_unaligned() };
+    at.wrapping_add(word as isize as usize)
 }
 
-fn word(at: usize) -> u32 {
-    unsafe { (at as *const u32).read_unaligned() }
+/// The image's records: `(first, count)`.
+#[cfg(target_os = "linux")]
+fn records() -> (usize, usize) {
+    unsafe extern "C" {
+        // Weak: an image none of whose units inlined a body has no section.
+        #[linkage = "extern_weak"]
+        #[link_name = "__start_perry_inl"]
+        static START: *const u8;
+        #[linkage = "extern_weak"]
+        #[link_name = "__stop_perry_inl"]
+        static STOP: *const u8;
+    }
+    let (start, stop) = unsafe { (START as usize, STOP as usize) };
+    if start == 0 || stop <= start {
+        return (0, 0);
+    }
+    (start, (stop - start) / RECORD)
 }
 
-fn relative(at: usize, base: usize) -> usize {
-    base.wrapping_add(word(at) as i32 as isize as usize)
+/// Mach-O: the linker defines the bounds of a section by name. The empty
+/// record below is this file's own contribution, so the section and its
+/// bounds exist in every image ([`scan`] skips it).
+#[cfg(target_vendor = "apple")]
+fn records() -> (usize, usize) {
+    #[used]
+    #[unsafe(link_section = "__TEXT,__perry_inl,regular,live_support")]
+    static NO_RECORD: [u32; 2] = [0; 2];
+    unsafe extern "C" {
+        #[link_name = "\u{1}section$start$__TEXT$__perry_inl"]
+        static START: u8;
+        #[link_name = "\u{1}section$end$__TEXT$__perry_inl"]
+        static STOP: u8;
+    }
+    let (start, stop) = (&raw const START as usize, &raw const STOP as usize);
+    if stop <= start {
+        return (0, 0);
+    }
+    (start, (stop - start) / RECORD)
 }
 
-/// An unsigned LEB128 at `*at` (before `end`), advancing `*at`.
-fn uleb(at: &mut usize, end: usize) -> Option<usize> {
-    let mut value = 0usize;
-    let mut shift = 0u32;
-    loop {
-        if *at >= end || shift >= usize::BITS {
-            return None;
+/// COFF: the linker sorts the contributions to `.pinl` by the part of the
+/// name after `$` and merges them, so the units' records (`.pinl$m`) lie
+/// between these two empty records.
+#[cfg(windows)]
+fn records() -> (usize, usize) {
+    #[used]
+    #[unsafe(link_section = ".pinl$a")]
+    static START: [u32; 2] = [0; 2];
+    #[used]
+    #[unsafe(link_section = ".pinl$z")]
+    static STOP: [u32; 2] = [0; 2];
+    let (start, stop) = (&raw const START as usize, &raw const STOP as usize);
+    if stop <= start {
+        return (0, 0);
+    }
+    (start, (stop - start) / RECORD)
+}
+
+#[cfg(not(any(target_os = "linux", target_vendor = "apple", windows)))]
+fn records() -> (usize, usize) {
+    (0, 0)
+}
+
+/// The functions inlined at the call `pc` returns from, among `count`
+/// records at `first` that ascend by return address, innermost first.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn search(first: usize, count: usize, pc: usize, mut visit: impl FnMut(usize)) {
+    let (mut lo, mut hi) = (0usize, count);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if target(first + mid * RECORD) < pc {
+            lo = mid + 1;
+        } else {
+            hi = mid;
         }
-        let byte = unsafe { (*at as *const u8).read() };
-        *at += 1;
-        value |= ((byte & 0x7f) as usize) << shift;
-        if byte & 0x80 == 0 {
-            return Some(value);
-        }
-        shift += 7;
+    }
+    while lo < count && target(first + lo * RECORD) == pc {
+        visit(target(first + lo * RECORD + 4));
+        lo += 1;
     }
 }
 
-/// The pairs of the entry at `at`: `(record ordinal, chain)` in ordinal
-/// order (LEB128 ordinal deltas and chain indices), handed to `visit` until
-/// it returns false; then the 4-aligned address of the chains.
-fn pairs(at: usize, end: usize, mut visit: impl FnMut(usize, usize) -> bool) -> Option<usize> {
-    let count = (word(at + 8) & 0x00ff_ffff) as usize;
-    let mut cursor = at.checked_add(16)?;
-    let mut ordinal = 0usize;
-    for _ in 0..count {
-        ordinal = ordinal.checked_add(uleb(&mut cursor, end)?)?;
-        let chain = uleb(&mut cursor, end)?;
-        if !visit(ordinal, chain) {
-            return Some(0);
+/// [`search`] for records in no order: every record is read. An all-zero
+/// record is fill (a real one cannot name its own address as a return
+/// address). `late` is how far behind the return address a record's label
+/// may lie: 1 on Win64, where the printer can put a one-byte `nop` behind a
+/// call before the label (a call is at least two bytes long, so no other
+/// return address lies one byte away), 0 elsewhere.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn scan(first: usize, count: usize, pc: usize, late: usize, mut visit: impl FnMut(usize)) {
+    for at in (0..count).map(|i| first + i * RECORD) {
+        let word = unsafe { (at as *const [i32; 2]).read_unaligned() };
+        if word == [0, 0] {
+            continue;
+        }
+        let key = target(at);
+        if key == pc || key == pc.wrapping_add(late) {
+            visit(target(at + 4));
         }
     }
-    cursor.checked_add(3).map(|c| c & !3)
-}
-
-fn entry_len(at: usize, end: usize) -> Option<usize> {
-    if at.checked_add(16)? > end || word(at + 8) >> 24 != VERSION {
-        return None;
-    }
-    let chains = word(at + 12) as usize;
-    let mut cursor = pairs(at, end, |_, _| true)?;
-    for _ in 0..chains {
-        if cursor.checked_add(4)? > end {
-            return None;
-        }
-        cursor = cursor
-            .checked_add(4)?
-            .checked_add((word(cursor) as usize).checked_mul(4)?)?;
-    }
-    (cursor <= end).then_some(cursor - at)
-}
-
-fn index() -> &'static [Entry] {
-    static INDEX: OnceLock<Vec<Entry>> = OnceLock::new();
-    INDEX.get_or_init(|| {
-        let mut out = Vec::new();
-        for section in crate::gc::inline_chain_sections() {
-            let base = section.as_ptr() as usize;
-            let end = base + section.len();
-            let mut at = base;
-            while at + 4 <= end {
-                // Link padding between entries is zero; no entry starts with
-                // a zero word (a function is never its own entry).
-                if word(at) == 0 {
-                    at += 4;
-                    continue;
-                }
-                let Some(len) = entry_len(at, end) else {
-                    break;
-                };
-                out.push(Entry {
-                    function: relative(at, at),
-                    at,
-                });
-                at += len;
-            }
-        }
-        out.sort_by_key(|e| e.function);
-        out
-    })
 }
 
 /// Whether a function whose entry lies in `named` is inlined at the call `pc`
-/// returns from, in the physical function that starts at `start`. That one may
-/// have no name of its own (an anonymous callback) and still hold the frame of
-/// a function that has.
+/// returns from. The physical function may have no name of its own (an
+/// anonymous callback) and still hold the frame of a function that has.
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
-pub(super) fn holds_a_named_frame(pc: usize, start: usize, named: std::ops::Range<usize>) -> bool {
-    let known = index().binary_search_by_key(&start, |e| e.function).is_ok();
+pub(super) fn holds_a_named_frame(pc: usize, _start: usize, named: std::ops::Range<usize>) -> bool {
     let mut hit = false;
-    if known {
-        inlined_at(pc, |entry| hit |= named.contains(&entry));
-    }
+    inlined_at(pc, |entry| hit |= named.contains(&entry));
     hit
 }
 
 /// The functions inlined at the call `pc` returns from, innermost first, as
 /// their entry addresses (named like a physical frame of that function).
-pub(super) fn inlined_at(pc: usize, mut visit: impl FnMut(usize)) {
-    let index = index();
-    if index.is_empty() || pc == 0 {
+pub(super) fn inlined_at(pc: usize, visit: impl FnMut(usize)) {
+    let (first, count) = records();
+    if count == 0 || pc == 0 {
         return;
     }
-    // The frame's function holds the call (`pc - 1`), not `pc`.
-    let end = index.partition_point(|e| e.function < pc);
-    let Some(last) = end.checked_sub(1) else {
-        return;
-    };
-    let function = index[last].function;
-    let Ok(target) = u32::try_from(pc - function) else {
-        return;
-    };
-    // Functions the linker folded share an address; each has its own entry.
-    for entry in index[..end]
-        .iter()
-        .rev()
-        .take_while(|e| e.function == function)
-    {
-        let records = relative(entry.at + 4, entry.at);
-        let chains = word(entry.at + 12) as usize;
-        // The entry was measured whole when the index was built.
-        let end = usize::MAX;
-        let mut found = None;
-        let Some(start) = pairs(entry.at, end, |ordinal, chain| {
-            if word(records + ordinal * 4) == target {
-                found = Some(chain);
-                return false;
-            }
-            true
-        }) else {
-            return;
-        };
-        let _ = start;
-        let Some(chain) = found else {
-            continue;
-        };
-        if chain >= chains {
-            return;
-        }
-        let Some(mut cursor) = pairs(entry.at, end, |_, _| true) else {
-            return;
-        };
-        for _ in 0..chain {
-            cursor += 4 + word(cursor) as usize * 4;
-        }
-        for k in 0..word(cursor) as usize {
-            let at = cursor + 4 + k * 4;
-            if word(at) != 0 {
-                visit(relative(at, entry.at));
-            }
-        }
-        return;
-    }
+    #[cfg(target_os = "linux")]
+    search(first, count, pc, visit);
+    #[cfg(not(target_os = "linux"))]
+    scan(
+        first,
+        count,
+        pc,
+        cfg!(all(windows, target_arch = "x86_64")) as usize,
+        visit,
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A version-2 entry: header, LEB128 pairs (ordinal deltas 3 and 200,
-    /// chains 1 and 0), padding to 4, then two chains.
-    fn sample() -> Vec<u32> {
-        let mut bytes: Vec<u8> = Vec::new();
-        for w in [0u32, 0, 2 | VERSION << 24, 2] {
-            bytes.extend(w.to_le_bytes());
+    /// Records for (return address, function) pairs, as the linker lays them
+    /// out: self-relative words.
+    fn table(base: usize, pairs: &[(usize, usize)]) -> Vec<i32> {
+        let mut words = Vec::new();
+        for (i, (ra, function)) in pairs.iter().enumerate() {
+            let at = base + i * RECORD;
+            words.push(ra.wrapping_sub(at) as i32);
+            words.push(function.wrapping_sub(at + 4) as i32);
         }
-        bytes.extend([3, 1, 0xc8, 0x01, 0]);
-        while bytes.len() % 4 != 0 {
-            bytes.push(0);
-        }
-        for w in [1u32, 40, 2, 48, 0] {
-            bytes.extend(w.to_le_bytes());
-        }
-        bytes
-            .chunks(4)
-            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
-            .collect()
+        words
     }
 
     #[test]
-    fn version_two_pairs_are_leb128_deltas_and_chains_follow_aligned() {
-        let words = sample();
-        let at = words.as_ptr() as usize;
-        let end = at + words.len() * 4;
-        let mut seen = Vec::new();
-        let chains = pairs(at, end, |o, c| {
-            seen.push((o, c));
-            true
-        })
-        .unwrap();
-        assert_eq!(seen, vec![(3, 1), (203, 0)]);
-        assert_eq!(chains, at + 24);
-        assert_eq!(entry_len(at, end), Some(words.len() * 4));
-        // A truncated entry is refused, not read past.
-        assert_eq!(entry_len(at, end - 4), None);
-        assert_eq!(entry_len(at, at + 18), None);
+    fn a_return_address_finds_its_frames_innermost_first() {
+        let pairs = [
+            (0x1000, 0x40),
+            (0x1010, 0x50),
+            (0x1010, 0x60),
+            (0x1010, 0x70),
+            (0x2000, 0x80),
+        ];
+        let mut words = vec![0i32; pairs.len() * 2];
+        let base = words.as_ptr() as usize;
+        // Addresses near the table, so the differences fit 32 bits.
+        let near: Vec<(usize, usize)> = pairs.iter().map(|(r, f)| (base + r, base + f)).collect();
+        words.copy_from_slice(&table(base, &near));
+        let found = |pc: usize| {
+            let mut out = Vec::new();
+            search(base, pairs.len(), base + pc, |f| out.push(f - base));
+            out
+        };
+        assert_eq!(found(0x1000), vec![0x40]);
+        assert_eq!(found(0x1010), vec![0x50, 0x60, 0x70]);
+        assert_eq!(found(0x2000), vec![0x80]);
+        // A return address without a record has no inlined frame.
+        assert_eq!(found(0x1008), Vec::<usize>::new());
+        assert_eq!(found(0x0fff), Vec::<usize>::new());
+        assert_eq!(found(0x2001), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn records_in_no_order_are_all_read() {
+        // Two objects' records, the later function first; fill between.
+        let pairs = [
+            (0x2000, 0x80),
+            (0x2010, 0x90),
+            (0x2010, 0xa0),
+            (0, 0),
+            (0x1000, 0x40),
+            (0x1011, 0x50),
+        ];
+        let mut words = vec![0i32; pairs.len() * 2];
+        let base = words.as_ptr() as usize;
+        let near: Vec<(usize, usize)> = pairs.iter().map(|(r, f)| (base + r, base + f)).collect();
+        words.copy_from_slice(&table(base, &near));
+        // The fill record is all zero.
+        words[6] = 0;
+        words[7] = 0;
+        let found = |pc: usize, late: usize| {
+            let mut out = Vec::new();
+            scan(base, pairs.len(), base + pc, late, |f| out.push(f - base));
+            out
+        };
+        assert_eq!(found(0x2000, 0), vec![0x80]);
+        assert_eq!(found(0x2010, 0), vec![0x90, 0xa0]);
+        assert_eq!(found(0x1000, 0), vec![0x40]);
+        assert_eq!(found(0x1008, 0), Vec::<usize>::new());
+        // A label one byte behind its return address (Win64 only).
+        assert_eq!(found(0x1010, 0), Vec::<usize>::new());
+        assert_eq!(found(0x1010, 1), vec![0x50]);
+        assert_eq!(found(0x1000, 1), vec![0x40]);
     }
 }

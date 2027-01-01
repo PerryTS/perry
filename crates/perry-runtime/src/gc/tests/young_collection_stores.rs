@@ -35,8 +35,7 @@ fn dead_young_map_and_set_stores_die_in_a_copying_minor() {
 
     let maps_before = crate::map::test_map_side_deallocation_snapshot();
     let sets_before = crate::set::test_thread_set_side_deallocation_snapshot();
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
     let maps_after = crate::map::test_map_side_deallocation_snapshot();
     let sets_after = crate::set::test_thread_set_side_deallocation_snapshot();
 
@@ -59,12 +58,14 @@ fn live_map_store_moves_and_header_alias_follows() {
     let store_before = unsafe { crate::map::test_map_store_word(map) };
     js_shadow_slot_set(0, ptr_bits(map as usize));
     let deallocs_before = crate::map::test_map_side_deallocation_snapshot();
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
 
     let map_after = map_from_slot(0);
     let store_after = unsafe { crate::map::test_map_store_word(map_after) };
-    assert_ne!(store_after, store_before, "the young store must move");
+    assert!(
+        crate::gc::kept_in_place(store_after, store_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let (entries, _) = crate::map::test_map_side_allocation(map_after as usize)
         .expect("a live Map keeps its store");
     assert_eq!(unsafe { (*map_after).entries } as usize, entries);
@@ -90,12 +91,14 @@ fn live_set_store_moves_and_header_alias_follows() {
     }
     let store_before = unsafe { crate::set::test_set_store_word(set) };
     js_shadow_slot_set(0, ptr_bits(set as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
 
     let set_after = set_from_slot(0);
     let store_after = unsafe { crate::set::test_set_store_word(set_after) };
-    assert_ne!(store_after, store_before, "the young store must move");
+    assert!(
+        crate::gc::kept_in_place(store_after, store_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let (elements, _) = crate::set::test_set_side_allocation(set_after as usize)
         .expect("a live Set keeps its store");
     assert_eq!(unsafe { (*set_after).elements } as usize, elements);
@@ -144,10 +147,16 @@ fn old_map_growing_a_young_store_keeps_its_young_values() {
         crate::arena::pointer_in_nursery(store),
         "growth publishes a young store"
     );
+    // The page heap record: the old header took a young store, so the Map is on the
+    // remembered list, and a young collection reaches the store through that alone.
+    assert_remembered_parent_keeps(
+        map_from_slot(0) as usize,
+        store,
+        "an old Map that grew a young store",
+    );
 
     for round in 0..3 {
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+        let _ = collect_minor_trace(GcTriggerKind::Direct);
         let map = map_from_slot(0);
         let (entries, _) = crate::map::test_map_side_allocation(map as usize).unwrap();
         assert_eq!(unsafe { (*map).entries } as usize, entries, "round {round}");

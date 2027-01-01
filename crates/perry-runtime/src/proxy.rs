@@ -120,12 +120,9 @@ pub(crate) unsafe fn property_bag_ensure(owner: usize) -> *mut crate::object::Ob
 }
 
 /// Keep a proxy id visible to any full collection that starts while a native
-/// proxy operation is running. The returned scope owns the slot; the handle
-/// itself need not be retained because slots live until the scope is dropped.
-fn pin_proxy_for_native_call(proxy_boxed: f64) -> crate::gc::RuntimeHandleScope {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let _ = scope.root_nanbox_f64(proxy_boxed);
-    scope
+/// proxy operation is running, until the returned pin is dropped.
+fn pin_proxy_for_native_call(proxy_boxed: f64) -> crate::gc::PinnedValue {
+    crate::gc::PinnedValue::new(proxy_boxed)
 }
 
 fn proxy_arg_is_object(value: f64) -> bool {

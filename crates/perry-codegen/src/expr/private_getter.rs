@@ -13,8 +13,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use super::logical_collections::{emit_private_site_cache, emit_private_site_probe};
-use super::{FnCtx, emit_string_literal_global};
+use super::{FnCtx, emit_private_site_cache, emit_private_site_probe, emit_string_literal_global};
 use crate::types::{DOUBLE, I32, PTR};
 
 /// A getter read whose body this module compiles.

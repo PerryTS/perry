@@ -483,6 +483,8 @@ pub(crate) fn new_view(
             std::ptr::addr_of!((*cell).link) as usize,
             owning as u64,
         );
+        // Asked inside the no-collect region: its end runs what is owed.
+        crate::gc::old_birth_point();
         cell
     }
 }
@@ -537,11 +539,10 @@ fn store_alloc_cell(brand: u8, len: u32, init: Init<'_>) -> *mut BufferHeader {
     let capacity = byte_len as u32;
     #[cfg(perry_gc_instruments)]
     crate::wpfacts_check::family::byte_cell_born(brand, len);
-
-    match init {
+    let ptr = match init {
         Init::Shared => {
             assert_eq!(brand, crate::gc::GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER);
-            crate::shared_sab::alloc_shared_sab_impl(capacity)
+            return crate::shared_sab::alloc_shared_sab_impl(capacity);
         }
         Init::Foreign(data) => super::header::alloc_foreign(brand, data, len),
         Init::AdoptBacking(backing) => super::header::alloc_backing(brand, backing, len),
@@ -588,7 +589,10 @@ fn store_alloc_cell(brand: u8, len: u32, init: Init<'_>) -> *mut BufferHeader {
             }
             ptr
         }
-    }
+    };
+    // The cell and its bytes are complete, and `ptr` is in this frame.
+    crate::gc::old_birth_point();
+    ptr
 }
 
 #[cfg(test)]
@@ -639,11 +643,6 @@ pub(crate) unsafe fn raw_length(addr: usize) -> u32 {
 pub(crate) unsafe fn gc_link_slot(addr: usize) -> Option<*mut usize> {
     let cell = addr as *mut BufferHeader;
     ((*cell).link != 0).then(|| std::ptr::addr_of_mut!((*cell).link))
-}
-
-#[cfg(test)]
-pub(crate) unsafe fn set_test_capacity(addr: usize, cap: u32) {
-    (*(addr as *mut BufferHeader)).capacity = cap;
 }
 
 #[cfg(test)]

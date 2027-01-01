@@ -6,7 +6,7 @@
 Prints `case id<TAB>path`, sorted by id. The folder is the registration: a case
 under tests/parity/<root>/<subject>/.../gc/ reproduces a stale-root or collector
 defect, one under representation/ a value-representation defect, and both run on
-every arm of scripts/gc/gc_repsel_matrix.sh. A folder that lists nothing is an
+every arm of scripts/gc/gc_repsel_matrix.py. A folder that lists nothing is an
 error, so a moved corpus cannot read as a clean one.
 """
 

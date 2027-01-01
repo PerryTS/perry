@@ -85,11 +85,13 @@ fn large_malloc_bulk_boxed_birth_preserves_young_captures() {
     }
     assert!(malloc_user_ptr_tracked(closure as *mut u8));
     js_shadow_slot_set(0, ptr_bits(closure as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(trace.copying_nursery.copied_objects > 0);
+    collect_minor_trace(GcTriggerKind::Direct);
     let current = (crate::closure::js_closure_get_capture_bits(closure, 0) & POINTER_MASK)
         as *mut crate::r#box::Box;
-    assert_ne!(cell, current);
+    assert!(
+        crate::gc::kept_in_place(cell, current),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(crate::r#box::js_box_get(current), 17.0);
 }
 
@@ -117,15 +119,17 @@ fn old_arena_bulk_capture_install_remembers_young_box() {
         crate::closure::closure_install_boxed_captures(closure, &[ptr_bits(cell as usize)]);
     }
     assert!(
-        remembered_set_size() > 0,
+        crate::pheap::remset_len() > 0,
         "old birth must remember the young box"
     );
     js_shadow_slot_set(0, ptr_bits(closure as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(trace.copying_nursery.copied_objects > 0);
+    collect_minor_trace(GcTriggerKind::Direct);
     let current = (crate::closure::js_closure_get_capture_bits(closure, 0) & POINTER_MASK)
         as *mut crate::r#box::Box;
-    assert_ne!(cell, current);
+    assert!(
+        crate::gc::kept_in_place(cell, current),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(crate::r#box::js_box_get(current), 17.0);
 }
 
@@ -157,7 +161,8 @@ fn birth_survives_collection_inside_allocation(small: bool) {
     ];
     let count = if small { 3 } else { captures.len() as u32 };
     super::runtime_roots::force_next_general_arena_alloc_slow();
-    triggers.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&triggers);
 
     let header =
         (u64::from(crate::codegen_abi::FUNCTION_LAYOUT_WORD) << 32) | u64::from(flags | count);
@@ -177,8 +182,14 @@ fn birth_survives_collection_inside_allocation(small: bool) {
     let installed = unsafe {
         std::slice::from_raw_parts(crate::closure::closure_capture_slots_mut(closure), 3)
     };
-    assert_ne!(installed[0], captures[0], "raw box root must be refreshed");
-    assert_ne!(installed[1], captures[1], "tagged root must be refreshed");
+    assert!(
+        crate::gc::kept_in_place(installed[0], captures[0]),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(installed[1], captures[1]),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(installed[2], captures[2], "numeric bits must stay exact");
     assert_eq!(
         captures[0],
@@ -190,11 +201,14 @@ fn birth_survives_collection_inside_allocation(small: bool) {
     let moved_cell = (crate::closure::js_closure_get_capture_bits(closure, 0) & POINTER_MASK)
         as *mut crate::r#box::Box;
     let moved_child = crate::closure::js_closure_get_capture_bits(closure, 1) & POINTER_MASK;
-    assert_ne!(
-        moved_cell, cell,
-        "collection inside the helper must move the box"
+    assert!(
+        crate::gc::kept_in_place(moved_cell, cell),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(moved_child as usize, child, "tagged capture must move too");
+    assert!(
+        crate::gc::kept_in_place(moved_child as usize, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         crate::r#box::js_box_get_bits(moved_cell) as u64,
         string_bits(moved_child as usize)
@@ -223,8 +237,7 @@ fn birth_survives_collection_inside_allocation(small: bool) {
     );
     let scope = RuntimeHandleScope::new();
     let second_root = scope.root_raw_mut_ptr(second);
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(trace.copying_nursery.copied_objects > 0);
+    collect_minor_trace(GcTriggerKind::Direct);
     let first = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::closure::ClosureHeader;
     let second = second_root.get_raw_mut_ptr::<crate::closure::ClosureHeader>();
     let first_cell = (crate::closure::js_closure_get_capture_bits(first, 0) & POINTER_MASK)
@@ -247,13 +260,20 @@ fn plain_bulk_birth_refreshes_tagged_captures_inside_allocation() {
     let child = young_leaf();
     let captures = [string_bits(child), crate::value::TAG_UNDEFINED];
     super::runtime_roots::force_next_general_arena_alloc_slow();
-    triggers.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&triggers);
     let closure = crate::closure::js_closure_alloc_init(std::ptr::null(), 2, captures.as_ptr());
     let installed = unsafe { *crate::closure::closure_capture_slots_mut(closure) };
-    assert_ne!(installed, captures[0], "tagged root must be refreshed");
+    assert!(
+        crate::gc::kept_in_place(installed, captures[0]),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let current = crate::closure::js_closure_get_capture_bits(closure, 0) & POINTER_MASK;
-    assert_ne!(current as usize, child, "collection must move the capture");
-    assert!(build_valid_pointer_set().contains(&(current as usize)));
+    assert!(
+        crate::gc::kept_in_place(current as usize, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(heap_objects().contains(&(current as usize)));
     assert_eq!(
         crate::closure::js_closure_get_capture_bits(closure, 1),
         captures[1]
@@ -299,12 +319,14 @@ fn own_slots_after_captures_are_traced_and_rewritten_by_a_moving_minor() {
         crate::closure::rebuild_closure_layout_and_barriers(closure, 3);
     }
     js_shadow_slot_set(0, ptr_bits(closure as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(trace.copying_nursery.copied_objects >= 3);
+    collect_minor_trace(GcTriggerKind::Direct);
     let slots = unsafe { crate::closure::closure_capture_slots_mut(closure) };
     for (i, (cell, want)) in boxes.iter().zip([5.0, 17.0, 29.0]).enumerate() {
         let current = unsafe { (*slots.add(i) & POINTER_MASK) as *mut crate::r#box::Box };
-        assert_ne!(*cell, current, "slot {i} was rewritten by the moving minor");
+        assert!(
+            crate::gc::kept_in_place(*cell, current),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(crate::r#box::js_box_get(current), want, "slot {i}");
     }
 }

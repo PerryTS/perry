@@ -85,13 +85,13 @@ pub extern "C" fn js_reflect_own_keys(target: f64) -> f64 {
         return keys.get_nanbox_f64();
     }
     let symbols = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(symbols));
-    let array = |handle: crate::gc::RuntimeHandle<'_>| {
+    let array = |handle: &crate::gc::RuntimeHandle<'_>| {
         crate::value::js_nanbox_get_pointer(handle.get_nanbox_f64())
             as *mut crate::array::ArrayHeader
     };
-    for i in 0..crate::array::js_array_length(array(symbols)) {
-        let symbol = crate::array::js_array_get(array(symbols), i);
-        let grown = crate::array::js_array_push_f64(array(keys), f64::from_bits(symbol.bits()));
+    for i in 0..crate::array::js_array_length(array(&symbols)) {
+        let symbol = crate::array::js_array_get(array(&symbols), i);
+        let grown = crate::array::js_array_push_f64(array(&keys), f64::from_bits(symbol.bits()));
         keys.set_nanbox_f64(crate::value::js_nanbox_pointer(grown as i64));
     }
     keys.get_nanbox_f64()

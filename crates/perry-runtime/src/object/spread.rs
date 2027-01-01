@@ -12,8 +12,6 @@ use crate::object::shapes::LayoutFacts;
 use shapes::{SpreadKeys, SpreadNames};
 
 mod rest;
-#[cfg(test)]
-pub(super) use rest::js_object_rest_keys;
 
 /// A POINTER value carrying an ordinary-band shape is an ObjectHeader (rule
 /// 3). The slab record supplies both layout and the CopyDataProperties proof.
@@ -116,6 +114,8 @@ unsafe fn fields(object: *const ObjectHeader) -> *const u64 {
         .cast()
 }
 
+/// The first store into slot `slot` of the newborn `object`, whose birth
+/// (`born_on`) left it unwritten.
 #[inline]
 unsafe fn copy_value(object: *mut ObjectHeader, slot: usize, bits: u64) {
     let address = fields(object).cast_mut().add(slot);
@@ -126,12 +126,7 @@ unsafe fn copy_value(object: *mut ObjectHeader, slot: usize, bits: u64) {
     }
     if crate::value::is_heap_ref_bits(bits) {
         // Allocate-black and old births still shade/remember their edges.
-        crate::gc::runtime_store_jsvalue_slot_layout_deferred(
-            object as usize,
-            address as usize,
-            slot,
-            bits,
-        );
+        crate::gc::runtime_store_newborn_jsvalue_slot(object as usize, address as usize, bits);
     } else {
         // GC_STORE_AUDIT(INIT): pointer-free value in fresh object storage.
         address.write(bits);
@@ -398,6 +393,9 @@ struct SpreadWay {
     checks: u8,
     after: u64,
     map: u64,
+    /// The page heap's bump state for the result and the bytes of its cell
+    /// (`spread_table::birth`).
+    birth: u64,
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -417,6 +415,7 @@ const _: () = {
     assert!(offset_of!(SpreadWay, prefix) == abi::FACTS + abi::PREFIX as usize / 8);
     assert!(offset_of!(SpreadWay, checks) == abi::FACTS + abi::CHECK_BITS as usize / 8);
     assert!(offset_of!(SpreadWay, after) == abi::AFTER && offset_of!(SpreadWay, map) == abi::MAP);
+    assert!(offset_of!(SpreadWay, birth) == abi::BIRTH);
     assert!(cfg!(target_endian = "little"));
 };
 
@@ -458,6 +457,7 @@ impl SpreadWay {
             checks: 0,
             after: u64::MAX,
             map: 0,
+            birth: 0,
         }
     }
 }
@@ -492,11 +492,12 @@ impl Spreads {
         }
         let plain = way.checks == 0 && u64::from(way.base) != NO_SLOT;
         way.literal = keys.packed | if plain { 0 } else { NOT_PLAIN };
+        let total = crate::gc::GC_HEADER_SIZE + meta_form_alloc_bytes(way.width as usize);
         way.header = u64::from(crate::gc::GC_TYPE_OBJECT)
             | u64::from(crate::gc::GC_FLAG_ARENA) << 8
             | u64::from(crate::gc::OBJ_FLAG_PLAIN_ORDINARY) << 16
-            | ((crate::gc::GC_HEADER_SIZE + meta_form_alloc_bytes(way.width as usize)) as u64)
-                << 32;
+            | (total as u64) << 32;
+        way.birth = perry_abi::spread_table::birth(total);
         SPREADS.with(|table| {
             let table = &mut *table.borrow_mut();
             if table.0.is_null() {
@@ -509,10 +510,16 @@ impl Spreads {
                 old.key == 0 || (old.key == way.key && old.literal & !NOT_PLAIN == keys.packed)
             });
             let at = free.or_else(|| Self::rows(way.key, keys).next()).unwrap();
-            // GC_STORE_AUDIT(POINTER_FREE): layout words and an address of the program, in
-            // native memory.
-            table.0.add(at).write(way);
+            table.put(at, way);
         });
+    }
+
+    /// Row `at` becomes `way`. The emitted copy stamps a row's layout without a
+    /// note: the table carries it, and a young collection reads the copy itself.
+    unsafe fn put(&self, at: usize, way: SpreadWay) {
+        // GC_STORE_AUDIT(POINTER_FREE): layout words and an address of the program, in
+        // native memory.
+        self.0.add(at).write(way);
     }
 
     fn memory() -> std::alloc::Layout {
@@ -527,6 +534,9 @@ pub(super) fn forget_copies() {
 }
 
 /// Whether a row has a copy onto `layout`.
+#[cfg(test)]
+pub(super) use rest::js_object_rest_keys;
+
 #[cfg(test)]
 pub(super) fn remembers(layout: LayoutWord) -> bool {
     SPREADS.with(|table| {
@@ -656,7 +666,7 @@ unsafe fn accessor_spread(source: f64, tail: u32) -> Option<f64> {
         None
     };
     let mut taken: Vec<u32> = Vec::with_capacity(count as usize);
-    let mut values = Vec::with_capacity(count as usize);
+    let mut values = crate::gc::RootedSlice::with_capacity(count as usize);
     let mut getter_ran = false;
     let mut by_name = false;
     for at in 0..count {

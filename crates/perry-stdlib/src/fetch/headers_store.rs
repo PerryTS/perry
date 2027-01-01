@@ -22,6 +22,11 @@ pub(crate) struct HeadersPayload {
     /// headers): `set` / `append` / `delete` throw a TypeError.
     pub(super) immutable: bool,
 }
+/// Strings of its own.
+impl perry_runtime::native_payload::Payload for HeadersPayload {
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Leaf;
+}
 
 impl HeadersStore {
     /// The heap bytes the list retains: the payload's external bytes.

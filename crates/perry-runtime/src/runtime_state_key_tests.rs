@@ -97,9 +97,6 @@ fn deep_absence_and_holder_reads_follow_every_hop() {
     // The nursery guard already holds the global side-table isolation lock.
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
-    let _poison =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     for scanner in [
         crate::object::scan_object_cache_roots_mut,
@@ -114,7 +111,7 @@ fn deep_absence_and_holder_reads_follow_every_hop() {
         terminal.with_mut_ptr(boxed),
         f64::from_bits(TAG_NULL),
     );
-    let mut chain = vec![terminal];
+    let mut chain: crate::gc::RootedSlice<'_> = [terminal].into_iter().collect();
     for _ in 0..270 {
         chain.push(inherit(&scope, chain.last().unwrap()));
     }
@@ -144,10 +141,9 @@ fn deep_absence_and_holder_reads_follow_every_hop() {
     assert_eq!(read(key, obj), 9.0);
     let before = obj.with_mut_ptr(boxed).to_bits();
     crate::gc::gc_collect_minor();
-    assert_ne!(
-        obj.with_mut_ptr(boxed).to_bits(),
-        before,
-        "the control must actually move the receiver"
+    assert!(
+        crate::gc::kept_in_place(obj.with_mut_ptr(boxed).to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(read(key, obj), 9.0, "the read after a moving minor");
     set(obj, NAME, 10.0);

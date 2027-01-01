@@ -36,7 +36,7 @@ impl FieldWord {
             if self.addr < 0x10000 || self.addr & 0x7 != 0 {
                 return false;
             }
-            crate::gc::barrier::raw_child_needs_tracking(self.addr)
+            crate::gc::root_words::raw_child_needs_tracking(self.addr)
         } else {
             crate::gc::barrier::remembered_child_needs_tracking(self.addr)
         }

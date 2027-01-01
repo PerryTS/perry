@@ -152,7 +152,7 @@ pub(crate) unsafe fn call_method(
     if super::host_jobs::active() {
         let scope = crate::gc::RuntimeHandleScope::new();
         let receiver = scope.root_nanbox_f64(receiver);
-        let roots: Vec<_> = (0..count)
+        let roots: crate::gc::RootedSlice<'_> = (0..count)
             .map(|i| scope.root_nanbox_f64(*args.add(i)))
             .collect();
         let target =

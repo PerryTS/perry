@@ -92,9 +92,6 @@ pub(crate) fn cp_emit(target: f64, event: &str, args: &[f64]) -> bool {
     fired
 }
 
-#[cfg(test)]
-mod relocation_tests;
-
 /// Deliver real pipe EOF and retain it for readers attaching after the event.
 /// Keep this separate from public `.emit("end")`, which is not a pipe EOF.
 #[cfg(not(unix))]

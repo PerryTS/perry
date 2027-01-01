@@ -92,6 +92,8 @@ struct HeldPipe<'s> {
     promise: perry_runtime::gc::RuntimeHandle<'s>,
     signal: perry_runtime::gc::RuntimeHandle<'s>,
     abort_listener: perry_runtime::gc::RuntimeHandle<'s>,
+    /// The writer names the writable.
+    _writer: perry_runtime::gc::RuntimeHandle<'s>,
     state: PipeState,
 }
 
@@ -128,14 +130,13 @@ impl<'s> HeldPipe<'s> {
         promise: *mut Promise,
         state: PipeState,
     ) -> Self {
-        // The writer names the writable.
-        idalloc::pin(scope, state.locks.writer_id);
         Self {
             readable: super::state::Held::new(scope, readable_id),
             reader: super::state::Held::new(scope, state.locks.reader_id),
             promise: scope.root_raw_mut_ptr(promise),
             signal: scope.root_nanbox_f64(state.signal),
             abort_listener: scope.root_nanbox_f64(state.abort_listener),
+            _writer: idalloc::pin(scope, state.locks.writer_id),
             state,
         }
     }
@@ -742,9 +743,10 @@ unsafe fn wait_for_shutdown_actions(
     let action = if actions.len() == 1 {
         actions[0]
     } else {
-        let actions: Vec<_> = actions.iter().map(|p| scope.root_raw_mut_ptr(*p)).collect();
+        let actions: perry_runtime::gc::RootedSlice<'_> =
+            actions.iter().map(|p| scope.root_raw_mut_ptr(*p)).collect();
         let values = scope.root_raw_mut_ptr(perry_runtime::js_array_alloc(actions.len() as u32));
-        for action in actions {
+        for action in actions.iter() {
             perry_runtime::js_array_push(
                 values.get_raw_mut_ptr(),
                 JSValue::pointer(action.get_raw_mut_ptr::<u8>()),

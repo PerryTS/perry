@@ -104,15 +104,6 @@ macro_rules! offering_entry_asm {
             from = sym $from,
         )
     };
-    (3, $from:path) => {
-        core::arch::naked_asm!(
-            "mov rcx, qword ptr [rsp]",
-            "lea r8, [rsp + 8]",
-            "mov r9, rbp",
-            "jmp {from}",
-            from = sym $from,
-        )
-    };
 }
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 pub(crate) use offering_entry_asm;

@@ -1,5 +1,5 @@
 //! `[gc-survival]` / `[gc-trigger]` / `[gc-full]` / `[gc-budgeted]` /
-//! `[gc-charge]` (gc/survival_diag.rs, gc/diag_sites.rs): the attribution
+//! `[gc-charge]` (gc/diag_sites.rs): the attribution
 //! instruments are validated against heaps and cycles of KNOWN shape before
 //! they are pointed at anything real. Every assertion here can fail on the
 //! instrument: a lost drain propagation charges elements to the drain phase,
@@ -7,69 +7,6 @@
 //! label mislabels the next full, an uncounted step leaves `steps` short.
 
 use super::super::*;
-use super::support::*;
-
-/// A young array holding `N` young strings, rooted from ONE shadow-stack slot.
-/// The elements are reachable only through the array, so their origin is the
-/// array's — which is exactly the claim the parallel origin vector makes.
-#[test]
-fn survival_rows_charge_transitive_reach_to_the_originating_root() {
-    let _diag = crate::gc::telemetry::GcDiagTestGuard::force_on();
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    const N: usize = 40;
-    let mut arr = crate::array::js_array_alloc(N as u32);
-    for _ in 0..N {
-        let child = young_leaf();
-        arr = crate::array::js_array_push_f64(arr, f64::from_bits(string_bits(child)));
-    }
-    js_shadow_slot_set(0, ptr_bits(arr as usize));
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    let moved =
-        trace.copying_nursery.copied_objects as u64 + trace.copying_nursery.promoted_objects as u64;
-    assert!(
-        moved > N as u64,
-        "subject must be live: the minor moved {moved} objects, expected at least {}",
-        N + 1
-    );
-
-    let rows = super::super::survival_diag::test_last_report();
-    assert!(
-        !rows.is_empty(),
-        "the diag was forced on, so the minor must have reported rows"
-    );
-    let attributed: u64 = rows.iter().map(|r| r.2).sum();
-    assert_eq!(
-        attributed, moved,
-        "every moved object is attributed exactly once (origin vector aligned with the worklist)"
-    );
-    const SHADOW: &str = "mutable_root_slots/shadow_stack";
-    let strings_via_shadow: u64 = rows
-        .iter()
-        .filter(|(o, t, ..)| o == SHADOW && *t == GC_TYPE_STRING)
-        .map(|r| r.2)
-        .sum();
-    let arrays_via_shadow: u64 = rows
-        .iter()
-        .filter(|(o, t, ..)| o == SHADOW && *t == GC_TYPE_ARRAY)
-        .map(|r| r.2)
-        .sum();
-    assert!(
-        arrays_via_shadow >= 1,
-        "the rooted array is charged to the shadow-stack root: rows={rows:?}"
-    );
-    assert!(
-        strings_via_shadow >= N as u64,
-        "the {N} elements reach the collector only through the array, so they are charged to \
-         the array's origin, not to the drain: rows={rows:?}"
-    );
-    assert!(
-        rows.iter().all(|(o, ..)| !o.contains("worklist_drain")),
-        "transitive reach must never be charged to the drain phase: rows={rows:?}"
-    );
-}
 
 #[test]
 fn full_site_label_is_consumed_once_and_counted_per_site() {

@@ -242,11 +242,14 @@ fn dispatch_worker_event_with_ports(
     // listeners are called with): the allocation can trigger a moving GC, which
     // rewrites the canonical `WorkerListener.callback_bits` via the worker root
     // scanner but would leave this snapshot's raw bits stale.
+    let mut callbacks_keep = perry_runtime::gc::RootedSlice::new();
     let callbacks = callbacks
         .into_iter()
         .map(|(callback_bits, web_event, once)| {
             (
-                scope.root_nanbox_f64(f64::from_bits(callback_bits)),
+                scope
+                    .root_nanbox_f64(f64::from_bits(callback_bits))
+                    .held(&mut callbacks_keep),
                 web_event,
                 once,
             )

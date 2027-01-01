@@ -487,15 +487,17 @@ mod tests {
         let _input_guard = reset();
         let _gc_guard = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         crate::gc::gc_register_mutable_root_scanner(scan_tui_input_handler_root_mut);
         let callback = crate::closure::js_closure_alloc(crate::fn_info!(capture_bytes, 1), 1);
         js_perry_tui_use_input_bytes(callback as i64);
-        let before = crate::gc::copying_minor_cycles();
+        let before = crate::gc::collections_run();
         crate::gc::gc_collect_minor();
-        assert!(crate::gc::copying_minor_cycles() > before);
-        assert_ne!(tui_input_handler_for_test(), callback as i64);
+        assert!(crate::gc::collections_run() > before);
+        assert!(
+            crate::gc::kept_in_place(tui_input_handler_for_test(), callback as i64),
+            "the input handler root keeps its closure through the collection"
+        );
         CAPTURED.lock().unwrap().clear();
         PENDING_BYTES
             .lock()

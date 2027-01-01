@@ -117,14 +117,14 @@ fn compile_ll_to_object_in(
     ll_text: &str,
     target_triple: Option<&str>,
     policy: TempFilePolicy,
-    native_roots: bool,
+    scan_roots: bool,
 ) -> Result<Vec<u8>> {
     compile_ll_to_object_in_with_retention(
         tmp_dir,
         ll_text,
         target_triple,
         policy,
-        native_roots,
+        scan_roots,
         &FailureRetention::new(),
     )
 }
@@ -455,8 +455,8 @@ fn keep_ir_retains_the_whole_scratch_dir() {
 }
 
 #[test]
-fn keep_ir_retains_the_whole_scratch_dir_under_native_roots() {
-    // The `native_roots: false` case above exercises the byte-returning arm.
+fn keep_ir_retains_the_whole_scratch_dir_under_scan_roots() {
+    // The `scan_roots: false` case above exercises the byte-returning arm.
     // Under statepoints the plan asks for `-S`, so a DIFFERENT arm handles the
     // compile: it writes assembly, assembles to `plan.obj_path`, and keeps the
     // scratch dir. That arm is the ordinary path on every statepoint target,
@@ -785,7 +785,7 @@ entry:
             &FailureRetention::new(),
         )
         .unwrap_or_else(|e| panic!("{target}: {e:#}"));
-        assert!(crate::inprocess::is_object(&bytes), "{target}");
+        assert!(bytes.starts_with(b"\x7fELF"), "{target}");
         assert_eq!(
             entries(&root),
             Vec::<String>::new(),

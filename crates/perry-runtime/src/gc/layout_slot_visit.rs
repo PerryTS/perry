@@ -124,6 +124,58 @@ pub(super) unsafe fn visit_gc_layout_slot_descriptors_generic<const DIAGNOSTICS:
 ) where
     F: FnMut(GcMutableSlotDescriptor) + ?Sized,
 {
+    if (*header).obj_type == GC_TYPE_CLOSURE && (*header).gc_flags & GC_FLAG_FORWARDED == 0 {
+        let closure = (header as *mut u8).add(GC_HEADER_SIZE) as *mut crate::closure::ClosureHeader;
+        if let Some(row) = crate::object::shapes::closure_shape_record(closure) {
+            visit_closure_row(closure as usize, row, &mut |slot| visit(slot));
+        }
+    }
+    visit_gc_layout_own_slots::<DIAGNOSTICS, _>(header, visit);
+}
+
+/// The notes and edges of the row a function names: those of an object
+/// ([`visit_object_layout_slots`]). Out of line, as hardly any function has a row of its own.
+#[cold]
+#[inline(never)]
+unsafe fn visit_closure_row(
+    closure: usize,
+    row: crate::object::shapes::ShapeRecordRef,
+    visit: &mut dyn FnMut(GcMutableSlotDescriptor),
+) {
+    use crate::object::shapes;
+    let (full, row) = (full_trace_active(), Some(row));
+    if full {
+        shapes::note_full_trace_carrier(row);
+    }
+    if !shapes::old_generation_carrier_already_noted(row)
+        && !crate::arena::pointer_in_nursery(closure)
+    {
+        shapes::note_old_generation_carrier(row);
+    }
+    for slot in [
+        crate::object::gc_shape_keys_edge_slot(row),
+        crate::object::gc_shape_prototype_edge_slot(row, full),
+        shapes::evaluation_holder_slot(row, full),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        visit(
+            GcMutableSlotDescriptor::Slot(GcMutableSlot::runtime_root(slot))
+                .with_layout(HeapChildSlotReadKind::Prefix),
+        );
+    }
+}
+
+/// The slots of a cell, without the row a function names (the marker of a cycle gives
+/// that itself, `cmark_slots`).
+#[inline(always)]
+pub(super) unsafe fn visit_gc_layout_own_slots<const DIAGNOSTICS: bool, F>(
+    header: *mut GcHeader,
+    visit: &mut F,
+) where
+    F: FnMut(GcMutableSlotDescriptor) + ?Sized,
+{
     let mut child_slots = gc_child_slots(header);
     // #8112: the authoritative ordered-keys edge, taken from the shape record
     // `gc_child_slots` already resolved for this receiver. It is the boxed
@@ -326,6 +378,69 @@ pub(super) unsafe fn visit_gc_rewrite_slot_descriptors<const DIAGNOSTICS: bool>(
     visit_gc_rewrite_slot_descriptors_with::<DIAGNOSTICS, false>(header, visit);
 }
 
+/// [`visit_gc_rewrite_slot_descriptors`] for the reference slots with an
+/// address in `[lo, hi)`: a range of due slots of a large run. The work is
+/// the slots of the range plus the descriptors of the object, so the two kinds
+/// that hand out one descriptor per entry of a table without bound are walked
+/// by entry number here. A masked object payload and a scope hand out one per
+/// slot too, but their width is fixed by the program text.
+pub(super) unsafe fn visit_gc_rewrite_slot_descriptors_within<const DIAGNOSTICS: bool>(
+    header: *mut GcHeader,
+    (lo, hi): (usize, usize),
+    mut visit: impl FnMut(GcMutableSlotDescriptor),
+) {
+    let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
+    if (*header).gc_flags & GC_FLAG_FORWARDED == 0 {
+        match gc_type_rewrite_descriptor_kind((*header).obj_type) {
+            GcRewriteDescriptorKind::Overflow => {
+                return crate::object::overflow::visit_slots_within(
+                    user_ptr.cast(),
+                    (lo, hi),
+                    |slot| visit(fixed_slot(slot)),
+                );
+            }
+            GcRewriteDescriptorKind::WeakStorage => {
+                let storage = user_ptr as *mut crate::weakref::storage::WeakStorage;
+                let words =
+                    HeapSlotRange::new((*storage).entries().cast(), (*storage).len as usize * 2);
+                let range = words.within((lo, hi));
+                for i in 0..range.slot_count() {
+                    let slot = range.slot(i);
+                    // The key is the first word of the 16-byte entry.
+                    let key = if (slot as usize - words.slots as usize) % 16 == 0 {
+                        slot
+                    } else {
+                        slot.sub(1)
+                    };
+                    if *key != crate::value::TAG_UNDEFINED {
+                        visit(fixed_slot(slot));
+                    }
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
+    visit_gc_rewrite_slot_descriptors::<DIAGNOSTICS>(header, |descriptor| match descriptor {
+        GcMutableSlotDescriptor::Slot(slot) => {
+            if (lo..hi).contains(&(slot.slot as usize)) {
+                visit(descriptor);
+            }
+        }
+        GcMutableSlotDescriptor::Range { range, layout_kind } => {
+            visit(GcMutableSlotDescriptor::Range {
+                range: range.within((lo, hi)),
+                layout_kind,
+            });
+        }
+        GcMutableSlotDescriptor::PointerFreeRange(range) => {
+            visit(GcMutableSlotDescriptor::PointerFreeRange(
+                range.within((lo, hi)),
+            ));
+        }
+    });
+}
+
 /// The whole decoder, for the slot in `object_support`.
 #[cfg(target_family = "wasm")]
 pub(super) unsafe fn visit_every_kind(
@@ -381,7 +496,8 @@ unsafe fn visit_gc_rewrite_slot_descriptors_with<
             layout_descriptors!();
         }
         GcRewriteDescriptorKind::Closure => {
-            // Captures and the own-property bag edge (`ClosureCaptures`).
+            // Captures, the own-property bag edge (`ClosureCaptures`), and the
+            // words of the shape row the function names.
             layout_descriptors!();
         }
         GcRewriteDescriptorKind::Promise => {
@@ -541,69 +657,7 @@ unsafe fn visit_gc_rewrite_slot_descriptors_with<
                     visit(fixed_slot(slot));
                 }
             }
-            visit(fixed_slot(&mut (*meta).prototype as *mut u64));
-            // The private boxed primitive is a child edge (string, BigInt,
-            // or Symbol), with scalars ignored by the ordinary slot visitor.
-            // Most metadata records have no boxed payload; zero cannot name
-            // a GC child (including the numeric payload +0).
-            if (*meta).boxed_primitive != 0 {
-                visit(fixed_slot(&mut (*meta).boxed_primitive as *mut u64));
-            }
-            if (*meta).reflect_metadata != 0 {
-                visit(fixed_slot(&mut (*meta).reflect_metadata as *mut u64));
-            }
-            // #6812: the object-owned overflow buffer is a raw-pointer child
-            // edge (0 = none), traced and rewritten exactly like `prototype`.
-            visit(fixed_slot(&mut (*meta).spill as *mut u64));
-            // #6759 phase 1: the named-property bag for a cell with no inline
-            // slot layout (an Error, say). Reachable ONLY through this record,
-            // so an unvisited edge here collects a live object's own
-            // properties — the same shape as the spill hazard above (#6812).
-            visit(fixed_slot(&mut (*meta).expando as *mut u64));
-            // The Array-subclass elements store (0 = none): a raw-pointer child
-            // edge traced and rewritten exactly like `spill`.
-            visit(fixed_slot(&mut (*meta).elements as *mut u64));
-            // #10868 step 2.5 stage 1: a dictionary-mode receiver's private
-            // ordered key list. Reachable ONLY through this record, so an
-            // unvisited edge here collects a live object's own property NAMES
-            // — the same shape as the spill hazard above (#6812). This single
-            // `visit` is mark, evacuation-rewrite and dirty-slot-rescan
-            // coverage at once, because this function is the one enumerator
-            // all three drive; `overflow_survive_a_moving_collection`
-            // reddens if it is removed.
-            visit(fixed_slot(&mut (*meta).overflow as *mut u64));
-            // #11506: a sloppy mapped `arguments` object's alias array (a
-            // NaN-boxed pointer; the unmapped states are scalars the slot
-            // visitor skips). Reachable ONLY through this record, like
-            // `overflow`; `arguments_mapping_survives_a_moving_collection`
-            // reddens if this visit is removed.
-            visit(fixed_slot(&mut (*meta).arguments as *mut u64));
-            // A fresh class object stored as an instance's private evaluation
-            // brand is a NaN-boxed child edge and moves with the meta record.
-            visit(fixed_slot(
-                &mut (*meta).private_evaluation_brand as *mut u64,
-            ));
-            if (*meta).owned_state != 0 {
-                visit(fixed_slot(&mut (*meta).owned_state as *mut u64));
-            }
-            // A weak collection's `native_state` is its POINTER_TAG-boxed
-            // owned storage, reachable ONLY through this record, so it is a
-            // child edge exactly like `arguments`. A stream's state record
-            // (an array) and a native-this alias record are the same kind of
-            // edge. (A native payload cell is not meta state: it is the
-            // object's own payload slot, traced as a field.) Other families
-            // pack POD into the same word (text bits, timer/tui ids, a Set's
-            // malloc'd index, a class's private-storage serial) and none of
-            // those words carries the pointer tag, so they are never visited.
-            if crate::native_payload::is_payload_state_word((*meta).native_state) {
-                #[cfg(test)]
-                if crate::node_stream::native_hooks::stream_sabotage("record_trace")
-                    && crate::node_stream::is_stream_record_word((*meta).native_state)
-                {
-                    return;
-                }
-                visit(fixed_slot(&mut (*meta).native_state as *mut u64));
-            }
+            visit_meta_own_slots(meta, visit);
         }
         GcRewriteDescriptorKind::MetaOnly => {
             // #6759 phase 1: the cell's only traced edge is its metadata
@@ -678,6 +732,78 @@ unsafe fn visit_gc_rewrite_slot_descriptors_with<
     }
 }
 
+/// The slots of an object-meta cell in its own words: [`GcRewriteDescriptorKind::ObjectMeta`]
+/// without the shape row the cell names.
+#[inline(always)]
+pub(super) unsafe fn visit_meta_own_slots(
+    meta: *mut crate::object::ObjectMeta,
+    mut visit: impl FnMut(GcMutableSlotDescriptor),
+) {
+    visit(fixed_slot(&mut (*meta).prototype as *mut u64));
+    // The private boxed primitive is a child edge (string, BigInt,
+    // or Symbol), with scalars ignored by the ordinary slot visitor.
+    // Most metadata records have no boxed payload; zero cannot name
+    // a GC child (including the numeric payload +0).
+    if (*meta).boxed_primitive != 0 {
+        visit(fixed_slot(&mut (*meta).boxed_primitive as *mut u64));
+    }
+    if (*meta).reflect_metadata != 0 {
+        visit(fixed_slot(&mut (*meta).reflect_metadata as *mut u64));
+    }
+    // #6812: the object-owned overflow buffer is a raw-pointer child
+    // edge (0 = none), traced and rewritten exactly like `prototype`.
+    visit(fixed_slot(&mut (*meta).spill as *mut u64));
+    // #6759 phase 1: the named-property bag for a cell with no inline
+    // slot layout (an Error, say). Reachable ONLY through this record,
+    // so an unvisited edge here collects a live object's own
+    // properties — the same shape as the spill hazard above (#6812).
+    visit(fixed_slot(&mut (*meta).expando as *mut u64));
+    // The Array-subclass elements store (0 = none): a raw-pointer child
+    // edge traced and rewritten exactly like `spill`.
+    visit(fixed_slot(&mut (*meta).elements as *mut u64));
+    // #10868 step 2.5 stage 1: a dictionary-mode receiver's private
+    // ordered key list. Reachable ONLY through this record, so an
+    // unvisited edge here collects a live object's own property NAMES
+    // — the same shape as the spill hazard above (#6812). This single
+    // `visit` is mark, evacuation-rewrite and dirty-slot-rescan
+    // coverage at once, because this function is the one enumerator
+    // all three drive; `overflow_survive_a_moving_collection`
+    // reddens if it is removed.
+    visit(fixed_slot(&mut (*meta).overflow as *mut u64));
+    // #11506: a sloppy mapped `arguments` object's alias array (a
+    // NaN-boxed pointer; the unmapped states are scalars the slot
+    // visitor skips). Reachable ONLY through this record, like
+    // `overflow`; `arguments_mapping_survives_a_moving_collection`
+    // reddens if this visit is removed.
+    visit(fixed_slot(&mut (*meta).arguments as *mut u64));
+    // A fresh class object stored as an instance's private evaluation
+    // brand is a NaN-boxed child edge and moves with the meta record.
+    visit(fixed_slot(
+        &mut (*meta).private_evaluation_brand as *mut u64,
+    ));
+    if (*meta).owned_state != 0 {
+        visit(fixed_slot(&mut (*meta).owned_state as *mut u64));
+    }
+    // A weak collection's `native_state` is its POINTER_TAG-boxed
+    // owned storage, reachable ONLY through this record, so it is a
+    // child edge exactly like `arguments`. A stream's state record
+    // (an array) and a native-this alias record are the same kind of
+    // edge. (A native payload cell is not meta state: it is the
+    // object's own payload slot, traced as a field.) Other families
+    // pack POD into the same word (text bits, timer/tui ids, a Set's
+    // malloc'd index, a class's private-storage serial) and none of
+    // those words carries the pointer tag, so they are never visited.
+    if crate::native_payload::is_payload_state_word((*meta).native_state) {
+        #[cfg(test)]
+        if crate::node_stream::native_hooks::stream_sabotage("record_trace")
+            && crate::node_stream::is_stream_record_word((*meta).native_state)
+        {
+            return;
+        }
+        visit(fixed_slot(&mut (*meta).native_state as *mut u64));
+    }
+}
+
 pub(super) unsafe fn visit_gc_rewrite_slots<const DIAGNOSTICS: bool>(
     header: *mut GcHeader,
     mut visit: impl FnMut(GcMutableSlot),
@@ -700,24 +826,12 @@ pub(crate) unsafe fn visit_traced_slots(header: *mut GcHeader, mut visit: impl F
     visit_gc_rewrite_slots::<false>(header, |slot| visit(slot.slot as usize));
 }
 
-/// [`visit_gc_rewrite_slots`] with the whole enumeration instantiated for
-/// `visit`: the copying drain. Indirect descriptor and slot visitor calls
-/// were a measured share of that path's per-object
-/// trace cost. Enumerates exactly the same slots, in the same order.
-#[inline(always)]
-pub(super) unsafe fn visit_gc_rewrite_slots_inline<const DIAGNOSTICS: bool>(
-    header: *mut GcHeader,
-    mut visit: impl FnMut(GcMutableSlot),
-) {
-    #[cfg(test)]
-    if (*header).obj_type == crate::gc::GC_TYPE_NATIVE_HANDLE
-        && crate::native_payload::callback_sabotage("rewrite")
-    {
-        return;
-    }
-    visit_gc_rewrite_slot_descriptors_with::<DIAGNOSTICS, true>(header, |descriptor| unsafe {
-        descriptor.visit_slots_inline(&mut visit);
-    });
+/// The address of every slot the trace reads for the cell at `header`, for
+/// `pheap::audit::held`.
+#[cfg(feature = "pheap-audit")]
+pub(crate) fn audit_visit_cell_slots(header: *mut u8, visit: &mut dyn FnMut(usize)) {
+    // SAFETY: the caller names an allocated, initialized cell.
+    unsafe { visit_gc_rewrite_slots::<false>(header.cast(), |slot| visit(slot.slot as usize)) };
 }
 
 /// [`visit_gc_rewrite_slots`] through the ONE shared, out-of-line copy of the

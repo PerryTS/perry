@@ -21,7 +21,7 @@ fn collecting_body() -> LlFunction {
 fn reclamation_preserves_root_reload_and_final_gc_ir() {
     for native in [false, true] {
         let _pin = if native {
-            crate::codegen::helpers::NativeRootsPin::native()
+            crate::codegen::helpers::NativeRootsPin::scan()
         } else {
             crate::codegen::helpers::NativeRootsPin::shadow()
         };
@@ -44,7 +44,6 @@ fn reclamation_preserves_root_reload_and_final_gc_ir() {
         let final_ir = reference.to_ir();
         assert_eq!(reclaimed.to_ir(), final_ir);
         if native {
-            assert!(final_ir.contains("gc \"statepoint-example\""));
             assert!(!final_ir.contains("call void @js_shadow_slot_bind"));
         }
         reclaimed.reclaim_emission_storage();

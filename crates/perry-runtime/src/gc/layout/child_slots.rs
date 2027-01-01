@@ -24,6 +24,13 @@ impl HeapSlotRange {
         self.slots.is_null() || self.slot_count == 0
     }
 
+    /// The run as addresses: its first slot, and its end.
+    #[inline]
+    pub(crate) fn span(self) -> (usize, usize) {
+        let first = self.slots as usize;
+        (first, first + self.slot_count * 8)
+    }
+
     #[inline]
     pub(in crate::gc) fn slots(self) -> *mut u64 {
         self.slots
@@ -32,6 +39,18 @@ impl HeapSlotRange {
     #[inline]
     pub(in crate::gc) fn slot_count(self) -> usize {
         self.slot_count
+    }
+
+    /// The slots of the range with an address in `[lo, hi)`.
+    #[inline]
+    pub(in crate::gc) fn within(self, (lo, hi): (usize, usize)) -> Self {
+        let base = self.slots as usize;
+        let first = lo.saturating_sub(base).div_ceil(8).min(self.slot_count);
+        let end = hi.saturating_sub(base).div_ceil(8).min(self.slot_count);
+        Self {
+            slots: self.slots.wrapping_add(first),
+            slot_count: end.saturating_sub(first),
+        }
     }
 
     #[inline]
@@ -480,6 +499,11 @@ impl GcMutableSlot {
         }
     }
 
+    /// Is the slot a word of a shape row, not of the cell or of what it owns?
+    pub(in crate::gc) fn is_runtime_root(&self) -> bool {
+        matches!(self.owner, GcSlotOwner::RuntimeRoot)
+    }
+
     /// RuntimeRoot slots are the shape's keys array, prototype identity or
     /// evaluation holder. Only the keys array is an untagged word; the two
     /// identities are NaN-boxed. Thus this exact descriptor proves that a
@@ -494,8 +518,7 @@ impl GcMutableSlot {
         }
         let header = header_from_user_ptr(bits as usize as *const u8);
         debug_assert!(crate::gc_type_is_array!((*header).obj_type));
-        crate::gc::mark_state::flags(header) & (GC_FLAG_MARKED | GC_FLAG_FORWARDED)
-            == GC_FLAG_MARKED
+        crate::gc::mark_state::meet(header) & (GC_FLAG_MARKED | GC_FLAG_FORWARDED) == GC_FLAG_MARKED
     }
 
     #[inline(always)]
@@ -546,25 +569,6 @@ impl GcMutableSlot {
             return *self.slot.cast::<usize>() as u64;
         }
         *self.slot
-    }
-
-    #[inline(always)]
-    pub(in crate::gc) unsafe fn write(self, bits: u64) {
-        #[cfg(target_pointer_width = "32")]
-        if self.pointer_width {
-            debug_assert!(bits <= usize::MAX as u64);
-            *self.slot.cast::<usize>() = bits as usize;
-            return;
-        }
-        *self.slot = bits;
-    }
-
-    /// Is the slot's address outside old-gen? #10182: classified on demand (its
-    /// one reader asks at once), so the full mark no longer classifies per slot.
-    #[inline]
-    pub(in crate::gc) fn external(self) -> bool {
-        let generation = crate::arena::classify_heap_generation(self.slot as usize);
-        !matches!(generation, crate::arena::HeapGeneration::Old)
     }
 
     #[inline]

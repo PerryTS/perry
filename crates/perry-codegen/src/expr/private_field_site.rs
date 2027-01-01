@@ -47,8 +47,10 @@ use perry_hir::Expr;
 use crate::nanbox::POINTER_MASK_I64;
 use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 
-use super::logical_collections::{emit_private_site_cache, emit_private_template_inert};
-use super::{FnCtx, emit_string_literal_global, lower_expr};
+use super::{
+    FnCtx, emit_private_site_cache, emit_private_template_inert, emit_string_literal_global,
+    lower_expr,
+};
 
 /// The word's `F64` lane bit (runtime `PRIVATE_FIELD_SITE_F64`, `1 << 56`).
 const PRIVATE_FIELD_SITE_F64: &str = "72057594037927936";
