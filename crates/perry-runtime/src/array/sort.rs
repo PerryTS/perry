@@ -550,11 +550,12 @@ unsafe fn sort_spec_set(
                     value_handle.get_nanbox_f64(),
                 );
             } else {
-                let array = arr_handle.get_raw_mut_ptr::<ArrayHeader>() as i64;
-                crate::error::throw_getter_only(
-                    crate::value::js_nanbox_pointer(array),
-                    &index.to_string(),
-                );
+                arr_handle.with_mut_ptr::<ArrayHeader, _>(|array| {
+                    crate::error::throw_getter_only(
+                        crate::value::js_nanbox_pointer(array as i64),
+                        &index.to_string(),
+                    )
+                });
             }
             return;
         }
