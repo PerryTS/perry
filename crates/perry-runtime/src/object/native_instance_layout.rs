@@ -18,7 +18,8 @@ use crate::value::JSValue;
 /// is the word, never the descriptor: a program that does not reach a layout
 /// defines no descriptor for it, and naming one is a birth (`desc()` aborts).
 /// A matching word proves the layout was born, so `desc()` cannot abort there.
-type InstanceLayout = (u32, fn() -> *mut PerryLayoutDesc);
+type InstanceLayout = (u32, LayoutOf);
+type LayoutOf = fn() -> *mut PerryLayoutDesc;
 
 /// The declared layout of the sealed node prototype of intrinsic `serial`.
 fn prototype_layout(serial: u64) -> Option<InstanceLayout> {
@@ -313,11 +314,11 @@ pub(crate) unsafe fn hole_fills_in_place(obj: *const ObjectHeader, slot: u32) ->
 }
 
 /// Every runtime instance layout of a node constructor: its fixed word, the
-/// descriptor a match reads, and how many keys it has. Identity is the word, never the descriptor:
-/// a program that does not reach a layout defines no descriptor for it, and
+/// descriptor a match reads, and how many keys it has. Identity is the word,
+/// never the descriptor: a program that does not reach a layout defines no descriptor for it, and
 /// naming one is a birth (`desc()` aborts). A matching word proves the layout
 /// was born, so its descriptor is defined and `desc()` cannot abort there.
-const INSTANCE_LAYOUTS: [(u32, fn() -> *mut PerryLayoutDesc, usize); 9] = {
+const INSTANCE_LAYOUTS: [(u32, LayoutOf, usize); 9] = {
     use crate::object::runtime_layouts as rl;
     [
         (

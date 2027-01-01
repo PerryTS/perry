@@ -352,6 +352,7 @@ pub unsafe extern "C" fn js_node_stream_listeners(
         .map_or_else(|| name_key(name), |event| f64::from_bits(event.bits()));
     let put = |at: usize, listener: f64| {
         if at < room {
+            // GC_STORE_AUDIT(STACK): `out` is a buffer of the caller, never a heap cell.
             out.add(at).write(listener);
         }
     };
