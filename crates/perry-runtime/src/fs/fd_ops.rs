@@ -955,16 +955,71 @@ unsafe fn statfs_type(_c_path: *const libc::c_char) -> u64 {
     0
 }
 
+/// What the volume or the device of `file` tells under `class`.
+///
+/// # Safety
+/// `T` is the `repr(C)` record of `class`, and any bytes are a valid one.
+#[cfg(windows)]
+unsafe fn volume_information<T: Default>(file: &fs::File, class: i32) -> std::io::Result<T> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{HANDLE, NTSTATUS, RtlNtStatusToDosError};
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQueryVolumeInformationFile(
+            file: HANDLE,
+            io_status: *mut IO_STATUS_BLOCK,
+            information: *mut std::ffi::c_void,
+            length: u32,
+            class: i32,
+        ) -> NTSTATUS;
+    }
+    let mut information = T::default();
+    // SAFETY: the handle is open for the whole call, and both out pointers are
+    // writable for the lengths that the call is given.
+    let status = unsafe {
+        let mut io_status: IO_STATUS_BLOCK = std::mem::zeroed();
+        NtQueryVolumeInformationFile(
+            file.as_raw_handle(),
+            &mut io_status,
+            (&raw mut information).cast(),
+            std::mem::size_of::<T>() as u32,
+            class,
+        )
+    };
+    if status < 0 {
+        // SAFETY: takes a number and gives a number.
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        return Err(std::io::Error::from_raw_os_error(code as i32));
+    }
+    Ok(information)
+}
+
+/// Is `file` the null device? It has no metadata.
+#[cfg(windows)]
+pub(super) fn is_null_device(file: &fs::File) -> bool {
+    /// `FILE_FS_DEVICE_INFORMATION`
+    #[repr(C)]
+    #[derive(Default)]
+    struct Device {
+        kind: u32,
+        characteristics: u32,
+    }
+    const FILE_FS_DEVICE_INFORMATION_CLASS: i32 = 4;
+    // SAFETY: `Device` is the record of its class, integers only.
+    unsafe { volume_information::<Device>(file, FILE_FS_DEVICE_INFORMATION_CLASS) }
+        .is_ok_and(|device| device.kind == super::stats::FILE_DEVICE_NULL)
+}
+
 /// The volume that holds `path`, a file or a directory. Windows has no file
 /// system type number and no count of file nodes, so those fields stay 0.
 #[cfg(windows)]
 pub(super) fn windows_statfs(path: &std::path::Path) -> std::io::Result<StatFsFields> {
-    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
-    use windows_sys::Win32::Foundation::{HANDLE, NTSTATUS, RtlNtStatusToDosError};
+    use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
     };
-    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
     /// `FILE_FS_FULL_SIZE_INFORMATION`
     #[repr(C)]
@@ -977,39 +1032,13 @@ pub(super) fn windows_statfs(path: &std::path::Path) -> std::io::Result<StatFsFi
         bytes_per_sector: u32,
     }
     const FILE_FS_FULL_SIZE_INFORMATION_CLASS: i32 = 7;
-    #[link(name = "ntdll")]
-    unsafe extern "system" {
-        fn NtQueryVolumeInformationFile(
-            file: HANDLE,
-            io_status: *mut IO_STATUS_BLOCK,
-            information: *mut std::ffi::c_void,
-            length: u32,
-            class: i32,
-        ) -> NTSTATUS;
-    }
 
     let file = fs::OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)?;
-    let mut size = FullSize::default();
-    // SAFETY: the handle is open for the whole call, and both out pointers are
-    // writable for the lengths that the call is given.
-    let status = unsafe {
-        let mut io_status: IO_STATUS_BLOCK = std::mem::zeroed();
-        NtQueryVolumeInformationFile(
-            file.as_raw_handle(),
-            &mut io_status,
-            (&raw mut size).cast(),
-            std::mem::size_of::<FullSize>() as u32,
-            FILE_FS_FULL_SIZE_INFORMATION_CLASS,
-        )
-    };
-    if status < 0 {
-        // SAFETY: takes a number and gives a number.
-        let code = unsafe { RtlNtStatusToDosError(status) };
-        return Err(std::io::Error::from_raw_os_error(code as i32));
-    }
+    // SAFETY: `FullSize` is the record of its class, integers only.
+    let size: FullSize = unsafe { volume_information(&file, FILE_FS_FULL_SIZE_INFORMATION_CLASS) }?;
     let unit = u64::from(size.sectors_per_unit) * u64::from(size.bytes_per_sector);
     Ok(StatFsFields {
         bsize: unit,

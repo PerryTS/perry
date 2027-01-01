@@ -197,6 +197,7 @@ const UV_WINDOWS_ERRNOS: &[(i32, &str, &str)] = &[
     (-4067, "ELOOP", "too many symbolic links encountered"),
     (-4066, "EMFILE", "too many open files"),
     (-4064, "ENAMETOOLONG", "name too long"),
+    (-4060, "ENOBUFS", "no buffer space available"),
     (-4058, "ENOENT", "no such file or directory"),
     (-4057, "ENOMEM", "not enough memory"),
     (-4055, "ENOSPC", "no space left on device"),

@@ -10,7 +10,7 @@ use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 /// offset.
 pub(crate) enum FdEntry {
     Owned(fs::File),
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     Adopted(std::mem::ManuallyDrop<fs::File>),
     Embedded(Cursor<&'static [u8]>),
 }
@@ -23,6 +23,21 @@ impl FdEntry {
             FdEntry::Owned(file) => Some(file),
             #[cfg(unix)]
             FdEntry::Adopted(file) => Some(std::mem::ManuallyDrop::into_inner(file)),
+            // The CRT owns the handle: its descriptor is what closes it.
+            #[cfg(windows)]
+            FdEntry::Adopted(file) => {
+                use std::os::windows::io::AsRawHandle;
+                let owned = file.try_clone().ok();
+                let handle = file.as_raw_handle();
+                for (fd, _) in super::inherited_crt_handles()
+                    .into_iter()
+                    .filter(|(_, inherited)| *inherited == handle)
+                {
+                    // SAFETY: the program gives up `fd`, which is open until now.
+                    unsafe { libc::close(fd) };
+                }
+                owned
+            }
             FdEntry::Embedded(_) => None,
         }
     }
@@ -31,7 +46,7 @@ impl FdEntry {
     pub(crate) fn os_file(&self) -> Option<&fs::File> {
         match self {
             FdEntry::Owned(file) => Some(file),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             FdEntry::Adopted(file) => Some(file),
             FdEntry::Embedded(_) => None,
         }
@@ -167,7 +182,7 @@ impl Read for FdEntry {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
             FdEntry::Owned(file) => file.read(buf),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             FdEntry::Adopted(file) => file.read(buf),
             FdEntry::Embedded(bytes) => bytes.read(buf),
         }
@@ -177,7 +192,7 @@ impl Read for FdEntry {
     fn read_to_end(&mut self, buf: &mut Vec<u8>) -> io::Result<usize> {
         match self {
             FdEntry::Owned(file) => file.read_to_end(buf),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             FdEntry::Adopted(file) => file.read_to_end(buf),
             FdEntry::Embedded(bytes) => bytes.read_to_end(buf),
         }
@@ -189,7 +204,7 @@ impl Write for FdEntry {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self {
             FdEntry::Owned(file) => file.write(buf),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             FdEntry::Adopted(file) => file.write(buf),
             FdEntry::Embedded(_) => Err(super::errors::ebadf_os_error()),
         }
@@ -199,7 +214,7 @@ impl Write for FdEntry {
     fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
         match self {
             FdEntry::Owned(file) => file.write_vectored(bufs),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             FdEntry::Adopted(file) => file.write_vectored(bufs),
             FdEntry::Embedded(_) => Err(super::errors::ebadf_os_error()),
         }
@@ -209,7 +224,7 @@ impl Write for FdEntry {
     fn flush(&mut self) -> io::Result<()> {
         match self {
             FdEntry::Owned(file) => file.flush(),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             FdEntry::Adopted(file) => file.flush(),
             FdEntry::Embedded(_) => Ok(()),
         }
@@ -220,7 +235,7 @@ impl Seek for FdEntry {
     fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
         match self {
             FdEntry::Owned(file) => file.seek(pos),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             FdEntry::Adopted(file) => file.seek(pos),
             FdEntry::Embedded(bytes) => bytes.seek(pos),
         }
