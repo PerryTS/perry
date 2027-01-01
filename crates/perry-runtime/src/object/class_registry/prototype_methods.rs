@@ -98,7 +98,8 @@ pub unsafe extern "C" fn js_class_object_define_static_private(
 /// class references use the class-id static side table. The evaluation is the
 /// one whose fields are being defined, not the receiver's most derived one: a
 /// factory applied twice puts two evaluations of `class_id` in one chain. An
-/// `undefined` receiver reads the key the definition has just stored.
+/// `undefined` receiver reads the key the definition has just stored: a member
+/// of an earlier evaluation can be running, and that one's keys are its own.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_computed_field_key(
     receiver: f64,
@@ -110,7 +111,7 @@ pub unsafe extern "C" fn js_class_computed_field_key(
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     let owner = crate::object::class_env::js_class_env_current(receiver, class_id);
-    if is_class_object_value(owner) {
+    if receiver.to_bits() != crate::value::TAG_UNDEFINED && is_class_object_value(owner) {
         let value = crate::object::js_object_get_own_field_or_undef(owner, name_ptr, name_len);
         if value.to_bits() != crate::value::TAG_UNDEFINED {
             return value;
