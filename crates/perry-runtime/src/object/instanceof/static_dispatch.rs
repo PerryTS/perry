@@ -82,12 +82,19 @@ fn global_binding_name(class_id: u32) -> Option<&'static str> {
         CLASS_ID_OBJECT => Some("Object"),
         CLASS_ID_URL => Some("URL"),
         CLASS_ID_PROMISE => Some("Promise"),
+        CLASS_ID_ARRAY => Some("Array"),
+        CLASS_ID_WEAKMAP_RESERVED => Some("WeakMap"),
+        CLASS_ID_WEAKSET_RESERVED => Some("WeakSet"),
         _ => heap_builtin_name(class_id),
     }
 }
 
 /// The codegen's reserved class id of `x instanceof Object`.
 const CLASS_ID_OBJECT: u32 = 0xFFFF0050;
+const CLASS_ID_ARRAY: u32 = 0xFFFF0024;
+/// The codegen's ids (`instance_misc1.rs`), not those stamped on the cells.
+const CLASS_ID_WEAKMAP_RESERVED: u32 = 0xFFFF002C;
+const CLASS_ID_WEAKSET_RESERVED: u32 = 0xFFFF002D;
 
 /// The value of the global binding a static site names (`binding`, from
 /// [`global_binding_name`]): that program site's read, which sees the
@@ -819,8 +826,14 @@ fn native_instanceof(
     // only matches a `class S extends WeakMap {}` instance (whose chain reaches
     // this reserved id), so a genuine `new WeakMap()` still needs its own probe
     // here, same shape as Map/Set above.
-    const CLASS_ID_WEAKMAP_RESERVED: u32 = 0xFFFF002C;
-    const CLASS_ID_WEAKSET_RESERVED: u32 = 0xFFFF002D;
+    if matches!(
+        class_id,
+        CLASS_ID_WEAKMAP_RESERVED | CLASS_ID_WEAKSET_RESERVED
+    ) && let Some(matches) =
+        recorded_prototype_instanceof_builtin(rooted_value, binding, constructor)
+    {
+        return if matches { true_val } else { false_val };
+    }
     if class_id == CLASS_ID_WEAKMAP_RESERVED {
         return if crate::object::weak_class_id_from_receiver(value)
             == Some(crate::weakref::CLASS_ID_WEAKMAP)
@@ -915,7 +928,6 @@ fn native_instanceof(
     // (POINTER_TAG) or as a raw bitcast f64; handle both. Lazy arrays
     // (Phase 5 JSON.parse result) are also arrays from the user's
     // perspective — must return true without force-materializing.
-    const CLASS_ID_ARRAY: u32 = 0xFFFF0024;
     if class_id == CLASS_ID_ARRAY {
         // A POINTER_TAG handle id (fetch/zlib/stdlib registries) is not a heap
         // address; the canonical header read rejects it instead of probing the
@@ -925,6 +937,15 @@ fn native_instanceof(
                 crate::gc_type_is_array!(header.obj_type)
                     || header.obj_type == crate::gc::GC_TYPE_LAZY_ARRAY
             });
+        // Only an array with another prototype than `Array.prototype` walks.
+        let arr = value_addr(value) as *const crate::array::ArrayHeader;
+        if is_array
+            && crate::array::array_object_flags(arr) & crate::gc::GC_ARRAY_CUSTOM_PROTO != 0
+            && let Some(matches) =
+                recorded_prototype_instanceof_builtin(rooted_value, binding, constructor)
+        {
+            return if matches { true_val } else { false_val };
+        }
         return if is_array { true_val } else { false_val };
     }
 
