@@ -5,7 +5,8 @@ use crate::builtins::*;
 
 /// The values iterating `v` yields, as `Gen::iterate` models them for
 /// compiled code: array-like elements, then the protocol
-/// `v[Symbol.iterator]().next().value` (and `v.next().value`).
+/// `v[Symbol.iterator]().next().value` (and `v.next().value`). The iterator
+/// is no value of the program's: rule R-ITER-DIRECT (`Gen::iterate`).
 pub(in crate::builtins) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> NodeId {
     let region = m.calls[call as usize].region;
     iterate_in(m, call, v, region)
@@ -61,15 +62,26 @@ pub(in crate::builtins) fn iterate_in(
         m.cons(this, Cons::MCall { key, call: c2 });
         ret
     };
+    // Rule R-ITER-DIRECT: the protocol never sees an ordinary Array whose
+    // iteration is the intrinsic one (`solve/record_entry.rs`).
+    let entry = m.node_l("b-iter-entry");
+    m.set_native_frame(entry, m.call_run(call));
+    m.cons(
+        v,
+        Cons::RecordEntry {
+            dst: entry,
+            of: RecordOf::Array,
+        },
+    );
     let wk = Key::Named(m.atom(WK_ITERATOR));
-    let it = sub(m, v, wk, 0);
+    let it = sub(m, entry, wk, 0);
     let na = Key::Named(m.atom("next"));
     let r1 = sub(m, it, na, 1);
     // R-ITER-SELF (`Cons::IterSelf`): only a value whose `@@iterator` read
     // may find no function is its own iterator.
     let own = m.node_l("b-iter-self");
     m.set_native_frame(own, m.call_run(call));
-    m.cons(v, Cons::IterSelf { dst: own });
+    m.cons(entry, Cons::IterSelf { dst: own });
     let r2 = sub(m, own, na, 2);
     let va = m.yield_key();
     m.cons(

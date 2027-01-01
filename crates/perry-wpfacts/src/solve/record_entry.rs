@@ -33,6 +33,16 @@
 //! Once one of them fails, `settle_record_entry` passes the token
 //! (monotone: a released token stays released).
 //!
+//! Rule R-ITER-DIRECT: the same filter stands before the protocol of every
+//! iteration whose iterator only the engine holds (`Gen::iterate`,
+//! `Gen::iterate_closed`, `builtins::iterate`, the close of an array
+//! record). GetIterator of a held Array gives an iterator over it whose
+//! `next` is the intrinsic one and which has no `return` (ECMA-262 23.1.5),
+//! so all it yields is `Get(O, k)`, which the consumer reads off the Array
+//! itself. Every other value takes the protocol: a subclass, an Array with
+//! an own `@@iterator`, another prototype or in unknown hands, a Proxy, ⊤,
+//! an `arguments` object, a typed array, a string, a Map, a Set.
+//!
 //! Rule RP2-false: the array arm (`arrayRecordNeedsIterator(s)` false) sees
 //! `s` only as a value the runtime answers false for
 //! (`Cons::ArrayRecordEntry`). `array_record_enter` answers false only for
@@ -57,6 +67,9 @@ impl Model {
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return false;
         };
+        if self.iter_direct_sabotage {
+            return self.is_arr(t);
+        }
         self.ordinary_arrays.contains(&tm) && self.iterates_intrinsically(t)
     }
 
@@ -110,8 +123,19 @@ impl Model {
         }
         let held = std::mem::take(&mut self.record_entry_held);
         let mut kept = Vec::with_capacity(held.len());
+        // One answer per token and round. A token released here may change
+        // an answer, and then there is work left and another round.
+        let mut holds: crate::pts::FxHashMap<(Tok, RecordOf), bool> = Default::default();
         for (t, dst, of) in held {
-            if self.record_entry_holds(t, of) {
+            let h = match holds.get(&(t, of)) {
+                Some(&h) => h,
+                None => {
+                    let h = self.record_entry_holds(t, of);
+                    holds.insert((t, of), h);
+                    h
+                }
+            };
+            if h {
                 kept.push((t, dst, of));
             } else {
                 self.add_tok(dst, t);
