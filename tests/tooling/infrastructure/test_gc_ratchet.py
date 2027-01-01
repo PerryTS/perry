@@ -454,6 +454,11 @@ class GateFailTests(unittest.TestCase):
         _, failures = evaluate(baseline, current, profile="shared_ci")
         self.assertTrue(any("heap_used_bytes" in failure for failure in _hard(failures)))
 
+    def test_a_saved_total_below_the_live_bytes_is_refused(self):
+        current = _measurement(_probe(overrides={"heap_total_bytes": 0.0}))
+        with self.assertRaisesRegex(RatchetError, "heap total below its used bytes"):
+            evaluate(_baseline(), current, profile="shared_ci")
+
     def test_one_falsely_retained_nursery_block_fails(self):
         # The smallest regression the campaign could plausibly introduce: a
         # single 1 MiB nursery block kept alive by a stale stack word.

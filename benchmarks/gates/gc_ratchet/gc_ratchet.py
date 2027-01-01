@@ -596,6 +596,13 @@ def _check_against_node(node: Path | None, source: Path, actual: str) -> dict[st
     }
 
 
+def refuse_total_below_used(name: str, total: float, used: float) -> None:
+    """`js_arena_stats` promises a total of at least the used bytes. A total stuck at 0
+    breaks it on every probe that still holds data at the end."""
+    if total < used:
+        raise RatchetError(f"{name}: probe emitted a heap total below its used bytes")
+
+
 def measure(
     *, perry: Path, probes_dir: Path, repeats: int, node: Path | None, warmup: int = 1
 ) -> dict[str, Any]:
@@ -632,10 +639,9 @@ def measure(
                     if emitted[metric] < minimum:
                         raise RatchetError(f"{name}: probe emitted invalid {metric}")
                     samples[metric].append(float(emitted[metric]))
-                # `js_arena_stats` promises this. A total stuck at 0 breaks it on every
-                # probe that still holds data at the end.
-                if emitted["heap_total_bytes"] < emitted["heap_used_bytes"]:
-                    raise RatchetError(f"{name}: probe emitted a heap total below its used bytes")
+                refuse_total_below_used(
+                    name, emitted["heap_total_bytes"], emitted["heap_used_bytes"]
+                )
                 samples["peak_rss_bytes"].append(float(run["peak_rss_bytes"]))
                 samples["wall_ms"].append(float(run["wall_ms"]))
                 stdouts.append(run["stdout"])
@@ -1460,6 +1466,14 @@ def evaluate(
         raise RatchetError(f"unknown profile {profile!r}; expected one of {PROFILES}")
     if current.get("kind") != "gc-ratchet-measurement":
         raise RatchetError("current payload is not a gc-ratchet measurement")
+    for name, entry in current.get("probes", {}).items():
+        metrics = entry["metrics"]
+        for total, used in zip(
+            metrics["heap_total_bytes"]["samples"],
+            metrics["heap_used_bytes"]["samples"],
+            strict=True,
+        ):
+            refuse_total_below_used(name, total, used)
 
     failures: list[str] = []
     rows: list[Row] = []
