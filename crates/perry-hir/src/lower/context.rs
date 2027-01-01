@@ -4,7 +4,7 @@
 //! visibility and are re-exported from `lower/mod.rs` so the existing
 //! `expr_*` submodules and the rest of the crate keep compiling unchanged.
 
-use super::lowering_context::NativeInstanceTag;
+use super::lowering_context::{NativeInstanceTag, TagOwner};
 use crate::types::{FuncId, LocalId, Type, TypeParam};
 use std::collections::{HashMap, HashSet};
 
@@ -906,6 +906,9 @@ impl LoweringContext {
         if span.lo.0 == 0 || span.hi.0 <= span.lo.0 {
             return;
         }
+        if self.assigned_bindings.mixed_at.contains(&span.lo.0) {
+            self.mixed_class_locals.insert(id);
+        }
         self.local_source_spans
             .entry(id)
             .or_insert(LocalSourceSpan {
@@ -978,7 +981,9 @@ impl LoweringContext {
     /// regress genuine proxies reached through those paths.
     pub(crate) fn is_proxy_local(&self, name: &str) -> bool {
         match self.lookup_local(name) {
-            Some(id) => self.proxy_local_ids.contains(&id),
+            Some(id) => {
+                self.proxy_local_ids.contains(&id) && !self.mixed_class_locals.contains(&id)
+            }
             None => self.proxy_locals.contains(name),
         }
     }
@@ -1124,6 +1129,7 @@ impl LoweringContext {
     pub(crate) fn local_is_builtin_instance(&self, local: &str, class: &str) -> bool {
         matches!(self.lookup_local_type(local), Some(Type::Named(name)) if name == class)
             && !self.shadows_unqualified_global(class)
+            && !self.holds_mixed_classes(local)
     }
 
     pub(crate) fn lookup_local_type(&self, name: &str) -> Option<&Type> {
@@ -1741,6 +1747,9 @@ impl LoweringContext {
     /// because a name alone can denote another binding.
     fn declaration_position(&self, name: &str) -> Option<u32> {
         let id = self.lookup_local(name)?;
+        if self.mixed_class_locals.contains(&id) {
+            return None;
+        }
         self.local_source_spans.get(&id).map(|span| span.start)
     }
 
@@ -1791,7 +1800,7 @@ impl LoweringContext {
     }
 
     fn push_native_instance_tag(&mut self, name: String, module: String, class: String) {
-        let binding = self.lookup_local(&name);
+        let owner = self.tag_owner(&name);
         self.native_instances_index
             .entry(name.clone())
             .or_default()
@@ -1800,8 +1809,22 @@ impl LoweringContext {
             name,
             module,
             class,
-            binding,
+            owner,
         });
+    }
+
+    pub(super) fn tag_owner(&self, name: &str) -> TagOwner {
+        self.lookup_local(name)
+            .map_or(TagOwner::Global, TagOwner::Local)
+    }
+
+    /// The variable `name` denotes here can hold values of other classes than
+    /// the one a tag names.
+    pub(crate) fn holds_mixed_classes(&self, name: &str) -> bool {
+        match self.lookup_local(name) {
+            Some(id) => self.mixed_class_locals.contains(&id),
+            None => self.assigned_bindings.mixed_globals.contains(name),
+        }
     }
 
     /// Give the tags of `name` pushed since `mark` to the binding `id`. A
@@ -1810,7 +1833,7 @@ impl LoweringContext {
     pub(crate) fn bind_native_instance_tags(&mut self, mark: usize, name: &str, id: LocalId) {
         for tag in self.native_instances.iter_mut().skip(mark) {
             if tag.name == name {
-                tag.binding = Some(id);
+                tag.owner = TagOwner::Local(id);
             }
         }
     }
@@ -1830,9 +1853,9 @@ impl LoweringContext {
         // `exit_scope` drops a protection whose parameter never came.
         if self.prescan_protected_native_params.get(name).copied() == Some(self.scope_depth) {
             self.prescan_protected_native_params.remove(name);
-            let binding = self.lookup_local(name);
+            let owner = self.tag_owner(name);
             if let Some(tag) = self.last_native_instance_tag_mut(name) {
-                tag.binding = binding;
+                tag.owner = owner;
             }
             return;
         }
@@ -1848,7 +1871,7 @@ impl LoweringContext {
     /// caller's scope, one level above the parameter's.
     pub(crate) fn protect_native_param(&mut self, name: String) {
         if let Some(tag) = self.last_native_instance_tag_mut(&name) {
-            tag.binding = None;
+            tag.owner = TagOwner::PendingParam;
         }
         self.prescan_protected_native_params
             .insert(name, self.scope_depth + 1);
@@ -1861,9 +1884,12 @@ impl LoweringContext {
 
     /// The tag of the binding `id`, if its last declarator left one.
     pub(crate) fn native_instance_tag_of(&self, id: LocalId) -> Option<&NativeInstanceTag> {
+        if self.mixed_class_locals.contains(&id) {
+            return None;
+        }
         self.native_instances
             .iter()
-            .rfind(|tag| tag.binding == Some(id))
+            .rfind(|tag| tag.owner == TagOwner::Local(id))
             .filter(|tag| !tag.module.is_empty())
     }
 
@@ -1921,13 +1947,17 @@ impl LoweringContext {
         // A tag belongs to the binding it was made for, never to the spelling:
         // a sibling block, a loop head or a parameter can reuse the name for an
         // object of another class.
+        if self.holds_mixed_classes(name) {
+            return None;
+        }
         let binding = self.lookup_local(name);
+        let owner = self.tag_owner(name);
         let tag = self.native_instances_index.get(name).and_then(|stack| {
             stack
                 .iter()
                 .rev()
                 .map(|&idx| &self.native_instances[idx])
-                .find(|tag| tag.binding == binding)
+                .find(|tag| tag.owner == owner)
         });
         if tag.is_some_and(|tag| tag.module.is_empty()) {
             return None;

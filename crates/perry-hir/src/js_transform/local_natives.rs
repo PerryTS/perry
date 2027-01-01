@@ -1,6 +1,6 @@
 use crate::ir::{Expr, Module, Stmt};
 use crate::types::LocalId;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Fix local native instance method calls within the same module
 ///
@@ -17,6 +17,7 @@ pub fn fix_local_native_instances(module: &mut Module) {
     // Keyed by binding: an import that a block hides under a native instance of
     // the same name is another binding (`fix_cross_module_native_instances`).
     let mut local_id_native_instances: HashMap<LocalId, (String, String)> = HashMap::new();
+    let mixed = &module.mixed_class_locals;
 
     // Issue #341: pre-build a global class → field → native-instance map.
     // For each user class, scan the constructor body and field
@@ -34,7 +35,7 @@ pub fn fix_local_native_instances(module: &mut Module) {
 
     // Scan init statements for native instance creations (recursively)
     for stmt in &module.init {
-        scan_stmt_for_native_instances(stmt, &mut local_id_native_instances);
+        scan_stmt_for_native_instances(stmt, &mut local_id_native_instances, mixed);
     }
 
     // Issue #341: also track which locals hold user-class instances,
@@ -57,7 +58,7 @@ pub fn fix_local_native_instances(module: &mut Module) {
             local_id_native_instances.clone();
         let mut func_user_classes: HashMap<LocalId, String> = init_local_user_classes.clone();
         for stmt in &func.body {
-            scan_stmt_for_native_instances(stmt, &mut func_local_ids);
+            scan_stmt_for_native_instances(stmt, &mut func_local_ids, mixed);
             scan_stmt_for_user_class_instances(stmt, &mut func_user_classes);
         }
         // Transform method calls
@@ -78,7 +79,7 @@ pub fn fix_local_native_instances(module: &mut Module) {
             let mut ctor_local_ids = local_id_native_instances.clone();
             let mut ctor_user_classes: HashMap<LocalId, String> = HashMap::new();
             for stmt in &ctor.body {
-                scan_stmt_for_native_instances(stmt, &mut ctor_local_ids);
+                scan_stmt_for_native_instances(stmt, &mut ctor_local_ids, mixed);
                 scan_stmt_for_user_class_instances(stmt, &mut ctor_user_classes);
             }
             for stmt in &mut ctor.body {
@@ -95,7 +96,7 @@ pub fn fix_local_native_instances(module: &mut Module) {
             let mut method_local_ids = local_id_native_instances.clone();
             let mut method_user_classes: HashMap<LocalId, String> = HashMap::new();
             for stmt in &method.body {
-                scan_stmt_for_native_instances(stmt, &mut method_local_ids);
+                scan_stmt_for_native_instances(stmt, &mut method_local_ids, mixed);
                 scan_stmt_for_user_class_instances(stmt, &mut method_user_classes);
             }
             for stmt in &mut method.body {
@@ -112,7 +113,7 @@ pub fn fix_local_native_instances(module: &mut Module) {
             let mut method_local_ids = local_id_native_instances.clone();
             let mut method_user_classes: HashMap<LocalId, String> = HashMap::new();
             for stmt in &method.body {
-                scan_stmt_for_native_instances(stmt, &mut method_local_ids);
+                scan_stmt_for_native_instances(stmt, &mut method_local_ids, mixed);
                 scan_stmt_for_user_class_instances(stmt, &mut method_user_classes);
             }
             for stmt in &mut method.body {
@@ -724,6 +725,7 @@ pub fn scan_stmt_for_field_native_instances(
 pub fn scan_stmt_for_native_instances(
     stmt: &Stmt,
     local_ids: &mut HashMap<LocalId, (String, String)>,
+    mixed: &HashSet<LocalId>,
 ) {
     match stmt {
         Stmt::Let {
@@ -731,8 +733,9 @@ pub fn scan_stmt_for_native_instances(
             init: Some(init_expr),
             ..
         } => {
-            if let Some((native_module, class_name)) =
-                detect_native_instance_creation_with_context(init_expr, local_ids)
+            if !mixed.contains(id)
+                && let Some((native_module, class_name)) =
+                    detect_native_instance_creation_with_context(init_expr, local_ids)
             {
                 local_ids.insert(*id, (native_module, class_name));
             }
@@ -743,25 +746,25 @@ pub fn scan_stmt_for_native_instances(
             ..
         } => {
             for s in then_branch {
-                scan_stmt_for_native_instances(s, local_ids);
+                scan_stmt_for_native_instances(s, local_ids, mixed);
             }
             if let Some(else_stmts) = else_branch {
                 for s in else_stmts {
-                    scan_stmt_for_native_instances(s, local_ids);
+                    scan_stmt_for_native_instances(s, local_ids, mixed);
                 }
             }
         }
         Stmt::While { body, .. } => {
             for s in body {
-                scan_stmt_for_native_instances(s, local_ids);
+                scan_stmt_for_native_instances(s, local_ids, mixed);
             }
         }
         Stmt::For { init, body, .. } => {
             if let Some(init_stmt) = init {
-                scan_stmt_for_native_instances(init_stmt.as_ref(), local_ids);
+                scan_stmt_for_native_instances(init_stmt.as_ref(), local_ids, mixed);
             }
             for s in body {
-                scan_stmt_for_native_instances(s, local_ids);
+                scan_stmt_for_native_instances(s, local_ids, mixed);
             }
         }
         Stmt::Try {
@@ -771,16 +774,16 @@ pub fn scan_stmt_for_native_instances(
             ..
         } => {
             for s in body {
-                scan_stmt_for_native_instances(s, local_ids);
+                scan_stmt_for_native_instances(s, local_ids, mixed);
             }
             if let Some(catch_clause) = catch {
                 for s in &catch_clause.body {
-                    scan_stmt_for_native_instances(s, local_ids);
+                    scan_stmt_for_native_instances(s, local_ids, mixed);
                 }
             }
             if let Some(finally_stmts) = finally {
                 for s in finally_stmts {
-                    scan_stmt_for_native_instances(s, local_ids);
+                    scan_stmt_for_native_instances(s, local_ids, mixed);
                 }
             }
         }

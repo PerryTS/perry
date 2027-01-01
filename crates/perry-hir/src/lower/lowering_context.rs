@@ -84,8 +84,17 @@ pub(crate) struct NativeInstanceTag {
     pub(crate) name: String,
     pub(crate) module: String,
     pub(crate) class: String,
-    /// The binding the tag is about; `None` for a name that resolves to none.
-    pub(crate) binding: Option<LocalId>,
+    pub(crate) owner: TagOwner,
+}
+
+/// What a [`NativeInstanceTag`] is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TagOwner {
+    Local(LocalId),
+    /// A name that no declaration binds.
+    Global,
+    /// A callback parameter that a pre-scan tagged and that is not lowered yet.
+    PendingParam,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -381,6 +390,12 @@ pub struct LoweringContext {
     pub(crate) type_param_constraints: Vec<HashMap<String, Type>>,
     /// Bindings that hold an instance of a native module class, innermost last.
     pub(crate) native_instances: Vec<NativeInstanceTag>,
+    /// Locals that can hold values of more than one class
+    /// (`AssignedBindings::mixed_at`). No read of them goes by a tag.
+    pub(crate) mixed_class_locals: HashSet<LocalId>,
+    /// The native class each lowered `return` gives, by the span start of the
+    /// statement. Noted there, where the scope of its names is in force.
+    pub(crate) returned_native_classes: HashMap<u32, (String, String)>,
     /// True while lowering code governed by ECMAScript strict mode.
     pub(crate) current_strict: bool,
     /// #1483: type-only perry/ui widget import aliases — local_name ->

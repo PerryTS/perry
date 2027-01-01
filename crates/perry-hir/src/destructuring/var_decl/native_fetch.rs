@@ -413,6 +413,7 @@ pub(crate) fn register_native_fetch_and_streams(
                     .lookup_local(func_name)
                     .is_none_or(|id| ctx.module_level_ids.contains(&id));
                 if names_module_function
+                    && !ctx.declaration_binding_is_written(func_name)
                     && let Some((module, class)) = ctx.lookup_func_return_native_instance(func_name)
                 {
                     ctx.register_native_instance(

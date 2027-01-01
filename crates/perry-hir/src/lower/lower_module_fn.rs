@@ -1652,7 +1652,10 @@ pub fn lower_module_full_with_class_ids(
 
     // Populate exported_native_instances by matching native_instances with exports
     for tag in &ctx.native_instances {
-        if tag.module.is_empty() || tag.binding != ctx.lookup_local(&tag.name) {
+        if tag.module.is_empty()
+            || tag.owner != ctx.tag_owner(&tag.name)
+            || ctx.holds_mixed_classes(&tag.name)
+        {
             continue;
         }
         // Check if this native instance is exported
@@ -1798,6 +1801,7 @@ pub fn lower_module_full_with_class_ids(
 
     module.local_source_spans = std::mem::take(&mut ctx.local_source_spans);
     module.module_lexical_ids = ctx.module_lexical_ids.clone();
+    module.mixed_class_locals = std::mem::take(&mut ctx.mixed_class_locals);
 
     Ok(module)
 }

@@ -204,7 +204,7 @@ pub(crate) use array_fold::{is_known_array_prototype_method, try_fold_array_meth
 
 pub mod class_tdz;
 mod lower_module_fn;
-mod module_assigned_bindings;
+pub(crate) mod module_assigned_bindings;
 mod module_strict;
 pub mod module_tdz;
 pub use lower_module_fn::{

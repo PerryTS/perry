@@ -76,6 +76,7 @@ pub fn module_for_each_code_root_mut(module: &mut Module, f: &mut impl FnMut(Cod
         class_source_text: _,
         async_generator_funcs: _,
         local_source_spans: _,
+        mixed_class_locals: _,
         gen_param_prologue_len: _,
         requested_modules: _,
         locally_redeclared_imports: _,

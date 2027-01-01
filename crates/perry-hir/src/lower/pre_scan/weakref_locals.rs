@@ -53,7 +53,7 @@ pub(crate) fn pre_scan_weakref_locals(ast_module: &ast::Module, ctx: &mut Loweri
         e
     }
     // Names bound (anywhere in the module) to a `new <X>` whose `<X>` is NOT a
-    // tracked type — i.e. an ordinary class/constructor. The locals sets are
+    // tracked type — i.e. an ordinary class/constructor. `proxy_locals` is
     // keyed by BARE NAME with no scope discrimination, so a name reused across
     // functions (extremely common in minified bundles, e.g. a one-letter `z`)
     // for both `new Proxy()` in one function and `new SomeCache()` in another

@@ -313,12 +313,12 @@ pub fn lower_fn_decl(ctx: &mut LoweringContext, fn_decl: &ast::FnDecl) -> Result
         param_class_expr_entries,
     );
 
-    // A function without an annotation still tags the caller's binding:
-    // `return createHook(...).enable()` (#11568), or a tagged local.
-    if let Some(ref block) = fn_decl.function.body {
-        find_native_return_in_stmts(&block.stmts, ctx, &name);
-    }
-    if let Some((module, class)) = returned_native_instance(ctx, &body) {
+    // A function without an annotation still tags the caller's binding. A call
+    // of a generator gives its iterator, not what it returns.
+    if !fn_decl.function.is_generator
+        && let Some(ref block) = fn_decl.function.body
+        && let Some((module, class)) = returned_native_instance(ctx, block)
+    {
         ctx.push_func_return_native_instance((name.clone(), module, class));
     }
 
