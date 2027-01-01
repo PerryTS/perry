@@ -741,6 +741,43 @@ pub(crate) fn key_object(value: f64) -> Option<KeyObject> {
     })
 }
 
+/// What a KeyObject or a CryptoKey is the key of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeldKey {
+    Secret,
+    Public,
+    Private,
+}
+
+/// The kind of the key of a KeyObject or a CryptoKey, `None` for every other
+/// value.
+fn held_key(value: f64) -> Option<HeldKey> {
+    use perry_runtime::{crypto_key, key_object};
+    if key_object::is_secret_key(value) {
+        return Some(HeldKey::Secret);
+    }
+    let kind = key_object::asymmetric_key_meta(value).map(|(kind, _)| kind);
+    let kind = kind.or_else(|| {
+        let kind = crypto_key::crypto_key_meta(value)?.kind;
+        Some(match kind {
+            2 => 2,
+            3 => 1,
+            _ => 0,
+        })
+    })?;
+    Some(match kind {
+        0 => HeldKey::Secret,
+        1 => HeldKey::Public,
+        _ => HeldKey::Private,
+    })
+}
+
+/// The text of the asymmetric key of a KeyObject or a CryptoKey.
+fn held_key_text(value: f64) -> Result<Option<Zeroizing<String>>, KeyRefusal> {
+    let key = key_object(value).or_else(|| crate::webcrypto::crypto_key_object(value));
+    key.map(|key| Some(key.text)).ok_or(UNSUPPORTED_KEY)
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum KeyKind {
     Private,
@@ -1613,15 +1650,12 @@ fn open_pem(
     Ok(Some(Zeroizing::new(pem)))
 }
 
-/// Refuses a KeyObject of a kind the argument does not take: a secret one, or a
-/// public one where a private key is needed.
+/// Refuses a KeyObject or CryptoKey of a kind the argument does not take: a
+/// secret one, or a public one where a private key is needed.
 unsafe fn check_key_object(value: f64, arg: KeyArg, private: bool) {
-    let secret = perry_runtime::key_object::is_secret_key(value);
-    let public = matches!(
-        perry_runtime::key_object::asymmetric_key_meta(value),
-        Some((1, _))
-    );
-    if arg.creates && private && perry_runtime::validators::is_key(value) {
+    let held = held_key(value);
+    let (secret, public) = (held == Some(HeldKey::Secret), held == Some(HeldKey::Public));
+    if arg.creates && private && held.is_some() {
         arg.refuse("", value);
     }
     let message = match (secret, private) {
@@ -1658,9 +1692,9 @@ pub(super) unsafe fn key_input_pem_after(
     check: impl FnOnce(),
 ) -> Zeroizing<String> {
     check_key_object(value, arg, private);
-    let pem = if perry_runtime::key_object::asymmetric_key_meta(value).is_some() {
+    let pem = if held_key(value).is_some() {
         check();
-        Ok(key_object(value).map(|key| key.text))
+        held_key_text(value)
     } else if is_byte_source(value) {
         check();
         open_pem(argument_bytes(value), None, private)
@@ -1698,11 +1732,11 @@ unsafe fn key_options_pem(
     let encoding = read(b"encoding");
     let format = read(b"format");
     let given = key.get_nanbox_f64();
-    if perry_runtime::key_object::asymmetric_key_meta(given).is_some() {
+    if held_key(given).is_some_and(|held| held != HeldKey::Secret) {
         // Its encoding options are not read, as in node.
         check_key_object(given, arg, private);
         check();
-        return Ok(key_object(key.get_nanbox_f64()).map(|key| key.text));
+        return held_key_text(key.get_nanbox_f64());
     }
     let format_name = name_bytes(format.get_nanbox_f64());
     if format_name.as_deref() == Some(b"jwk") {
@@ -1795,6 +1829,9 @@ pub(super) fn public_pem_from_text(pem: &str) -> Option<String> {
     if let Some((_, public_der)) = pq_public_key_from_pem(pem) {
         return Some(pq_public_pem(&public_der));
     }
+    if let Some(public) = super::rsa_pss::public_pem(pem) {
+        return Some(public);
+    }
     parse_rsa_public_key_pem(pem).and_then(|key| rsa_public_key_to_pem(&key))
 }
 
@@ -1806,11 +1843,11 @@ pub(super) fn check_sign_key(key: f64) {
 }
 
 /// OpenSSL's `RSA_PSS_SALTLEN_*`.
-const SALT_LEN_DIGEST: i32 = -1;
-const SALT_LEN_AUTO: i32 = -2;
-const SALT_LEN_MAX: i32 = -3;
-const SALT_LEN_AUTO_DIGEST_MAX: i32 = -4;
-const INVALID_SALT_LEN: KeyRefusal = (
+pub(super) const SALT_LEN_DIGEST: i32 = -1;
+pub(super) const SALT_LEN_AUTO: i32 = -2;
+pub(super) const SALT_LEN_MAX: i32 = -3;
+pub(super) const SALT_LEN_AUTO_DIGEST_MAX: i32 = -4;
+pub(super) const INVALID_SALT_LEN: KeyRefusal = (
     "error:1C800070:Provider routines::invalid salt length",
     "ERR_OSSL_INVALID_SALT_LENGTH",
 );
@@ -1827,7 +1864,8 @@ pub(super) fn longest_salt(alg: RsaDigestKind, key: &impl PublicKeyParts) -> Opt
 pub(super) struct KeyOptions {
     pub(super) ieee_p1363: bool,
     pub(super) rsa_pss: bool,
-    salt_len: Option<i32>,
+    pub(super) padding: Option<i32>,
+    pub(super) salt_len: Option<i32>,
 }
 
 impl KeyOptions {
@@ -1838,8 +1876,10 @@ impl KeyOptions {
             (!value.is_undefined())
                 .then(|| int_option(value, name, i32::MIN as f64..=i32::MAX as f64))
         };
+        let padding = number(b"padding", "options.padding").map(|padding| padding as i32);
         Self {
-            rsa_pss: number(b"padding", "options.padding") == Some(6.0),
+            rsa_pss: padding == Some(6),
+            padding,
             salt_len: number(b"saltLength", "options.saltLength").map(|length| length as i32),
             ieee_p1363: {
                 let encoding = f64::from_bits(option(b"dsaEncoding").bits());

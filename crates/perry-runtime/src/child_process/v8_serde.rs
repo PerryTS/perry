@@ -29,9 +29,8 @@
 //!
 //! Coverage: undefined, null, booleans, int32/double numbers, strings
 //! (one-byte / two-byte), dense + sparse arrays, plain objects, `Date`, BigInt,
-//! `Buffer`, and all TypedArray kinds. Functions / symbols and other
-//! un-cloneable values serialize as `undefined` (Node would throw; we degrade
-//! gracefully rather than abort the channel). The read side honors
+//! `Buffer`, and all TypedArray kinds. A function, a symbol and any other value
+//! that no clone can hold is refused, as in Node. The read side honors
 //! `kObjectReference`, so cyclic / shared graphs sent by a node child round-trip.
 
 use super::*;
@@ -163,9 +162,41 @@ struct Serializer {
     /// `transferArrayBuffer(id, buffer)` registrations: the NaN-boxed buffer
     /// (a GC root, see [`scan_v8_serde_roots`]) and its transfer id.
     transfers: Vec<(u64, u32)>,
-    /// The first `KeyObject` met since the caller last took it. Written as an
-    /// object without properties, which is what a child process gets.
-    key: Option<f64>,
+    /// Whether a `KeyObject` or `CryptoKey` is refused. Otherwise it is written
+    /// as an object without properties, which is what a child process gets.
+    refuse_keys: bool,
+    /// Why the value cannot be written. Nothing is written after it, and the
+    /// caller throws it once the codec's state is settled: a throw runs no
+    /// destructor.
+    refusal: Option<Refusal>,
+    /// How many getters ran. A walk that sees it change reads the rest by name.
+    getter_runs: u64,
+    /// The keys still to write of each object being written, with their
+    /// positions: a getter can rewrite an object's own list.
+    keys: Vec<(f64, u32)>,
+}
+
+#[derive(Clone, Copy)]
+enum Refusal {
+    Key(f64),
+    NotCloneable(f64),
+    /// What a getter threw.
+    Thrown(crate::exception::Caught),
+}
+
+impl Refusal {
+    /// The refusal in a root of `scope`, for the end of the GC guard can collect.
+    fn rooted(self, scope: &crate::gc::RuntimeHandleScope) -> impl FnOnce() {
+        let rooted = match self {
+            Self::Key(value) | Self::NotCloneable(value) => Ok(scope.root_nanbox_f64(value)),
+            Self::Thrown(caught) => Err(caught.root(scope)),
+        };
+        move || match rooted {
+            Err(caught) => crate::exception::rethrow_caught(caught.caught()),
+            Ok(value) if matches!(self, Self::Key(_)) => refuse_host_object(value.get_nanbox_f64()),
+            Ok(value) => refuse_clone(value.get_nanbox_f64()),
+        }
+    }
 }
 
 const MAX_DEPTH: u32 = 512;
@@ -179,8 +210,30 @@ impl Serializer {
             next_ref: 0,
             array_epoch: crate::array::array_growth_epoch(),
             transfers: Vec::new(),
-            key: None,
+            refuse_keys: true,
+            refusal: None,
+            getter_runs: 0,
+            keys: Vec::new(),
         }
+    }
+
+    /// Whether nothing deeper is written. Getters can make objects without end,
+    /// so then it is refused, and otherwise cut.
+    fn at_depth_limit(&mut self) -> bool {
+        if self.depth < MAX_DEPTH {
+            return false;
+        }
+        if self.getter_runs == 0 {
+            self.out.push(TAG_UNDEFINED);
+            return true;
+        }
+        let overflow = || -> () {
+            let message = crate::string::js_string_from_str("Maximum call stack size exceeded");
+            crate::exception::throw_core(crate::error::CoreError::range_error(message))
+        };
+        let thrown = crate::exception::catch_thrown(overflow).err();
+        self.refusal = thrown.map(Refusal::Thrown);
+        true
     }
 
     fn write_header(&mut self) {
@@ -250,6 +303,9 @@ impl Serializer {
     }
 
     fn write_value(&mut self, value: f64) {
+        if self.refusal.is_some() {
+            return;
+        }
         let bits = value.to_bits();
         let jsval = JSValue::from_bits(bits);
 
@@ -278,24 +334,85 @@ impl Serializer {
             self.write_bigint(value);
             return;
         }
+        if jsval.is_handle() {
+            self.write_registry_object();
+            return;
+        }
         if jsval.is_pointer() {
             let raw = (bits & crate::value::POINTER_MASK) as usize;
             if self.write_heap_value(value, raw) {
                 return;
             }
         }
-        // Functions, symbols, unknown — degrade to undefined.
-        self.out.push(TAG_UNDEFINED);
+        self.refusal = Some(Refusal::NotCloneable(value));
+    }
+
+    /// A Headers, a Blob or another value of the native registry: an object
+    /// without own properties.
+    fn write_registry_object(&mut self) {
+        self.next_ref += 1;
+        self.out.extend([TAG_BEGIN_JS_OBJECT, TAG_END_JS_OBJECT]);
+        self.write_varint(0);
+    }
+
+    /// `owner[key]`, which can run a getter. `None` once the value is refused:
+    /// no more program code runs then.
+    fn read_property(&mut self, owner: f64, key: f64) -> Option<f64> {
+        if self.refusal.is_some() {
+            return None;
+        }
+        self.getter_runs += 1;
+        let read = || crate::value::js_dyn_index_get(owner, key);
+        crate::exception::catch_thrown(read)
+            .map_err(|caught| self.refusal = Some(Refusal::Thrown(caught)))
+            .ok()
+    }
+
+    /// Writes the enumerable named properties of an array, and gives their
+    /// number. `length` is that of the elements already written.
+    fn write_named_properties(
+        &mut self,
+        arr: *const crate::array::ArrayHeader,
+        length: u32,
+    ) -> u64 {
+        let arr = live_array(arr);
+        let names = unsafe {
+            if !crate::array::array_has_named_properties_resolved(arr) {
+                return 0;
+            }
+            crate::array::array_named_property_enumeration_names(arr, true, length)
+        };
+        let owner = crate::value::js_nanbox_pointer(arr as i64);
+        let mut count = 0;
+        for name in names {
+            let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+            let key = crate::value::js_nanbox_string(key as i64);
+            // A getter before this one can have deleted it.
+            if crate::object::js_object_has_own(owner, key).to_bits() != TAG_TRUE_F64.to_bits() {
+                continue;
+            }
+            let Some(value) = self.read_property(owner, key) else {
+                break;
+            };
+            self.write_value(key);
+            self.write_value(value);
+            count += 1;
+        }
+        count
     }
 
     fn write_heap_value(&mut self, value: f64, raw: usize) -> bool {
         if crate::value::addr_class::is_handle_band(raw) {
-            return false;
+            self.write_registry_object();
+            return true;
         }
         // A slot written before an array grew (`a.push(a)`) still names the old
         // head. Identity (`refs`) and the length read need the live one.
         let raw = crate::value::resolve_value_forwarding(value.to_bits());
         let value = crate::value::js_nanbox_pointer(raw as i64);
+        if crate::value::addr_class::is_proxy_cell(raw) {
+            return false;
+        }
         if crate::buffer::is_registered_buffer(raw) {
             if self.write_reference_or_register(raw) {
                 return true;
@@ -326,8 +443,7 @@ impl Serializer {
             return true;
         }
         if crate::map::is_registered_map(raw) {
-            if self.depth >= MAX_DEPTH {
-                self.out.push(TAG_UNDEFINED);
+            if self.at_depth_limit() {
                 return true;
             }
             if self.write_reference_or_register(raw) {
@@ -337,8 +453,7 @@ impl Serializer {
             return true;
         }
         if crate::set::is_registered_set(raw) {
-            if self.depth >= MAX_DEPTH {
-                self.out.push(TAG_UNDEFINED);
+            if self.at_depth_limit() {
                 return true;
             }
             if self.write_reference_or_register(raw) {
@@ -348,8 +463,7 @@ impl Serializer {
             return true;
         }
         if crate::array::js_array_is_array(value).to_bits() == TAG_TRUE_F64.to_bits() {
-            if self.depth >= MAX_DEPTH {
-                self.out.push(TAG_UNDEFINED);
+            if self.at_depth_limit() {
                 return true;
             }
             if self.write_reference_or_register(raw) {
@@ -358,7 +472,7 @@ impl Serializer {
             // A plain Array is written from itself: `js_array_from_value` is
             // `Array.from`, whose copy turns every hole into `undefined` and
             // reads a sparse Array's gap index by index. Anything else that
-            // IsArray (a Proxy over an Array) is still read through that copy.
+            // IsArray (a lazy array) is still read through that copy.
             let plain = crate::value::addr_class::pointer_value_header(value.to_bits())
                 .is_some_and(|header| crate::gc_type_is_array!(header.obj_type));
             let array = if plain {
@@ -382,8 +496,7 @@ impl Serializer {
         }
         // `write_error` reads `ErrorHeader` fields: an error cell only.
         if unsafe { crate::error::ptr_is_native_error(raw) } {
-            if self.depth >= MAX_DEPTH {
-                self.out.push(TAG_UNDEFINED);
+            if self.at_depth_limit() {
                 return true;
             }
             if self.write_reference_or_register(raw) {
@@ -405,8 +518,7 @@ impl Serializer {
                 header.obj_type,
                 crate::gc_array_type_pat!() | crate::gc::GC_TYPE_LAZY_ARRAY
             ) {
-                if self.depth >= MAX_DEPTH {
-                    self.out.push(TAG_UNDEFINED);
+                if self.at_depth_limit() {
                     return true;
                 }
                 if self.write_reference_or_register(raw) {
@@ -415,16 +527,19 @@ impl Serializer {
                 self.write_dense_array(raw as *mut crate::array::ArrayHeader);
                 return true;
             }
+            if opaque_name(value).is_some() {
+                return false;
+            }
             if crate::gc_type_is_object!(header.obj_type) {
-                if self.depth >= MAX_DEPTH {
-                    self.out.push(TAG_UNDEFINED);
+                if self.at_depth_limit() {
                     return true;
                 }
                 if self.write_reference_or_register(raw) {
                     return true;
                 }
-                if crate::validators::is_key(value) {
-                    self.key.get_or_insert(value);
+                if self.refuse_keys && crate::validators::is_key(value) {
+                    self.refusal = Some(Refusal::Key(value));
+                    return true;
                 }
                 self.write_object(raw as *const ObjectHeader);
                 return true;
@@ -544,8 +659,7 @@ impl Serializer {
     }
 
     fn write_dense_array(&mut self, arr: *mut crate::array::ArrayHeader) {
-        if self.depth >= MAX_DEPTH {
-            self.out.push(TAG_UNDEFINED);
+        if self.at_depth_limit() {
             return;
         }
         // A hole (`[1, , 3]`) or a sparse Array (`a[3000000] = 1`) is a sparse
@@ -561,11 +675,20 @@ impl Serializer {
         self.out.push(TAG_BEGIN_DENSE_ARRAY);
         self.write_varint(len as u64);
         for i in 0..len {
-            let elem = crate::array::js_array_get_f64(arr, i as u32);
+            let live = live_array(arr);
+            let elem = if unsafe { crate::array::array_has_element_accessors_resolved(live) } {
+                self.read_property(crate::value::js_nanbox_pointer(live as i64), i as f64)
+            } else {
+                Some(crate::array::js_array_get_f64(live, i as u32))
+            };
+            let Some(elem) = elem else {
+                break;
+            };
             self.write_value(elem);
         }
+        let named = self.write_named_properties(arr, len as u32);
         self.out.push(TAG_END_DENSE_ARRAY);
-        self.write_varint(0); // no extra named properties
+        self.write_varint(named);
         self.write_varint(len as u64);
         self.depth -= 1;
     }
@@ -573,7 +696,7 @@ impl Serializer {
     /// V8's sparse array record: the length, each own element as an
     /// (index, value) pair in index order, then the pair count and the length
     /// again. The elements are read with no slot past the store
-    /// (`array_for_each_own_element`).
+    /// (`array_for_each_own_slot_at`).
     fn write_sparse_array(&mut self, arr: *const crate::array::ArrayHeader) {
         self.depth += 1;
         let len = unsafe { (*arr).length };
@@ -581,13 +704,25 @@ impl Serializer {
         self.write_varint(u64::from(len));
         let mut count = 0u64;
         unsafe {
-            crate::array::array_for_each_own_element(arr, |index, value| {
+            let current = || live_array(arr);
+            crate::array::array_for_each_own_slot_at(current, |index, value| {
+                let live = current();
+                let value = if crate::array::array_has_element_accessors_resolved(live) {
+                    let owner = crate::value::js_nanbox_pointer(live as i64);
+                    self.read_property(owner, f64::from(index))
+                } else {
+                    Some(value)
+                };
+                let Some(value) = value else {
+                    return false;
+                };
                 self.write_value(f64::from(index));
                 self.write_value(value);
                 count += 1;
-                true
+                self.refusal.is_none()
             });
         }
+        count += self.write_named_properties(arr, len);
         self.out.push(TAG_END_SPARSE_ARRAY);
         self.write_varint(count);
         self.write_varint(u64::from(len));
@@ -598,9 +733,17 @@ impl Serializer {
         self.depth += 1;
         self.out.push(TAG_BEGIN_JS_MAP);
         let size = unsafe { (*map).size };
-        for i in 0..size {
-            self.write_value(crate::map::js_map_entry_key_at(map, i));
-            self.write_value(crate::map::js_map_entry_value_at(map, i));
+        // All read first, as in V8: a getter of one can change the map.
+        let entries: Vec<[f64; 2]> = (0..size)
+            .map(|i| {
+                [
+                    crate::map::js_map_entry_key_at(map, i),
+                    crate::map::js_map_entry_value_at(map, i),
+                ]
+            })
+            .collect();
+        for value in entries.into_iter().flatten() {
+            self.write_value(value);
         }
         self.out.push(TAG_END_JS_MAP);
         self.write_varint((size as u64) * 2);
@@ -611,8 +754,12 @@ impl Serializer {
         self.depth += 1;
         self.out.push(TAG_BEGIN_JS_SET);
         let size = unsafe { (*set).size };
-        for i in 0..size {
-            self.write_value(crate::set::js_set_value_at(set, i));
+        // As in `write_map`.
+        let values: Vec<f64> = (0..size)
+            .map(|i| crate::set::js_set_value_at(set, i))
+            .collect();
+        for value in values {
+            self.write_value(value);
         }
         self.out.push(TAG_END_JS_SET);
         self.write_varint(size as u64);
@@ -675,8 +822,7 @@ impl Serializer {
     }
 
     fn write_object(&mut self, obj: *const ObjectHeader) {
-        if self.depth >= MAX_DEPTH {
-            self.out.push(TAG_UNDEFINED);
+        if self.at_depth_limit() {
             return;
         }
         self.depth += 1;
@@ -687,84 +833,190 @@ impl Serializer {
         self.depth -= 1;
     }
 
-    /// Walk an object's own enumerable fields allocation-free, mirroring the
-    /// JSON stringifier: names live in `keys_array`, values are positional
-    /// (the key's storage slot, or its ordered overflow entry).
+    /// Walk an object's own enumerable fields, mirroring the JSON stringifier:
+    /// names live in `keys_array`, values are positional (the key's storage
+    /// slot, or its ordered overflow entry).
     unsafe fn write_object_fields(&mut self, obj: *const ObjectHeader) -> u64 {
+        let getter_runs = self.getter_runs;
+        let keys_arr_view = crate::object::object_keys(obj);
+        let keys_arr = keys_arr_view.arr();
+        let first_key = self.keys.len();
+        let keys_len = if keys_arr.is_null() {
+            0
+        } else {
+            keys_arr_view.count()
+        };
+        for f in 0..keys_len {
+            let key = crate::array::js_array_get_f64(keys_arr, f);
+            // A tombstoned key slot (#9029, flag-gated deletes) reads back as
+            // undefined through `js_array_get_f64`'s hole canonicalization
+            // (#323), and a symbol key is no part of a clone.
+            if !JSValue::from_bits(key.to_bits()).is_any_string() {
+                continue;
+            }
+            // An optional key whose slot holds the hole is absent, also when a
+            // getter fills it during the walk.
+            let entry = crate::object::key_attrs::keys_entry(keys_arr, f);
+            if !crate::object::key_attrs::entry_is_private(entry)
+                && entry & crate::object::key_attrs::ENTRY_NON_ENUMERABLE == 0
+                && !crate::object::key_view::position_is_hole(obj, keys_arr_view, f)
+            {
+                self.keys.push((key, f));
+            }
+        }
         // A plain object's index keys live in its elements store and come
         // first; V8 writes them as numbers.
         let mut count = 0u64;
         let store = crate::array::plain_elements::store_of(obj);
         let bound = if store.is_null() { 0 } else { (*store).length };
         for index in 0..bound {
+            // Read again for each: a getter can replace the store.
+            let store = crate::array::plain_elements::store_of(obj);
+            if store.is_null() {
+                break;
+            }
             if let Some(bits) = crate::array::plain_elements::get(store, index) {
                 self.write_number(f64::from(index));
                 self.write_value(f64::from_bits(bits));
                 count += 1;
             }
         }
-        let keys_arr_view = crate::object::object_keys(obj);
-        let keys_arr = keys_arr_view.arr();
-        if keys_arr.is_null() {
-            return count;
-        }
-        let keys_len = keys_arr_view.count();
-        for f in 0..keys_len {
-            let key = crate::array::js_array_get_f64(keys_arr, f);
-            // A tombstoned key slot (#9029, flag-gated deletes) reads back as
-            // undefined through `js_array_get_f64`'s hole canonicalization
-            // (#323) — and undefined is never a legal key, so this skip
-            // cannot drop a real property. Serializing the slot would emit a
-            // phantom `undefined` key node's structured clone doesn't have.
-            if key.to_bits() == crate::value::TAG_UNDEFINED
-                // An optional key whose slot holds the hole is absent.
-                || crate::object::key_view::position_is_hole(obj, keys_arr_view, f)
-            {
-                continue;
-            }
-            // An accessor key's slot holds its accessor pair, never a value
-            // (`accessor_pair.rs`); serialization runs no user code here, so
-            // it carries `undefined` for it, as the slot always read before.
-            let val = if crate::object::key_attrs::key_is_accessor_at(keys_arr, f) {
-                f64::from_bits(crate::value::TAG_UNDEFINED)
+        let owner = crate::value::js_nanbox_pointer(obj as i64);
+        for at in first_key..self.keys.len() {
+            let (key, f) = self.keys[at];
+            // A getter, also one of a value inside this object, can delete or
+            // change the properties after it, so these are read by name.
+            let val = if self.getter_runs != getter_runs {
+                let own = crate::object::js_object_has_own(owner, key);
+                if own.to_bits() != TAG_TRUE_F64.to_bits() {
+                    continue;
+                }
+                self.read_property(owner, key)
+            } else if crate::object::key_attrs::key_is_accessor_at(keys_arr, f) {
+                self.read_property(owner, key)
             } else {
                 // By key position: an ordered overflow's entry position is
                 // not its key's slot.
-                f64::from_bits(crate::object::field_get_set::js_object_get_key_field(obj, f).bits())
+                let value = crate::object::field_get_set::js_object_get_key_field(obj, f);
+                Some(f64::from_bits(value.bits()))
+            };
+            let Some(val) = val else {
+                break;
             };
             self.write_value(key);
             self.write_value(val);
             count += 1;
         }
+        self.keys.truncate(first_key);
         count
     }
 }
 
-/// Serialize a JS value to a V8 structured-clone payload (with header).
+/// The live head of the array `arr`, which a getter can have grown.
+fn live_array(arr: *const crate::array::ArrayHeader) -> *const crate::array::ArrayHeader {
+    let live = crate::array::clean_arr_ptr(arr);
+    if live.is_null() { arr } else { live }
+}
+
+/// V8's name of an object whose state no clone carries; `None` for another one.
+fn opaque_name(value: f64) -> Option<&'static str> {
+    use crate::object as types;
+    use crate::weakref::WeakWrapperKind;
+    // A test below reads `next`, which would run a Proxy's trap.
+    if crate::proxy::js_proxy_is_proxy(value) != 0 {
+        return None;
+    }
+    let is = |test: extern "C" fn(f64) -> f64| test(value).to_bits() == TAG_TRUE_F64.to_bits();
+    let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
+    let is_object = crate::value::addr_class::pointer_value_header(value.to_bits())
+        .is_some_and(|header| crate::gc_type_is_object!(header.obj_type));
+    let weak = is_object.then(|| crate::weakref::weak_wrapper_kind(addr as *const ObjectHeader));
+    if let Some(kind) = weak.flatten() {
+        Some(match kind {
+            WeakWrapperKind::WeakRef => "#<WeakRef>",
+            WeakWrapperKind::FinalizationRegistry => "#<FinalizationRegistry>",
+            WeakWrapperKind::WeakMap => "#<WeakMap>",
+            WeakWrapperKind::WeakSet => "#<WeakSet>",
+        })
+    } else if is(types::js_util_types_is_promise) {
+        Some("#<Promise>")
+    } else if is(types::js_util_types_is_generator_object) {
+        Some("[object Generator]")
+    } else if is_object {
+        // SAFETY: the header says that the cell is an object.
+        match unsafe { (*(addr as *const ObjectHeader)).class_id } {
+            crate::collection_iter_object::MAP_ITERATOR_CLASS_ID => Some("[object Map Iterator]"),
+            crate::collection_iter_object::SET_ITERATOR_CLASS_ID => Some("[object Set Iterator]"),
+            crate::array::ARRAY_ITERATOR_CLASS_ID | crate::buffer::BUFFER_ITERATOR_CLASS_ID => {
+                Some("[object Array Iterator]")
+            }
+            crate::string::STRING_ITERATOR_CLASS_ID => Some("[object String Iterator]"),
+            crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID => {
+                Some("[object RegExp String Iterator]")
+            }
+            crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID => Some("[object Iterator Helper]"),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Serialize a JS value to a V8 structured-clone payload (with header), for a
+/// child process. Throws for a value that no clone can hold.
 pub(crate) fn v8_serialize(value: f64) -> Vec<u8> {
-    let _gc = GcSuppressGuard::new();
-    let mut ser = Serializer::new();
-    ser.write_header();
-    ser.write_value(value);
-    ser.out
+    serialize(value, false)
 }
 
 /// [`v8_serialize`] for `node:v8`, which refuses a `KeyObject` or `CryptoKey`.
 pub(crate) fn v8_serialize_or_throw(value: f64) -> Vec<u8> {
+    serialize(value, true)
+}
+
+fn serialize(value: f64, refuse_keys: bool) -> Vec<u8> {
     let scope = crate::gc::RuntimeHandleScope::new();
-    // The end of the guard can collect, so the key is rooted before it.
-    let (out, key) = {
+    let (out, refusal) = {
         let _gc = GcSuppressGuard::new();
         let mut ser = Serializer::new();
+        ser.refuse_keys = refuse_keys;
         ser.write_header();
         ser.write_value(value);
-        (ser.out, ser.key.map(|key| scope.root_nanbox_f64(key)))
+        (ser.out, ser.refusal.map(|refusal| refusal.rooted(&scope)))
     };
-    if let Some(key) = key {
+    if let Some(throw) = refusal {
         drop(out);
-        refuse_host_object(key.get_nanbox_f64());
+        throw();
+        unreachable!("a refusal throws");
     }
     out
+}
+
+/// V8's error for a value that no clone can hold.
+fn refuse_clone(value: f64) -> ! {
+    let description = if crate::proxy::js_proxy_is_revoked(value) != 0 {
+        "null".to_string()
+    } else if let Some(name) = opaque_name(value) {
+        name.to_string()
+    } else if crate::proxy::js_proxy_is_proxy(value) != 0
+        && crate::array::js_array_is_array(value).to_bits() == TAG_TRUE_F64.to_bits()
+    {
+        "[object Array]".to_string()
+    } else if unsafe { crate::symbol::js_is_symbol(value) } != 0 {
+        let text = unsafe { crate::symbol::js_symbol_to_string(value) };
+        let text = JSValue::string_ptr(text as *mut crate::string::StringHeader);
+        String::from_utf8_lossy(&string_bytes(f64::from_bits(text.bits()))).into_owned()
+    } else {
+        let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
+        if JSValue::from_bits(value.to_bits()).is_pointer() && crate::closure::is_closure_ptr(addr)
+        {
+            crate::node_vm::function_source_for_closure(addr)
+        } else {
+            "#<Object>".to_string()
+        }
+    };
+    let message = format!("{description} could not be cloned.");
+    let message = crate::string::js_string_from_str(&message);
+    crate::exception::throw_core(crate::error::CoreError::error(message))
 }
 
 fn refuse_host_object(value: f64) -> ! {
@@ -985,6 +1237,12 @@ impl<'a> Deserializer<'a> {
             // Capacity was reserved up front; push does not relocate.
             crate::array::js_array_push_f64(arr, elem);
         }
+        while self
+            .peek_byte()
+            .is_some_and(|tag| tag != TAG_END_DENSE_ARRAY)
+        {
+            self.read_named_property(boxed)?;
+        }
         if self.peek_byte() == Some(TAG_END_DENSE_ARRAY) {
             self.pos += 1;
             self.read_varint()?; // extra property count
@@ -1014,17 +1272,22 @@ impl<'a> Deserializer<'a> {
                 }
                 break;
             }
-            let key = self.read_value()?;
-            let val = self.read_value()?;
-            // Only integer keys land as indices; ignore named props. The store
-            // is the ordinary `arr[key] = val`: a far index goes to the sparse
-            // layout and the gap stays holes (the dense extend filled it with
-            // `undefined`, so `i in clone` was true for every i).
-            if JSValue::from_bits(key.to_bits()).is_number() {
-                crate::value::js_dyn_index_set(boxed, key, val);
-            }
+            self.read_named_property(boxed)?;
         }
         Some(boxed)
+    }
+
+    /// Reads a key and a value into an array. The store is the ordinary
+    /// `arr[key] = val`: a far index goes to the sparse layout and the gap stays
+    /// holes.
+    fn read_named_property(&mut self, array: f64) -> Option<()> {
+        let key = self.read_value()?;
+        let val = self.read_value()?;
+        let name = JSValue::from_bits(key.to_bits());
+        if name.is_number() || name.is_any_string() {
+            crate::value::js_dyn_index_set(array, key, val);
+        }
+        Some(())
     }
 
     fn read_map(&mut self) -> Option<f64> {
@@ -1433,24 +1696,32 @@ pub(crate) fn v8_class_serializer_write_header(id: usize) {
 pub(crate) fn v8_class_serializer_write_value(id: usize, value: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let gc = GcSuppressGuard::new();
-    let key = SERIALIZERS.with(|s| {
-        s.borrow_mut().get_mut(id).and_then(|ser| {
-            // shortcut: every array growth between two writes re-reads all of
-            // `refs`; index arrays by `array_identity_token` if that shows up.
-            let epoch = crate::array::array_growth_epoch();
-            if ser.array_epoch != epoch {
-                ser.resolve_grown_refs();
-                ser.array_epoch = epoch;
-            }
-            ser.write_value(value);
-            ser.key.take()
-        })
+    // Taken out while it writes: a getter can use this table of serializers.
+    let taken = SERIALIZERS.with(|s| {
+        let mut live = s.borrow_mut();
+        live.get_mut(id)
+            .map(|ser| std::mem::replace(ser, Serializer::new()))
     });
-    // The end of the guard can collect, so the key is rooted before it.
-    let key = key.map(|key| scope.root_nanbox_f64(key));
+    let Some(mut ser) = taken else {
+        return;
+    };
+    // shortcut: every array growth between two writes re-reads all of
+    // `refs`; index arrays by `array_identity_token` if that shows up.
+    let epoch = crate::array::array_growth_epoch();
+    if ser.array_epoch != epoch {
+        ser.resolve_grown_refs();
+        ser.array_epoch = epoch;
+    }
+    ser.write_value(value);
+    let refusal = ser.refusal.take().map(|refusal| refusal.rooted(&scope));
+    SERIALIZERS.with(|s| {
+        if let Some(live) = s.borrow_mut().get_mut(id) {
+            *live = ser;
+        }
+    });
     drop(gc);
-    if let Some(key) = key {
-        refuse_host_object(key.get_nanbox_f64());
+    if let Some(throw) = refusal {
+        throw();
     }
 }
 

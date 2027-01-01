@@ -1845,6 +1845,8 @@ POLL_CAPABLE_RUNTIME = {
     "js_uint8array_new", "js_typed_array_new_from_array",
     "js_buffer_from_args", "js_buffer_from_array", "js_buffer_from_value",
     "js_buffer_alloc_fill_value",
+    # These read the sequence of Blob parts, whose iterator is user JS.
+    "js_blob_new", "js_file_new",
     "js_string_replace_regex_fn", "js_string_replace_string_fn",
     "js_string_replace_all_regex_fn", "js_string_replace_all_string_fn",
     "js_promise_run_microtasks", "js_gc_loop_safepoint",

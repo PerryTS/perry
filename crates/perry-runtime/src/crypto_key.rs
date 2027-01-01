@@ -122,16 +122,46 @@ pub(crate) unsafe fn crypto_key_property_value(key: f64, name: &[u8]) -> Option<
         ..
     } = meta;
     match name {
-        b"algorithm" => Some(crypto_key_algorithm_value(key, meta)),
+        b"algorithm" => Some(kept_value(key, name, |key| {
+            crypto_key_algorithm_value(key, meta)
+        })),
         b"extractable" => Some(JSValue::bool(extractable)),
         b"type" => Some(string_value(match kind {
             2 => "private",
             3 => "public",
             _ => "secret",
         })),
-        b"usages" => Some(crypto_key_usages_value(usages)),
+        b"usages" => Some(kept_value(key, name, |_| crypto_key_usages_value(usages))),
         _ => None,
     }
+}
+
+/// The object that the getter `name` of `key` gives: `make` runs at the first
+/// read, and every later one gives the same object.
+unsafe fn kept_value(key: f64, name: &[u8], make: impl FnOnce(f64) -> JSValue) -> JSValue {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let key = scope.root_nanbox_f64(key);
+    let state = native_payload::js_state(key.get_nanbox_f64(), &CRYPTO_KEY, true);
+    let state = scope.root_nanbox_f64(state);
+    let name_string = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    let object = JSValue::from_bits(state.get_nanbox_u64());
+    if object.is_pointer() {
+        let object = object.as_pointer::<ObjectHeader>();
+        let kept = crate::object::js_object_get_field_by_name(object, name_string);
+        if kept.is_pointer() {
+            return kept;
+        }
+    }
+    let value = scope.root_nanbox_f64(f64::from_bits(make(key.get_nanbox_f64()).bits()));
+    if JSValue::from_bits(state.get_nanbox_u64()).is_pointer() {
+        set_value_field(
+            &scope,
+            &state,
+            name,
+            JSValue::from_bits(value.get_nanbox_u64()),
+        );
+    }
+    JSValue::from_bits(value.get_nanbox_u64())
 }
 
 unsafe fn crypto_key_algorithm_value(key: f64, meta: CryptoKeyMeta) -> JSValue {

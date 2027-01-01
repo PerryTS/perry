@@ -96,14 +96,9 @@ fn adopt_two_leading_args_discard_rest<'a>(
 
 /// The first arguments of `new ReadableStream` / `WritableStream` /
 /// `TransformStream`: the underlying source, sink or transformer (`undefined`
-/// when absent), then one strategy per entry of `defaults`. The object is
+/// when absent), then the strategies, `count` values in all. The object is
 /// passed whole, a literal too: it is `this` of its callbacks.
-fn lower_stream_ctor_args(
-    ctx: &mut FnCtx<'_>,
-    args: &[Expr],
-    defaults: &[f64],
-) -> Result<Vec<String>> {
-    let count = 1 + defaults.len();
+fn lower_stream_ctor_args(ctx: &mut FnCtx<'_>, args: &[Expr], count: usize) -> Result<Vec<String>> {
     let mut group = rooting::open_rooted_group(count);
     let used = &args[..args.len().min(count)];
     let roots = (0..used.len())
@@ -118,12 +113,7 @@ fn lower_stream_ctor_args(
         .collect::<Result<Vec<_>>>()?;
     group.release(ctx);
     let undefined = f64::from_bits(crate::nanbox::TAG_UNDEFINED);
-    let absent = std::iter::once(&undefined).chain(defaults);
-    values.extend(
-        absent
-            .skip(values.len())
-            .map(|value| double_literal(*value)),
-    );
+    values.resize(count, double_literal(undefined));
     Ok(values)
 }
 
@@ -1310,11 +1300,10 @@ pub(super) fn lower_builtin_new<'a>(
         // objects accept `start` / `pull` / `cancel` / `write` / `close` /
         // `abort` / `transform` / `flush` callbacks; missing ones are passed
         // as TAG_UNDEFINED so the runtime can no-op cleanly.
-        // The runtime takes each strategy as a highWaterMark number or as a
-        // strategy object, and reads highWaterMark and size() from it.
+        // The runtime checks each argument and applies the default of a
+        // strategy that is undefined.
         "ReadableStream" => {
-            let undefined = f64::from_bits(crate::nanbox::TAG_UNDEFINED);
-            let values = lower_stream_ctor_args(ctx, args, &[undefined])?;
+            let values = lower_stream_ctor_args(ctx, args, 2)?;
             Ok(Some(ctx.block().call(
                 DOUBLE,
                 "js_readable_stream_new_from_source_object",
@@ -1323,16 +1312,7 @@ pub(super) fn lower_builtin_new<'a>(
         }
 
         "WritableStream" => {
-            if matches!(args.first(), Some(Expr::Null)) {
-                for arg in args {
-                    let _ = lower_expr(ctx, arg)?;
-                }
-                let h = ctx
-                    .block()
-                    .call(DOUBLE, "js_writable_stream_throw_invalid_sink", &[]);
-                return Ok(Some(h));
-            }
-            let values = lower_stream_ctor_args(ctx, args, &[1.0])?;
+            let values = lower_stream_ctor_args(ctx, args, 2)?;
             Ok(Some(ctx.block().call(
                 DOUBLE,
                 "js_writable_stream_new_from_sink_object",
@@ -1342,7 +1322,7 @@ pub(super) fn lower_builtin_new<'a>(
 
         "TransformStream" => {
             // The writable strategy comes before the readable one.
-            let values = lower_stream_ctor_args(ctx, args, &[1.0, 0.0])?;
+            let values = lower_stream_ctor_args(ctx, args, 3)?;
             Ok(Some(ctx.block().call(
                 DOUBLE,
                 "js_transform_stream_new_from_transformer_object",

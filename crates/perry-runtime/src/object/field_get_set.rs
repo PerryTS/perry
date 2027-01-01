@@ -39,8 +39,8 @@ crate::perry_thread_local! {
         RuntimePrivateElement::new("__perry_stream_handle__");
 }
 
-/// Hold the Web Streams handle `handle` on `owner`, a subclass instance
-/// (`class X extends ReadableStream`, `… extends WritableStreamDefaultWriter`):
+/// Hold the handle `handle` of a Web Stream or a `StringDecoder` on `owner`, a
+/// subclass instance (`class X extends WritableStreamDefaultWriter`):
 /// a private element, like the Fetch subclass handle, so no key listing,
 /// descriptor or `in` sees it. Called by the streams provider (C ABI: the
 /// stdlib archive's own copy of this crate would hold its own element).
@@ -49,7 +49,7 @@ pub extern "C" fn js_stream_subclass_handle_set(owner: f64, handle: f64) -> bool
     STREAM_SUBCLASS_HANDLE_ELEMENT.with(|e| e.set(owner, handle))
 }
 
-/// The Web Streams handle subclass instance `owner` holds; `undefined` when
+/// The native handle subclass instance `owner` holds; `undefined` when
 /// it holds none.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_stream_subclass_handle_get(owner: f64) -> f64 {

@@ -107,6 +107,8 @@ pub(crate) unsafe extern "C" fn js_writable_stream_new_from_sink_object(
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let sink = scope.root_nanbox_f64(sink);
     let strategy = scope.root_nanbox_f64(hwm);
+    strategy::require_object(sink.get_nanbox_f64(), "sink");
+    strategy::require_strategy(strategy.get_nanbox_f64(), "strategy");
     ensure_gc_registered();
     let field =
         |name: &[u8]| scope.root_nanbox_f64(stream_object_field(sink.get_nanbox_f64(), name));
@@ -126,11 +128,6 @@ pub(crate) unsafe extern "C" fn js_writable_stream_new_from_sink_object(
         field(b"abort"),
     ];
     start_writable(sink, callbacks, hwm, size)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_writable_stream_throw_invalid_sink() -> f64 {
-    unsafe { throw_invalid_arg_type("The \"sink\" argument must be of type object") }
 }
 
 #[unsafe(no_mangle)]

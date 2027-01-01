@@ -1343,6 +1343,20 @@ use raw_mode::termios_impl;
 /// the stdin-backed singleton behavior.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_readline_create_interface(opts: f64) -> i64 {
+    let given = JSValue::from_bits(opts.to_bits());
+    if given.is_undefined() || given.is_null() {
+        let name = if given.is_null() { "null" } else { "undefined" };
+        throw_type_error(&format!(
+            "Cannot read properties of {name} (reading 'history')"
+        ));
+    }
+    if object_ptr_from_value(opts).is_none() {
+        throw_type_error("input.on is not a function");
+    }
+    create_interface(opts)
+}
+
+fn create_interface(opts: f64) -> i64 {
     // The interface state stores NaN-boxed input/output stream values the
     // moving collector must rewrite even if `question`/`on` are never
     // called on this interface.

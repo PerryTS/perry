@@ -36,6 +36,7 @@ mod prime;
 mod random;
 mod rsa_cipher;
 pub(crate) mod rsa_keygen;
+pub(crate) mod rsa_pss;
 mod sign;
 pub(crate) mod unsupported_key;
 pub(crate) mod util;

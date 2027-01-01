@@ -254,6 +254,7 @@ pub extern "C" fn js_stdlib_init_dispatch() {
             crate::querystring::js_querystring_native_dispatch,
         );
         perry_runtime::js_set_native_domain_dispatch(crate::domain::js_domain_native_dispatch);
+        perry_runtime::js_set_native_subclass_init(base_subclass_init);
 
         // Optional features register from their own install entry points; the
         // program's generated installer names the ones it needs (see
@@ -445,6 +446,37 @@ unsafe extern "C" fn native_subclass_init(
     };
     match module {
         b"zlib" => zlib_subclass_init(name, name_len, owner, options),
+        _ => base_subclass_init(
+            module.as_ptr(),
+            module_len,
+            name,
+            name_len,
+            owner,
+            args,
+            args_len,
+        ),
+    }
+}
+
+/// [`native_subclass_init`] without the modules of a feature.
+unsafe extern "C" fn base_subclass_init(
+    module: *const u8,
+    module_len: usize,
+    name: *const u8,
+    name_len: usize,
+    owner: f64,
+    args: *const f64,
+    args_len: usize,
+) -> f64 {
+    let module = std::slice::from_raw_parts(module, module_len);
+    let name = std::slice::from_raw_parts(name, name_len);
+    let first = if args_len != 0 && !args.is_null() {
+        *args
+    } else {
+        TAG_UNDEFINED_F64
+    };
+    match (module, name) {
+        (b"string_decoder", b"StringDecoder") => crate::string_decoder::init_subclass(owner, first),
         _ => TAG_UNDEFINED_F64,
     }
 }

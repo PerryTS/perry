@@ -487,6 +487,7 @@ js_blob_from_raw_bytes_v1	f64	ptr,usize,ptr,usize
 js_blob_new	f64	f64,f64,f64
 js_blob_options_endings	f64	f64
 js_blob_options_type	f64	f64
+js_blob_parts_sequence	f64	f64
 js_blob_prepare	f64	f64,f64
 js_blob_slice	f64	f64,f64,f64,ptr
 js_blob_stream	f64	f64
@@ -4874,7 +4875,6 @@ js_writable_stream_new	f64	f64,f64,f64,f64,f64
 js_writable_stream_new_from_sink_object	f64	f64,f64
 js_writable_stream_new_with_sink_type	f64	f64,f64,f64,f64,f64,f64
 js_writable_stream_subclass_init	f64	f64,ptr,usize
-js_writable_stream_throw_invalid_sink	f64	
 js_write_barrier	void	i64,i64
 js_write_barrier_birth_slots	void	i64,i64,i32u,i32u
 js_write_barrier_slot	void	i64,i64,i64

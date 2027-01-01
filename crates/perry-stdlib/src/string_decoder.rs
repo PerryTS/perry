@@ -258,7 +258,13 @@ unsafe fn string_decoder_constructor_value() -> f64 {
 
 unsafe fn this_string_decoder_handle(this: perry_runtime::closure::JsThis) -> i64 {
     let this_value = this.as_f64();
-    let bits = this_value.to_bits();
+    // An instance of a subclass holds its decoder.
+    let held = js_stream_subclass_handle_get(this_value);
+    let bits = if JSValue::from_bits(held.to_bits()).is_undefined() {
+        this_value.to_bits()
+    } else {
+        held.to_bits()
+    };
     let handle = if bits >> 48 == (perry_runtime::value::HANDLE_TAG >> 48) {
         (bits & 0x0000_FFFF_FFFF_FFFF) as i64
     } else {
@@ -286,7 +292,34 @@ extern "C" fn string_decoder_proto_end(
     this: perry_runtime::closure::JsThis,
     buf: f64,
 ) -> f64 {
-    unsafe { dispatch_string_decoder(this_string_decoder_handle(this), "end", &[buf]) }
+    let handle = unsafe { this_string_decoder_handle(this) };
+    let undefined = JSValue::undefined().bits();
+    if this.as_f64().to_bits() >> 48 == (perry_runtime::value::HANDLE_TAG >> 48)
+        || buf.to_bits() == undefined
+    {
+        return unsafe { dispatch_string_decoder(handle, "end", &[buf]) };
+    }
+    // `end(buf)` is `this.write(buf)`, which a subclass can override, and then
+    // what is still held.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let owner = scope.root_nanbox_f64(this.as_f64());
+    let text = unsafe {
+        perry_runtime::object::js_native_call_method(
+            owner.get_nanbox_f64(),
+            b"write".as_ptr() as *const _,
+            5,
+            &buf,
+            1,
+        )
+    };
+    let text = scope.root_nanbox_f64(text);
+    let handle = unsafe {
+        this_string_decoder_handle(perry_runtime::closure::JsThis::from_f64(
+            owner.get_nanbox_f64(),
+        ))
+    };
+    let rest = unsafe { dispatch_string_decoder(handle, "end", &[]) };
+    perry_runtime::string::js_string_concat_box(text.get_nanbox_f64(), rest)
 }
 
 extern "C" fn string_decoder_proto_text(
@@ -471,6 +504,62 @@ unsafe fn bytes_from_write_arg(value: f64) -> Vec<u8> {
     throw_invalid_buf_arg(value)
 }
 
+fn register_decoder(mode: DecodingMode) -> i64 {
+    crate::common::register_reclaimable_handle(StringDecoderHandle::with_mode(mode))
+}
+
+/// The mode an encoding argument names. A String object names one as its text
+/// does, but for the empty text.
+unsafe fn mode_of(value: f64) -> DecodingMode {
+    let encoding = JSValue::from_bits(value.to_bits());
+    if encoding.is_undefined() || encoding.is_null() {
+        return DecodingMode::Utf8;
+    }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let boxed = perry_runtime::object::js_util_types_is_string_object(value.get_nanbox_f64());
+    let boxed = JSValue::from_bits(boxed.to_bits()).as_bool();
+    let text = if boxed {
+        let text = perry_runtime::value::js_jsvalue_to_string(value.get_nanbox_f64());
+        f64::from_bits(JSValue::string_ptr(text).bits())
+    } else {
+        value.get_nanbox_f64()
+    };
+    perry_runtime::string::with_string_value_bytes(text, |name| {
+        parse_encoding(&String::from_utf8_lossy(name)).filter(|_| !(boxed && name.is_empty()))
+    })
+    .flatten()
+    .unwrap_or_else(|| perry_runtime::validators::throw_unknown_encoding(value.get_nanbox_f64()))
+}
+
+unsafe extern "C" {
+    fn js_stream_subclass_handle_set(owner: f64, handle: f64) -> bool;
+    fn js_stream_subclass_handle_get(owner: f64) -> f64;
+}
+
+/// `super(encoding)` of a subclass, and `StringDecoder.call(owner, encoding)`:
+/// `owner` holds the decoder and has `encoding` as its own property. Gives
+/// `owner`, or undefined when it can hold none.
+pub(crate) unsafe fn init_subclass(owner: f64, encoding: f64) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let owner = scope.root_nanbox_f64(owner);
+    let mode = mode_of(encoding);
+    let handle = register_decoder(mode);
+    let handle = perry_runtime::value::js_nanbox_handle(handle);
+    if !js_stream_subclass_handle_set(owner.get_nanbox_f64(), handle) {
+        return f64::from_bits(JSValue::undefined().bits());
+    }
+    let name = scope.root_nanbox_f64(string_value(canonical_encoding_name(mode)));
+    let key = js_string_from_bytes(b"encoding".as_ptr(), 8);
+    perry_runtime::object::js_object_set_field_by_name(
+        perry_runtime::value::js_nanbox_get_pointer(owner.get_nanbox_f64())
+            as *mut perry_runtime::object::ObjectHeader,
+        key,
+        name.get_nanbox_f64(),
+    );
+    owner.get_nanbox_f64()
+}
+
 /// `new StringDecoder(encoding)` — allocate a real StringDecoderHandle.
 ///
 /// `encoding_bits` is the encoding argument's own word: its tag decides, and a
@@ -480,20 +569,10 @@ unsafe fn bytes_from_write_arg(value: f64) -> Vec<u8> {
 /// `ERR_UNKNOWN_ENCODING`.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn js_string_decoder_new(encoding_bits: i64) -> i64 {
-    let encoding = JSValue::from_bits(encoding_bits as u64);
-    let value = f64::from_bits(encoding.bits());
-    let mode = if encoding.is_undefined() || encoding.is_null() {
-        DecodingMode::Utf8
-    } else {
-        perry_runtime::string::with_string_value_bytes(value, |name| {
-            parse_encoding(&String::from_utf8_lossy(name))
-        })
-        .flatten()
-        .unwrap_or_else(|| perry_runtime::validators::throw_unknown_encoding(value))
-    };
+    let mode = mode_of(f64::from_bits(encoding_bits as u64));
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let name = scope.root_nanbox_f64(string_value(canonical_encoding_name(mode)));
-    let handle = crate::common::register_reclaimable_handle(StringDecoderHandle::with_mode(mode));
+    let handle = register_decoder(mode);
     // `encoding` is an ordinary own data property: every reflection, write and
     // delete finds it in the handle's own properties.
     perry_runtime::object::handle_expando::handle_expando_set(

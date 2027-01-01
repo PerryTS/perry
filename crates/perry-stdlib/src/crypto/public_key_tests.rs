@@ -52,12 +52,17 @@ fn a_certificate_gives_its_public_key() {
 
 #[test]
 fn a_key_of_a_type_that_perry_cannot_use_is_still_a_public_key() {
-    for (text, name) in [(ED448, "ed448"), (RSA_PSS, "rsa-pss"), (P224, "ec")] {
+    for (text, name) in [(ED448, "ed448"), (P224, "ec")] {
         assert_eq!(public_pem_from_text(text), None);
         assert_eq!(unsupported_public_key(text).as_deref(), Some(text));
         assert_eq!(unsupported_key_type(text), Some(name));
         assert_eq!(key_refusal(text), UNSUPPORTED_KEY_TYPE);
     }
+}
+
+#[test]
+fn an_rsa_pss_key_stays_one() {
+    assert_eq!(public_pem_from_text(RSA_PSS).as_deref(), Some(RSA_PSS));
 }
 
 #[test]

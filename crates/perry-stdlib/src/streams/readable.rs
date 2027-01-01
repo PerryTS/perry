@@ -129,6 +129,8 @@ pub(super) unsafe fn from_source_object(
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let source = scope.root_nanbox_f64(source);
     let strategy = scope.root_nanbox_f64(strategy);
+    super::strategy::require_object(source.get_nanbox_f64(), "source");
+    super::strategy::require_strategy(strategy.get_nanbox_f64(), "strategy");
     ensure_gc_registered();
     let (high_water_mark, size) = size_then_high_water_mark(&scope, strategy.get_nanbox_f64());
     let field =

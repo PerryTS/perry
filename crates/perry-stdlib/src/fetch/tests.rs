@@ -1138,7 +1138,9 @@ fn an_open_as_blob_part_entry_and_url_have_the_files_bytes() {
     let blob = scope.root_nanbox_f64(blob);
     let bytes = |id: usize| BLOB_REGISTRY.lock().unwrap().get(&id).unwrap().body.clone();
 
-    let copy = unsafe { crate::fetch_blob::js_blob_new(blob.get_nanbox_f64(), undefined, 0.0) };
+    let parts = perry_runtime::array::js_array_from_f64(&blob.get_nanbox_f64(), 1);
+    let parts = perry_runtime::value::js_nanbox_pointer(parts as i64);
+    let copy = unsafe { crate::fetch_blob::js_blob_new(parts, undefined, 0.0) };
     assert_eq!(bytes(handle_id(copy)), [0u8, 255, 128, 10]);
 
     let url = unsafe { crate::fetch_blob::js_url_create_object_url(blob.get_nanbox_f64()) };

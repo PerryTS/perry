@@ -1,5 +1,6 @@
 use super::*;
 
+use crate::crypto::rsa_pss::{self, ASYM_RSA_PSS};
 use crate::crypto::unsupported_key::{ASYM_UNSUPPORTED, unsupported_key_type};
 use crate::crypto::util::{
     KeyKind as KeyObjectKind, KeyObject, Zeroizing, ed25519_private_surrogate,
@@ -72,6 +73,10 @@ pub(crate) unsafe fn key_object_jwk(text: &str, kind: KeyObjectKind, asym_type: 
             let seed = seed.filter(|_| matches!(kind, KeyObjectKind::Private));
             akp_jwk_object(alg, &public, seed.as_ref())
         }),
+        (ASYM_RSA_PSS, _) => perry_runtime::fs::validate::throw_error_with_code(
+            "Unsupported JWK Key Type.",
+            "ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE",
+        ),
         _ => throw_type_error(
             "KeyObject.export({ format: \"jwk\" }) is not supported for this key type",
         ),
@@ -139,6 +144,7 @@ pub(super) unsafe fn js_webcrypto_key_object_export_pem(key: f64, options: f64) 
     } = key_object_receiver(key.get_nanbox_f64(), "KeyObject.export");
     let key_type = match asym_type {
         1 => "rsa",
+        ASYM_RSA_PSS => "rsa-pss",
         ASYM_UNSUPPORTED => unsupported_key_type(&text).unwrap_or_default(),
         ec if crate::crypto::ec_sign::is_ec_asym_type(ec) => "ec",
         _ => "",
@@ -225,6 +231,24 @@ fn asymmetric_key_surrogate(mat: CryptoKeyMaterial, bytes: &[u8]) -> Option<(Str
     }
 }
 
+/// What the KeyObject of an asymmetric CryptoKey holds; `None` for every other
+/// value and for an Ed448 or X448 key.
+pub(crate) fn crypto_key_object(value: f64) -> Option<KeyObject> {
+    let bits = value.to_bits();
+    let mat = lookup_crypto_key(strip_ptr(bits))?;
+    let kind = match mat.kind {
+        KeyKind::Public => KeyObjectKind::Public,
+        KeyKind::Private => KeyObjectKind::Private,
+        KeyKind::Secret => return None,
+    };
+    let (text, asym_type) = asymmetric_key_surrogate(mat, &crypto_key_bytes(bits))?;
+    Some(KeyObject {
+        text: Zeroizing::new(text),
+        kind,
+        asym_type,
+    })
+}
+
 /// `crypto.KeyObject.from(cryptoKey)` for **asymmetric** CryptoKeys (#6302).
 ///
 /// The runtime converts a secret key itself; public/private keys need the encoders above, so
@@ -308,6 +332,49 @@ pub(super) unsafe fn js_webcrypto_set_rsa_key_algorithm_fields(
     set(b"modulusLength", JSValue::number(bits as f64));
     let exponent = alloc_uint8array_from_slice(&exponent);
     set(b"publicExponent", JSValue::pointer(exponent as *const u8));
+    undefined
+}
+
+/// Adds node's details of an RSA or `rsa-pss` KeyObject to `details`.
+pub(super) unsafe fn js_webcrypto_set_rsa_key_details(key: f64, details: f64) -> f64 {
+    let undefined = f64::from_bits(JSValue::undefined().bits());
+    let Some(held) = key_object(key) else {
+        return undefined;
+    };
+    let (key, params) = if held.asym_type == ASYM_RSA_PSS {
+        match rsa_pss::parse_public(&held.text) {
+            Some(key) => (key.key, key.params),
+            None => return undefined,
+        }
+    } else {
+        match parse_rsa_public_key_pem(&held.text) {
+            Some(key) => (key, None),
+            None => return undefined,
+        }
+    };
+    drop(held.text);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let details = scope.root_nanbox_f64(details);
+    let set = |name: &[u8], value: JSValue| {
+        let value = scope.root_nanbox_f64(f64::from_bits(value.bits()));
+        let name = new_string(name);
+        let object = strip_ptr(details.get_nanbox_f64().to_bits());
+        js_object_set_field_by_name(object as *mut _, name, value.get_nanbox_f64());
+    };
+    let bits = crate::crypto::util::rsa_n(&key).bits();
+    set(b"modulusLength", JSValue::number(bits as f64));
+    let exponent = crate::crypto::util::rsa_e(&key).to_bytes_be();
+    let exponent = exponent
+        .iter()
+        .fold(0u64, |sum, &byte| (sum << 8) | u64::from(byte));
+    let exponent = perry_runtime::bigint::js_bigint_from_u64(exponent);
+    set(b"publicExponent", JSValue::bigint_ptr(exponent));
+    if let Some(params) = params {
+        let text = |text: &str| JSValue::string_ptr(new_string(text.as_bytes()));
+        set(b"hashAlgorithm", text(params.digest.name()));
+        set(b"mgf1HashAlgorithm", text(params.mask.name()));
+        set(b"saltLength", JSValue::number(params.salt as f64));
+    }
     undefined
 }
 

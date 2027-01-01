@@ -730,6 +730,13 @@ pub(crate) unsafe fn call_function_with_explicit_this(
                 ) {
                     return result;
                 }
+                if let Some(result) = super::native_this_alias::init_string_decoder_with_this(
+                    call.target,
+                    call.this,
+                    call.args,
+                ) {
+                    return result;
+                }
             }
             if static_target {
                 super::static_this_arm(call.this);

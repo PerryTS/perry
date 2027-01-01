@@ -49,6 +49,22 @@ macro_rules! with_digest {
 pub(super) use with_digest;
 
 impl RsaDigestKind {
+    const ALL: [Self; 13] = [
+        Self::Md5,
+        Self::Ripemd160,
+        Self::Sha1,
+        Self::Sha224,
+        Self::Sha256,
+        Self::Sha384,
+        Self::Sha512,
+        Self::Sha512_224,
+        Self::Sha512_256,
+        Self::Sha3_224,
+        Self::Sha3_256,
+        Self::Sha3_384,
+        Self::Sha3_512,
+    ];
+
     /// The digest that `name` gives, as OpenSSL reads it: in any case and up to
     /// the first NUL. `None` also for one that Perry does not sign with.
     pub(super) fn named(name: &[u8]) -> Option<Self> {
@@ -142,8 +158,32 @@ impl RsaDigestKind {
         with_digest!(self, D => <D as rsa::sha2::Digest>::output_size())
     }
 
+    /// The digest whose object identifier has this content.
+    pub(super) fn of_oid(oid: &[u8]) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.oid() == oid)
+    }
+
+    /// The name that OpenSSL writes.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Md5 => "md5",
+            Self::Ripemd160 => "ripemd160",
+            Self::Sha1 => "sha1",
+            Self::Sha224 => "sha224",
+            Self::Sha256 => "sha256",
+            Self::Sha384 => "sha384",
+            Self::Sha512 => "sha512",
+            Self::Sha512_224 => "sha512-224",
+            Self::Sha512_256 => "sha512-256",
+            Self::Sha3_224 => "sha3-224",
+            Self::Sha3_256 => "sha3-256",
+            Self::Sha3_384 => "sha3-384",
+            Self::Sha3_512 => "sha3-512",
+        }
+    }
+
     /// The content of the digest's object identifier.
-    fn oid(self) -> Vec<u8> {
+    pub(super) fn oid(self) -> Vec<u8> {
         let nist = |last| vec![0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, last];
         match self {
             Self::Md5 => vec![0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x05],

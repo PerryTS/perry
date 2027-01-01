@@ -83,7 +83,21 @@ pub(super) unsafe fn size_then_high_water_mark(
     (mark, size)
 }
 
-/// Writable's literal lowering can also pass a numeric mark directly.
+/// Refuses a source, sink or transformer that is given and is no object.
+pub(super) fn require_object(value: f64, name: &str) {
+    if value.to_bits() != TAG_UNDEFINED {
+        perry_runtime::validators::validate_object_or_function(value, name);
+    }
+}
+
+/// [`require_object`] for a strategy, where null is none.
+pub(super) fn require_strategy(value: f64, name: &str) {
+    if value.to_bits() != TAG_NULL {
+        require_object(value, name);
+    }
+}
+
+/// The adapters of `node:stream` pass a numeric mark directly.
 pub(super) unsafe fn writable_strategy(
     scope: &perry_runtime::gc::RuntimeHandleScope,
     value: f64,

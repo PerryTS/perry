@@ -34,6 +34,7 @@ enum KeyPair {
 fn key_type_name(asym_type: u8) -> &'static str {
     match asym_type {
         1 => "rsa",
+        super::rsa_pss::ASYM_RSA_PSS => "rsa-pss",
         3 => "ed25519",
         4 => "x25519",
         kind if is_ec_asym_type(kind) => "ec",

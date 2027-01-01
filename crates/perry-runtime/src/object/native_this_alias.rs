@@ -298,6 +298,35 @@ pub(crate) fn node_stream_subclass_init(method: &str, this: f64, opts: f64) -> b
     true
 }
 
+/// `StringDecoder.call(this, encoding)`: the decoder goes onto `this_arg`, as
+/// `super(encoding)` does.
+pub(crate) unsafe fn init_string_decoder_with_this(
+    callee: f64,
+    this_arg: f64,
+    args: &[f64],
+) -> Option<f64> {
+    let (module, method) = super::native_module::bound_native_callable_module_and_method(callee)?;
+    if module != "string_decoder" || method != "StringDecoder" {
+        return None;
+    }
+    plain_object_addr_of(this_arg)?;
+    let init = crate::value::JS_NATIVE_SUBCLASS_INIT.load(std::sync::atomic::Ordering::SeqCst);
+    if init.is_null() {
+        return None;
+    }
+    let init: crate::value::JsNativeSubclassInitFn = std::mem::transmute(init);
+    init(
+        module.as_ptr(),
+        module.len(),
+        method.as_ptr(),
+        method.len(),
+        this_arg,
+        args.as_ptr(),
+        args.len(),
+    );
+    Some(f64::from_bits(crate::value::TAG_UNDEFINED))
+}
+
 /// #10454: `util.inherits(Fn, Readable)` + `Readable.call(this, opts)` — the
 /// pre-class stream subclass shape (light-my-request's `lib/request.js`).
 /// Stream bases are not handle factories: their surface is installed as own

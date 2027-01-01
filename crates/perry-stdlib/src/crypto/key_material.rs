@@ -1,4 +1,5 @@
 //! The key a key argument holds, and what it can do.
+use super::rsa_pss::{self, ASYM_RSA_PSS, PssKey};
 use super::*;
 
 pub(super) const UNSUPPORTED_OPERATION: KeyRefusal = (
@@ -24,6 +25,7 @@ const DIGEST_TOO_BIG: KeyRefusal = (
 
 pub(super) enum PrivateKeyMaterial {
     Rsa(RsaPrivateKey),
+    RsaPss(PssKey<RsaPrivateKey>),
     Ec(EcSigningKey),
     Ed25519(ed25519_dalek::SigningKey),
     X25519(Zeroizing<[u8; 32]>),
@@ -32,6 +34,7 @@ pub(super) enum PrivateKeyMaterial {
 
 pub(super) enum PublicKeyMaterial {
     Rsa(RsaPublicKey),
+    RsaPss(PssKey<RsaPublicKey>),
     Ec(EcPublicKey),
     Ed25519(ed25519_dalek::VerifyingKey),
     X25519([u8; 32]),
@@ -58,6 +61,8 @@ impl PrivateKeyMaterial {
             Some(Self::Pq(algorithm, der))
         } else if let Some(key) = parse_ec_signing_key_pem(pem) {
             Some(Self::Ec(key))
+        } else if let Some(key) = rsa_pss::parse_private(pem) {
+            Some(Self::RsaPss(key))
         } else {
             parse_rsa_private_key_pem(pem).map(Self::Rsa)
         }
@@ -77,6 +82,7 @@ impl PrivateKeyMaterial {
     pub(super) fn asym_type(&self) -> u8 {
         match self {
             Self::Rsa(_) => 1,
+            Self::RsaPss(_) => ASYM_RSA_PSS,
             Self::Ec(key) => key.asym_type(),
             Self::Ed25519(_) => 3,
             Self::X25519(_) => 4,
@@ -117,6 +123,7 @@ impl PrivateKeyMaterial {
                 let salt_len = options.signed_salt_len(alg, &key)?;
                 sign_rsa_pss_data(alg, key, data, salt_len).ok_or(TOO_LARGE_FOR_KEY)
             }
+            Self::RsaPss(key) => key.sign(alg, data, options),
             Self::Rsa(key) => sign_rsa_data(alg, key, data).ok_or(DIGEST_TOO_BIG),
             key => Err(no_prehash(key.signs())),
         }
@@ -133,6 +140,8 @@ impl PublicKeyMaterial {
             Some(Self::Pq(algorithm, der))
         } else if let Some(key) = parse_ec_public_key_pem(pem) {
             Some(Self::Ec(key))
+        } else if let Some(key) = rsa_pss::parse_public(pem) {
+            Some(Self::RsaPss(key))
         } else {
             parse_rsa_public_key_pem(pem).map(Self::Rsa)
         }
@@ -157,6 +166,7 @@ impl PublicKeyMaterial {
     pub(super) fn asym_type(&self) -> u8 {
         match self {
             Self::Rsa(_) => 1,
+            Self::RsaPss(_) => ASYM_RSA_PSS,
             Self::Ec(key) => key.asym_type(),
             Self::Ed25519(_) => 3,
             Self::X25519(_) => 4,
@@ -194,16 +204,9 @@ impl PublicKeyMaterial {
             Self::Ec(key) => Ok(key.verify(alg, data, signature, options.ieee_p1363)),
             Self::Rsa(key) if options.rsa_pss => {
                 let salt_len = options.verified_salt_len(alg, &key)?;
-                if salt_len > longest_salt(alg, &key) {
-                    return Ok(false);
-                }
-                Ok(
-                    RsaPssSignature::from_bytes_with_max_len(signature, RSA_MAX_SIGNATURE_LEN)
-                        .is_ok_and(|signature| {
-                            verify_rsa_pss_data(alg, key, data, &signature, salt_len)
-                        }),
-                )
+                Ok(verify_pss_signature(alg, key, data, signature, salt_len))
             }
+            Self::RsaPss(key) => key.verify(alg, data, signature, options),
             Self::Rsa(key) => Ok(RsaPkcs1v15Signature::from_bytes_with_max_len(
                 signature,
                 RSA_MAX_SIGNATURE_LEN,
@@ -212,4 +215,18 @@ impl PublicKeyMaterial {
             key => Err(no_prehash(key.verifies())),
         }
     }
+}
+
+/// Whether `signature` is the PSS signature of `alg`'s digest of `data`, with
+/// this many bytes of salt or, without a number, with any.
+pub(super) fn verify_pss_signature(
+    alg: RsaDigestKind,
+    key: RsaPublicKey,
+    data: &[u8],
+    signature: &[u8],
+    salt_len: Option<usize>,
+) -> bool {
+    salt_len <= longest_salt(alg, &key)
+        && RsaPssSignature::from_bytes_with_max_len(signature, RSA_MAX_SIGNATURE_LEN)
+            .is_ok_and(|signature| verify_rsa_pss_data(alg, key, data, &signature, salt_len))
 }

@@ -145,11 +145,6 @@ unsafe fn append_blob_parts(parts: f64, out: &mut Vec<u8>, native_endings: bool)
             }
         }
     }
-    // Non-array `parts` (or empty/undefined): Node throws TypeError, but
-    // we tolerate by treating the single value as one coerced part.
-    if parts.to_bits() != TAG_UNDEFINED {
-        append_one_blob_part(parts, out, native_endings);
-    }
 }
 
 /// Coerce ONE Blob part. Recognized binary shapes contribute raw bytes;
@@ -269,9 +264,12 @@ pub(crate) unsafe extern "C" fn js_blob_new(
     content_type: f64,
     endings_native: f64,
 ) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let content_type = scope.root_nanbox_f64(content_type);
+    let parts = perry_runtime::object::blob_options::js_blob_parts_sequence(parts);
     let mut body: Vec<u8> = Vec::new();
     append_blob_parts(parts, &mut body, endings_native.to_bits() == TAG_TRUE);
-    let type_str = normalize_blob_type(&blob_string_option(content_type));
+    let type_str = normalize_blob_type(&blob_string_option(content_type.get_nanbox_f64()));
     handle_to_f64(alloc_blob(BlobData::blob(body, type_str)))
 }
 
@@ -318,16 +316,21 @@ pub(crate) unsafe extern "C" fn js_file_new(
     last_modified: f64,
     endings_native: f64,
 ) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let name = scope.root_nanbox_f64(name);
+    let content_type = scope.root_nanbox_f64(content_type);
+    let last_modified = scope.root_nanbox_f64(last_modified);
+    let parts = perry_runtime::object::blob_options::js_blob_parts_sequence(parts);
     let mut body: Vec<u8> = Vec::new();
     append_blob_parts(parts, &mut body, endings_native.to_bits() == TAG_TRUE);
     // node's order: `type`, then `lastModified`, then `name` (ToString,
     // so a numeric name like `new File(parts, 123)` becomes `"123"`).
-    let type_str = normalize_blob_type(&blob_string_option(content_type));
+    let type_str = normalize_blob_type(&blob_string_option(content_type.get_nanbox_f64()));
     // The codegen passes a bare `f64::NAN` sentinel when the
     // `lastModified` option is ABSENT (use `Date.now()`). A present
     // option arrives NaN-boxed (string/number/bool/etc.) and is coerced
     // via `ToNumber` — distinct bit pattern from the sentinel.
-    let lm = if last_modified.to_bits() == f64::NAN.to_bits() {
+    let lm = if last_modified.get_nanbox_f64().to_bits() == f64::NAN.to_bits() {
         // Cheap stamp: wall clock in ms.  Same source the codegen
         // uses for `Date.now()` so two consecutive `new File()` calls
         // produce a monotonic-ish sequence.
@@ -337,9 +340,9 @@ pub(crate) unsafe extern "C" fn js_file_new(
             .map(|d| d.as_millis() as f64)
             .unwrap_or(0.0)
     } else {
-        blob_to_number(last_modified)
+        blob_to_number(last_modified.get_nanbox_f64())
     };
-    let name_str = blob_string_option(name);
+    let name_str = blob_string_option(name.get_nanbox_f64());
     let data = BlobData {
         props: 0,
         body,

@@ -15,7 +15,7 @@ pub struct AsymmetricKey {
     pub private: bool,
     /// 1 rsa, 2 ec (P-256), 3 ed25519, 4 x25519, 5 ec (P-384), 6 ec (P-521),
     /// 7/8/9 ML-KEM-512/768/1024, 10/11/12 ML-DSA-44/65/87, 13 ec (secp256k1),
-    /// 0 a private key of a type that Perry cannot use.
+    /// 14 rsa-pss, 0 a key of a type that Perry cannot use.
     pub asym_type: u8,
 }
 /// Zeroizes and frees its own text.
@@ -289,12 +289,14 @@ extern "C" fn asymmetric_key_type_getter(_: *const ClosureHeader, this: JsThis) 
         10 => "ml-dsa-44",
         11 => "ml-dsa-65",
         12 => "ml-dsa-87",
+        14 => "rsa-pss",
         _ => return undefined(),
     })
 }
 
 extern "C" fn asymmetric_key_details_getter(_: *const ClosureHeader, this: JsThis) -> f64 {
-    let curve = match asymmetric_receiver(this).2 {
+    let (key, _, asym_type) = asymmetric_receiver(this);
+    let curve = match asym_type {
         2 => "prime256v1",
         5 => "secp384r1",
         6 => "secp521r1",
@@ -302,7 +304,16 @@ extern "C" fn asymmetric_key_details_getter(_: *const ClosureHeader, this: JsThi
         _ => "",
     };
     let scope = crate::gc::RuntimeHandleScope::new();
+    let key = scope.root_nanbox_f64(key);
     let details = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 1));
+    if matches!(asym_type, 1 | 14) {
+        // perry-stdlib reads them from the text of the key.
+        let object = details.with_mut_ptr(|details: *mut ObjectHeader| details as i64);
+        dispatch(
+            "setRsaKeyDetails",
+            &[key.get_nanbox_f64(), js_nanbox_pointer(object)],
+        );
+    }
     if !curve.is_empty() {
         let name = scope.root_string_ptr(crate::string::js_string_from_str("namedCurve"));
         let curve = scope.root_nanbox_f64(string(curve));
