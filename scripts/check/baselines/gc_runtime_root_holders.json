@@ -436,7 +436,7 @@
       "file": "crates/perry-runtime/src/gc/census.rs",
       "name": "PASS1_MARKED",
       "verdict": "non_moving_snapshot",
-      "why": "Only a synchronous full trace records the raw header set after mark propagation. trace_is_receiver_census excludes both budgeted cycles and a mutator window after the snapshot. An open marking cycle of pheap::cmark is abandoned when a census is armed (cmark_before_full), so the trace is exact: the end of such a cycle would record every young cell and the old cells that died since t0 too. Block persistence and weak processing operate on existing edges. The sweep consumes the set before reclaiming anything, and the unswept pages of an earlier cycle are swept before the trace begins. No object moves, and no other collection, JS callback or resumed mutator intervenes. Re-audited 2027-01-01: the memory a full gives back (gc::give_back, also on its helper thread) is handed over after the sweep, and a region handed over holds no cell; the budgeted step takes a finished cycle out of its slot after the borrow ends; the rest does not touch the window.",
+      "why": "Only a synchronous full trace records the raw header set after mark propagation. trace_is_receiver_census excludes both budgeted cycles and a mutator window after the snapshot. An open marking cycle of pheap::cmark is abandoned when a census is armed (cmark_before_full), so the trace is exact: the end of such a cycle would record every young cell and the old cells that died since t0 too. Block persistence and weak processing operate on existing edges. The sweep consumes the set before reclaiming anything, and the unswept pages of an earlier cycle are swept before the trace begins. No object moves, and no other collection, JS callback or resumed mutator intervenes. Re-audited 2027-01-01: cycle.rs gives memory back to the system after the sweep has consumed the set; gc/mod.rs runs the young collection before an end only when no census is armed (cmark_before_full returns first); budgeted.rs takes a completed cycle out of its slot after the step instead of in it; inline.rs gained a compile-time marking only. The helper thread unmaps regions that left the heap before, never one of a cell in the set.",
       "window": {
         "start": {
           "file": "crates/perry-runtime/src/gc/census.rs",
@@ -2235,7 +2235,7 @@
       "file": "crates/perry-runtime/src/gc/barrier/satb.rs",
       "name": "SATB_LOG",
       "verdict": "non_moving_snapshot",
-      "why": "Two windows arm the per-thread log. (1) An exact full arms it for its own trace and disarms it before its sweep; the program does not run in between. (2) pheap::cmark opens it at t0 (at_finish_young) and closes it at the end of the cycle (begin_end, close or thread_exit); the program and young collections run in between. satb_log_value drops every word on a thread whose log is not armed, although the marking byte is process-wide. It stores raw words, including pointer-width slots on wasm32. No object moves. A full chunk is read by the store that fills it, or queued inside a collection; a young collection does not drain it, so a logged word may name a young cell that is freed before the word is read. That is allowed: the marker reads no memory through a word before the reservation's descriptor names its region as a mapping of this thread's page heap (a mapping that left has none), or it is found in the malloc registry copied at t0, and it marks only a slot that is the start of an allocated old cell then. Such a slot reused since holds a cell born or promoted in the cycle, which is marked already. No old and no malloc cell is freed before the cycle ends: only a full collection sweeps them. Reading a chunk allocates from the system only. Disarming clears the log. Re-audited 2027-01-01: unmap_paged takes a region's descriptor away before gc::give_back may unmap it on another thread, and give_pages returns free pages only, whose kind names no slot; begin_end reads the shape rows of the young cells after the last flush and before it closes the log, with no program code in between; start_malloc marks only a cell of the registry copied at t0.",
+      "why": "Two windows arm the per-thread log. (1) An exact full arms it for its own trace and disarms it before its sweep; the program does not run in between. (2) pheap::cmark opens it at t0 (at_finish_young) and closes it at the end of the cycle (begin_end, close or thread_exit); the program and young collections run in between. satb_log_value drops every word on a thread whose log is not armed, although the marking byte is process-wide. It stores raw words, including pointer-width slots on wasm32. No object moves. A full chunk is read by the store that fills it, or queued inside a collection; a young collection does not drain it, so a logged word may name a young cell that is freed before the word is read. That is allowed: the marker reads no memory through a word before the reservation's descriptor names its region as a mapping of this thread's page heap (a mapping that left has none), or it is found in the malloc registry copied at t0, and it marks only a slot that is the start of an allocated old cell then. Such a slot reused since holds a cell born or promoted in the cycle, which is marked already. No old and no malloc cell is freed before the cycle ends: only a full collection sweeps them. Reading a chunk allocates from the system only. Disarming clears the log. Re-audited 2027-01-01: the end flushes the log, then asks every young cell for its shape row (young_rows::read) and scans what that adds, then closes the log; no program code runs in between. The young collection before an end runs only when no malloc sweep is due, so it frees no old and no malloc cell. The closing step gives unmarked malloc cells to the marker, which reads their words as for a page cell. pheap_cycle.rs gives memory of regions that already left the heap back to the system; such a region has no descriptor, so a stale word into it is not read.",
       "window": {
         "start": {
           "file": "crates/perry-runtime/src/gc/barrier/satb.rs",
@@ -2819,13 +2819,6 @@
       "why": "Test fixture for async_bridge.rs recording on first settle. No production storage."
     },
     {
-      "file": "crates/perry-ui-android/src/media_playback.rs",
-      "name": "PLAYERS",
-      "verdict": "covered_elsewhere",
-      "why": "The backend gc.rs invokes media_player!'s scan_gc_roots, which visits both callback slots on each player.",
-      "scanner": "scan_roots"
-    },
-    {
       "file": "crates/perry-ui-android/src/menu.rs",
       "name": "CALLBACK_KEYS",
       "verdict": "not_a_gc_pointer",
@@ -2866,13 +2859,6 @@
       "name": "CAMERA_VIEWS",
       "verdict": "not_a_gc_pointer",
       "why": "Callback stores an Rc slot ID. UiRoots scans and rewrites the closure word in callback::HELD, outside this camera_views table."
-    },
-    {
-      "file": "crates/perry-ui-gtk4/src/media_playback.rs",
-      "name": "PLAYERS",
-      "verdict": "covered_elsewhere",
-      "why": "The backend gc.rs invokes media_player!'s scan_gc_roots, which visits both callback slots on each player.",
-      "scanner": "scan_gtk4_gc_roots"
     },
     {
       "file": "crates/perry-ui-gtk4/src/tray.rs",
@@ -2921,12 +2907,6 @@
       "name": "CONTEXT_MENUS",
       "verdict": "not_a_gc_pointer",
       "why": "Native window and menu identifiers."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/tray.rs",
-      "name": "TRAYS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Callback stores an Rc slot ID. UiRoots scans and rewrites the closure word in callback::HELD, outside this trays table."
     },
     {
       "file": "crates/perry-ui-windows/src/widgets/image.rs",
@@ -3318,6 +3298,26 @@
       "name": "SKIP_FINALIZE_PAGE",
       "verdict": "test_only",
       "why": "#[cfg(test)] thread_local! Cell<bool> that lets a test make for_each_finalize_cell pass over one page. It stores only true/false and is absent from shipped builds."
+    },
+    {
+      "file": "crates/perry-ui-android/src/media_playback.rs",
+      "name": "PLAYERS",
+      "verdict": "covered_elsewhere",
+      "why": "The backend gc.rs invokes media_player!'s scan_gc_roots, which visits both callback slots on each player.",
+      "scanner": "scan_roots"
+    },
+    {
+      "file": "crates/perry-ui-gtk4/src/media_playback.rs",
+      "name": "PLAYERS",
+      "verdict": "covered_elsewhere",
+      "why": "The backend gc.rs invokes media_player!'s scan_gc_roots, which visits both callback slots on each player.",
+      "scanner": "scan_gtk4_gc_roots"
+    },
+    {
+      "file": "crates/perry-ui-windows/src/tray.rs",
+      "name": "TRAYS",
+      "verdict": "not_a_gc_pointer",
+      "why": "Callback stores an Rc slot ID. UiRoots scans and rewrites the closure word in callback::HELD, outside this trays table."
     },
     {
       "file": "crates/perry-runtime/src/gc/telemetry.rs",

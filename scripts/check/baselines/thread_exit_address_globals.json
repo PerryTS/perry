@@ -59,12 +59,12 @@
     "region::map",
     "region::unmap"
    ],
-   "why": "Non-Linux mapping extents, not object identities. region::register records each native map; region::unmap removes its start key before apple::unmap or allocator dealloc. arena/block.rs routes pool overflow, pool drain, allocation failure and TLS teardown through that release path. Pooled mappings remain live and listed across agent reuse. The source pins bind the registry and all production region allocation/release callers to this audit. WRT3a re-audit: current Linux reservation branch never uses REGIONS; non-Linux map/register and all block.rs release paths still remove the extent before physical unmap/dealloc. Reuse keeps live pooled maps registered. Release re-audit 2026-10-28: all four production block release paths still call region::unmap; non-Linux removes REGIONS before apple::unmap/dealloc, while pooling and test-only retained mappings stay registered. Warning cleanup re-audit: ALIGN and mapped_len are now compiled only on Linux, matching their existing Linux-only callers. Registry insertion, removal-before-unmap, pooled mapping custody, and thread-exit release paths are unchanged. Re-audited #13405: block.rs delegates the bump bound to inline::allocation_limit, which closes the fast path during black allocation. Region allocation, registration, pooling, removal-before-unmap and TLS teardown are unchanged. Re-audited 2026-10-30 after #13463/#13479. `unmap` still removes the start key from `REGIONS` before any physical release (`.remove(&(data as usize)).expect(...)`, then `debug_assert_eq!` on the extent length, then `reservation::unmap` / `apple::unmap` / `dealloc`), so removal still precedes release on every target. #13463 changed the map's value from a bare end offset to `BackingExtent { end, alignment }` \u2014 extent bookkeeping only; the removal still comes first. The new pinned source is a boundary caller the same two commits created: `arena/young_large.rs` now allocates large-object backings through `region::map`, and its release path (`release_arena_block` -> `region::unmap`) keeps removal ahead of release too. It is pinned so the next change to it forces this re-audit. Re-audited 2026-11-02 (RELPREP) against d70032de4..ab8fc9070: region.rs and young_large.rs changed formatting only (rustfmt of map's alignment selection, register's insert, unmap's remove/dealloc, a test call, and young_large's for_each_young_small_header/copying_capacity_bytes). unmap still removes the REGIONS key before any physical release; registration, pooling and the release paths are unchanged. Re-audited 2026-11-04 (budgeted-full purge): block.rs drain_block_pool_if_requested now returns None when no drain was requested instead of empty stats; a requested drain still runs drain_block_pool, the same release path. Registration, pooling, removal-before-unmap and TLS teardown are unchanged. Re-audited 2026-11-15 against f648648270/777244c494..64257c3159 (905560e600, b1845c6367, 00fb540ce7): Windows now maps one VirtualAlloc reservation per block and registers it in REGIONS like Apple; `unmap` still removes the start key from REGIONS before any physical release (`.remove(...).expect`, then reservation::unmap / apple::unmap / windows::unmap / dealloc). Windows `release` decommits a pooled block's pages but keeps the extent registered with `released = true`, and `contains` stops admitting it before the pages fault; `reuse` recommits it. block.rs discard_empty_block_pages is a no-op on Windows (only pooled blocks are released), and the bump allocator gained the instr-only snap_census::birth note. `map` now asserts page alignment through map_extent. Registration, pooling, removal-before-unmap and the TLS-teardown release paths are unchanged. In-band metadata (fd38774512): every extent starts on ALIGN and its first META bytes hold the block's mark bitmap; REGIONS is keyed by the usable start (base + META) and its end covers the whole extent, and unmap still removes that key before reservation::unmap / apple::unmap(base) / windows::unmap(base) / dealloc(base). block.rs keeps every release path (pool overflow, pool drain, allocation failure, TLS teardown) on region::unmap, and young_large.rs changed only block bookkeeping (bump_end, BlockMeta) and its copying-capacity basis. Registration, pooling, removal-before-unmap and the TLS-teardown release paths are unchanged. block.rs retire_extent leaves a tombstone with no discard state, so prepare_reuse never advises a null extent (#16236); it touches no mapping and no REGIONS entry, and every release path (pool overflow, pool drain, allocation failure, TLS teardown) goes through region::unmap, which removes the key before physical release. Re-audited for the page heap: block.rs maps, pools and releases blocks as before, and its TLS teardown also hands the page heap's ranges to the freed-range hooks before pheap::thread_exit. pheap/mod.rs is pinned because its region::unmap is the page heap's own (pheap/region.rs): those regions lie in the address-space reservation and are never in REGIONS. young_large.rs changed bookkeeping only. Re-audited for the page heap: block.rs changed form and lost a test accessor, its release paths are the same; pheap/mod.rs maps and unmaps through its own region module and never enters REGIONS.",
+   "why": "Non-Linux mapping extents, not object identities. region::register records each native map; region::unmap removes its start key before apple::unmap or allocator dealloc. arena/block.rs routes pool overflow, pool drain, allocation failure and TLS teardown through that release path. Pooled mappings remain live and listed across agent reuse. The source pins bind the registry and all production region allocation/release callers to this audit. WRT3a re-audit: current Linux reservation branch never uses REGIONS; non-Linux map/register and all block.rs release paths still remove the extent before physical unmap/dealloc. Reuse keeps live pooled maps registered. Release re-audit 2026-10-28: all four production block release paths still call region::unmap; non-Linux removes REGIONS before apple::unmap/dealloc, while pooling and test-only retained mappings stay registered. Warning cleanup re-audit: ALIGN and mapped_len are now compiled only on Linux, matching their existing Linux-only callers. Registry insertion, removal-before-unmap, pooled mapping custody, and thread-exit release paths are unchanged. Re-audited #13405: block.rs delegates the bump bound to inline::allocation_limit, which closes the fast path during black allocation. Region allocation, registration, pooling, removal-before-unmap and TLS teardown are unchanged. Re-audited 2026-10-30 after #13463/#13479. `unmap` still removes the start key from `REGIONS` before any physical release (`.remove(&(data as usize)).expect(...)`, then `debug_assert_eq!` on the extent length, then `reservation::unmap` / `apple::unmap` / `dealloc`), so removal still precedes release on every target. #13463 changed the map's value from a bare end offset to `BackingExtent { end, alignment }` \u2014 extent bookkeeping only; the removal still comes first. The new pinned source is a boundary caller the same two commits created: `arena/young_large.rs` now allocates large-object backings through `region::map`, and its release path (`release_arena_block` -> `region::unmap`) keeps removal ahead of release too. It is pinned so the next change to it forces this re-audit. Re-audited 2026-11-02 (RELPREP) against d70032de4..ab8fc9070: region.rs and young_large.rs changed formatting only (rustfmt of map's alignment selection, register's insert, unmap's remove/dealloc, a test call, and young_large's for_each_young_small_header/copying_capacity_bytes). unmap still removes the REGIONS key before any physical release; registration, pooling and the release paths are unchanged. Re-audited 2026-11-04 (budgeted-full purge): block.rs drain_block_pool_if_requested now returns None when no drain was requested instead of empty stats; a requested drain still runs drain_block_pool, the same release path. Registration, pooling, removal-before-unmap and TLS teardown are unchanged. Re-audited 2026-11-15 against f648648270/777244c494..64257c3159 (905560e600, b1845c6367, 00fb540ce7): Windows now maps one VirtualAlloc reservation per block and registers it in REGIONS like Apple; `unmap` still removes the start key from REGIONS before any physical release (`.remove(...).expect`, then reservation::unmap / apple::unmap / windows::unmap / dealloc). Windows `release` decommits a pooled block's pages but keeps the extent registered with `released = true`, and `contains` stops admitting it before the pages fault; `reuse` recommits it. block.rs discard_empty_block_pages is a no-op on Windows (only pooled blocks are released), and the bump allocator gained the instr-only snap_census::birth note. `map` now asserts page alignment through map_extent. Registration, pooling, removal-before-unmap and the TLS-teardown release paths are unchanged. In-band metadata (fd38774512): every extent starts on ALIGN and its first META bytes hold the block's mark bitmap; REGIONS is keyed by the usable start (base + META) and its end covers the whole extent, and unmap still removes that key before reservation::unmap / apple::unmap(base) / windows::unmap(base) / dealloc(base). block.rs keeps every release path (pool overflow, pool drain, allocation failure, TLS teardown) on region::unmap, and young_large.rs changed only block bookkeeping (bump_end, BlockMeta) and its copying-capacity basis. Registration, pooling, removal-before-unmap and the TLS-teardown release paths are unchanged. block.rs retire_extent leaves a tombstone with no discard state, so prepare_reuse never advises a null extent (#16236); it touches no mapping and no REGIONS entry, and every release path (pool overflow, pool drain, allocation failure, TLS teardown) goes through region::unmap, which removes the key before physical release. Re-audited for the page heap: block.rs maps, pools and releases blocks as before, and its TLS teardown also hands the page heap's ranges to the freed-range hooks before pheap::thread_exit. pheap/mod.rs is pinned because its region::unmap is the page heap's own (pheap/region.rs): those regions lie in the address-space reservation and are never in REGIONS. young_large.rs changed bookkeeping only. Re-audited for the page heap: block.rs changed form and lost a test accessor, its release paths are the same; pheap/mod.rs maps and unmaps through its own region module and never enters REGIONS. Re-audited 2027-01-01: a program makes no block (arena::BLOCKS), so the pool functions of block.rs and the sweep of young_large.rs return at once and REGIONS stays empty there; the unit tests still run them, and every release path still calls region::unmap first. At the end of the process's main thread block.rs leaves the page heap mapped: no address is reused. pheap/mod.rs still never enters REGIONS.",
    "source_pins": {
     "crates/perry-runtime/src/arena/region.rs": "c9a30fd64bde7eada90df893f8db12ad439f7b8700887a530e810c067ad577cd",
-    "crates/perry-runtime/src/arena/block.rs": "60e8c590d5d1de2b04f5740c186c0889a7bbf63b030c72b3f965f8ed53885269",
-    "crates/perry-runtime/src/arena/young_large.rs": "1033a7fb59282adebbccce524b038d191565d29b7fb3b7adc445879db2278753",
-    "crates/perry-runtime/src/pheap/mod.rs": "b9daf967f5bc473f17e197f3472826233ada5965d2e37a79aefab7314e3f24ae"
+    "crates/perry-runtime/src/arena/block.rs": "6fc87ee57f12b2af3423071580fa60624bdf2d9018c1f44ba270c9906f2aedf6",
+    "crates/perry-runtime/src/arena/young_large.rs": "5273250a535018214f60a0c0df3517b3ab536d36d097526ba7e431001696a0ef",
+    "crates/perry-runtime/src/pheap/mod.rs": "3be0c825b9f6a851ce62ad9e2f5c58ae56ad139f8eadd99bf8a4075fd9a6ee79"
    }
   },
   {
@@ -4270,6 +4270,56 @@
    ],
    "verdict": "no_heap_address",
    "why": "Addresses of an Env box and of its ReferenceRecord boxes (Rust heap). An entry is used only on the thread whose live NODE_API_ENV has that address, after a lookup in its own references, and a new environment drops the entries left at its address."
+  },
+  {
+   "file": "crates/perry-runtime/src/gc/give_back.rs",
+   "names": [
+    "REGIONS"
+   ],
+   "verdict": "allocation_lifetime",
+   "boundary_calls": [
+    "give_back::hand_over",
+    "arena::release_retired",
+    "pheap::give_pages"
+   ],
+   "why": "Queue of page-heap regions whose memory is owed to the system, not of cells. An entry outlives the thread that made it, on purpose, and its region cannot be mapped again before the entry is done: unmap_paged (thread exit included) retires the slots as LEAVING and queues them, and only release_retired, called for that entry, publishes them as free. An entry for the free pages of a region that stays (n == 0) is queued before the one that unmaps the region; the queue is first in, first out, and TURN lets one thread take and finish an entry at a time, so the region is still mapped when give_pages reads its state word. A region the heap took back is no longer HANDED, and give_pages leaves it alone. A fork child drops the entry the parent's helper was at: that region stays out of use there.",
+   "source_pins": {
+    "crates/perry-runtime/src/gc/give_back.rs": "b8f2c0223a2988c04a1201fdd65998bc57f77fcca3b24e2ed8db40245dd9c7b2",
+    "crates/perry-runtime/src/pheap/region.rs": "72e2bf2343cf7ed481a89490443dda6b2aae2d3f91b94dfe9ee9916b46dec381",
+    "crates/perry-runtime/src/arena/region/reservation.rs": "df4eb70a114b15205540e109d394b1f6abec75ace2f8aff5c0349accb8aacda5"
+   }
+  },
+  {
+   "file": "crates/perry-runtime/src/gc/give_back.rs",
+   "names": [
+    "ENTRIES"
+   ],
+   "verdict": "no_heap_address",
+   "why": "The number of entries in REGIONS, read without the lock. Never an address."
+  },
+  {
+   "file": "crates/perry-runtime/src/gc/give_back.rs",
+   "names": [
+    "HELD"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Holds the guard of the REGIONS lock between the two pthread_atfork handlers of one fork: a reference to a static Mutex, no heap address."
+  },
+  {
+   "file": "crates/perry-runtime/src/gc/helper.rs",
+   "names": [
+    "THREAD"
+   ],
+   "verdict": "process_global_allocation",
+   "why": "Box::into_raw of the helper's std::thread::Thread handle, set once by start() and never freed (a fork child that starts its own helper leaks the old one). No thread's heap owns it."
+  },
+  {
+   "file": "crates/perry-runtime/src/node_api_host/mod.rs",
+   "names": [
+    "NEXT"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Process-wide counter behind fresh_token: the names addons hold for references and async work items, never given out twice. A number, not an address."
   }
  ]
 }
