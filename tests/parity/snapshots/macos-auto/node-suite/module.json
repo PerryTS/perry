@@ -29,13 +29,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/module/module-surface": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/module/native-namespace-enumeration-nskeys.cjs": {
       "status": "parity_fail",
       "issue": null,
