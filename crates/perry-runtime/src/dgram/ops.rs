@@ -109,6 +109,24 @@ fn detach_abort_signal(socket: f64) {
     );
 }
 
+/// `options[name]`, `None` for a falsy one; a value that is not a
+/// `net.BlockList` throws.
+fn block_list_option(options: f64, name: &str) -> Option<f64> {
+    let list = get_prop(options, name).filter(|&list| crate::value::js_is_truthy(list) != 0)?;
+    let is_list = crate::native_payload::payload_cell_of_value(list).is_some_and(|cell| {
+        // SAFETY: the live payload cell of `list`, whose type names its family.
+        unsafe { (*cell).type_id as u32 == crate::native_class_ids::NET_BLOCK_LIST }
+    });
+    if !is_list {
+        let message = format!(
+            "The \"options.{name}\" property must be an net.BlockList. Received {}",
+            crate::fs::validate::describe_received(list)
+        );
+        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
+    }
+    Some(list)
+}
+
 pub(crate) fn create_socket_impl(args: &[f64]) -> f64 {
     let first = args.first().copied().unwrap_or_else(undefined_value);
     let socket_type = if let Some(kind) = string_to_rust(first) {
@@ -161,8 +179,13 @@ pub(crate) fn create_socket_impl(args: &[f64]) -> f64 {
                 bool_value(crate::value::js_is_truthy(ipv6_only) != 0),
             );
         }
-        if let Some(block_list) = get_prop(options, "sendBlockList") {
-            set_hidden_value(socket, KEY_SEND_BLOCK_LIST, block_list);
+        for (name, slot) in [
+            ("receiveBlockList", KEY_RECEIVE_BLOCK_LIST),
+            ("sendBlockList", KEY_SEND_BLOCK_LIST),
+        ] {
+            if let Some(list) = block_list_option(options, name) {
+                set_hidden_value(socket, slot, list);
+            }
         }
     }
     if let Some(callback) = callback_from_args(args) {
@@ -278,17 +301,30 @@ pub(crate) fn connect_impl(socket: f64, args: &[f64]) -> f64 {
         .copied()
         .and_then(string_to_rust)
         .unwrap_or_else(|| default_loopback_address(socket));
-    let address = normalize_address(&address, socket);
-    if send_blocked(socket, &address) {
-        let error =
-            super::net::socket_core_error("connect ERR_IP_BLOCKED", "ERR_IP_BLOCKED", "connect");
-        if let Some(callback) = callback_from_args(args) {
-            call_function(callback, socket, &[error.value()]);
+    let mut address = normalize_address(&address, socket);
+    if let Ok(false) = ensure_bound(socket) {
+        return undefined_value();
+    }
+    if get_hidden_value(socket, KEY_SEND_BLOCK_LIST).is_some() {
+        // The list knows addresses, and the sends go to the one it let pass.
+        let failure = match super::net::resolve_send_addr(&address, port, is_udp6(socket)) {
+            Ok(found) => {
+                address = found.ip().to_string();
+                blocked(socket, KEY_SEND_BLOCK_LIST, &address).then(|| blocked_error(&address))
+            }
+            Err(error) => Some(error),
+        };
+        if let Some(error) = failure {
+            match callback_from_args(args) {
+                Some(_) => finish_send(socket, args, Err(error)),
+                None => {
+                    emit_error_deferred(socket, error, false);
+                    undefined_value()
+                }
+            };
             return undefined_value();
         }
-        crate::exception::throw_core(error);
     }
-    ensure_bound(socket);
     set_hidden_value(socket, KEY_REMOTE_ADDRESS, str_value(&address));
     set_hidden_value(
         socket,
@@ -362,22 +398,16 @@ pub(crate) fn send_destination(socket: f64, args: &[f64]) -> (u16, String) {
 pub(crate) fn send_impl(socket: f64, args: &[f64]) -> f64 {
     let (message, size, bytes) = send_message(socket, args);
     let (port, address) = send_destination(socket, args);
-    if send_blocked(socket, &address) {
-        return finish_send(
-            socket,
-            args,
-            Err(socket_error_value(
-                "send ERR_IP_BLOCKED",
-                "ERR_IP_BLOCKED",
-                "send",
-            )),
-        );
-    }
     if !deterministic() {
         let target = send_target(socket, args, port);
         return real_send_bytes(socket, args, bytes, port, address, target);
     }
-    ensure_bound(socket);
+    if let Ok(false) = ensure_bound(socket) {
+        return undefined_value();
+    }
+    if blocked(socket, KEY_SEND_BLOCK_LIST, &address) {
+        return finish_send(socket, args, Err(blocked_error(&address)));
+    }
     let source_address =
         hidden_string(socket, KEY_ADDRESS).unwrap_or_else(|| default_loopback_address(socket));
     let source_family = hidden_string(socket, KEY_FAMILY)
@@ -385,6 +415,7 @@ pub(crate) fn send_impl(socket: f64, args: &[f64]) -> f64 {
     let source_port = hidden_port(socket, KEY_PORT);
     if let Some(target) = lookup_bound_socket(&address, port, socket)
         && !is_truthy_hidden(target, KEY_CLOSED)
+        && !blocked(target, KEY_RECEIVE_BLOCK_LIST, &source_address)
     {
         let rinfo = build_rinfo(
             source_address.as_bytes(),
@@ -505,17 +536,14 @@ fn send_message(socket: f64, args: &[f64]) -> (f64, usize, Vec<u8>) {
     (message, bytes.len(), bytes)
 }
 
-fn send_blocked(socket: f64, address: &str) -> bool {
+/// Whether the list in `slot` refuses `address`, an IP in text. A check that
+/// throws refuses it too, and its error is uncaught.
+pub(crate) fn blocked(socket: f64, slot: Slot, address: &str) -> bool {
+    let Some(list) = get_hidden_value(socket, slot) else {
+        return false;
+    };
     let scope = crate::gc::RuntimeHandleScope::new();
-    let socket = scope.root_nanbox_f64(socket);
-    let Some(list) = get_hidden_value(socket.get_nanbox_f64(), KEY_SEND_BLOCK_LIST) else {
-        return false;
-    };
     let list = scope.root_nanbox_f64(list);
-    let Some(check) = dynamic_prop(list.get_nanbox_f64(), b"check") else {
-        return false;
-    };
-    let check = scope.root_nanbox_f64(check);
     let family = if address.contains(':') {
         "ipv6"
     } else {
@@ -523,11 +551,24 @@ fn send_blocked(socket: f64, address: &str) -> bool {
     };
     let address = scope.root_nanbox_f64(str_value(address));
     let family = scope.root_nanbox_f64(str_value(family));
-    crate::value::js_is_truthy(call_function(
-        check.get_nanbox_f64(),
-        list.get_nanbox_f64(),
-        &[address.get_nanbox_f64(), family.get_nanbox_f64()],
-    )) != 0
+    let args = [address.get_nanbox_f64(), family.get_nanbox_f64()];
+    crate::exception::run_host_callback(|| unsafe {
+        crate::runtime_state_key::js_runtime_state_key_call(
+            list.get_nanbox_f64(),
+            b"check".as_ptr(),
+            5,
+            args.as_ptr(),
+            args.len(),
+        )
+    })
+    .is_none_or(|refused| crate::value::js_is_truthy(refused) != 0)
+}
+
+pub(crate) fn blocked_error(address: &str) -> f64 {
+    let message = format!("IP({address}) is blocked by net.BlockList");
+    let message = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
+    crate::node_submodules::register_error_code_pub(message, "ERR_IP_BLOCKED");
+    crate::error::CoreError::error(message).value()
 }
 
 extern "C" fn lookup_callback(

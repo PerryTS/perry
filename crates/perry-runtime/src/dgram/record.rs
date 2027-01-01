@@ -1,7 +1,7 @@
 //! A `node:dgram` socket's private state record.
 //!
 //! The runtime's bookkeeping for a socket (its type, bind and connect state,
-//! addresses, buffer sizes, lookup, send block list, abort wiring, reactor
+//! addresses, buffer sizes, lookup, block lists, abort wiring, reactor
 //! id, async ids) lives in one fixed record of NaN-boxed words, found from
 //! the socket object itself: its `meta.native_state` names the record, as a
 //! stream's names its state record (`node_stream::state_record`). A slot is
@@ -44,6 +44,7 @@ pub(crate) enum Slot {
     Ipv6Only,
     Lookup,
     SendBlockList,
+    ReceiveBlockList,
     BindAttempted,
     AbortSignal,
     AbortListener,

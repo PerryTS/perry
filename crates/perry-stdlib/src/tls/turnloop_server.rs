@@ -347,6 +347,21 @@ fn on_accept(server_id: i64, socket_id: i64) {
         let _ = tl::close(conn_id);
         return;
     }
+    let holder = super::nanbox_handle(server_id);
+    let is_tcp = || {
+        let servers = super::servers().lock().unwrap();
+        servers
+            .get(&server_id)
+            .is_none_or(|it| it.bound_path.is_none())
+    };
+    if perry_ext_net::block_list::is_set(holder)
+        && is_tcp()
+        && tl::peer_addr(conn_id)
+            .is_none_or(|peer| perry_ext_net::block_list::refuses(holder, &peer.ip().to_string()))
+    {
+        let _ = tl::close(conn_id);
+        return;
+    }
     if !tls_server_connection_started(server_id) {
         let _ = tl::close(conn_id);
         return;

@@ -305,6 +305,7 @@ unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64
                     .map(|peer| peer.address.clone())
                     .unwrap_or_default(),
                 peer_port: peer.as_ref().map(|peer| peer.port).unwrap_or(0),
+                first_address: None,
                 timer: Timer::None,
                 draining: false,
                 closing: false,
@@ -660,6 +661,10 @@ pub(crate) fn listen(
             f64::from_bits(JsValue::from_object_ptr(callback.get() as *mut u8).bits()),
         )
     });
+    net::accept_for(
+        listener.get(),
+        crate::server::request::handle_to_pointer_f64(server_handle),
+    );
     crate::server::http_server::with_base_server_mut(server_handle, |server| {
         server.transport_listener = listener.get()
     });
