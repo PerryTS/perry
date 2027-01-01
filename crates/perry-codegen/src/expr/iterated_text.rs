@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use super::FnCtx;
 use perry_hir::{Expr, Module, Param, Stmt};
 
-/// The names the iteration lowering gives the locals that hold its operand.
-const TEMPORARIES: [&str; 3] = ["__forof_", "__iter", "__destruct_"];
+/// What the names start with that the lowering gives to locals of its own.
+const TEMPORARY: &str = "__";
 
 /// A local and the properties read from it: `.b.c` of `a.b.c`.
 fn chain(operand: &Expr) -> Option<(u32, String)> {
@@ -29,12 +29,13 @@ pub(crate) fn collect(module: &Module) -> HashMap<u32, Box<str>> {
     let mut texts: HashMap<u32, Box<str>> = HashMap::new();
     let mut held: Vec<(u32, (u32, String))> = Vec::new();
     crate::scope_env::for_each_body(module, &mut |params: &[Param], body: &[Stmt]| {
-        texts.extend(params.iter().map(|p| (p.id, p.name.as_str().into())));
+        let named = params.iter().filter(|p| !p.name.starts_with(TEMPORARY));
+        texts.extend(named.map(|p| (p.id, p.name.as_str().into())));
         perry_hir::tdz_check::for_each_stmt_shallow(body, &mut |stmt| {
             let Stmt::Let { id, name, init, .. } = stmt else {
                 return;
             };
-            if !TEMPORARIES.iter().any(|prefix| name.starts_with(prefix)) {
+            if !name.starts_with(TEMPORARY) {
                 texts.insert(*id, name.as_str().into());
             } else if let Some(operand) = init.as_ref().and_then(chain) {
                 held.push((*id, operand));

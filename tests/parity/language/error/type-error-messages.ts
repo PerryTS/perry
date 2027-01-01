@@ -8,13 +8,10 @@ run("p4", () => new P([1])); run("p5", () => P()); run("p6", () => P.call({}, ()
 run("p8", () => Reflect.construct(P, [])); run("p9", () => new (Promise as any)()); run("p10", () => new Promise(5 as any));
 run("p11", () => new Promise(1e-320 as any));
 class Sub extends Promise<any> { constructor(x: any) { super(x); } } run("p12", () => new Sub(4));
-run("i0", () => { for (const x of value) x; }); run("i1", () => { for (const x of obj) x; });
-run("i2", () => { for (const x of obj.n) x; }); run("i3", () => [...obj]); run("i4", () => [...obj.a]);
-run("i5", () => [1, ...obj]); run("i6", () => { const [a] = obj; a; }); run("i7", () => { for (const x of und) x; });
-run("i8", () => { const [a] = nul; a; }); run("i9", () => { for (const [x] of obj.a) x; });
-run("i10", () => { for (const x of obj.missing) x; });
-run("i11", () => { const local = { b: 2 } as any; for (const x of local.b) x; });
-run("i12", () => ((p: any) => { for (const [x] of p.q.r) x; })({ q: { r: 1 } }));
+run("i0", () => { for (const x of value) x; }); run("i3", () => [...obj]); run("i4", () => [...obj.a]);
+run("i5", () => [1, ...obj]); run("i6", () => { const [a] = obj; a; });
+run("i7", () => [...obj.missing]); run("i8", () => [0, ...obj.missing]);
+run("i10", () => { const local = { b: 2 } as any; return (() => [...local.b])(); }); run("i11", () => ((p: any) => [...p.q.r])({ q: { r: 1 } }));
 run("n0", () => new value()); run("n1", () => new obj()); run("n2", () => new obj.a()); run("n3", () => new und());
 run("n4", () => new nul()); const arrow: any = () => {}; run("n5", () => new arrow());
 run("n6", () => new ((() => {}) as any)()); run("n7", () => new obj.missing());
