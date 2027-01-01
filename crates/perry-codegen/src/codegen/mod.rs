@@ -433,7 +433,7 @@ fn lower_module(
     helpers::set_js_text_section_for_target(&triple);
     // Native roots are the default lowering wherever the runtime can walk the
     // frames, and the shadow stack elsewhere. Same per-module discipline.
-    helpers::set_native_roots_for_target(&triple);
+    helpers::set_scan_target(&triple);
     // CALLLOC1: whether --debug-symbols reads .stack lines from return addresses.
     helpers::set_error_frames_for_target(&triple);
     helpers::set_debug_frames_kept(opts.debug_locations && helpers::error_frames_walked());

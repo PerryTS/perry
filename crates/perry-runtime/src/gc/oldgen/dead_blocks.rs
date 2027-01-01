@@ -72,23 +72,10 @@ pub(crate) fn note_dead_blocks_reclaimed(blocks: u64, bytes: u64) {
     });
 }
 
-/// Blocks this thread's sweeps reclaimed whole, since thread start.
-#[cfg(test)]
-pub(crate) fn dead_blocks_reclaimed() -> u64 {
-    GC_STATS.with(|stats| stats.borrow().dead_blocks_reclaimed)
-}
-
 #[cfg(test)]
 thread_local! {
     static LAST_RECLAIMED: std::cell::RefCell<Vec<usize>> =
         const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// The usable starts of the blocks the last sweep of this thread reclaimed
-/// whole.
-#[cfg(test)]
-pub(crate) fn last_reclaimed_block_bases() -> Vec<usize> {
-    LAST_RECLAIMED.with(|last| last.borrow().clone())
 }
 
 /// Test builds: every block reclaimed whole holds no object the trace reached

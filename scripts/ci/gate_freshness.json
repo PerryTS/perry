@@ -37,8 +37,7 @@
       "why": "Static GC root-dominance checker over emitted LLVM IR. Its allowlist is empty, so every new hit is a red build -- worth nothing if the gate never runs.",
       "source_workflow": "gc.yml",
       "job_names": [
-        "gc-root-dominance",
-        "gc-root-dominance-statepoints"
+        "gc-root-dominance"
       ]
     },
     {
@@ -77,15 +76,6 @@
       "source_workflow": "gc.yml",
       "job_names": [
         "gc-parse-churn-gate"
-      ]
-    },
-    {
-      "workflow": "gc-moving-witnesses.yml",
-      "max_age_hours": 12,
-      "why": "Asserts the copying minor actually moved objects -- the 'gate must assert its subject was live' arm (#7024/#7025).",
-      "source_workflow": "gc.yml",
-      "job_names": [
-        "gc-moving-witnesses"
       ]
     },
     {

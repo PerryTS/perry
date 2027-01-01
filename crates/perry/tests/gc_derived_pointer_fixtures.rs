@@ -23,10 +23,8 @@
 //! `native_root_coverage::derived_pointers`.
 use std::process::Command;
 
-#[path = "support/gc_schedule.rs"]
-mod gc_schedule;
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 /// Collector knobs a developer's shell could export. Cleared before every
 /// compile and run, then this test's own are set.
@@ -36,13 +34,10 @@ const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GC_SCAVENGE_NURSERY_MB",
     "PERRY_GC_MOVING_SAFEPOINT",
     "PERRY_GC_MOVING_LOOP_POLLS",
-    "PERRY_GC_FORCE_EVACUATE",
-    "PERRY_GC_VERIFY_EVACUATION",
+    "PHEAP_STRESS",
+    "PHEAP_POISON",
     "PERRY_GC_DIAG",
     "PERRY_GC_STACK_MAP_CROSSCHECK",
-    "PERRY_GC_NATIVE_SLOT_VERIFY",
-    "PERRY_GC_PROTECT_FROMSPACE",
-    "PERRY_GC_PROTECT_FROMSPACE_DEPTH",
     "PERRY_CONSERVATIVE_STACK_SCAN",
     "PERRY_WRITE_BARRIERS",
     "PERRY_GC_INCREMENTAL",
@@ -52,25 +47,12 @@ const GC_ENV_OVERRIDES: &[&str] = &[
 ];
 
 /// The stress line of the late-rewrite design (memory-model.md, the moving
-/// collector's verification knobs), beside the schedule `gc_schedule` sets.
+/// collector's verification knobs).
 const STRESS_RUN_ENV: &[(&str, &str)] = &[
-    ("PERRY_GC_FORCE_EVACUATE", "1"),
-    ("PERRY_GC_PROTECT_FROMSPACE", "1"),
-    ("PERRY_GC_PROTECT_FROMSPACE_DEPTH", "800"),
+    gc_stress::STRESS,
+    gc_stress::POISON,
     ("PERRY_GC_MOVING_LOOP_POLLS", "1"),
 ];
-
-/// The sum of `field=` over the schedule's exit summaries.
-fn schedule_total(stderr: &str, field: &str) -> u64 {
-    let key = format!("{field}=");
-    stderr
-        .lines()
-        .filter_map(|line| line.strip_prefix("[gc-schedule] done: "))
-        .flat_map(str::split_whitespace)
-        .filter_map(|f| f.strip_prefix(key.as_str()))
-        .filter_map(|n| n.parse::<u64>().ok())
-        .sum()
-}
 
 fn run_fixture(source: &str, node_oracle: &str) {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -90,9 +72,7 @@ fn run_fixture(source: &str, node_oracle: &str) {
         compile.env_remove(key);
     }
     // The seed only picks the run's schedule; every seed compiles the same.
-    compile
-        .envs(gc_schedule::compile_env())
-        .env("PERRY_GC_MOVING_LOOP_POLLS", "1");
+    compile.env("PERRY_GC_MOVING_LOOP_POLLS", "1");
     let compiled = compile.output().expect("run perry compile");
     assert!(
         compiled.status.success(),
@@ -101,37 +81,26 @@ fn run_fixture(source: &str, node_oracle: &str) {
         String::from_utf8_lossy(&compiled.stderr),
     );
 
-    for seed in [1, 2] {
-        let mut run = Command::new(&output);
-        run.current_dir(dir.path());
-        for key in GC_ENV_OVERRIDES {
-            run.env_remove(key);
-        }
-        run.envs(gc_schedule::run_env(seed))
-            .envs(STRESS_RUN_ENV.iter().copied());
-        let ran = run.output().expect("run compiled binary");
-        let stderr = String::from_utf8_lossy(&ran.stderr);
-        assert!(
-            ran.status.success(),
-            "[seed {seed}] compiled binary failed (exit {:?})\nstderr (tail):\n{}",
-            ran.status.code(),
-            stderr.lines().rev().take(40).collect::<Vec<_>>().join("\n")
-        );
-        assert_eq!(
-            String::from_utf8_lossy(&ran.stdout),
-            node_oracle,
-            "[seed {seed}] a derived pointer read a moved object's old copy\nstderr:\n{stderr}"
-        );
-        assert!(
-            schedule_total(&stderr, "loop_polls") > 0,
-            "[seed {seed}] no loop poll reached the schedule:\n{stderr}"
-        );
-        assert!(
-            schedule_total(&stderr, "moved_objects") > 0,
-            "[seed {seed}] no collection moved anything:\n{stderr}"
-        );
-        gc_verify::assert_verified(&stderr, &format!("seed {seed}"));
+    let mut run = Command::new(&output);
+    run.current_dir(dir.path());
+    for key in GC_ENV_OVERRIDES {
+        run.env_remove(key);
     }
+    run.envs(STRESS_RUN_ENV.iter().copied());
+    let ran = run.output().expect("run compiled binary");
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    assert!(
+        ran.status.success(),
+        "compiled binary failed (exit {:?})\nstderr (tail):\n{}",
+        ran.status.code(),
+        stderr.lines().rev().take(40).collect::<Vec<_>>().join("\n")
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        node_oracle,
+        "a derived pointer read a freed object\nstderr:\n{stderr}"
+    );
+    gc_stress::assert_ran(&stderr, "stress run");
 }
 
 #[test]

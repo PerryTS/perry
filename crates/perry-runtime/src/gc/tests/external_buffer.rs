@@ -69,9 +69,10 @@ fn external_buffer_cell_survives_gc_then_releases_its_registration() {
     js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
     let _ =
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
-    assert!(
-        !crate::buffer::is_registered_buffer(addr),
-        "dead wrapper registration must disappear"
+    assert_eq!(
+        cell_generation(addr),
+        None,
+        "dead wrapper registration must disappear with its cell"
     );
     // A borrowed byte span is not the collector's resource to free or overwrite.
     assert_eq!(bytes, [17, 29]);

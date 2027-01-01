@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 // Object.values and Object.entries, a Proxy's [[Set]], Array.from of an
 // array-like and a JSON.parse reviver run code that allocates between keys.
 const make = (n: number): any => {

@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 // #10089: DataView's numeric setter fast path must avoid a runtime handle
 // scope without changing coercion order, errors, byte order, or shared views.
 

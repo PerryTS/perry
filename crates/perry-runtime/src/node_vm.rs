@@ -1152,10 +1152,14 @@ fn compile_params(params: f64) -> Vec<String> {
     out
 }
 
-fn compile_options(options: f64) -> (ContextState, Vec<f64>, SourceOptions) {
+fn compile_options(options: f64) -> (ContextState, crate::gc::HeldValues, SourceOptions) {
     let options = options_object_or_default(options);
     let Some(options) = options else {
-        return (main_context_state(), Vec::new(), SourceOptions::default());
+        return (
+            main_context_state(),
+            crate::gc::HeldValues::new(),
+            SourceOptions::default(),
+        );
     };
     let source_options = source_options(object_value(options), false);
 
@@ -1169,7 +1173,7 @@ fn compile_options(options: f64) -> (ContextState, Vec<f64>, SourceOptions) {
 
     let extensions = get_field(options, "contextExtensions");
     if JSValue::from_bits(extensions.to_bits()).is_undefined() {
-        return (context, Vec::new(), source_options);
+        return (context, crate::gc::HeldValues::new(), source_options);
     }
     let Some(extensions) = array_ptr_from_value(extensions) else {
         let message = format!(
@@ -1178,7 +1182,8 @@ fn compile_options(options: f64) -> (ContextState, Vec<f64>, SourceOptions) {
         );
         throw_invalid_arg(&message);
     };
-    let mut values = Vec::with_capacity(crate::array::js_array_length(extensions) as usize);
+    let mut values =
+        crate::gc::HeldValues::with_capacity(crate::array::js_array_length(extensions) as usize);
     for index in 0..crate::array::js_array_length(extensions) {
         let extension = crate::array::js_array_get_f64(extensions, index);
         crate::validators::validate_object(

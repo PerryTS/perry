@@ -572,11 +572,16 @@ fn close_fs_watcher(id: usize) {
     } = state;
     // Release the OS watch before any user code runs.
     drop(backend);
+    // The watcher is out of its registry: nothing else names its listeners.
+    // The calls below allocate.
+    let close_listeners: crate::gc::HeldValues = take_event_listeners(&mut listeners, "close")
+        .iter()
+        .map(|listener| listener.callback)
+        .collect();
     crate::async_hook_slots::destroy(async_ids.async_id);
     remove_abort_listener(signal, abort_listener);
-    let close_listeners = take_event_listeners(&mut listeners, "close");
-    for listener in close_listeners {
-        emit_listener0(object_value, listener.callback);
+    for &callback in &close_listeners {
+        emit_listener0(object_value, callback);
     }
 }
 
@@ -594,14 +599,21 @@ fn close_watch_file_state(id: usize) {
     }
 }
 
-fn close_promise_watcher_return(id: usize) -> Vec<*mut crate::promise::Promise> {
+/// The pending promises, as values.
+fn close_promise_watcher_return(id: usize) -> crate::gc::HeldValues {
     let removed = PROMISE_WATCHERS.with(|watchers| watchers.borrow_mut().remove(&id));
     let Some(state) = removed else {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     };
+    let pending = state
+        .pending
+        .iter()
+        .copied()
+        .map(promise_value_from_ptr)
+        .collect();
     drop(state.backend);
     remove_abort_listener(state.signal, state.abort_listener);
-    state.pending.into_iter().collect()
+    pending
 }
 
 fn set_named_field(obj: *mut crate::object::ObjectHeader, name: &[u8], value: f64) {
@@ -1374,8 +1386,10 @@ extern "C" fn promise_watcher_return_impl(
 ) -> f64 {
     let id = js_closure_get_capture_f64(closure, 0) as usize;
     let pending = close_promise_watcher_return(id);
-    for promise in pending {
-        resolve_promise_done(promise);
+    for &promise in &pending {
+        resolve_promise_done(
+            crate::value::js_nanbox_get_pointer(promise) as *mut crate::promise::Promise
+        );
     }
     resolved_iterator_promise(undefined_value(), true)
 }
@@ -1571,7 +1585,7 @@ pub(crate) fn js_fs_promises_glob_iterator(pattern_value: f64, options_value: f6
     let (entries, with_file_types, validation_error) =
         match run_fs_glob_result(pattern_value, options_value) {
             Ok(run) => (run.matches, run.with_file_types, None),
-            Err(err) => (Vec::new(), false, Some(err)),
+            Err(err) => failed_glob(err),
         };
     let id = next_glob_iterator_id();
     GLOB_ITERATORS.with(|iterators| {
@@ -1593,7 +1607,7 @@ pub(crate) fn js_bun_glob_async_iterator(pattern_value: f64, options_value: f64)
     let (entries, with_file_types, validation_error) =
         match run_bun_glob_result(pattern_value, options_value) {
             Ok(run) => (run.matches, run.with_file_types, None),
-            Err(err) => (Vec::new(), false, Some(err)),
+            Err(err) => failed_glob(err),
         };
     let id = next_glob_iterator_id();
     GLOB_ITERATORS.with(|iterators| {
@@ -1957,6 +1971,26 @@ pub(crate) fn scan_fs_watcher_roots_mut(visitor: &mut crate::gc::RuntimeRootVisi
             }
         }
     });
+}
+
+/// The error a glob ended with waits in its state for the first `next()`.
+fn scan_glob_iterator_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    GLOB_ITERATORS.with(|iterators| {
+        for state in iterators.borrow_mut().values_mut() {
+            if let Some(error) = &mut state.validation_error {
+                visitor.visit_nanbox_f64_slot(error);
+            }
+        }
+    });
+}
+
+/// The state of a glob that ended with `error`.
+fn failed_glob(error: f64) -> (Vec<FsGlobMatch>, bool, Option<f64>) {
+    crate::gc::gc_register_mutable_root_scanner_named_once(
+        "crate::fs::scan_glob_iterator_roots_mut",
+        scan_glob_iterator_roots_mut,
+    );
+    (Vec::new(), false, Some(error))
 }
 
 pub(crate) fn promise_value_fs(value: f64) -> f64 {

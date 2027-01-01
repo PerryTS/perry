@@ -3,6 +3,7 @@
 //! thread-locals its fast path reads.
 
 use super::*;
+use crate::pheap::cmark::Phase;
 
 pub(in crate::gc) fn gc_old_reclaim_debt_bytes(old_in_use: usize, baseline: usize) -> u64 {
     // #10928: one trigger, shared with `old_reclaim_pressure_due`: a debt computed
@@ -53,10 +54,6 @@ pub(crate) fn trigger_path_hot_slot_indices() -> Vec<(&'static str, u32)> {
             "GC_EXTERNAL_SIDE_LIVE_BYTES",
             GC_EXTERNAL_SIDE_LIVE_BYTES.slot_index(),
         ),
-        (
-            "GC_MAJOR_PACING_RETAINING",
-            GC_MAJOR_PACING_RETAINING.slot_index(),
-        ),
         ("GC_FLAGS", GC_FLAGS.slot_index()),
         (
             "GC_TRIGGER_WATERMARK",
@@ -69,10 +66,6 @@ pub(crate) fn trigger_path_hot_slot_indices() -> Vec<(&'static str, u32)> {
         (
             "GC_BUDGETED_STEP_ACTIVE",
             GC_BUDGETED_STEP_ACTIVE.slot_index(),
-        ),
-        (
-            "OLD_GEN_IN_USE_BYTES",
-            crate::arena::old_gen_in_use_bytes_slot_index(),
         ),
         ("OLD_FREE_BYTES", super::old_free_bytes_slot_index()),
         (
@@ -125,11 +118,7 @@ impl DueTriggerMemo {
 ///
 /// Only the #10169 flag branch below breaks that: it consumes the flag and
 /// returns early, so a second evaluation takes the ordinary path and may
-/// answer differently (for example `OldReclaim`). The #8122 census seed does
-/// not break it. The seed runs inside the young-cap arm before that arm's
-/// comparison, so the first evaluation already compared against the seeded
-/// cap; no earlier arm reads the census and the malloc arm after it does not
-/// either, and a second evaluation cannot seed again.
+/// answer differently (for example `OldReclaim`).
 pub(in crate::gc) fn gc_budgeted_due_trigger_eval() -> (Option<BudgetedGcTrigger>, bool) {
     let (due, repeatable, _) = gc_budgeted_due_trigger_probe();
     (due, repeatable)
@@ -153,7 +142,7 @@ pub(super) fn gc_budgeted_due_trigger_probe() -> (Option<BudgetedGcTrigger>, boo
     // decision, so it can never starve old-reclaim.
     if GC_YOUNG_LEAF_BORN_OLD.with(TriggerInput::get) {
         GC_YOUNG_LEAF_BORN_OLD.with(|flag| flag.set(false));
-        if !super::young_generation_measured_retained() && young_scavenge_cap_due() {
+        if young_scavenge_cap_due() {
             return (Some(BudgetedGcTrigger::YoungScavengeCap), false, RETIRED);
         }
     }
@@ -162,12 +151,25 @@ pub(super) fn gc_budgeted_due_trigger_probe() -> (Option<BudgetedGcTrigger>, boo
     let old_reclaimable = old_gen_reclaimable_pressure_bytes();
     let old_in_use = old_reclaimable.saturating_add(external_side_old_reclaim_pressure_bytes());
     let old_baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.get());
-    let old_reclaim_why = if old_pending {
+    let cycle = crate::pheap::cmark::phase();
+    let old_reclaim_why = if cycle != Phase::Idle && cycle != Phase::Done {
+        // The open marking cycle is the old reclaim (R-PACE-OLD for the full
+        // marker): the young rungs are the whole ladder.
+        None
+    } else if cycle == Phase::Done {
+        // Its marking has terminated: the end is due, beside the young request.
+        Some("cycle_end")
+    } else if old_pending {
         Some("pending")
     } else if super::allocation_pacing::due(old_in_use, false) {
         Some("pacing")
     } else if old_reclaim_pressure_due(old_in_use, old_baseline) {
         Some("growth_band")
+    } else if crate::pheap::cmark::on()
+        && !crate::pheap::sweep::pending()
+        && super::old_reclaim::cycle_start_due(old_in_use, old_baseline)
+    {
+        Some("cycle_start")
     } else {
         None
     };
@@ -177,7 +179,7 @@ pub(super) fn gc_budgeted_due_trigger_probe() -> (Option<BudgetedGcTrigger>, boo
         }
         return (Some(BudgetedGcTrigger::OldReclaim), true, RETIRED);
     }
-    gc_budgeted_young_due_probe()
+    young_due_probe_with(|| super::old_reclaim::old_room(old_in_use, old_baseline))
 }
 
 /// The young rungs of [`gc_budgeted_due_trigger_probe`]: nursery and malloc
@@ -187,6 +189,13 @@ pub(super) fn gc_budgeted_due_trigger_probe() -> (Option<BudgetedGcTrigger>, boo
 /// the open full IS the old reclaim, and the minor these rungs ask for runs
 /// beside it (`minor_in_cycle`).
 pub(super) fn gc_budgeted_young_due_probe() -> (Option<BudgetedGcTrigger>, bool, TriggerWatermark) {
+    young_due_probe_with(|| 0)
+}
+
+/// `old_room`: how far the old reading may rise before a rung above these is due.
+fn young_due_probe_with(
+    old_room: impl FnOnce() -> usize,
+) -> (Option<BudgetedGcTrigger>, bool, TriggerWatermark) {
     const RETIRED: TriggerWatermark = TriggerWatermark::RETIRED;
     // Two separately-scoped arena arms (see `young_scavenge_cap_due` for why
     // they must not share a basis): the adaptive base trigger against the
@@ -194,8 +203,11 @@ pub(super) fn gc_budgeted_young_due_probe() -> (Option<BudgetedGcTrigger>, bool,
     // only.
     // Copying capacity never exceeds the gross arena bytes, so the leaf
     // exclusion (a block walk) is owed only once the gross figure is at the base.
-    let base = next_arena_trigger_base();
-    if crate::arena::arena_total_bytes() >= base && crate::arena::copying_capacity_bytes() >= base {
+    // The page heap's own window replaces the first (`committed_trigger_base`).
+    if let Some(base) = committed_trigger_base()
+        && crate::arena::arena_total_bytes() >= base
+        && crate::arena::copying_capacity_bytes() >= base
+    {
         if base_arena_arm_can_act() {
             return (Some(BudgetedGcTrigger::ArenaBytes), true, RETIRED);
         }
@@ -205,7 +217,7 @@ pub(super) fn gc_budgeted_young_due_probe() -> (Option<BudgetedGcTrigger>, bool,
         // re-fires once per block.
         rebaseline_arena_trigger_above_total();
     }
-    let young = young_scavenge_cap_probe();
+    let mut young = young_scavenge_cap_probe();
     if young.due {
         return (Some(BudgetedGcTrigger::YoungScavengeCap), true, RETIRED);
     }
@@ -216,10 +228,15 @@ pub(super) fn gc_budgeted_young_due_probe() -> (Option<BudgetedGcTrigger>, bool,
         return (Some(BudgetedGcTrigger::MallocCount), true, RETIRED);
     }
 
+    let mut old_room = old_room();
+    if let Some(reading) = &mut young.reading {
+        (reading.limit, old_room) =
+            crate::pheap::young_limit_over(reading.from_space_in_use, reading.limit, old_room);
+    }
     (
         None,
         true,
-        TriggerWatermark::after_nothing_due(next_malloc_trigger, young.reading),
+        TriggerWatermark::after_nothing_due(next_malloc_trigger, young.reading, old_room),
     )
 }
 

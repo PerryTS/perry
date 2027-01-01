@@ -28,19 +28,31 @@ fn check_owned_overflow() {
     let _ = gc_collect_minor();
     let moved =
         (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as *mut crate::promise::Promise;
-    assert_ne!(moved, owner);
+    assert!(
+        crate::gc::kept_in_place(moved, owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let (cb_after, context_after) = {
         let records = crate::promise::reactions::promise_take_overflow_reactions(moved);
         assert_eq!(records.len(), 1);
-        assert_ne!(records[0].next, next);
+        assert!(
+            crate::gc::kept_in_place(records[0].next, next),
+            "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it"
+        );
         assert!(records[0].on_rejected.is_null());
         (records[0].on_fulfilled, records[0].context.clone())
     };
-    assert_ne!(cb_after, cb as *const crate::closure::ClosureHeader);
+    assert!(
+        crate::gc::kept_in_place(cb_after, cb as *const crate::closure::ClosureHeader),
+        "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it"
+    );
     let child_after = crate::async_context::test_snapshot_first_store(&context_after).unwrap();
-    assert_ne!(
-        child_after.to_bits() & crate::value::POINTER_MASK,
-        child as u64
+    assert!(
+        crate::gc::kept_in_place(
+            child_after.to_bits() & crate::value::POINTER_MASK,
+            child as u64
+        ),
+        "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it"
     );
     let fresh = crate::promise::js_promise_new();
     assert!(crate::promise::reactions::promise_take_settle_listeners(fresh).is_empty());

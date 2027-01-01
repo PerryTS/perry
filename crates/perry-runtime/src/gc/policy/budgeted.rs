@@ -60,9 +60,6 @@ struct BudgetedGcCycle {
     /// R-ASSIST-QUANTUM: the steps allocation paid (`MutatorAssist`), for the
     /// done line.
     assists: usize,
-    /// A promoted-cohort full (#10182): the cohort, its bound and the reading
-    /// before it, read out at completion (`finish_promoted_cohort_full`).
-    cohort: Option<(usize, usize, usize)>,
 }
 
 /// R-ARM-OWNS (TRIGFULL1 v2): the arm that owes an old full and its headroom
@@ -287,17 +284,6 @@ pub(in crate::gc) fn gc_budgeted_full_holds_young_out() -> bool {
         })
 }
 
-/// The state of the open budgeted full, between two of its steps.
-pub(in crate::gc) fn with_open_full<R>(f: impl FnOnce(&mut GcCycleState) -> R) -> Option<R> {
-    GC_BUDGETED_CYCLE.with(|slot| {
-        let slot = slot.try_borrow_mut();
-        debug_assert!(slot.is_ok(), "a step of the full is running");
-        let mut slot = slot.ok()?;
-        let cycle = slot.as_mut()?;
-        matches!(cycle.collection_kind, GcCollectionKind::Full).then(|| f(&mut cycle.state))
-    })
-}
-
 /// R-ASSIST-QUANTUM (TRIGFULL1 assist step): while an old full with a pacer is
 /// open, the inline bump limit is also capped at `offset + q`, so allocation
 /// trips one assist slice every `q` bytes. `q` is the growth of `R*` whose
@@ -476,12 +462,6 @@ pub(in crate::gc) enum LimitAsk {
     Safepoint,
     /// An allocation point (`gc_check_trigger`): not precise.
     Alloc,
-    /// R-LIMIT-COUNTS-PROMOTION: before a minor enters the open full
-    /// (`minor_in_cycle::enter`). The reading is `R*` as at every ask
-    /// (R-ONE-READING), which counts what the minor can promote: past the
-    /// limit the full drains first and the minor runs with no full open.
-    /// Precise at a declared safepoint, else the #11873 deferral.
-    PreMinor,
 }
 
 /// R-LIMIT-COUNTS-PROMOTION: `P`, the most a minor run now can move into old
@@ -527,7 +507,7 @@ pub(in crate::gc) fn ask_open_full_limit(at: LimitAsk) -> bool {
     let precise = match at {
         LimitAsk::Minor | LimitAsk::Safepoint => true,
         LimitAsk::Alloc => false,
-        LimitAsk::Open | LimitAsk::PreMinor => GC_AT_DECLARED_SAFEPOINT.with(Cell::get),
+        LimitAsk::Open => GC_AT_DECLARED_SAFEPOINT.with(Cell::get),
     };
     if !precise && super::old_reclaim::defer_open_full_limit_to_precise_safepoint() {
         return false;
@@ -543,108 +523,24 @@ pub(in crate::gc) fn ask_open_full_limit(at: LimitAsk) -> bool {
     true
 }
 
-/// Fixture view of the open full's pacer: `(work_done, owed_units)`.
-#[cfg(test)]
-pub(in crate::gc) fn test_open_full_pacer() -> Option<(usize, usize)> {
-    GC_BUDGETED_CYCLE.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .map(|cycle| (cycle.work_done, cycle.owed_units))
-    })
-}
-
-/// Fixture view of the open full's `(U_rem, sweep units)`.
-#[cfg(test)]
-pub(in crate::gc) fn test_open_full_remaining() -> Option<(usize, usize)> {
-    GC_BUDGETED_CYCLE.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .map(|cycle| (cycle.remaining_units(), cycle.sweep_units))
-    })
-}
-
-/// Fixture view of the open full's goal: `(R_open, goal, limit)`.
-#[cfg(test)]
-pub(in crate::gc) fn test_open_full_goal() -> Option<(usize, usize, usize)> {
-    GC_BUDGETED_CYCLE.with(|slot| {
-        slot.borrow().as_ref().map(|cycle| {
-            (
-                cycle.opened_old_bytes,
-                cycle.goal_old_bytes,
-                cycle.limit_old_bytes,
-            )
-        })
-    })
-}
-
-/// Fixture: the reading `R*` an open old full is paced and limited by.
-#[cfg(test)]
-pub(in crate::gc) fn test_mature_reading() -> usize {
-    full_reading().total()
-}
-
-/// Fixture: charge the open full's pacer now (no step runs):
-/// `(work_done, owed_units)` after the charge.
-#[cfg(test)]
-pub(in crate::gc) fn test_charge_pacer() -> Option<(usize, usize)> {
-    GC_BUDGETED_CYCLE.with(|slot| {
-        slot.borrow_mut().as_mut().map(|cycle| {
-            let _ = cycle.paced_share();
-            (cycle.work_done, cycle.owed_units)
-        })
-    })
-}
-
-/// Fixture: the two parts `(old, promote)` of `R*`.
-#[cfg(test)]
-pub(in crate::gc) fn test_full_reading_parts() -> (usize, usize) {
-    let r = full_reading();
-    (r.old, r.promote)
-}
-
-/// Fixture: one allocation assist of `units`.
-#[cfg(test)]
-pub(in crate::gc) fn test_assist_step(units: usize) {
-    let _ =
-        gc_mutator_assist_step_work_units_inner_with_progress(units, GcProgressKind::MutatorAssist);
-}
-
-/// Fixture: the safepoint arm's open (its ask at the open included) at a
-/// declared precise safepoint, for an arm with headroom `headroom`.
-#[cfg(test)]
-pub(in crate::gc) fn test_open_old_full_at_safepoint(headroom: usize) -> bool {
-    let _declared = super::safepoint::DeclaredSafepointGuard::enter();
-    gc_safepoint_try_open_old_reclaim(FullOwed {
-        arm: "fixture",
-        headroom,
-    })
-}
-
-/// Fixture: the automatic slice ceiling.
-#[cfg(test)]
-pub(in crate::gc) fn test_open_full_assists() -> Option<usize> {
-    GC_BUDGETED_CYCLE.with(|slot| slot.borrow().as_ref().map(|c| c.assists))
-}
-
-#[cfg(test)]
-pub(in crate::gc) fn test_automatic_work_units_ceiling() -> usize {
-    GC_AUTOMATIC_WORK_UNITS_CEILING
-}
-
-/// Fixture: set the pacer's measured bytes per work unit; returns the old one.
-#[cfg(test)]
-pub(in crate::gc) fn test_set_full_bytes_per_work_unit(bytes: usize) -> usize {
-    FULL_BYTES_PER_WORK_UNIT.with(|c| c.replace(bytes))
-}
-
 /// GCCONC slice 3 P4: the most an automatic slice grows to (64 assist slices).
 pub(super) const GC_AUTOMATIC_WORK_UNITS_CEILING: usize = GC_MUTATOR_ASSIST_WORK_UNITS << 6;
 
 fn gc_budgeted_start_blocked() -> bool {
+    // No sliced cycle on the page heap (marking is one
+    // stop, SATB off): a budgeted start is always refused, as it already is
+    // in every compiled program.
+    crate::pheap::full_only()
+        || gc_start_guards_hold()
+        || registered_root_scanners_block_budgeted_gc()
+}
+
+/// The start guards alone (what a synchronous full at
+/// the park must also respect).
+pub(super) fn gc_start_guards_hold() -> bool {
     GC_FLAGS.with(|f| f.get()) & (GC_FLAG_IN_ALLOC | GC_FLAG_SUPPRESSED) != 0
         || gc_blocked_by_unsafe_zone()
         || GC_ROOT_LOCK_DEPTH.with(|depth| depth.get() != 0)
-        || registered_root_scanners_block_budgeted_gc()
 }
 
 fn gc_budgeted_resume_blocked() -> bool {
@@ -682,21 +578,7 @@ fn gc_start_budgeted_full_cycle(
     progress_kind: GcProgressKind,
     owed: FullOwed,
 ) -> BudgetedGcCycle {
-    gc_start_budgeted_full_cycle_with(
-        trigger_kind,
-        rebaseline,
-        progress_kind,
-        owed,
-        OpeningMinor::Run,
-    )
-}
-
-/// Whether a budgeted full runs its own opening minor.
-#[derive(Clone, Copy)]
-enum OpeningMinor {
-    Run,
-    /// The minor that just ran at this point is the opening minor.
-    AlreadyRan,
+    gc_start_budgeted_full_cycle_with(trigger_kind, rebaseline, progress_kind, owed)
 }
 
 /// R-WORK-COUNTS-SWEEP: the units the sweep of a full opened now walks, read
@@ -716,7 +598,6 @@ fn gc_start_budgeted_full_cycle_with(
     rebaseline: BudgetedGcRebaseline,
     progress_kind: GcProgressKind,
     owed: FullOwed,
-    opening: OpeningMinor,
 ) -> BudgetedGcCycle {
     // #9231: budgeted cycles construct GcCycleState directly instead of
     // entering through gc_collect_{minor,full}_with_trigger, so the lazy
@@ -734,13 +615,11 @@ fn gc_start_budgeted_full_cycle_with(
     // instructions and a longer pause, agent 11). It is a pause of this
     // low-pause cycle: a fallback (non-copying) minor takes the low-pause
     // veto and moves nothing (no old-page defrag, no heap rewrite).
-    if super::super::gen_gc_enabled() && matches!(opening, OpeningMinor::Run) {
+    if super::super::gen_gc_enabled() {
         let minor_started = std::time::Instant::now();
         let _ = super::super::gc_collect_minor_with_trigger_inner(
             GcTriggerSnapshot::capture(trigger_kind),
             super::super::FullEscalation::Refused,
-            super::super::CopyingFastPath::Allowed,
-            super::super::FallbackMoves::LowPause,
         );
         super::instruments::note_start_minor_duration(
             minor_started
@@ -798,7 +677,6 @@ fn gc_start_budgeted_full_cycle_with(
         mark_done: 0,
         drained: false,
         assists: 0,
-        cohort: None,
     }
 }
 
@@ -836,37 +714,8 @@ fn gc_start_budgeted_minor_fallback_cycle_with_snapshot(
     let start = Instant::now();
     crate::arena::old_pages_begin_gc_cycle();
     clear_mark_seeds();
-    let previous_pause_us = gc_last_pause_us();
-    let current_rss_bytes = crate::process::get_rss_bytes();
-    let low_pause_non_moving = progress_kind.is_budgeted();
-    // The move veto has two controllers (#7611): `low_pause_non_moving` (behavioural test
-    // `budgeted_low_pause_minor_does_not_evacuate`) and the imprecise-point
-    // veto (`an_imprecise_point_moves_no_object`), both in `evacuation_veto`.
-    let move_veto = evacuation_veto(low_pause_non_moving);
-    let evacuation_policy_allowed = move_veto.is_none();
-    let force_evacuation = evacuation_policy_allowed && gc_force_evacuate_enabled();
-    let evacuation_policy_disabled_reason = move_veto.unwrap_or(EVACUATION_POLICY_DISABLED_REASON);
-    let old_page_selection = if evacuation_policy_allowed && old_to_young_tracking_complete() {
-        select_old_page_defrag_pages(force_evacuation)
-    } else {
-        OldPageDefragSelection::default()
-    };
-    let old_page_source_blocks =
-        crate::arena::old_arena_source_blocks_for_pages(&old_page_selection.pages);
-    let state = GcCycleState::new_minor_fallback(
-        trigger,
-        trace,
-        start,
-        progress_kind,
-        prev_in_alloc,
-        previous_pause_us,
-        current_rss_bytes,
-        evacuation_policy_allowed,
-        force_evacuation,
-        evacuation_policy_disabled_reason,
-        old_page_selection,
-        old_page_source_blocks,
-    );
+    let state =
+        GcCycleState::new_minor_fallback(trigger, trace, start, progress_kind, prev_in_alloc);
     BudgetedGcCycle {
         collection_kind: state.collection_kind(),
         state,
@@ -883,7 +732,6 @@ fn gc_start_budgeted_minor_fallback_cycle_with_snapshot(
         owed_units: 0,
         drained: false,
         assists: 0,
-        cohort: None,
     }
 }
 
@@ -1115,9 +963,6 @@ fn gc_finish_budgeted_cycle(mut cycle: BudgetedGcCycle) -> GcStepReport {
             }
         }
     }
-    if let Some((cohort, bound, before)) = cycle.cohort {
-        super::safepoint::finish_promoted_cohort_full(cohort, bound, before);
-    }
     GC_BUDGETED_CYCLE_ACTIVE.with(|active| active.set(false));
     // R-ASSIST-QUANTUM: no full open, the limit is the block's again.
     crate::arena::refresh_inline_allocation_limit();
@@ -1232,6 +1077,34 @@ pub(in crate::gc) fn gc_idle_reclaim_try_start() -> bool {
     true
 }
 
+/// May the idle reclaim run as one synchronous full at
+/// this park? (Full-only: no budgeted cycle exists to open.)
+pub(in crate::gc) fn gc_idle_reclaim_sync_may_start() -> bool {
+    crate::pheap::full_only()
+        && !gc_budgeted_cycle_active()
+        && !gc_start_guards_hold()
+        && !GC_OLD_RECLAIM_IN_PROGRESS.with(Cell::get)
+        && !crate::event_pump::main_thread_wake_pending()
+}
+
+/// The idle reclaim's full, synchronous, at the park
+/// (precise roots, nobody waiting). Returns the bytes it freed.
+pub(in crate::gc) fn gc_idle_reclaim_sync_full() -> u64 {
+    let _reentry = OldReclaimReentryGuard::enter();
+    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
+    GC_TRIGGER_BUMPED.with(|c| c.set(false));
+    let before = crate::pheap::used_bytes();
+    super::diagnostic_hooks::site_set_full_site("park_idle_reclaim");
+    // The entry of the idle full.
+    crate::pheap::scan::from_entry(|| {
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+            GcTriggerKind::IdleReclaim,
+        ))
+    })
+    .emit_after_current();
+    before.saturating_sub(crate::pheap::used_bytes()) as u64
+}
+
 /// IDLEFULL1, rule R-PARK-OWED: at the park, open the pacer's own budgeted
 /// full (OldGenBytes, rebaselined as an old reclaim) when old reclaim is owed
 /// now (the pending flag, a byte-pacing arm, the growth band) or would be owed
@@ -1244,8 +1117,15 @@ pub(in crate::gc) fn gc_idle_reclaim_try_start() -> bool {
 /// the full or, at the owing arm's threshold, ran it synchronously
 /// (R-PARK-AT-THRESHOLD-IS-SYNC: no cycle is open then).
 pub(in crate::gc) fn gc_park_try_start_old_reclaim() -> Option<&'static str> {
+    // Full-only is not a refusal here; the owed
+    // reclaim is paid below by the synchronous full.
+    let paged_sync = crate::pheap::full_only();
     if gc_budgeted_cycle_active()
-        || gc_budgeted_start_blocked()
+        || if paged_sync {
+            gc_start_guards_hold()
+        } else {
+            gc_budgeted_start_blocked()
+        }
         || GC_OLD_RECLAIM_IN_PROGRESS.with(Cell::get)
         || super::schedule::budgeted_old_reclaim_forced()
     {
@@ -1271,7 +1151,11 @@ pub(in crate::gc) fn gc_park_try_start_old_reclaim() -> Option<&'static str> {
     };
     let _boundary = super::allocation_pacing::BurstBoundaryGuard::enter();
     let headroom = owed.headroom;
-    if !park_opens_ahead(owed) {
+    // With the full marker on the owed reclaim is its cycle, driven by the park.
+    if paged_sync && park_marker::open(GcTriggerKind::OldGenBytes) {
+        return Some(why);
+    }
+    if paged_sync || !park_opens_ahead(owed) {
         return park_sync_full(why).then_some(why);
     }
     let opened = open_old_reclaim_full(why, owed);
@@ -1309,8 +1193,13 @@ fn park_sync_full(why: &'static str) -> bool {
     super::diagnostic_hooks::note_reclaim_reason(why);
     super::diagnostic_hooks::site_trigger_decision("park", "OldReclaim");
     super::diagnostic_hooks::site_set_full_site("park_old_reclaim");
-    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes))
-        .emit_after_current();
+    // The entry of the park full.
+    crate::pheap::scan::from_entry(|| {
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+            GcTriggerKind::OldGenBytes,
+        ))
+    })
+    .emit_after_current();
     if super::super::telemetry::gc_log_enabled() {
         eprintln!(
             "[gc-log] kind=park-sync why={why} H=0 pause_us={}",
@@ -1374,46 +1263,6 @@ pub(in crate::gc) fn test_open_escalated_full(prev_in_alloc: u8) -> GcCollectOut
         malloc_swept: false,
         trace: None,
     }
-}
-
-/// Row 5 of v2 §1a: the promoted cohort at its bound opens the budgeted full
-/// (arm cohort, `H = bound - promoted`); the safepoint minor that brought it
-/// there is the opening minor. Its survival probe is armed by the caller and
-/// read out at completion. Returns whether it opened.
-pub(in crate::gc) fn gc_safepoint_try_open_cohort_full(
-    cohort: usize,
-    bound: usize,
-    before: usize,
-) -> bool {
-    // The caller holds the old-reclaim reentry guard (it asked it first).
-    // A cohort at its bound is at its threshold (R-AT-THRESHOLD-IS-SYNC).
-    let owed = FullOwed {
-        arm: "cohort",
-        headroom: bound.saturating_sub(cohort),
-    };
-    if !opens_ahead(owed)
-        || gc_budgeted_cycle_active()
-        || gc_budgeted_start_blocked()
-        || super::schedule::budgeted_old_reclaim_forced()
-    {
-        return false;
-    }
-    let Some(_guard) = BudgetedGcStepGuard::enter() else {
-        return false;
-    };
-    GC_TRIGGER_BUMPED.with(|c| c.set(false));
-    let mut cycle = gc_start_budgeted_full_cycle_with(
-        GcTriggerKind::OldGenBytes,
-        BudgetedGcRebaseline::OldReclaim,
-        GcProgressKind::NormalIncremental,
-        owed,
-        OpeningMinor::AlreadyRan,
-    );
-    cycle.cohort = Some((cohort, bound, before));
-    install_old_full(cycle);
-    drop(_guard);
-    ask_open_full_limit(LimitAsk::Safepoint);
-    true
 }
 
 /// Open the budgeted old full now (OldGenBytes, rebaselined as an old
@@ -1486,7 +1335,19 @@ pub(super) fn defer_nursery_cap_to_precise_safepoint() {
     super::arm_precise_safepoint();
 }
 
+/// The entry of every budgeted step (idle step, park,
+/// runtime safepoint, the host's step calls, an allocation's assist).
 fn gc_budgeted_step_work_units_inner_with_progress(
+    work_units: usize,
+    start_progress_kind: GcProgressKind,
+    automatic: bool,
+) -> GcStepReport {
+    crate::pheap::scan::from_entry(|| {
+        gc_budgeted_step_work_units_below_entry(work_units, start_progress_kind, automatic)
+    })
+}
+
+fn gc_budgeted_step_work_units_below_entry(
     work_units: usize,
     start_progress_kind: GcProgressKind,
     automatic: bool,
@@ -1678,6 +1539,8 @@ fn gc_budgeted_start_or_step(
         if matches!(start_progress_kind, GcProgressKind::MutatorAssist) {
             budgeted_test::MAX_ASSIST_UNITS.with(|c| c.set(c.get().max(work_units)));
         }
+        // The scan origin of this step.
+        crate::pheap::scan::scan_origin!();
         let mut step = cycle.state.step(GcWorkBudget::bounded(work_units));
         // Conditional edges can require several rounds even with an unlimited
         // work budget. An unlimited request finishes this phase through the

@@ -94,7 +94,6 @@ fn nested_domain_scopes_restore_identity_and_guard_depth_after_a_js_throw() {
 fn jobs_keep_live_owners_fifo_and_wake_their_owner_when_another_task_resolves_them() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let log = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
@@ -122,10 +121,9 @@ fn jobs_keep_live_owners_fifo_and_wake_their_owner_when_another_task_resolves_th
     assert!(b.take_ready());
     let before = pending.get_nanbox_f64().to_bits();
     crate::gc::gc_collect_minor();
-    assert_ne!(
-        before,
-        pending.get_nanbox_f64().to_bits(),
-        "the pending Promise must really move"
+    assert!(
+        crate::gc::kept_in_place(before, pending.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     b.run(|| crate::promise::js_promise_resolve(promise(pending.get_nanbox_f64()), 1.0));
     assert!(a.take_ready(), "settlement must wake the reaction's owner");
@@ -174,7 +172,6 @@ fn exited_owner_jobs_can_run_on_the_next_task_without_retaining_a_live_task() {
 fn moving_snapshot_holder_transfers_and_releases_its_native_domain_lease_once() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let a = JobDomain::new();
     let weak = Arc::downgrade(&a.token.0);
@@ -192,7 +189,10 @@ fn moving_snapshot_holder_transfers_and_releases_its_native_domain_lease_once() 
         assert_eq!(weak.strong_count(), 1);
         let before = holder.get_nanbox_f64().to_bits();
         crate::gc::gc_collect_minor();
-        assert_ne!(before, holder.get_nanbox_f64().to_bits());
+        assert!(
+            crate::gc::kept_in_place(before, holder.get_nanbox_f64().to_bits()),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(
             weak.strong_count(),
             1,
@@ -205,9 +205,9 @@ fn moving_snapshot_holder_transfers_and_releases_its_native_domain_lease_once() 
 
 #[test]
 fn deferred_destroy_notifications_keep_native_ownership_after_the_resource_context_is_released() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     crate::async_hooks::reset_for_tests();
     let scope = RuntimeHandleScope::new();

@@ -1,3 +1,4 @@
+// parity-gc: stress
 // Gap test: representation-selection Phase 3a — canonical string locals
 // (tagged-at-rest Str rep). Exercises the four correctness obligations:
 //   1. alias/refcount discipline: in-place `+=` must not corrupt aliases
@@ -7,7 +8,7 @@
 //      exact JS semantics, never a wrong-value coercion
 //   4. non-ASCII byte-exactness through the canonical-Str fast arms
 // Run: node --experimental-strip-types canonical-str-locals.ts
-// Also run with PERRY_CANONICAL_STR_LOCALS=0 and PERRY_GC_FORCE_EVACUATE=1.
+// Also run with PERRY_CANONICAL_STR_LOCALS=0.
 
 function aliasDemote(): void {
   // Obligation 1: `b` aliases `a`'s heap buffer; the demote at `let b = a`

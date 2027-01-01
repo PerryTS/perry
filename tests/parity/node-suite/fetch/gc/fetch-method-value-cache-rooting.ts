@@ -1,3 +1,4 @@
+// parity-gc: stress
 // Census follow-up (gc_runtime_root_holders ffi/ext coverage): the fetch
 // bound-method value caches — HEADERS_METHOD_VALUE_CACHE
 // (crates/perry-stdlib/src/fetch/headers_method_value.rs) and
@@ -12,15 +13,8 @@
 //
 // The reads below go through the cache twice per object, with an
 // allocating loop between them so a seeded schedule has back-edge polls to
-// fire on. Run as
-//
-//   PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_SEED=7 \
-//   PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_VERIFY_EVACUATION=1 \
-//   PERRY_GC_DIAG=1 ./out
-//
-// (`PERRY_GC_SCHEDULE_SEED` implies forced evacuation.) A green run only
-// counts if a `[gc-fromspace-protect] retired_set=#N` line appeared and the
-// exit verdict reports copying_minors/moved_objects above zero. Pre-fix the
+// fire on. A green run
+// only counts if the `[poison]` line on stderr counts collections. Pre-fix the
 // second `typeof` dereferences the poisoned from-space copy and dies;
 // post-fix the cache slot is a registered root, rewritten on evacuation.
 

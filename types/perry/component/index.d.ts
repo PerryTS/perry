@@ -63,7 +63,10 @@ export interface ComponentFutureWriter<T> {
 export interface ComponentStreamWriter<T, Chunk = Array<T>> {
   write(values: Chunk): Promise<ComponentWriteResult<Chunk>>;
   cancel(): void;
-  /** Close the stream and dispose any unconsumed pending payloads. */
+  /**
+   * Close the stream. Unconsumed payloads of a write the component has begun are
+   * disposed; a write that has not begun rejects and leaves its values with you.
+   */
   close(): void;
   dispose(): void;
 }

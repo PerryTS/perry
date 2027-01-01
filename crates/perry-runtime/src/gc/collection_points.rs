@@ -54,3 +54,44 @@ pub(crate) fn collection_point(site: &'static str) {
 #[cfg(not(test))]
 #[inline(always)]
 pub(crate) fn collection_point(_site: &'static str) {}
+
+#[cfg(test)]
+crate::perry_thread_local! {
+    static BIRTHS_LEFT: std::cell::Cell<Option<(usize, Option<u8>)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Run one collection at the `k`-th birth from now (`k >= 1`) on this thread,
+/// counting only cells of `kind` when it is given. While armed, every
+/// no-collect birth is refused, so each birth takes its collecting entry.
+#[cfg(test)]
+pub(crate) fn arm_collect_at_birth(k: usize, kind: Option<u8>) {
+    assert!(k >= 1);
+    BIRTHS_LEFT.with(|left| left.set(Some((k, kind))));
+}
+
+/// Disarm; true when the armed collection ran.
+#[cfg(test)]
+pub(crate) fn disarm_collect_at_birth() -> bool {
+    BIRTHS_LEFT.with(|left| left.replace(None)).is_none()
+}
+
+#[cfg(test)]
+pub(crate) fn collect_at_birth_armed() -> bool {
+    BIRTHS_LEFT.with(|left| left.get()).is_some()
+}
+
+/// A collecting birth entry, before the cell is handed out.
+#[cfg(test)]
+pub(crate) fn birth_point(obj_type: u8) {
+    let hit = BIRTHS_LEFT.with(|left| match left.get() {
+        Some((n, kind)) if kind.is_none_or(|kind| kind == obj_type) => {
+            left.set((n > 1).then_some((n - 1, kind)));
+            n == 1
+        }
+        _ => false,
+    });
+    if hit {
+        let _ = super::gc_collect_minor();
+    }
+}

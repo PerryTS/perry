@@ -1,5 +1,5 @@
 // parity-node-argv: --expose-gc
-// parity-env: PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1
+// parity-gc: stress
 // The holder of an inherited read is reachable ONLY through the receiver's
 // prototype link, never through a variable. The read site caches its address.
 // Each round runs a collection (forced evacuation), the holder is then changed
@@ -11,8 +11,10 @@
 // sites alive (a fixed small loop would be unrolled).
 const gcNow: any = (globalThis as any).gc;
 function collect(): void {
+  // The stress run collects at every birth, so this spans over a thousand
+  // collections, one in 16 a full one.
   const junk: any[] = [];
-  for (let i = 0; i < 30000; i++) junk.push({ i, s: "x" + i });
+  for (let i = 0; i < 1000; i++) junk.push({ i, s: "x" + i });
   if (gcNow) gcNow();
 }
 

@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=41
+// parity-gc: stress
 // #7963: `Object.defineProperty` itself — the wider window #6949's scope note
 // names and defers, and the one #7949 (`Object.defineProperties`) deliberately
 // left open.
@@ -25,21 +25,9 @@
 // emitted LLVM IR, and a Rust-side local is structurally invisible to it.
 //
 // LIVE BY CONSTRUCTION, in two ways:
-//   * the FIRST arm (`objectGroupBy`) allocates hard enough to fill and retire
-//     from-space blocks, so the second arm's stale reads land in RETIRED bytes
-//     the quarantine can name rather than in bytes nobody has reused yet;
-//   * every descriptor getter runs `churn`, which has a loop back-edge (a GC
-//     safepoint poll is emitted only in user JS) and keeps allocating after it.
-//
-// Witness configuration:
-//
-//   PERRY_GC_SCHEDULE_SEED=1 PERRY_GC_SCHEDULE_RATE=1 \
-//   PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_PROTECT_FROMSPACE_DEPTH=800
-//
-// Before the fix this exits 138 with `[gc-fromspace-protect] FAULT` naming a
-// retired from-space address during arm 3 (`obj_type=2`, a receiver
-// `ObjectHeader`); after it the program exits 0 with 301 copying minors and
-// ~110k objects moved, byte-identical to node in every configuration.
+//   * the FIRST arm (`objectGroupBy`) allocates hard;
+//   * every descriptor getter runs `churn`, which allocates in a loop: a stress
+//     run collects there, and poisons what the runtime's frame alone holds.
 
 function churn(n: number): number {
   const bits: any[] = [];

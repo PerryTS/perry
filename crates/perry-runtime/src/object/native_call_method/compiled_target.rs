@@ -87,9 +87,10 @@ pub(crate) unsafe fn compiled_target_call(
     let scope = crate::gc::RuntimeHandleScope::new();
     let callee = scope.root_nanbox_f64(recv);
     let receiver = scope.root_nanbox_f64(this_arg);
-    let values: Vec<f64> = if list == crate::value::TAG_UNDEFINED || list == crate::value::TAG_NULL
+    let values: crate::gc::HeldValues = if list == crate::value::TAG_UNDEFINED
+        || list == crate::value::TAG_NULL
     {
-        Vec::new()
+        crate::gc::HeldValues::new()
     } else if list & !crate::value::POINTER_MASK == crate::value::POINTER_TAG {
         let addr = (list & crate::value::POINTER_MASK) as usize;
         if !crate::value::addr_class::is_above_handle_band(addr) {

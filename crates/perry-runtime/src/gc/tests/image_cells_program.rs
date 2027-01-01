@@ -254,11 +254,7 @@ fn a_program_cell_is_a_full_trace_root_iff_it_is_remembered() {
     );
     assert_eq!(program_full_roots(), 1);
     assert_eq!(program_full_roots(), program_remembered());
-    for collector in [
-        Collector::FullMarkSweep,
-        Collector::EvacuatingMinor,
-        Collector::BudgetedFull,
-    ] {
+    for collector in [Collector::Full, Collector::Young, Collector::Full] {
         collect(collector);
         unsafe { assert_string_slot(arr_slot(0), "element") };
     }
@@ -279,7 +275,7 @@ fn a_heap_child_in_a_program_cell_survives_every_collector() {
         collect(collector);
         unsafe { assert_string_slot(prog_get("done"), &payload) };
         collect(collector);
-        collect(Collector::FullMarkSweep);
+        collect(Collector::Full);
         unsafe { assert_string_slot(prog_get("done"), &payload) };
         assert_eq!(prog_get("value"), 1.0f64.to_bits());
     }
@@ -300,7 +296,7 @@ fn program_child_survives(clause: u8, collector: Collector) -> bool {
     let _knock = sabotage::Guard::arm(clause);
     prog_set("done", young_payload("program-child"));
     collect(collector);
-    collect(Collector::FullMarkSweep);
+    collect(Collector::Full);
     names_live_object(unsafe { *prog_done_slot() })
 }
 
@@ -317,25 +313,14 @@ fn twin(clause: u8, collector: Collector) {
 
 #[test]
 fn program_twin_barrier() {
-    twin(sabotage::BARRIER, Collector::CopyingMinor);
-    twin(sabotage::BARRIER, Collector::FullMarkSweep);
+    twin(sabotage::BARRIER, Collector::Young);
+    twin(sabotage::BARRIER, Collector::Full);
 }
 
 #[test]
 fn program_twin_roots() {
-    twin(sabotage::ROOTS, Collector::FullMarkSweep);
-    twin(sabotage::ROOTS, Collector::BudgetedFull);
-    twin(sabotage::ROOTS, Collector::BudgetedMinor);
-}
-
-#[test]
-fn program_twin_copy() {
-    twin(sabotage::COPY, Collector::CopyingMinor);
-}
-
-#[test]
-fn program_twin_rewrite() {
-    twin(sabotage::REWRITE, Collector::EvacuatingMinor);
+    twin(sabotage::ROOTS, Collector::Full);
+    twin(sabotage::ROOTS, Collector::Young);
 }
 
 /// A store made before lazy arming (#7187) records nothing; the arming
@@ -351,8 +336,8 @@ fn program_store_before_arming_survives(knock: u8) -> bool {
         !remembered(prog_header()),
         "an unarmed barrier records nothing"
     );
-    collect(Collector::CopyingMinor);
-    collect(Collector::FullMarkSweep);
+    collect(Collector::Young);
+    collect(Collector::Full);
     names_live_object(unsafe { *prog_done_slot() })
 }
 
@@ -392,8 +377,8 @@ fn program_shape_survives(knock: u8) -> bool {
         knock == 0,
         "the stamp remembers the cell"
     );
-    collect(Collector::FullMarkSweep);
-    collect(Collector::BudgetedFull);
+    collect(Collector::Full);
+    collect(Collector::Full);
     prog_get("value") == 1.0f64.to_bits()
 }
 
@@ -415,14 +400,14 @@ fn program_shape_before_arming_survives(knock: u8) -> bool {
     crate::gc::image_cells::forget_for_tests();
     reset_barrier_arming_for_tests();
     let _knock = sabotage::Guard::arm(knock);
-    collect(Collector::CopyingMinor);
+    collect(Collector::Young);
     assert_eq!(
         remembered(prog_header()),
         knock == 0,
         "the reconstruct remembers the cell"
     );
-    collect(Collector::FullMarkSweep);
-    collect(Collector::FullMarkSweep);
+    collect(Collector::Full);
+    collect(Collector::Full);
     prog_get("value") == 1.0f64.to_bits()
 }
 
@@ -448,11 +433,11 @@ fn a_key_add_on_a_program_object_survives_forced_evacuation_and_full() {
     );
     prog_set("extra", young_payload("extra"));
     for collector in [
-        Collector::EvacuatingMinor,
-        Collector::FullMarkSweep,
-        Collector::EvacuatingMinor,
-        Collector::BudgetedFull,
-        Collector::CopyingMinor,
+        Collector::Young,
+        Collector::Full,
+        Collector::Young,
+        Collector::Full,
+        Collector::Young,
     ] {
         collect(collector);
         assert_eq!(prog_get("n"), 7.0f64.to_bits(), "after {collector:?}");
@@ -505,12 +490,7 @@ fn array_path_keeps_child(op: impl FnOnce(u64), index: usize) {
         0,
         "the store stayed in the cell"
     );
-    for collector in [
-        Collector::CopyingMinor,
-        Collector::EvacuatingMinor,
-        Collector::FullMarkSweep,
-        Collector::BudgetedFull,
-    ] {
+    for collector in [Collector::Young, Collector::Full] {
         collect(collector);
         unsafe { assert_string_slot(arr_slot(index), "array-path") };
     }
@@ -556,12 +536,7 @@ fn bulk_write_keeps_child(op: impl FnOnce(u64), index: usize, expect_remembered:
     if !is_remembered {
         return false;
     }
-    for collector in [
-        Collector::CopyingMinor,
-        Collector::EvacuatingMinor,
-        Collector::FullMarkSweep,
-        Collector::BudgetedFull,
-    ] {
+    for collector in [Collector::Young, Collector::Full] {
         collect(collector);
         unsafe { assert_string_slot(arr_slot(index), "bulk-path") };
     }
@@ -608,15 +583,13 @@ fn an_image_to_image_store_makes_no_malloc_probe_and_remembers_nothing() {
 }
 
 // ---------------------------------------------------------------------------
-// Closures: a full trace never reaches a closure's shape keys through it
+// Closures: a full trace reaches the row of a closure through the closure
 // ---------------------------------------------------------------------------
 
 /// A program closure gains own properties after the image: a young object
-/// under a new key, then a number under another. The predicate admits only
-/// objects (`program_cell_shape_needs_visit`): the closure needs no shape
-/// visit, because its keyed Function shape is an external carrier the shape
-/// table roots and its values and keys live in its bag, whose barriered
-/// install remembers the cell.
+/// under a new key, then a number under another. The closure alone holds its
+/// keyed Function shape: it is remembered by the barriered install of its bag
+/// and by the stamp (`note_program_cell_restamped`), so a full trace visits it.
 #[test]
 fn an_own_property_on_a_program_closure_survives_forced_evacuation_and_full() {
     let _cells = ProgramCells::take();
@@ -657,8 +630,8 @@ fn an_own_property_on_a_program_closure_survives_forced_evacuation_and_full() {
         let record =
             crate::object::shapes::shape_record_of_receiver(id.0).expect("a keyed Function shape");
         assert!(
-            record.is_static_record(),
-            "the keyed Function shape is an external carrier {when}"
+            !record.is_static_record(),
+            "nothing but the function holds its keyed shape {when}"
         );
         let bag = crate::closure::props::shape_record(f).expect("the bag has a record");
         assert_eq!(
@@ -687,12 +660,12 @@ fn an_own_property_on_a_program_closure_survives_forced_evacuation_and_full() {
     };
     check("before any collection");
     for collector in [
-        Collector::EvacuatingMinor,
-        Collector::FullMarkSweep,
-        Collector::EvacuatingMinor,
-        Collector::BudgetedFull,
-        Collector::CopyingMinor,
-        Collector::FullMarkSweep,
+        Collector::Young,
+        Collector::Full,
+        Collector::Young,
+        Collector::Full,
+        Collector::Young,
+        Collector::Full,
     ] {
         collect(collector);
         check(&format!("after {collector:?}"));
@@ -723,17 +696,6 @@ struct Restamp {
 
 fn is_marked(user: usize) -> bool {
     unsafe { crate::gc::mark_state::is_marked(header_from_user_ptr(user as *const u8)) }
-}
-
-fn budgeted_phase() -> u32 {
-    let mut out = JsGcStepResult::default();
-    js_gc_step_status(&mut out);
-    out.phase
-}
-
-fn budgeted_step() {
-    let mut out = JsGcStepResult::default();
-    js_gc_step_work_units(1, &mut out);
 }
 
 /// An old two-key keys array nothing but the caller names.
@@ -793,17 +755,18 @@ fn restamp_in_open_full(knock: RestampKnock) -> Restamp {
         let chain_root = Box::into_raw(Box::new(next));
         js_gc_register_global_root(chain_root as i64);
 
-        let old_in_use = crate::arena::old_gen_in_use_bytes();
-        GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(old_in_use));
-        GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
-        let mut out = JsGcStepResult::default();
-        assert_eq!(js_gc_step_work_units(1, &mut out), JS_GC_STEP_STATUS_ACTIVE);
-        assert_eq!(out.collection_kind, GcCollectionKind::Full.ffi_code());
+        // The page heap has no budgeted full: the window is a full cycle
+        // stepped by hand, as `satb_log` opens it.
+        let mut state = GcCycleState::new_full(GcTriggerSnapshot {
+            kind: GcTriggerKind::Manual,
+            steps_before: Some(GcStepSnapshot::current()),
+        });
+        state.set_progress_kind(GcProgressKind::NormalIncremental);
         for _ in 0..100_000 {
             if satb_marking() && is_marked(sentinel as usize) {
                 break;
             }
-            budgeted_step();
+            state.step(GcWorkBudget::bounded(1));
         }
         assert!(
             satb_marking() && is_marked(sentinel as usize) && !is_marked(tail),
@@ -834,20 +797,19 @@ fn restamp_in_open_full(knock: RestampKnock) -> Restamp {
         );
         let is_remembered = remembered(prog_header());
 
-        let sweep = GcCyclePhase::Sweep.ffi_code();
         for _ in 0..1_000_000 {
-            if budgeted_phase() == sweep || !gc_budgeted_cycle_active() {
+            if state.phase() == GcCyclePhase::Sweep {
                 break;
             }
-            budgeted_step();
+            state.step(GcWorkBudget::bounded(1));
         }
         assert_eq!(
-            budgeted_phase(),
-            sweep,
+            state.phase(),
+            GcCyclePhase::Sweep,
             "premise: the full reached its sweep"
         );
         let marked_at_sweep_entry = is_marked(keys as usize);
-        complete_budgeted_gc_cycle();
+        let _ = state.run_to_completion();
         let keys_live_after = heap_objects().contains(&(keys as usize));
         drop(Box::from_raw(chain_root));
         Restamp {

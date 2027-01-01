@@ -22,9 +22,9 @@ extern "C" fn collect_during_tick_initialization(
 
 #[test]
 fn finalization_delivery_keeps_every_pending_job_rooted_across_init_hook_collections() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     // The isolation guard removes production scanners. This test delivers
     // real async hooks and queued jobs across collections, so their roots
     // must be installed too, not just this function's RuntimeHandles.
@@ -88,7 +88,6 @@ fn finalization_delivery_keeps_every_pending_job_rooted_across_init_hook_collect
 fn a_live_borrow_keeps_its_owner_and_collection_queues_only_identity_after_moving_gc() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(context::publish(json!({}), undefined()));
@@ -115,10 +114,9 @@ fn a_live_borrow_keeps_its_owner_and_collection_queues_only_identity_after_movin
     crate::gc::gc_collect_minor();
     let moved = crate::weakref::js_weakref_deref(weak.get_nanbox_f64());
     assert!(!JSValue::from_bits(moved.to_bits()).is_undefined());
-    assert_ne!(
-        moved.to_bits(),
-        original,
-        "owned wrapper must actually move"
+    assert!(
+        crate::gc::testing::kept(moved.to_bits(), original),
+        "owned wrapper must be reached in place"
     );
     assert_eq!(crate::weakref::pending_finalization_jobs_count(), 0);
     borrowed.set_nanbox_f64(undefined());
@@ -159,12 +157,14 @@ fn a_live_borrow_keeps_its_owner_and_collection_queues_only_identity_after_movin
 
 #[test]
 fn finalization_registry_does_not_keep_an_unreachable_component_cycle_alive() {
+    let _no_stack = crate::pheap::scan::NoStackGuard::new();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
-    let weak = scope.root_nanbox_f64(undefined());
+    let mut held = crate::gc::RootedSlice::new();
+    held.push(scope.root_nanbox_f64(undefined()));
+    let weak = &held[0];
     {
         let temporary = RuntimeHandleScope::new();
         let owner = temporary.root_nanbox_f64(context::publish(json!({}), undefined()));

@@ -103,10 +103,10 @@ pub(super) unsafe fn super_call_with_lookup(
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_handle = scope.root_nanbox_f64(this_value);
     let key_handle = scope.root_nanbox_f64(key_value);
-    let args: Vec<f64> = if args_len > 0 && !args_ptr.is_null() {
-        std::slice::from_raw_parts(args_ptr, args_len).to_vec()
+    let args: crate::gc::HeldValues = if args_len > 0 && !args_ptr.is_null() {
+        crate::gc::HeldValues::from(std::slice::from_raw_parts(args_ptr, args_len))
     } else {
-        Vec::new()
+        crate::gc::HeldValues::new()
     };
     let arg_handles = scope.root_nanbox_f64_slice(&args);
     let value = read(key_handle.get_nanbox_f64(), this_handle.get_nanbox_f64());
@@ -189,7 +189,7 @@ pub unsafe extern "C-unwind" fn js_class_super_construct_apply(
     let arr = crate::value::JSValue::from_bits(array.get_nanbox_f64().to_bits())
         .as_pointer::<crate::array::ArrayHeader>();
     let len = crate::array::js_array_length(arr);
-    let args: Vec<f64> = (0..len)
+    let args: crate::gc::HeldValues = (0..len)
         .map(|i| crate::array::js_array_get_f64(arr, i))
         .collect();
     super::class_registry::js_class_value_super_construct_site(

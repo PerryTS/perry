@@ -3,7 +3,6 @@
 
 use super::super::*;
 use super::support::*;
-use crate::gc::mark::full_mark_decode_sabotage;
 use crate::value::{TAG_NULL, TAG_UNDEFINED};
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -26,7 +25,7 @@ fn isolated(f: impl FnOnce() + Send + 'static) {
 }
 
 fn valid_set(_classifier: bool) -> ValidPointerSet {
-    build_valid_pointer_set()
+    ValidPointerSet::new()
 }
 
 unsafe fn old_parent(bits: u64) -> (*mut GcHeader, GcMutableSlot) {
@@ -86,12 +85,6 @@ fn malloc_coverage(drop_entry: bool) {
         });
     }
 }
-
-#[test]
-fn malloc_full_mark_records_owner_qualified_post_mark_edges() {
-    malloc_coverage(false);
-}
-
 #[test]
 fn dropping_malloc_full_mark_coverage_is_detected_independently_of_liveness() {
     malloc_coverage(true);
@@ -124,8 +117,9 @@ fn malloc_ephemeron_words_are_not_unconditional_remembered_edges() {
 
 unsafe fn fold(header: *mut GcHeader, valid: &ValidPointerSet) -> StickyRememberedSet {
     let mut sticky = StickyRememberedSet::default();
-    let mut worklist = Vec::new();
+    let mut worklist = TraceList::new();
     mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(
+        &mark::TraceFacts::read(),
         header,
         valid,
         &mut worklist,
@@ -151,217 +145,6 @@ fn assert_coverage(sticky: &StickyRememberedSet, expect_missing: bool) {
     } else {
         assert_eq!(stats.missing_edges, 0, "{stats:?}");
     }
-}
-
-#[test]
-fn remembered_inline_ranges_still_mark_children_and_cover_later_pages() {
-    for classifier in [false, true] {
-        for capacity in [8, 1200] {
-            for precovered in [false, true] {
-                isolated(move || unsafe {
-                    let array = crate::array::js_array_alloc_canonical_keys(capacity, true, false);
-                    let first = young_leaf();
-                    let last = young_leaf();
-                    crate::array::note_array_slot(array, 0, string_bits(first));
-                    crate::array::note_array_slot(array, capacity as usize - 1, string_bits(last));
-                    (*array).length = capacity;
-                    let header = header_from_user_ptr(array.cast());
-                    crate::gc::mark_state::set_marked(header);
-                    let slots = crate::array::array_elements_ptr(array);
-                    let first_page = crate::arena::generation_page_for_addr(slots as usize);
-                    let last_page = crate::arena::generation_page_for_addr(
-                        slots.add(capacity as usize - 1) as usize,
-                    );
-                    assert_eq!(first_page == last_page, capacity == 8);
-                    let mut sticky = StickyRememberedSet::default();
-                    if precovered {
-                        crate::arena::remembered_slot_record(slots as usize);
-                    }
-                    let valid = valid_set(classifier);
-                    let mut worklist = Vec::new();
-                    mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(
-                        header,
-                        &valid,
-                        &mut worklist,
-                        Some(&mut sticky),
-                    );
-                    // Existing coverage must never bypass child marking. A range
-                    // spanning pages must also remember the independently stored
-                    // child on its last page.
-                    for child in [first, last] {
-                        assert_ne!(
-                            crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8))
-                                & GC_FLAG_MARKED,
-                            0
-                        );
-                    }
-                    assert!(crate::arena::remembered_slot_is_set(
-                        slots.add(capacity as usize - 1) as usize
-                    ));
-                    assert_coverage(&sticky, false);
-                });
-            }
-        }
-    }
-}
-
-#[test]
-fn already_marked_children_are_remembered_in_census_and_classifier_modes() {
-    for classifier in [false, true] {
-        for malloc in [false, true] {
-            for tag in [POINTER_TAG, STRING_TAG, BIGINT_TAG] {
-                isolated(move || unsafe {
-                    let child = if malloc {
-                        alloc_tracked_test_symbol() as usize
-                    } else {
-                        young_leaf()
-                    };
-                    let (parent, _) = old_parent(tag | child as u64);
-                    let child_header = header_from_user_ptr(child as *const u8);
-                    crate::gc::mark_state::set_marked(child_header);
-                    let valid = valid_set(classifier);
-                    assert!(valid.contains(&child));
-                    assert!(!mark::mark_field_into_worklist(
-                        tag | child as u64,
-                        &valid,
-                        &mut Vec::new(),
-                        false
-                    ));
-                    assert_coverage(&fold(parent, &valid), false);
-                });
-            }
-        }
-    }
-}
-
-#[test]
-fn conditioning_remembering_on_new_marking_loses_already_marked_coverage() {
-    isolated(|| unsafe {
-        let child = young_leaf();
-        let (parent, _) = old_parent(string_bits(child));
-        crate::gc::mark_state::set_marked(header_from_user_ptr(child as *const u8));
-        let valid = valid_set(false);
-        assert!(valid.contains(&child));
-        let _sabotage = full_mark_decode_sabotage::Guard::new(true, false);
-        assert_coverage(&fold(parent, &valid), true);
-    });
-}
-
-#[test]
-fn a_pinned_child_keeps_coverage_with_and_without_an_existing_mark() {
-    for marked in [false, true] {
-        isolated(move || unsafe {
-            let child = young_leaf();
-            let header = header_from_user_ptr(child as *const u8);
-            pin_object(header);
-            if marked {
-                crate::gc::mark_state::set_marked(header);
-            }
-            let (parent, _) = old_parent(string_bits(child));
-            let valid = valid_set(false);
-            assert_ne!((*header).gc_flags & GC_FLAG_PINNED, 0);
-            assert!(
-                !crate::gc::pin::pinned_counts_as_marked((*header).gc_flags),
-                "a pin alone is not a mark"
-            );
-            assert_coverage(&fold(parent, &valid), false);
-            unpin_object(header);
-        });
-    }
-}
-
-fn rejected_raw(classifier: bool, sabotage: bool) {
-    isolated(move || unsafe {
-        let (young, fields) = alloc_nursery_test_object(2);
-        *fields = 0;
-        *fields.add(1) = 0;
-        let raw = fields.add(1) as u64;
-        js_shadow_slot_set(1, ptr_bits(young as usize));
-        let (parent, slot) = old_parent(raw);
-        let valid = valid_set(classifier);
-        assert!(
-            !valid.contains(&(raw as usize)),
-            "the raw word is not an object start"
-        );
-        assert_eq!(decode_heap_addr(raw), raw as usize);
-        assert!(barrier::remembered_child_needs_tracking(raw as usize));
-        let _sabotage = full_mark_decode_sabotage::Guard::new(sabotage, false);
-        assert_coverage(&fold(parent, &valid), sabotage);
-        assert_eq!(
-            slot.read(),
-            raw,
-            "full marking never rewrites the rejected word"
-        );
-    });
-}
-
-#[test]
-fn rejected_raw_nursery_words_retain_coverage_in_both_membership_modes() {
-    rejected_raw(false, false);
-    rejected_raw(true, false);
-}
-
-#[test]
-fn conditioning_remembering_on_new_marking_loses_rejected_raw_coverage() {
-    rejected_raw(false, true);
-    rejected_raw(true, true);
-}
-
-#[test]
-fn a_non_arena_malloc_word_marks_raw_but_is_remembered_only_when_tagged() {
-    for raw in [false, true] {
-        isolated(move || unsafe {
-            let child = alloc_tracked_test_symbol() as usize;
-            assert!(matches!(
-                crate::arena::classify_heap_generation(child),
-                crate::arena::HeapGeneration::Unknown
-            ));
-            let bits = if raw { child as u64 } else { ptr_bits(child) };
-            let (parent, _) = old_parent(bits);
-            let valid = valid_set(false);
-            assert!(valid.contains(&child));
-            assert_eq!(decode_heap_addr(bits) != 0, !raw);
-            let sticky = fold(parent, &valid);
-            assert_ne!(
-                crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8))
-                    & GC_FLAG_MARKED,
-                0
-            );
-            assert_eq!(sticky.old_slots != 0, !raw);
-            assert!(sticky.external_pages.is_empty());
-        });
-    }
-}
-
-#[test]
-fn a_folded_already_marked_edge_keeps_its_payload_across_two_copying_minors() {
-    isolated(|| unsafe {
-        let _tenuring = crate::gc::tenuring::set_survivals_for_test(
-            crate::gc::tenuring::GC_TENURING_SURVIVALS_MAX,
-        );
-        let text = b"full-mark-to-next-minor";
-        let child = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32) as usize;
-        assert!(crate::arena::pointer_in_nursery(child));
-        let (parent, slot) = old_parent(string_bits(child));
-        crate::gc::mark_state::set_marked(header_from_user_ptr(child as *const u8));
-        let sticky = fold(parent, &valid_set(false));
-        assert_coverage(&sticky, false);
-        clear_marks();
-        for _ in 0..2 {
-            let before = slot.read();
-            let trace = collect_minor_trace(GcTriggerKind::Direct);
-            assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-            assert_ne!(
-                slot.read(),
-                before,
-                "the sole child edge must actually move"
-            );
-            assert_string_bytes(
-                (slot.read() & POINTER_MASK) as *const crate::StringHeader,
-                text,
-            );
-        }
-    });
 }
 
 #[test]
@@ -428,212 +211,6 @@ impl Drop for ObserverScope {
         OBSERVER_CHILD.with(|child| child.set(0));
     }
 }
-fn changing_observer_parent(sabotage: bool, malloc: bool) {
-    isolated(move || unsafe {
-        let child = young_leaf();
-        let (parent, slot) = if malloc {
-            malloc_parent(ptr_bits(7))
-        } else {
-            old_parent(ptr_bits(7))
-        };
-        OBSERVER_SLOT.with(|value| value.set(slot.slot));
-        OBSERVER_CHILD.with(|value| value.set(string_bits(child)));
-        OBSERVER_HITS.with(|value| value.set(0));
-        crate::gc::full_trace::perry_ffi_gc_register_pool_handle_trace(observer_phase, observer);
-        let _scope = ObserverScope;
-        crate::gc::full_trace::begin_full_trace();
-        assert!(crate::gc::full_trace::handle_trace_active());
-        let valid = valid_set(false);
-        let _sabotage = sabotage.then(full_mark_decode_sabotage::ObserverGuard::arm);
-        let sticky = fold(parent, &valid);
-        assert_eq!(
-            OBSERVER_HITS.with(Cell::get),
-            1,
-            "observer subject must execute in both arms"
-        );
-        assert_eq!(slot.read(), string_bits(child));
-        assert_ne!(
-            crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) & GC_FLAG_MARKED,
-            0
-        );
-        assert_coverage(&sticky, sabotage);
-    });
-}
-
-fn changing_observer(sabotage: bool) {
-    changing_observer_parent(sabotage, false);
-}
-
-#[test]
-fn malloc_full_mark_records_foreign_observer_rewrites() {
-    changing_observer_parent(false, true);
-}
-
-#[test]
-fn foreign_observer_changes_are_remembered_from_the_post_mark_word() {
-    changing_observer(false);
-}
-
-#[test]
-fn an_active_foreign_observer_cannot_observe_string_words() {
-    for classifier in [false, true] {
-        isolated(move || unsafe {
-            let array = crate::array::js_array_alloc_canonical_keys(8, true, false);
-            let first = young_leaf();
-            let last = young_leaf();
-            crate::array::note_array_slot(array, 0, string_bits(first));
-            crate::array::note_array_slot(array, 7, string_bits(last));
-            (*array).length = 8;
-            let header = header_from_user_ptr(array.cast());
-            crate::gc::mark_state::set_marked(header);
-            OBSERVER_HITS.with(|value| value.set(0));
-            crate::gc::full_trace::perry_ffi_gc_register_pool_handle_trace(
-                observer_phase,
-                observer,
-            );
-            let _scope = ObserverScope;
-            crate::gc::full_trace::begin_full_trace();
-            assert!(crate::gc::full_trace::handle_trace_active());
-            let valid = valid_set(classifier);
-            assert!(!crate::gc::full_trace::observe_handle(
-                string_bits(first),
-                &valid
-            ));
-            let sticky = fold(header, &valid);
-            assert_eq!(OBSERVER_HITS.with(Cell::get), 0);
-            for child in [first, last] {
-                assert_ne!(
-                    crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8))
-                        & GC_FLAG_MARKED,
-                    0
-                );
-            }
-            assert_coverage(&sticky, false);
-        });
-    }
-}
-
-#[test]
-fn a_stale_snapshot_across_a_foreign_observer_loses_coverage() {
-    changing_observer(true);
-}
-
-#[test]
-fn string_decode_keeps_the_child_descriptor_observer_gate() {
-    for negative in [false, true] {
-        isolated(move || unsafe {
-            // Word tags are not an object-class proof. Even a string-tagged edge
-            // must queue a pointer-free payload when a handle observer is active.
-            let (array, _) = alloc_old_test_array(1);
-            layout_init_pointer_free(array.cast());
-            let child_header = header_from_user_ptr(array.cast());
-            assert!(gc_object_yields_no_child_slots(child_header));
-            let (parent, _) = old_parent(string_bits(array as usize));
-            crate::gc::full_trace::perry_ffi_gc_register_pool_handle_trace(
-                observer_phase,
-                observer,
-            );
-            let _scope = ObserverScope;
-            crate::gc::full_trace::begin_full_trace();
-            let _control = negative.then(mark::zero_slot_skip_sabotage::Guard::arm);
-            let mut sticky = StickyRememberedSet::default();
-            let mut worklist = Vec::new();
-            mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(
-                parent,
-                &valid_set(false),
-                &mut worklist,
-                Some(&mut sticky),
-            );
-            // The sabotaged control must drop the child (a panic, observed
-            // from a child process); the shipped walk must keep it.
-            if negative {
-                let verdict = crate::test_support::child_unwind(|| {
-                    assert!(worklist.contains(&child_header));
-                });
-                assert!(verdict.is_err());
-            } else {
-                assert!(worklist.contains(&child_header));
-            }
-        });
-    }
-}
-
-#[test]
-fn shared_scalar_storage_skips_handle_words_but_ordinary_arrays_keep_observers() {
-    for shared in [false, true] {
-        isolated(move || unsafe {
-            let (array, slots) = if shared {
-                let array = crate::array::js_array_alloc_canonical_keys(8, false, false);
-                (array, crate::array::array_elements_ptr(array))
-            } else {
-                let (array, slots) = alloc_old_test_array(8);
-                layout_init_pointer_free(array.cast());
-                (array, slots)
-            };
-            *slots = if shared {
-                crate::value::INTERNAL_WORD_TAG | 1
-            } else {
-                ptr_bits(7)
-            };
-            (*array).length = 1;
-            let child = young_leaf();
-            OBSERVER_CHILD.with(|value| value.set(string_bits(child)));
-            OBSERVER_HITS.with(|value| value.set(0));
-            crate::gc::full_trace::perry_ffi_gc_register_pool_handle_trace(
-                observer_phase,
-                non_mutating_observer,
-            );
-            let _scope = ObserverScope;
-            crate::gc::full_trace::begin_full_trace();
-            let (parent, _) = old_parent(ptr_bits(array as usize));
-            let valid = valid_set(false);
-            let mut sticky = StickyRememberedSet::default();
-            let mut worklist = Vec::new();
-            mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(
-                parent,
-                &valid,
-                &mut worklist,
-                Some(&mut sticky),
-            );
-            let header = header_from_user_ptr(array.cast());
-            assert_ne!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
-            assert_eq!(worklist.contains(&header), !shared);
-            if !shared {
-                mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(
-                    header,
-                    &valid,
-                    &mut Vec::new(),
-                    Some(&mut sticky),
-                );
-                assert_ne!(
-                    crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8))
-                        & GC_FLAG_MARKED,
-                    0
-                );
-            }
-            assert_eq!(OBSERVER_HITS.with(Cell::get), usize::from(!shared));
-        });
-    }
-}
-
-#[test]
-fn a_non_array_shared_bit_does_not_suppress_its_foreign_observer() {
-    isolated(|| unsafe {
-        let child = young_leaf();
-        let (parent, slot) = old_parent(ptr_bits(7));
-        (*parent).gc_flags |= GC_FLAG_SHAPE_SHARED;
-        assert!(crate::gc::full_trace::object_words_may_name_handles(parent));
-        OBSERVER_SLOT.with(|value| value.set(slot.slot));
-        OBSERVER_CHILD.with(|value| value.set(string_bits(child)));
-        OBSERVER_HITS.with(|value| value.set(0));
-        crate::gc::full_trace::perry_ffi_gc_register_pool_handle_trace(observer_phase, observer);
-        let _scope = ObserverScope;
-        crate::gc::full_trace::begin_full_trace();
-        let sticky = fold(parent, &valid_set(false));
-        assert_eq!(OBSERVER_HITS.with(Cell::get), 1);
-        assert_coverage(&sticky, false);
-    });
-}
 
 #[test]
 fn a_foreign_handle_cannot_be_declared_shared_key_metadata() {
@@ -652,54 +229,130 @@ fn a_foreign_handle_cannot_be_declared_shared_key_metadata() {
     });
 }
 
-extern "C" fn passive_observer(
-    _bits: u64,
-    _mark: extern "C" fn(u64, *mut c_void),
-    _ctx: *mut c_void,
-) -> bool {
-    false
+/// One real full with the pool observer installed and `parent` as the only
+/// root. Returns the observer's calls and whether the cell it names survived.
+unsafe fn observed_full(parent: usize) -> (usize, bool) {
+    let child = young_leaf();
+    let dead = young_leaf();
+    js_shadow_slot_set(0, ptr_bits(parent));
+    js_shadow_slot_set(1, 0);
+    OBSERVER_CHILD.with(|value| value.set(string_bits(child)));
+    OBSERVER_HITS.with(|value| value.set(0));
+    crate::gc::full_trace::perry_ffi_gc_register_pool_handle_trace(
+        observer_phase,
+        non_mutating_observer,
+    );
+    let _scope = ObserverScope;
+    full_collection_precise();
+    assert!(cell_generation(parent).is_some(), "the root lost its cell");
+    assert!(
+        cell_generation(dead).is_none(),
+        "premise: a full collection ran and freed an unnamed cell"
+    );
+    (
+        OBSERVER_HITS.with(Cell::get),
+        cell_generation(child).is_some(),
+    )
 }
 
-/// A young large container is promoted in place by the sweep that follows the
-/// full mark, so the mark records its young children as an old parent's: as
-/// bare old pages. An active foreign observer moves the visit onto the
-/// observer path, which must keep that custody. Recorded as owner-qualified
-/// external entries instead, the edges are invisible to array growth, which
-/// inherits only old-page coverage, and the grown copy's young children go
-/// unremembered.
+/// An old array whose layout says "no pointers", holding one pool handle.
+unsafe fn pointer_free_array_with_handle() -> usize {
+    let (array, slots) = alloc_old_test_array(1);
+    *slots = ptr_bits(7);
+    layout_init_pointer_free(array.cast());
+    assert!(gc_object_yields_no_child_slots(header_from_user_ptr(
+        array.cast()
+    )));
+    array as usize
+}
+
+/// A pointer-free payload has no heap edge, so the mark may skip it, unless a
+/// handle observer is active: then its numeric words can name native handles.
+/// The tag of the edge that reaches the array proves nothing about its class.
+/// Red control: the armed twin below (the gate in `mark_decoded_field_edge`
+/// ignored), which loses the cell the observer names.
 #[test]
-fn an_active_observer_keeps_a_young_large_containers_edges_as_old_pages() {
+fn a_full_shows_a_pointer_free_arrays_handle_words_to_the_observer() {
+    for tag in [ptr_bits as fn(usize) -> u64, string_bits] {
+        for ignore_gate in [false, true] {
+            isolated(move || unsafe {
+                let array = pointer_free_array_with_handle();
+                let (parent, fields) = alloc_old_test_object(1);
+                *fields = tag(array);
+                layout_note_slot(parent as usize, 0, tag(array));
+                let _control = ignore_gate.then(mark::zero_slot_skip_sabotage::Guard::arm);
+                assert_eq!(
+                    observed_full(parent as usize),
+                    if ignore_gate { (0, false) } else { (1, true) },
+                    "gate ignored: {ignore_gate}"
+                );
+                assert!(cell_generation(array).is_some());
+            });
+        }
+    }
+}
+
+/// Shared shape storage holds keys and scalar attributes, never a handle, so
+/// an active observer is not called for it. Red control: return true from
+/// `full_trace::object_words_may_name_handles`.
+#[test]
+fn a_full_does_not_show_shared_scalar_storage_to_the_observer() {
     isolated(|| unsafe {
-        let container = crate::array::js_array_alloc(20_000);
-        assert!(
-            crate::arena::is_young_large_owner(container as usize),
-            "fixture: the container must be a young large owner"
-        );
-        let child = crate::array::js_array_alloc(2);
-        crate::array::js_array_set_f64_extend(
-            container,
-            3,
-            f64::from_bits(ptr_bits(child as usize)),
-        );
-        let header = header_from_user_ptr(container.cast());
-        assert!(crate::gc::full_trace::object_words_may_name_handles(header));
-        crate::gc::full_trace::perry_ffi_gc_register_pool_handle_trace(
-            observer_phase,
-            passive_observer,
-        );
-        let _scope = ObserverScope;
-        crate::gc::full_trace::begin_full_trace();
-        assert!(crate::gc::full_trace::handle_trace_active());
-        let sticky = fold(header, &valid_set(false));
-        let slot = crate::array::array_elements_ptr(container) as usize + 3 * 8;
-        let page = crate::arena::generation_page_for_addr(slot);
-        // A young large container has no slot bitmap: its edge is an owner
-        // entry, and growth from it replays values (no bit copy from a
-        // source without bits), so the owner form loses nothing.
-        assert!(
-            crate::arena::remembered_slot_is_set(slot)
-                || sticky.external_pages.iter().any(|&(_, p)| p == page),
-            "the young child's slot must be covered"
-        );
+        let array = crate::array::js_array_alloc_canonical_keys(8, false, false);
+        *crate::array::array_elements_ptr(array) = crate::value::INTERNAL_WORD_TAG | 1;
+        (*array).length = 1;
+        let header = header_from_user_ptr(array.cast());
+        assert_ne!((*header).gc_flags & GC_FLAG_SHAPE_SHARED, 0);
+        assert!(!crate::gc::full_trace::object_words_may_name_handles(
+            header
+        ));
+        assert_eq!(observed_full(array as usize), (0, false));
     });
+}
+
+/// The shared bit means "shape storage" on arrays only. Red control: drop the
+/// `gc_type_is_not_array!` term of `full_trace::object_words_may_name_handles`.
+#[test]
+fn a_full_observes_an_object_that_carries_the_shared_bit() {
+    isolated(|| unsafe {
+        let (parent, fields) = alloc_old_test_object(1);
+        *fields = ptr_bits(7);
+        layout_note_slot(parent as usize, 0, ptr_bits(7));
+        (*header_from_user_ptr(parent.cast())).gc_flags |= GC_FLAG_SHAPE_SHARED;
+        assert_eq!(observed_full(parent as usize), (1, true));
+    });
+}
+
+/// String words are heap edges, never handles: the observer is not asked and
+/// the strings live. Red control: return true from
+/// `full_trace::is_pool_handle_word` (the observer rejects any other word).
+#[test]
+fn a_full_keeps_string_words_and_does_not_show_them_to_the_observer() {
+    for shared in [false, true] {
+        isolated(move || unsafe {
+            let array = if shared {
+                let array = crate::array::js_array_alloc_canonical_keys(2, true, false);
+                (*array).length = 2;
+                array
+            } else {
+                alloc_old_test_array(2).0
+            };
+            js_shadow_slot_set(0, ptr_bits(array as usize));
+            let kept = [young_leaf(), young_leaf()];
+            for (index, &string) in kept.iter().enumerate() {
+                let bits = string_bits(string);
+                *crate::array::array_elements_ptr(array).add(index) = bits;
+                crate::array::note_array_slot(array, index, bits);
+                runtime_write_barrier_slot(
+                    array as usize,
+                    crate::array::array_elements_ptr(array).add(index) as usize,
+                    bits,
+                );
+            }
+            assert_eq!(observed_full(array as usize), (0, false));
+            for string in kept {
+                assert!(cell_generation(string).is_some(), "shared: {shared}");
+            }
+        });
+    }
 }

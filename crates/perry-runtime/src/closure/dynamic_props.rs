@@ -180,10 +180,7 @@ pub fn is_closure_ptr(ptr: usize) -> bool {
     if !ptr.is_multiple_of(std::mem::align_of::<ClosureHeader>()) {
         return false;
     }
-    let in_arena = !matches!(
-        crate::arena::classify_heap_generation(ptr),
-        crate::arena::HeapGeneration::Unknown
-    );
+    let in_arena = crate::arena::classify_cell_base(ptr).is_some();
     let tracked_header = if in_arena {
         None
     } else {

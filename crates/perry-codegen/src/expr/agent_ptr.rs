@@ -651,6 +651,7 @@ console.log(any.size);
             for line in body.lines() {
                 let Some((slot, family)) = line
                     .trim()
+                    .trim_end_matches(crate::function::ir_line::GC_LEAF)
                     .strip_suffix(')')
                     .and_then(|l| l.split_once(" = call ptr @perry_intrinsic_proto(i32 "))
                 else {

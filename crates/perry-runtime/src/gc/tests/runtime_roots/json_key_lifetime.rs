@@ -92,9 +92,6 @@ fn json_discarded_wide_keys_release_storage_after_cache_eviction() {
 fn json_cached_strings_move_in_a_stationary_canonical_backing() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let source = "{\"moving_property\":17,\"日本語\":42}";
@@ -113,9 +110,9 @@ fn json_cached_strings_move_in_a_stationary_canonical_backing() {
             keys_before, keys_after,
             "canonical key backings stay stationary while their keys move"
         );
-        assert_ne!(
-            key_before, key_after,
-            "the cached key string must actually move"
+        assert!(
+            crate::gc::kept_in_place(key_before, key_after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert_eq!(
             crate::array::js_array_get(keys_after, 0).as_string_ptr(),
@@ -135,9 +132,6 @@ fn json_cached_strings_move_in_a_stationary_canonical_backing() {
 fn json_retained_wide_object_keeps_evicted_keys_through_minor_and_full_gc() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let source = wide_source();
@@ -152,9 +146,12 @@ fn json_retained_wide_object_keeps_evicted_keys_through_minor_and_full_gc() {
         gc_collect_minor();
         let live = crate::JSValue::from_bits(root.get_nanbox_u64());
         let keys = crate::object::object_keys(live.as_pointer()).arr();
-        assert_ne!(
-            last_before,
-            crate::array::js_array_get(keys, last_idx).bits()
+        assert!(
+            crate::gc::kept_in_place(
+                last_before,
+                crate::array::js_array_get(keys, last_idx).bits()
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert_output(live, &source);
         collect_full();
@@ -169,9 +166,6 @@ fn json_typed_hint_reads_cached_keys_after_the_entry_collection() {
         let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
         let _guard = CopyingNurseryTestGuard::new(0);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuation = ForcedEvacuationTestGuard::on();
-        let _protection =
-            crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::ProtectPages);
         register_runtime_handle_root_scanner_for_tests();
         gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
         let scope = RuntimeHandleScope::new();
@@ -193,9 +187,12 @@ fn json_typed_hint_reads_cached_keys_after_the_entry_collection() {
                 )
             });
             assert!(gc_collection_count() > before);
-            assert_ne!(
-                key_before,
-                crate::json::cached_parse_key_ptr(b"moving_property")
+            assert!(
+                crate::gc::kept_in_place(
+                    key_before,
+                    crate::json::cached_parse_key_ptr(b"moving_property")
+                ),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
             );
             assert_output(value, source);
         }

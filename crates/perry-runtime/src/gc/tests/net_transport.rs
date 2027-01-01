@@ -110,7 +110,7 @@ extern "C" fn link_sink(completion: *const NetCompletion) {
         0,
         "a link route marks its completions"
     );
-    let link = OwnerLink(c.id as usize);
+    let link = OwnerLink::of_token(c.id as usize);
     // SAFETY: the dispatched completion's ref keeps the cell alive.
     let owner = unsafe { np::link_event_owner(link) }.map(f64::to_bits);
     if c.kind == NET_ACCEPT && INSTALL_ACCEPTED.with(Cell::get) {
@@ -122,7 +122,7 @@ extern "C" fn link_sink(completion: *const NetCompletion) {
             transport::install_accepted(core(child.get_nanbox_f64()), child_link, completion)
                 .expect("install the accepted connection");
         }
-        CHILD.with(|slot| slot.set(child_link.0));
+        CHILD.with(|slot| slot.set(child_link.as_raw()));
     }
     let attached = owner.is_some_and(|owner| unsafe {
         np::payload_mut::<Payload>(f64::from_bits(owner), &FAMILY).is_ok_and(|payload| {
@@ -132,7 +132,7 @@ extern "C" fn link_sink(completion: *const NetCompletion) {
     EVENTS.with(|events| {
         events.borrow_mut().push(Event {
             kind: c.kind,
-            link: link.0,
+            link: link.as_raw(),
             owner,
             bytes: if (c.kind == NET_DATA || c.kind == NET_ATTEMPT) && c.len != 0 {
                 unsafe { std::slice::from_raw_parts(c.data, c.len) }.to_vec()
@@ -146,13 +146,13 @@ extern "C" fn link_sink(completion: *const NetCompletion) {
         })
     });
     let (trigger, victim) = CLOSE_ON_CLOSED.with(Cell::get);
-    if c.kind == NET_CLOSED && link.0 == trigger {
+    if c.kind == NET_CLOSED && link.as_raw() == trigger {
         CLOSE_ON_CLOSED.with(|pair| pair.set((0, 0)));
-        assert!(destroy(OwnerLink(victim)));
+        assert!(destroy(OwnerLink::of_token(victim)));
     }
     if c.kind == NET_CLOSED && TICK_ON_CLOSED.with(Cell::get) {
         let tick = crate::closure::js_closure_alloc(crate::fn_info!(unwind log_tick, 0), 1);
-        crate::closure::js_closure_set_capture_f64(tick, 0, link.0 as f64);
+        crate::closure::js_closure_set_capture_f64(tick, 0, link.as_raw() as f64);
         crate::builtins::js_queue_next_tick(tick as i64);
     }
     if c.kind == NET_ATTEMPT
@@ -192,7 +192,7 @@ fn core(value: f64) -> *mut TransportCore {
 }
 
 fn cell(link: OwnerLink) -> *mut crate::native_handle::NativeHandleHeader {
-    link.0 as *mut crate::native_handle::NativeHandleHeader
+    link.as_raw() as *mut crate::native_handle::NativeHandleHeader
 }
 
 fn refs(link: OwnerLink) -> u32 {
@@ -215,7 +215,7 @@ fn count(kind: i32, link: OwnerLink) -> usize {
         events
             .borrow()
             .iter()
-            .filter(|e| e.kind == kind && e.link == link.0)
+            .filter(|e| e.kind == kind && e.link == link.as_raw())
             .count()
     })
 }
@@ -226,7 +226,7 @@ fn last(kind: i32, link: OwnerLink) -> Option<Event> {
             .borrow()
             .iter()
             .rev()
-            .find(|e| e.kind == kind && e.link == link.0)
+            .find(|e| e.kind == kind && e.link == link.as_raw())
             .cloned()
     })
 }
@@ -307,109 +307,6 @@ fn destroy(link: OwnerLink) -> bool {
     closed
 }
 
-/// N1 (runtime half) + rule 2: a payload holding a driver handle, with no JS
-/// reference, survives full and moving collections until the handle's
-/// terminal `Closed` is dispatched; the accept on the way reaches the same
-/// owner and installs into a child that is itself kept by its handle.
-#[test]
-fn n1_a_handle_holding_payload_lives_until_its_closed_is_dispatched() {
-    let Some(_isolated) = crate::test_support::isolated_process_guard() else {
-        return;
-    };
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _fixture = Fixture::start();
-    let _no_stack = ConservativeScanDisabledGuard::new();
-    let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let scope = RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(fresh());
-    let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
-    let addr = unsafe {
-        let c = core(value.get_nanbox_f64());
-        let addr = transport::tcp_listen(c, link, "127.0.0.1:0".parse().unwrap(), 16, false, true)
-            .expect("listen");
-        transport::accept_start(c, link).expect("accept");
-        addr
-    };
-    assert!(crate::turnloop_net::live_handles() >= 1);
-    drop(scope);
-    // Prove marking reaches the unreferenced owner through the pinned cell:
-    // after a sweep, a stale-but-not-reused owner would otherwise look alive.
-    let owner_addr =
-        (unsafe { np::link_event_owner(link) }.unwrap().to_bits() & POINTER_MASK) as usize;
-    clear_marks();
-    clear_mark_seeds();
-    let valid_ptrs = build_valid_pointer_set();
-    mark_mutable_registered_roots(&valid_ptrs);
-    drain_incremental_mark_barrier_seeds(&valid_ptrs);
-    assert_ne!(
-        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(owner_addr as *const u8)) }
-            & GC_FLAG_MARKED,
-        0,
-        "the pinned cell must mark its otherwise unreferenced owner"
-    );
-    clear_marks();
-    clear_mark_seeds();
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-    assert!(trace.copying_nursery.eligible);
-    full();
-    full();
-    assert_eq!(
-        DROPS.load(Ordering::SeqCst),
-        0,
-        "a payload holding a driver handle must survive every collection"
-    );
-    assert_eq!(refs(link), 1, "the installed handle holds exactly one ref");
-    let before_finalized = finalized();
-
-    INSTALL_ACCEPTED.with(|f| f.set(true));
-    let _client = std::net::TcpStream::connect(addr).expect("connect to the listener");
-    assert!(
-        pump_until(|| count(NET_ACCEPT, link) == 1),
-        "the accept must reach the unreferenced listener"
-    );
-    let accept = last(NET_ACCEPT, link).unwrap();
-    assert_eq!(
-        accept.owner,
-        unsafe { np::link_event_owner(link) }.map(f64::to_bits)
-    );
-    let child = OwnerLink(CHILD.with(Cell::get));
-    assert_ne!(child.0, 0, "the sink installed the connection");
-    assert_eq!(refs(child), 1, "the accepted handle pins its own payload");
-    full();
-    assert_eq!(DROPS.load(Ordering::SeqCst), 0);
-
-    // Rule 3: close moves each handle into the driver's close, and the
-    // payload is released at once; the cell stays while the Closed is owed.
-    assert!(destroy(link));
-    assert!(destroy(child));
-    assert_eq!(DROPS.load(Ordering::SeqCst), 2, "release drops T now");
-    assert_eq!(
-        refs(link),
-        2,
-        "the owed Closed and its close-phase entry keep refs after release"
-    );
-    full();
-    assert_eq!(finalized(), before_finalized, "no cell dies while owed");
-    assert!(
-        pump_until(|| count(NET_CLOSED, link) == 1 && count(NET_CLOSED, child) == 1),
-        "both Closed completions must be dispatched"
-    );
-    assert!(last(NET_CLOSED, link).unwrap().owner.is_some());
-    assert_eq!(refs(link), 0);
-    assert_eq!(refs(child), 0);
-    full();
-    assert_eq!(
-        finalized(),
-        before_finalized + 2,
-        "after the last terminal completion the cycles are garbage"
-    );
-    assert_eq!(
-        DROPS.load(Ordering::SeqCst),
-        2,
-        "the drop ran exactly once each"
-    );
-}
-
 fn listener(value: f64) -> (OwnerLink, std::net::SocketAddr) {
     let link = np::owner_link(value, &FAMILY).unwrap();
     // SAFETY: the payload is OPEN on this thread.
@@ -444,9 +341,9 @@ fn a_failed_accept_leaves_the_listener_accepting() {
     let client = std::net::TcpStream::connect(addr).unwrap();
     let port = client.local_addr().unwrap().port();
     let arrived = || {
-        let child = OwnerLink(CHILD.with(Cell::get));
+        let child = OwnerLink::of_token(CHILD.with(Cell::get));
         // SAFETY: a child the sink installed stays open in this test.
-        child.0 != 0
+        child.as_raw() != 0
             && unsafe { np::link_event_owner(child) }.is_some_and(|owner| {
                 // SAFETY: as above.
                 unsafe { transport::peer_addr(core(owner), child) }
@@ -587,7 +484,7 @@ fn n8_a_route_store_keeps_the_same_multishot_read() {
     INSTALL_ACCEPTED.with(|flag| flag.set(true));
     let mut peer = std::net::TcpStream::connect(addr).unwrap();
     assert!(pump_until(|| CHILD.with(Cell::get) != 0));
-    let child = OwnerLink(CHILD.with(Cell::get));
+    let child = OwnerLink::of_token(CHILD.with(Cell::get));
     let owner = scope.root_nanbox_f64(unsafe { np::link_event_owner(child) }.unwrap());
     unsafe {
         let c = core(owner.get_nanbox_f64());
@@ -605,7 +502,7 @@ fn n8_a_route_store_keeps_the_same_multishot_read() {
     assert!(pump_until(|| EVENTS.with(|events| events
         .borrow()
         .iter()
-        .filter(|e| e.link == child.0)
+        .filter(|e| e.link == child.as_raw())
         .map(|e| e.bytes.len())
         .sum::<usize>()
         >= 16)));
@@ -613,7 +510,7 @@ fn n8_a_route_store_keeps_the_same_multishot_read() {
         let events = events.borrow();
         let reads: Vec<_> = events
             .iter()
-            .filter(|e| e.link == child.0 && e.kind == NET_DATA)
+            .filter(|e| e.link == child.as_raw() && e.kind == NET_DATA)
             .collect();
         assert!(
             reads.iter().all(|e| e.rerouted),
@@ -654,7 +551,7 @@ fn n9_a_stale_resolve_leaves_the_new_plan_and_backlog_alone() {
     // Capture the pending resolve op while the state the assert above pins is
     // in force; the kernel would otherwise deliver this completion at an
     // arbitrary moment (#12994).
-    let cell = link.0;
+    let cell = link.as_raw();
     let stale_op = unsafe { transport::pending_resolve_for_test(cell) }
         .expect("the resolving socket still owes one pending resolve op");
     assert!(
@@ -829,7 +726,7 @@ fn a_pending_connect_holds_writes_and_end_until_its_addresses_arrive() {
     }));
     let order: Vec<(i32, u64)> = EVENTS.with(|events| {
         let events = events.borrow();
-        let ours = events.iter().filter(|e| e.link == link.0);
+        let ours = events.iter().filter(|e| e.link == link.as_raw());
         ours.map(|e| (e.kind, e.user)).collect()
     });
     use crate::turnloop_net::{NET_SHUTDOWN, NET_WROTE};
@@ -903,7 +800,7 @@ fn the_close_phase_delivers_newest_first_with_each_closes_ticks() {
     let expected: Vec<_> = links
         .iter()
         .rev()
-        .flat_map(|link| [(NET_CLOSED, link.0), (TICK, link.0)])
+        .flat_map(|link| [(NET_CLOSED, link.as_raw()), (TICK, link.as_raw())])
         .collect();
     assert_eq!(closed_and_ticks(), expected);
     assert!(pump_until(|| links.iter().all(|&link| refs(link) == 0)));
@@ -920,7 +817,7 @@ fn a_close_started_by_the_close_phase_waits_for_the_next_one() {
     let [first, second, victim] = [(); 3].map(|()| resolving_socket(&scope));
     assert!(destroy(first));
     assert!(destroy(second));
-    CLOSE_ON_CLOSED.with(|pair| pair.set((first.0, victim.0)));
+    CLOSE_ON_CLOSED.with(|pair| pair.set((first.as_raw(), victim.as_raw())));
     crate::turnloop_net::close_phase();
     let closed = || {
         EVENTS.with(|events| {
@@ -932,13 +829,13 @@ fn a_close_started_by_the_close_phase_waits_for_the_next_one() {
                 .collect::<Vec<_>>()
         })
     };
-    assert_eq!(closed(), [second.0, first.0]);
+    assert_eq!(closed(), [second.as_raw(), first.as_raw()]);
     assert!(
         crate::turnloop_net::close_ready(),
         "the victim's close is owed"
     );
     crate::turnloop_net::close_phase();
-    assert_eq!(closed(), [second.0, first.0, victim.0]);
+    assert_eq!(closed(), [second.as_raw(), first.as_raw(), victim.as_raw()]);
     assert!(pump_until(|| [first, second, victim]
         .iter()
         .all(|&link| refs(link) == 0)));
@@ -1005,7 +902,7 @@ fn the_close_phase_turn_leaves_other_completions_for_the_poll_phase() {
     INSTALL_ACCEPTED.with(|flag| flag.set(true));
     let mut peer = std::net::TcpStream::connect(addr).unwrap();
     assert!(pump_until(|| CHILD.with(Cell::get) != 0));
-    let reader = OwnerLink(CHILD.with(Cell::get));
+    let reader = OwnerLink::of_token(CHILD.with(Cell::get));
     let reader_owner = scope.root_nanbox_f64(unsafe { np::link_event_owner(reader) }.unwrap());
     unsafe { transport::read_start(core(reader_owner.get_nanbox_f64()), reader).unwrap() };
     let closing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1025,7 +922,8 @@ fn the_close_phase_turn_leaves_other_completions_for_the_poll_phase() {
     for _ in 0..2000 {
         crate::turnloop_net::close_phase();
         assert_eq!(count(NET_DATA, reader), 0, "a close phase delivered data");
-        data_staged |= crate::event_pump::staged_for_test(reader.0, transport::link_cell) > 0;
+        data_staged |=
+            crate::event_pump::staged_for_test(reader.as_raw(), transport::link_cell) > 0;
         if data_staged && count(NET_CLOSED, link) == 1 {
             break;
         }
@@ -1077,7 +975,7 @@ fn a_closed_handles_staged_read_does_not_hold_its_closed_back() {
     );
     assert_eq!(count(NET_DATA, link), 0);
     assert_eq!(
-        crate::event_pump::staged_for_test(link.0, transport::link_cell),
+        crate::event_pump::staged_for_test(link.as_raw(), transport::link_cell),
         0
     );
     assert_eq!(refs(link), 0);
@@ -1105,7 +1003,7 @@ fn a_closed_behind_its_sockets_staged_completion_keeps_the_cell() {
     INSTALL_ACCEPTED.with(|flag| flag.set(true));
     let mut peer = std::net::TcpStream::connect(addr).unwrap();
     assert!(pump_until(|| CHILD.with(Cell::get) != 0));
-    let reader = OwnerLink(CHILD.with(Cell::get));
+    let reader = OwnerLink::of_token(CHILD.with(Cell::get));
     let owner = scope.root_nanbox_f64(unsafe { np::link_event_owner(reader) }.unwrap());
     unsafe { transport::read_start(core(owner.get_nanbox_f64()), reader).unwrap() };
     peer.write_all(b"before close").unwrap();
@@ -1113,7 +1011,7 @@ fn a_closed_behind_its_sockets_staged_completion_keeps_the_cell() {
     assert!(destroy(reader));
     for _ in 0..100 {
         crate::turnloop_net::close_phase();
-        let staged = crate::event_pump::staged_for_test(reader.0, transport::link_cell);
+        let staged = crate::event_pump::staged_for_test(reader.as_raw(), transport::link_cell);
         assert!(
             staged == 0 || refs(reader) > 0,
             "a staged completion names a cell nothing pins"
@@ -1259,10 +1157,12 @@ fn n10_a_moved_owner_still_receives_its_events() {
         addr
     };
     let before = value.get_nanbox_f64().to_bits();
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-    assert!(trace.copying_nursery.eligible);
+    collect_minor_trace(GcTriggerKind::MallocCount);
     let moved = value.get_nanbox_f64().to_bits();
-    assert_ne!(before, moved, "the fixture must move its owner");
+    assert!(
+        crate::gc::kept_in_place(before, moved),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let _client = std::net::TcpStream::connect(addr).unwrap();
     assert!(pump_until(|| count(NET_ACCEPT, link) == 1));
     assert_eq!(
@@ -1295,6 +1195,7 @@ fn n6_teardown_discards_owed_completions_without_dispatch() {
                 .unwrap();
         }
         assert!(destroy(link));
+        drop(value);
         drop(scope);
         assert_eq!(DROPS.load(Ordering::SeqCst), 1);
         // The agent's teardown sets the discard rule before its last turns.
@@ -1304,7 +1205,10 @@ fn n6_teardown_discards_owed_completions_without_dispatch() {
             "the owed Closed must arrive during teardown, or the witness is vacuous"
         );
         crate::event_pump::shutdown_agent_loop();
-        (count(NET_CLOSED, link), transport::discarded_for_test())
+        let seen = (count(NET_CLOSED, link), transport::discarded_for_test());
+        // The thread's end point owns the release, as in `agent::retire_agent`.
+        crate::native_handle::release_thread_handles();
+        seen
     })
     .join()
     .unwrap();
@@ -1313,7 +1217,7 @@ fn n6_teardown_discards_owed_completions_without_dispatch() {
     assert_eq!(
         finalized(),
         before + 1,
-        "the worker heap teardown finalizes the pinned cell"
+        "the worker's end point finalizes the pinned cell"
     );
 }
 
@@ -1346,6 +1250,99 @@ fn the_net_abi_digest_folds_the_transport_core_block() {
         "the reserved block must match the core exactly on this platform"
     );
     assert_eq!(std::mem::offset_of!(Payload, core), 0, "core first");
+}
+
+/// N1 (runtime half) + rule 2: a payload holding a driver handle, with no JS
+/// reference, survives full and moving collections until the handle's
+/// terminal `Closed` is dispatched; the accept on the way reaches the same
+/// owner and installs into a child that is itself kept by its handle.
+#[test]
+fn n1_a_handle_holding_payload_lives_until_its_closed_is_dispatched() {
+    let Some(_isolated) = crate::test_support::isolated_process_guard() else {
+        return;
+    };
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _fixture = Fixture::start();
+    let _no_stack = ConservativeScanDisabledGuard::new();
+    let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let scope = RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(fresh());
+    let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
+    let addr = unsafe {
+        let c = core(value.get_nanbox_f64());
+        let addr = transport::tcp_listen(c, link, "127.0.0.1:0".parse().unwrap(), 16, false, true)
+            .expect("listen");
+        transport::accept_start(c, link).expect("accept");
+        addr
+    };
+    assert!(crate::turnloop_net::live_handles() >= 1);
+    drop(value);
+    drop(scope);
+    // The pinned cell is the only name of the owner: a collection that reaches the owner went through it.
+    let owner_addr =
+        (unsafe { np::link_event_owner(link) }.unwrap().to_bits() & POINTER_MASK) as usize;
+    let _ = gc_collect_minor();
+    assert!(
+        crate::gc::collection_reached(owner_addr),
+        "the pinned cell must keep its otherwise unreferenced owner through a young collection"
+    );
+    full();
+    full();
+    assert_eq!(
+        DROPS.load(Ordering::SeqCst),
+        0,
+        "a payload holding a driver handle must survive every collection"
+    );
+    assert_eq!(refs(link), 1, "the installed handle holds exactly one ref");
+    let before_finalized = finalized();
+
+    INSTALL_ACCEPTED.with(|f| f.set(true));
+    let _client = std::net::TcpStream::connect(addr).expect("connect to the listener");
+    assert!(
+        pump_until(|| count(NET_ACCEPT, link) == 1),
+        "the accept must reach the unreferenced listener"
+    );
+    let accept = last(NET_ACCEPT, link).unwrap();
+    assert_eq!(
+        accept.owner,
+        unsafe { np::link_event_owner(link) }.map(f64::to_bits)
+    );
+    let child = OwnerLink::of_token(CHILD.with(Cell::get));
+    assert_ne!(child.as_raw(), 0, "the sink installed the connection");
+    assert_eq!(refs(child), 1, "the accepted handle pins its own payload");
+    full();
+    assert_eq!(DROPS.load(Ordering::SeqCst), 0);
+
+    // Rule 3: close moves each handle into the driver's close, and the
+    // payload is released at once; the cell stays while the Closed is owed.
+    assert!(destroy(link));
+    assert!(destroy(child));
+    assert_eq!(DROPS.load(Ordering::SeqCst), 2, "release drops T now");
+    assert_eq!(
+        refs(link),
+        2,
+        "the owed Closed and its close-phase entry keep refs after release"
+    );
+    full();
+    assert_eq!(finalized(), before_finalized, "no cell dies while owed");
+    assert!(
+        pump_until(|| count(NET_CLOSED, link) == 1 && count(NET_CLOSED, child) == 1),
+        "both Closed completions must be dispatched"
+    );
+    assert!(last(NET_CLOSED, link).unwrap().owner.is_some());
+    assert_eq!(refs(link), 0);
+    assert_eq!(refs(child), 0);
+    full();
+    assert_eq!(
+        finalized(),
+        before_finalized + 2,
+        "after the last terminal completion the cycles are garbage"
+    );
+    assert_eq!(
+        DROPS.load(Ordering::SeqCst),
+        2,
+        "the drop ran exactly once each"
+    );
 }
 
 #[test]
@@ -1388,11 +1385,6 @@ fn every_net_transport_sabotage_makes_its_witness_red() {
             "n7_dropping_a_transport_payload_never_reaches_the_driver",
         ),
         (
-            "PERRY_TEST_CALLBACK_SABOTAGE",
-            "rewrite",
-            "n10_a_moved_owner_still_receives_its_events",
-        ),
-        (
             "PERRY_TEST_NET_SABOTAGE",
             "teardown_dispatch",
             "n6_teardown_discards_owed_completions_without_dispatch",
@@ -1428,7 +1420,7 @@ fn attempts(link: OwnerLink) -> Vec<(u64, String)> {
         events
             .borrow()
             .iter()
-            .filter(|e| e.kind == NET_ATTEMPT && e.link == link.0)
+            .filter(|e| e.kind == NET_ATTEMPT && e.link == link.as_raw())
             .map(|e| (e.user, String::from_utf8_lossy(&e.bytes).into_owned()))
             .collect()
     })
@@ -1535,7 +1527,7 @@ fn attempt_events(link: OwnerLink) -> Vec<Event> {
         events
             .borrow()
             .iter()
-            .filter(|e| e.kind == NET_ATTEMPT && e.link == link.0)
+            .filter(|e| e.kind == NET_ATTEMPT && e.link == link.as_raw())
             .cloned()
             .collect()
     })
@@ -1647,7 +1639,7 @@ fn a_stopped_read_releases_the_loop_and_a_restart_reads_again() {
     INSTALL_ACCEPTED.with(|flag| flag.set(true));
     let mut peer = std::net::TcpStream::connect(addr).unwrap();
     assert!(pump_until(|| CHILD.with(Cell::get) != 0));
-    let child = OwnerLink(CHILD.with(Cell::get));
+    let child = OwnerLink::of_token(CHILD.with(Cell::get));
     let owner = scope.root_nanbox_f64(unsafe { np::link_event_owner(child) }.unwrap());
     let c = || core(owner.get_nanbox_f64());
     let received = || {
@@ -1655,7 +1647,7 @@ fn a_stopped_read_releases_the_loop_and_a_restart_reads_again() {
             events
                 .borrow()
                 .iter()
-                .filter(|e| e.link == child.0 && e.kind == NET_DATA)
+                .filter(|e| e.link == child.as_raw() && e.kind == NET_DATA)
                 .flat_map(|e| e.bytes.iter().copied())
                 .collect::<Vec<_>>()
         })
@@ -1727,7 +1719,7 @@ fn accepted_after_fin(
     peer.write_all(bytes).unwrap();
     peer.shutdown(std::net::Shutdown::Write).unwrap();
     assert!(pump_until(|| CHILD.with(Cell::get) != 0));
-    (link, OwnerLink(CHILD.with(Cell::get)), peer)
+    (link, OwnerLink::of_token(CHILD.with(Cell::get)), peer)
 }
 
 /// [`pump_until`] with a check phase per iteration, which delivers an EOF
@@ -1893,7 +1885,7 @@ fn only_listening_reading_or_owed_requests_hold_the_loop() {
     INSTALL_ACCEPTED.with(|flag| flag.set(true));
     let mut peer = std::net::TcpStream::connect(addr).unwrap();
     assert!(pump_until(|| CHILD.with(Cell::get) != 0));
-    let child = OwnerLink(CHILD.with(Cell::get));
+    let child = OwnerLink::of_token(CHILD.with(Cell::get));
     unsafe { transport::set_ref(core(server.get_nanbox_f64()), link, false).unwrap() };
     assert!(
         pump_until(|| !crate::turnloop_net::loop_alive()),
@@ -2128,7 +2120,7 @@ fn a_failed_write_is_reported_after_what_the_peer_sent() {
     assert!(pump_until(|| count(NET_ERROR, link) != 0));
     let kinds: Vec<_> = EVENTS.with(|events| {
         let events = events.borrow();
-        let of_link = events.iter().filter(|e| e.link == link.0);
+        let of_link = events.iter().filter(|e| e.link == link.as_raw());
         of_link
             .filter(|e| e.kind == NET_DATA || e.kind == NET_ERROR)
             .map(|e| (e.kind, e.bytes.clone(), e.user))

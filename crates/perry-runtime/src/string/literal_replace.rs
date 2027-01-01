@@ -203,7 +203,7 @@ pub(crate) fn callable(value: &RuntimeHandle<'_>) -> bool {
 pub(crate) fn call(method: &RuntimeHandle<'_>, this: f64, arguments: &[f64]) -> f64 {
     let scope = RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);
-    let args: Vec<_> = arguments
+    let args: crate::gc::RootedSlice<'_> = arguments
         .iter()
         .map(|v| scope.root_nanbox_f64(*v))
         .collect();

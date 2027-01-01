@@ -583,13 +583,26 @@ unsafe fn prune_table(table: *mut [ArrayTailTransitionEntry; ARRAY_TAIL_TRANSITI
 /// `rotate_old_carrier_epoch_after_full_trace` for the other carrier class.
 pub(crate) fn recompute_cache_carriers_after_full_trace() {
     shapes::clear_all_cache_carriers();
+    // R-NOTE-GATE: tables without an entry name no descriptor.
+    if !tables_may_hold_entries()
+        && !crate::pheap::cmark::sabotaged2(crate::pheap::cmark::S2_EMPTYWALK)
+    {
+        return;
+    }
     with_forward(|table| unsafe { note_live_entries(table) });
     with_reverse(|table| unsafe { note_live_entries(table) });
 }
 
+/// Unit tests: the tables [`note_live_entries`] walked on this thread.
+#[cfg(test)]
+#[thread_local]
+pub(crate) static NOTE_WALKS: std::cell::Cell<u32> = std::cell::Cell::new(0);
+
 unsafe fn note_live_entries(
     table: *mut [ArrayTailTransitionEntry; ARRAY_TAIL_TRANSITION_CACHE_SIZE],
 ) {
+    #[cfg(test)]
+    NOTE_WALKS.set(NOTE_WALKS.get() + 1);
     for entry in (*table).iter() {
         // `EMPTY` and `TOMBSTONE` both carry a zero successor ShapeId.
         if entry.successor_shape_id == LayoutWord(0) {

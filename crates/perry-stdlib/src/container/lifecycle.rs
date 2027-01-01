@@ -30,7 +30,7 @@ fn container_handle_to_js(handle: ContainerHandle) -> u64 {
     unsafe {
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let source = string_to_js(&json);
-        scope.root_string_ptr(source);
+        let _kept = scope.root_string_ptr(source);
         perry_runtime::json::js_json_parse_or_null(source).bits()
     }
 }

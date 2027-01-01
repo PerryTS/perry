@@ -85,7 +85,9 @@ fn a_boxed_self_binding_owner_is_initialized_through_its_box() {
     let stores: Vec<&str> = ir
         .lines()
         .map(str::trim)
-        .filter(|t| t.starts_with("store ") && t.ends_with(&target) && !t.contains(" null,"))
+        .filter(|t| {
+            t.starts_with("store ") && t.ends_with(&target) && !t.starts_with("store i64 0,")
+        })
         .collect();
     assert_eq!(
         stores.len(),

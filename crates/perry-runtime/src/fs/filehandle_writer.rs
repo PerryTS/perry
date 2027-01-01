@@ -118,7 +118,7 @@ fn writer_chunk(chunk: f64) -> f64 {
 fn writer_chunks<'a>(
     scope: &'a crate::gc::RuntimeHandleScope,
     chunks: f64,
-) -> Vec<crate::gc::RuntimeHandle<'a>> {
+) -> crate::gc::RootedSlice<'a> {
     let is_sequence = crate::value::JSValue::from_bits(chunks.to_bits()).is_pointer()
         && crate::collection_iter::is_iterable(chunks);
     if !is_sequence {
@@ -335,7 +335,7 @@ fn rooted_write(
     let chunks = if vector {
         writer_chunks(&scope, data)
     } else {
-        vec![scope.root_nanbox_f64(writer_chunk(data))]
+        std::iter::once(scope.root_nanbox_f64(writer_chunk(data))).collect()
     };
     let aborted = options.as_ref().and_then(|options| {
         let reason = aborted_reason(options.get_nanbox_f64())?;

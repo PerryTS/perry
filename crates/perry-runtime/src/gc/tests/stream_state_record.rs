@@ -7,7 +7,7 @@
 //! `record_barrier` (a record store skips its write barrier).
 use crate::node_stream::native_hooks::tests::{FamilyReset, Rot13Opts, new_rot13};
 use crate::node_stream::{test_read_inert_slot, test_record_slot_bits, test_write_inert_slot};
-use crate::value::{JSValue, TAG_TRUE, TAG_UNDEFINED};
+use crate::value::{JSValue, POINTER_MASK, TAG_TRUE, TAG_UNDEFINED};
 
 fn key(name: &str) -> *mut crate::string::StringHeader {
     crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32)
@@ -61,14 +61,14 @@ fn object_mode_readable() -> f64 {
 
 /// A copying minor plus young garbage that reuses what it left behind.
 fn collect_and_churn() {
-    let copies = crate::gc::copying_minor_cycles();
+    let copies = crate::gc::collections_run();
     crate::gc::gc_collect_minor();
     for i in 0..4000 {
         let s = format!("garbage-garbage-garbage-{i:08}");
         let _ = crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
     }
     assert!(
-        crate::gc::copying_minor_cycles() > copies,
+        crate::gc::collections_run() > copies,
         "test premise: a copying minor ran"
     );
 }
@@ -88,8 +88,7 @@ fn stream_record_survives_a_moving_collection() {
     crate::gc::js_gc_write_barriers_emitted(1);
     let _barriers = Barriers;
     let _no_stack = super::support::ConservativeScanDisabledGuard::new();
-    let _poison =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
+    crate::gc::testing::poison();
     let scope = crate::gc::RuntimeHandleScope::new();
     const N: u32 = 16;
 
@@ -108,11 +107,24 @@ fn stream_record_survives_a_moving_collection() {
     }
     let before = test_record_slot_bits(plain.get_nanbox_f64()).unwrap();
     collect_and_churn();
-    assert_ne!(
-        before,
-        test_record_slot_bits(plain.get_nanbox_f64()).unwrap(),
-        "test premise: the record's values moved and its slots were rewritten"
-    );
+    let after = test_record_slot_bits(plain.get_nanbox_f64()).unwrap();
+    assert_eq!(after, before, "the record keeps its words");
+    let held: Vec<u64> = after
+        .iter()
+        .copied()
+        .filter(|&word| {
+            let value = crate::value::JSValue::from_bits(word);
+            (value.is_pointer() || value.is_string())
+                && crate::pheap::contains((word & POINTER_MASK) as usize)
+        })
+        .collect();
+    assert!(!held.is_empty(), "premise: the record holds heap values");
+    for word in held {
+        assert!(
+            super::support::collection_reached((word & POINTER_MASK) as usize),
+            "a collection must have reached the record value 0x{word:x}"
+        );
+    }
     for (i, s) in [&plain, &rot].into_iter().enumerate() {
         assert_chunk(
             test_read_inert_slot(s.get_nanbox_f64()),

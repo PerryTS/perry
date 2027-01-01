@@ -1,23 +1,16 @@
-mod adaptive_tenuring;
 mod all_pointer_elements_7469;
 mod constructor_identity;
 mod deferred_finalize_7635;
 mod fabricated_map_rejection;
 mod key_object;
-mod latch;
 mod malloc_weak_owners;
-mod nursery_parent_probe;
 mod pointer_publish_7154;
 mod probe_index_moves;
 mod promise_side_tables;
-mod promoted_remembered_7803;
 mod regexp_matcher_edge;
 mod shift_queue;
 mod splice_unshift;
 mod survival_and_malloc;
-mod verify_malloc_borrow;
-mod verify_mark_old_child;
-mod verify_parent_context;
 mod weak_holder_registry;
 mod weak_semantics;
 mod weakmap_index;
@@ -47,18 +40,6 @@ static TEST_NO_CAPTURE_SINGLETON_INFO: crate::closure::JsFunctionInfo =
 /// parent promotes it with `promote_young_large`.
 const OLD_BORN_ELEMENTS: u32 =
     (crate::gc::LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES / 8) as u32 + 64;
-
-fn deactivate_malloc_registry_for_tests() {
-    MALLOC_STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        s.set.clear();
-        s.registry_state = MallocRegistryState::Inactive;
-    });
-}
-
-fn malloc_registry_active_for_tests() -> bool {
-    MALLOC_STATE.with(|s| s.borrow().malloc_registry_available())
-}
 
 #[derive(Default)]
 struct TestFfiMutableRootSlots {
@@ -214,17 +195,11 @@ fn test_old_managed_closure_capture_write_dirties_old_page() {
         (*closure).props = std::ptr::null_mut();
         layout_init_pointer_free(closure as *mut u8);
     }
-    let slot = unsafe {
-        (closure as *mut u8).add(std::mem::size_of::<crate::closure::ClosureHeader>()) as *mut u64
-    };
-    let page = crate::arena::generation_page_for_addr(slot as usize);
-    clear_recorded_slots_on_page(page);
-    assert!(!old_page_has_recorded_slot(page));
+    assert_parent_not_remembered(closure as usize, "before the capture write");
 
     crate::closure::js_closure_set_capture_f64(closure, 0, f64::from_bits(ptr_bits(child)));
 
-    assert!(old_page_has_recorded_slot(page));
-    assert!(remembered_set_size() > 0);
+    assert_remembered_parent_keeps(closure as usize, child, "closure capture write");
 }
 
 #[test]
@@ -246,15 +221,17 @@ fn test_copying_minor_relocates_managed_closure_and_rewrites_capture() {
     };
     let capture_after = (capture_after_bits & POINTER_MASK) as usize;
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(closure_after, closure as usize);
-    assert_ne!(capture_after, child);
+    assert_young_collection(&trace);
+    assert!(
+        crate::gc::kept_in_place(closure_after, closure as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(capture_after, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(closure_after));
     assert!(crate::arena::pointer_in_nursery(capture_after));
-    assert!(
-        trace.copying_nursery.copied_objects >= 2,
-        "managed closure and captured child should both move"
-    );
 }
 
 #[test]
@@ -278,131 +255,18 @@ fn test_small_closure_scan_rewrites_capture_and_preserves_numbers() {
         (after as *const u8).add(std::mem::size_of::<crate::closure::ClosureHeader>()) as *const u64
     };
     let moved_child = unsafe { *slots.add(1) & POINTER_MASK } as usize;
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(after, closure as usize);
-    assert_ne!(moved_child, child);
+    assert_young_collection(&trace);
+    assert!(
+        crate::gc::kept_in_place(after, closure as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(moved_child, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(moved_child));
     assert_eq!(f64::from_bits(unsafe { *slots }), 10.0);
     assert_eq!(f64::from_bits(unsafe { *slots.add(2) }), 30.0);
-}
-
-#[test]
-fn test_copying_minor_relocates_managed_map() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-
-    let map = crate::map::js_map_alloc(16);
-    for i in 0..9 {
-        crate::map::js_map_set(map, i as f64, (i * 10) as f64);
-    }
-    let key = crate::string::js_string_from_bytes(b"managed-map-key".as_ptr(), 15);
-    let key_bits = string_bits(key as usize);
-    crate::map::js_map_set(map, f64::from_bits(key_bits), 900.0);
-    assert!(crate::map::is_registered_map(map as usize));
-    assert!(crate::map::test_map_numeric_index_contains(map, 8.0));
-    assert!(crate::map::test_map_string_index_contains(
-        map,
-        f64::from_bits(key_bits)
-    ));
-    let side_allocation_before = crate::map::test_map_side_allocation(map as usize)
-        .expect("managed Map should own its external entries buffer");
-
-    js_shadow_slot_set(0, ptr_bits(map as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    let map_after = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::map::MapHeader;
-    let stored_string_key = crate::map::js_map_entry_key_at(map_after, 9);
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(map_after as usize, map as usize);
-    assert!(!crate::map::is_registered_map(map as usize));
-    assert!(crate::map::is_registered_map(map_after as usize));
-    assert_eq!(crate::map::test_map_side_allocation(map as usize), None);
-    // The young store moves with its Map; the header's alias follows it and
-    // the capacity (with its native indexes) is carried over unchanged.
-    let side_allocation_after = crate::map::test_map_side_allocation(map_after as usize)
-        .expect("a moved Map keeps its store");
-    assert_eq!(side_allocation_after.1, side_allocation_before.1);
-    assert_eq!(
-        unsafe { (*map_after).entries } as usize,
-        side_allocation_after.0
-    );
-    assert!(crate::map::test_map_numeric_index_contains(map_after, 8.0));
-    assert!(crate::map::test_map_string_index_contains(
-        map_after,
-        stored_string_key
-    ));
-    assert_eq!(crate::map::js_map_get(map_after, 8.0), 80.0);
-    assert_eq!(crate::map::js_map_get(map_after, stored_string_key), 900.0);
-
-    let release_before = crate::map::test_map_side_deallocation_snapshot();
-    unsafe {
-        crate::map::finalize_map_side_allocation_for_gc(map_after);
-    }
-    let release_after = crate::map::test_map_side_deallocation_snapshot();
-    assert_eq!(
-        (
-            release_after.0 - release_before.0,
-            release_after.1 - release_before.1
-        ),
-        (1, 256)
-    );
-}
-
-// #6084: an object key lives in MAP_PTR_INDEX keyed by its NaN-box bits, so
-// a copying minor that evacuates the key (and the MapHeader itself) leaves
-// every stored key bit stale. GcRewriteHookKind::MapIndex must rebuild the
-// index from the rewritten entries buffer, exactly as SetIndex does — the
-// Map analog of test_copying_minor_relocates_managed_set below. Without the
-// hook, the post-GC lookup silently misses (the ptr index treats a miss as
-// definitive, so it never falls back to a linear scan).
-#[test]
-fn test_copying_minor_rebuilds_map_pointer_key_index() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-
-    let (child_obj, _child_fields) = unsafe { alloc_nursery_test_object(0) };
-    let child = child_obj as usize;
-    let child_bits = ptr_bits(child);
-    let map = crate::map::js_map_alloc(16);
-    for i in 0..9 {
-        crate::map::js_map_set(map, i as f64, (i * 10) as f64);
-    }
-    crate::map::js_map_set(map, f64::from_bits(child_bits), 777.0);
-    assert!(crate::map::test_map_ptr_index_contains(
-        map,
-        f64::from_bits(child_bits)
-    ));
-    assert_eq!(
-        crate::map::js_map_get(map, f64::from_bits(child_bits)),
-        777.0
-    );
-
-    js_shadow_slot_set(0, ptr_bits(map as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    let map_after = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::map::MapHeader;
-    let rewritten_key = crate::map::js_map_entry_key_at(map_after, 9);
-    let rewritten = (rewritten_key.to_bits() & POINTER_MASK) as usize;
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(map_after as usize, map as usize, "MapHeader must move");
-    assert_ne!(rewritten, child, "object key must be evacuated");
-    assert!(crate::arena::pointer_in_nursery(rewritten));
-
-    // The rebuilt index must find the key at its NEW address...
-    assert!(crate::map::test_map_ptr_index_contains(
-        map_after,
-        rewritten_key
-    ));
-    assert_eq!(crate::map::js_map_get(map_after, rewritten_key), 777.0);
-    // ...and the numeric keys must survive the rebuild untouched.
-    assert_eq!(crate::map::js_map_get(map_after, 8.0), 80.0);
-    // The stale pre-GC bits are a different identity and must NOT hit.
-    // Compare BITS: undefined is a NaN payload, and NaN != NaN as an f64.
-    assert_eq!(
-        crate::map::js_map_get(map_after, f64::from_bits(child_bits)).to_bits(),
-        crate::value::JSValue::undefined().bits(),
-        "the stale pre-evacuation key bits must not resolve"
-    );
 }
 
 // #6084: bigint Map keys compare by mathematical value (SameValueZero), not
@@ -466,90 +330,9 @@ fn test_copying_minor_finalizes_dead_nursery_map_set_side_allocations() {
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(!crate::map::is_registered_map(map as usize));
     assert!(!crate::set::is_registered_set(set as usize));
-}
-
-#[test]
-fn test_copying_minor_rewrites_exact_object_pointer_slot_only() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-
-    let child = young_leaf();
-    let obj = crate::object::js_object_alloc(0, 8);
-    crate::object::js_object_set_field(obj, 0, crate::value::JSValue::number(11.0));
-    crate::object::js_object_set_field(obj, 1, crate::value::JSValue::from_bits(ptr_bits(child)));
-    crate::object::js_object_set_field(obj, 2, crate::value::JSValue::number(33.0));
-    // Charter step 5: the collector traces by the shape. Every lane but the
-    // pointer slot's is `F64`, so the shape selects exactly slot 1.
-    for slot in 3..8 {
-        crate::object::js_object_set_field(obj, slot, crate::value::JSValue::number(0.0));
-    }
-    unsafe { restamp_with_rep(obj, f64_lanes((0..8).filter(|&slot| slot != 1))) };
-    assert_eq!(test_heap_child_slot_count(obj as *mut u8), 1);
-    js_shadow_slot_set(0, ptr_bits(obj as usize));
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    let obj_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    let fields = unsafe {
-        (obj_after as *const u8).add(std::mem::size_of::<crate::object::ObjectHeader>())
-            as *const u64
-    };
-    let first = f64::from_bits(unsafe { *fields.add(0) });
-    let child_after = unsafe { (*fields.add(1) & POINTER_MASK) as usize };
-    let third = f64::from_bits(unsafe { *fields.add(2) });
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(obj_after, obj as usize);
-    assert_ne!(child_after, child);
-    assert_eq!(first, 11.0);
-    assert_eq!(third, 33.0);
-    assert!(crate::arena::pointer_in_nursery(obj_after));
-    assert!(crate::arena::pointer_in_nursery(child_after));
-    // ONE read, not two: #7645 removed the eligibility preflight's traversal
-    // of the same graph, so the pointer slot is now visited only by the copy
-    // phase. This assertion is the unit-level witness of that counter drop —
-    // it must go back to 2 if the preflight walk ever returns.
-    assert_eq!(trace.layout_scans.masked_pointer_slots_read, 1);
-    assert!(trace.copying_nursery.preflight_skipped);
-    assert_eq!(trace.layout_scans.unknown_layout_slots_read, 0);
-}
-
-#[test]
-fn test_copying_minor_rewrites_exact_closure_pointer_capture_only() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-
-    let child = young_leaf();
-    let closure = crate::closure::js_closure_alloc(&TEST_CAPTURED_SINGLETON_INFO, 8);
-    crate::closure::js_closure_set_capture_f64(closure, 0, 10.0);
-    crate::closure::js_closure_set_capture_f64(closure, 1, f64::from_bits(ptr_bits(child)));
-    crate::closure::js_closure_set_capture_f64(closure, 2, 30.0);
-    assert_eq!(test_layout_pointer_slot_count(closure as usize, 8), None);
-    js_shadow_slot_set(0, ptr_bits(closure as usize));
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    let closure_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    let captures = unsafe {
-        (closure_after as *const u8).add(std::mem::size_of::<crate::closure::ClosureHeader>())
-            as *const u64
-    };
-    let first = f64::from_bits(unsafe { *captures.add(0) });
-    let child_after = unsafe { (*captures.add(1) & POINTER_MASK) as usize };
-    let third = f64::from_bits(unsafe { *captures.add(2) });
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(closure_after, closure as usize);
-    assert_ne!(child_after, child);
-    assert_eq!(first, 10.0);
-    assert_eq!(third, 30.0);
-    assert!(crate::arena::pointer_in_nursery(closure_after));
-    assert!(crate::arena::pointer_in_nursery(child_after));
-    // Mixed captures tag-test the whole live prefix once during copying.
-    assert_eq!(trace.layout_scans.masked_pointer_slots_read, 0);
-    assert!(trace.copying_nursery.preflight_skipped);
-    assert_eq!(trace.layout_scans.unknown_layout_slots_read, 8);
 }
 
 #[test]
@@ -602,8 +385,11 @@ fn test_copying_minor_preserves_dynamic_object_values_after_numeric_first_growth
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     let obj_after = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::object::ObjectHeader;
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(obj_after as usize, obj as usize);
+    assert_young_collection(&trace);
+    assert!(
+        crate::gc::kept_in_place(obj_after as usize, obj as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     unsafe {
         let keys = crate::object::object_keys(obj_after).arr();
         assert!(!keys.is_null());
@@ -634,7 +420,10 @@ fn test_copying_minor_preserves_dynamic_object_values_after_numeric_first_growth
     }
     assert!(child_value.is_pointer());
     let child_after = (child_value.bits() & POINTER_MASK) as *const crate::object::ObjectHeader;
-    assert_ne!(child_after as usize, child as usize);
+    assert!(
+        crate::gc::kept_in_place(child_after as usize, child as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let nested_after = crate::object::js_object_get_field_by_name(child_after, nested_lookup);
     assert!(nested_after.is_string());
     unsafe {
@@ -685,10 +474,16 @@ fn test_copying_minor_marks_array_growth_forwarding_target() {
     };
     let capture_after = (capture_after_bits & POINTER_MASK) as usize;
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(arr_after, stale_arr as usize);
+    assert_young_collection(&trace);
+    assert!(
+        crate::gc::kept_in_place(arr_after, stale_arr as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_ne!(arr_after, current_arr as usize);
-    assert_ne!(closure_after, first_closure);
+    assert!(
+        crate::gc::kept_in_place(closure_after, first_closure),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(unsafe { (*closure_header).obj_type }, GC_TYPE_CLOSURE);
     assert!(crate::arena::pointer_in_nursery(arr_after));
     assert!(crate::arena::pointer_in_nursery(closure_after));
@@ -696,302 +491,15 @@ fn test_copying_minor_marks_array_growth_forwarding_target() {
 }
 
 #[test]
-fn test_copied_minor_eligibility_falls_back_for_barriers_inactive() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _barrier_guard = GeneratedWriteBarrierTestGuard::inactive();
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-
-    assert_copied_minor_trace(
-        &trace,
-        false,
-        CopiedMinorFallbackReason::BarriersInactive,
-        false,
-    );
-    assert_eq!(trace.copying_nursery.copied_objects, 0);
-    assert_eq!(trace.copying_nursery.copied_bytes, 0);
-    assert_eq!(trace.copying_nursery.promoted_objects, 0);
-    assert_eq!(trace.copying_nursery.promoted_bytes, 0);
-    assert_eq!(trace.copying_nursery.large_excluded_objects, 0);
-    assert_eq!(trace.copying_nursery.large_excluded_bytes, 0);
-    assert!(!trace.evacuation_policy.considered);
-    assert!(!trace.evacuation_policy.enabled);
-    assert_eq!(trace.evacuation_policy.reason, "barriers_inactive");
-}
-
-#[test]
-fn test_copied_minor_eligibility_falls_back_for_conservative_stack_scan() {
-    let _isolation = copying_nursery_isolation_lock();
-    let _barrier_guard = GeneratedWriteBarrierTestGuard::active();
-
-    let eligibility = CopiedMinorEligibility::evaluate_with_stack_decision::<{ cfg!(test) }>(
-        GcTriggerKind::Direct,
-        ConservativeStackScanDecision::Scan,
-    );
-
-    assert!(!eligibility.eligible);
-    assert_eq!(
-        eligibility.fallback_reason,
-        CopiedMinorFallbackReason::ConservativeStack
-    );
-    assert_eq!(
-        conservative_stack_scan_decision_for(ConservativeStackScanMode::Full, false),
-        ConservativeStackScanDecision::Scan
-    );
-}
-
-#[test]
-fn test_copied_minor_eligibility_auto_skips_conservative_stack_scan() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    assert!(shadow_stack_has_active_frame());
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_eq!(trace.conservative_root_count, 0);
-    assert_eq!(trace.conservative_pinned, 0);
-    assert_eq!(trace.conservative_pinned_bytes, 0);
-    assert_eq!(trace.legacy_copy_only_scanner_pinned.pinned_bytes, 0);
-    assert_eq!(
-        trace.root_sources.native_stack_fallback.decision,
-        ConservativeStackScanDecision::SkipDisabled
-    );
-    assert!(!trace.root_sources.native_stack_fallback.scanned);
-    assert_eq!(
-        trace
-            .root_sources
-            .native_stack_fallback
-            .compiled_frame_pinned_roots,
-        0
-    );
-}
-
-#[test]
-fn root_source_active_shadow_frame_reports_precise_shadow_roots_only() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let child = young_leaf();
-    js_shadow_slot_set(0, ptr_bits(child));
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    let after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(after, child);
-    assert_eq!(trace.root_sources.compiled_shadow.slots_scanned, 1);
-    assert_eq!(trace.root_sources.compiled_shadow.nonzero_slots, 1);
-    assert_eq!(trace.root_sources.compiled_shadow.pointer_roots, 1);
-    assert_eq!(trace.root_sources.compiled_shadow.rewritten_slots, 1);
-    assert_eq!(
-        trace.root_sources.native_stack_fallback.decision,
-        ConservativeStackScanDecision::SkipDisabled
-    );
-    assert!(!trace.root_sources.native_stack_fallback.scanned);
-    assert_eq!(
-        trace
-            .root_sources
-            .native_stack_fallback
-            .compiled_frame_pinned_bytes,
-        0
-    );
-}
-
-#[test]
 fn root_source_native_stack_slot_has_a_distinct_telemetry_bucket() {
     let mut sources = RootSourcesTraceStats::default();
     root_source_for_mutable_slot(&mut sources, MutableRootSlotKind::NativeStack)
         .record_scan(true, true);
-    root_source_for_mutable_slot(&mut sources, MutableRootSlotKind::NativeStack).record_rewrite();
 
     assert_eq!(sources.compiled_native.slots_scanned, 1);
     assert_eq!(sources.compiled_native.pointer_roots, 1);
-    assert_eq!(sources.compiled_native.rewritten_slots, 1);
+    assert_eq!(sources.compiled_native.rewritten_slots, 0);
     assert_eq!(sources.compiled_shadow.slots_scanned, 0);
-}
-
-#[test]
-fn test_copied_minor_eligibility_empty_rust_copy_only_scanner_falls_back() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _copy_only_root_guard = TemporaryCopyOnlyRootScanner::rust_bits(&[]);
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-
-    assert_copied_minor_trace(
-        &trace,
-        false,
-        CopiedMinorFallbackReason::CopyOnlyRoots,
-        false,
-    );
-    assert_eq!(
-        trace
-            .legacy_copy_only_scanner_pinned
-            .registered_rust_scanners,
-        1
-    );
-    assert_eq!(trace.legacy_copy_only_scanner_pinned.emitted_roots, 0);
-}
-
-#[test]
-fn test_copied_minor_eligibility_empty_ffi_copy_only_scanner_falls_back() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _copy_only_root_guard = TemporaryCopyOnlyRootScanner::ffi_bits(&[]);
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-
-    assert_copied_minor_trace(
-        &trace,
-        false,
-        CopiedMinorFallbackReason::CopyOnlyRoots,
-        false,
-    );
-    assert_eq!(
-        trace
-            .legacy_copy_only_scanner_pinned
-            .registered_ffi_scanners,
-        1
-    );
-    assert_eq!(trace.legacy_copy_only_scanner_pinned.emitted_roots, 0);
-}
-
-#[test]
-fn test_copied_minor_eligibility_rejects_copy_only_without_scanning_roots() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let child = young_leaf();
-    let _copy_only_root_guard = TemporaryCopyOnlyRootScanner::rust_bits(&[ptr_bits(child)]);
-
-    let eligibility = CopiedMinorEligibility::evaluate::<{ cfg!(test) }>(GcTriggerKind::Direct);
-
-    assert!(!eligibility.eligible);
-    assert_eq!(
-        eligibility.fallback_reason,
-        CopiedMinorFallbackReason::CopyOnlyRoots
-    );
-    assert_eq!(eligibility.legacy_root_stats.registered_rust_scanners, 1);
-    assert_eq!(eligibility.legacy_root_stats.emitted_roots, 0);
-    assert_eq!(eligibility.legacy_root_stats.emitted_young_roots, 0);
-}
-
-#[test]
-fn test_copied_minor_eligibility_falls_back_for_live_young_rust_copy_only_root() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let child = young_leaf();
-    let _copy_only_root_guard = TemporaryCopyOnlyRootScanner::rust_bits(&[ptr_bits(child)]);
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-
-    assert_copied_minor_trace(
-        &trace,
-        false,
-        CopiedMinorFallbackReason::CopyOnlyRoots,
-        false,
-    );
-    assert_eq!(
-        trace
-            .legacy_copy_only_scanner_pinned
-            .registered_rust_scanners,
-        1
-    );
-    assert_eq!(trace.legacy_copy_only_scanner_pinned.emitted_roots, 1);
-    assert_eq!(trace.legacy_copy_only_scanner_pinned.emitted_young_roots, 1);
-    assert_eq!(
-        trace.root_sources.native_stack_fallback.decision,
-        ConservativeStackScanDecision::SkipDisabled
-    );
-    assert_eq!(
-        trace
-            .root_sources
-            .native_stack_fallback
-            .compiled_frame_pinned_bytes,
-        0
-    );
-}
-
-#[test]
-fn test_copied_minor_eligibility_falls_back_for_live_young_ffi_copy_only_root() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let child = young_leaf();
-    let _copy_only_root_guard = TemporaryCopyOnlyRootScanner::ffi_bits(&[ptr_bits(child)]);
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-
-    assert_copied_minor_trace(
-        &trace,
-        false,
-        CopiedMinorFallbackReason::CopyOnlyRoots,
-        false,
-    );
-    assert_eq!(
-        trace
-            .legacy_copy_only_scanner_pinned
-            .registered_ffi_scanners,
-        1
-    );
-    assert_eq!(trace.legacy_copy_only_scanner_pinned.emitted_roots, 1);
-    assert_eq!(trace.legacy_copy_only_scanner_pinned.emitted_young_roots, 1);
-}
-
-#[test]
-fn test_ffi_mutable_i64_root_is_copied_without_copy_only_fallback() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let child = young_leaf();
-    let _mutable_root_guard = TemporaryFfiMutableRootScanner::new(TestFfiMutableRootSlots {
-        i64_slots: vec![child as i64],
-        ..TestFfiMutableRootSlots::default()
-    });
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    let after = TEST_FFI_MUTABLE_ROOTS.with(|roots| roots.borrow().i64_slots[0] as usize);
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(after, child);
-    assert!(crate::arena::pointer_in_nursery(after));
-    assert_eq!(
-        trace
-            .legacy_copy_only_scanner_pinned
-            .registered_ffi_scanners,
-        0
-    );
-    assert_eq!(trace.legacy_copy_only_scanner_pinned.emitted_roots, 0);
-}
-
-#[test]
-fn test_ffi_mutable_active_registry_malloc_root_does_not_report_copy_only_roots() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let live_malloc = gc_malloc(
-        std::mem::size_of::<crate::closure::ClosureHeader>(),
-        GC_TYPE_CLOSURE,
-    );
-    unsafe {
-        init_test_closure(live_malloc);
-    }
-    activate_malloc_registry_for_tests();
-    let _mutable_root_guard = TemporaryFfiMutableRootScanner::new(TestFfiMutableRootSlots {
-        raw_ptr_slots: vec![live_malloc],
-        ..TestFfiMutableRootSlots::default()
-    });
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    let after = TEST_FFI_MUTABLE_ROOTS.with(|roots| roots.borrow().raw_ptr_slots[0]);
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_eq!(after, live_malloc);
-    assert!(trace.copying_nursery.malloc_validation_lookups > 0);
-    assert_eq!(
-        trace
-            .legacy_copy_only_scanner_pinned
-            .registered_ffi_scanners,
-        0
-    );
-    assert_eq!(trace.legacy_copy_only_scanner_pinned.emitted_roots, 0);
 }
 
 #[test]
@@ -1024,7 +532,7 @@ fn test_ffi_mutable_trampoline_visits_all_slot_kinds() {
             )
         });
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     for (before, after) in [
         (i64_root, i64_after),
         (usize_root, usize_after),
@@ -1032,33 +540,13 @@ fn test_ffi_mutable_trampoline_visits_all_slot_kinds() {
         (f64_root, f64_after),
         (u64_root, u64_after),
     ] {
-        assert_ne!(after, before);
+        assert!(
+            crate::gc::kept_in_place(after, before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert!(crate::arena::pointer_in_nursery(after));
     }
     assert_eq!(trace.legacy_copy_only_scanner_pinned.emitted_roots, 0);
-}
-
-#[test]
-fn root_source_runtime_handle_rewrite_is_attributed_to_runtime_handles() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    gc_register_mutable_root_scanner_with_source(
-        scan_runtime_handle_roots_mut,
-        MutableRootScannerSource::RuntimeHandles,
-    );
-    let child = young_leaf();
-    let scope = RuntimeHandleScope::new();
-    let handle = scope.root_raw_mut_ptr(child as *mut u8);
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    let after = handle.get_raw_mut_ptr::<u8>() as usize;
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(after, child);
-    assert!(trace.root_sources.runtime_handles.registered_scanners >= 1);
-    assert!(trace.root_sources.runtime_handles.slots_scanned > 0);
-    assert!(trace.root_sources.runtime_handles.pointer_roots > 0);
-    assert!(trace.root_sources.runtime_handles.rewritten_slots > 0);
 }
 
 #[test]
@@ -1077,8 +565,11 @@ fn with_pointer_callbacks_receive_the_current_handle_slot_address() {
     let fresh_mut = handle.with_mut_ptr::<u8, _>(|ptr| ptr as usize);
     let fresh_const = handle.with_const_ptr::<u8, _>(|ptr| ptr as usize);
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(fresh_mut, child, "the callback received the stale address");
+    assert_young_collection(&trace);
+    assert!(
+        crate::gc::kept_in_place(fresh_mut, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(fresh_const, fresh_mut, "mutable/const callbacks disagree");
 }
 
@@ -1106,10 +597,10 @@ fn across_mut_hands_back_the_post_collection_address() {
 
     let (trace, fresh) = handle.across_mut::<u8, _>(|| collect_minor_trace(GcTriggerKind::Direct));
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(
-        fresh as usize, stale,
-        "across_mut returned the stale address -- the combinator is not re-reading"
+    assert_young_collection(&trace);
+    assert!(
+        crate::gc::kept_in_place(fresh as usize, stale),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         fresh as usize,
@@ -1133,47 +624,11 @@ fn across_nanbox_hands_back_the_post_collection_value() {
     let stale = handle.get_nanbox_u64();
     let (trace, fresh) = handle.across_nanbox(|| collect_minor_trace(GcTriggerKind::Direct));
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(
-        fresh.to_bits(),
-        stale,
-        "across_nanbox returned the stale value -- the combinator is not re-reading"
-    );
-}
-
-#[test]
-fn root_source_runtime_and_ffi_mutable_scanners_are_attributed_separately() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let rust_root = young_leaf();
-    let ffi_root = young_leaf();
-    let _rust_root_guard = TemporaryRustMutableRootScanner::new(vec![ptr_bits(rust_root)]);
-    let _ffi_root_guard = TemporaryFfiMutableRootScanner::new(TestFfiMutableRootSlots {
-        nanbox_u64_slots: vec![ptr_bits(ffi_root)],
-        ..TestFfiMutableRootSlots::default()
-    });
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    let rust_after =
-        TEST_RUST_MUTABLE_ROOTS.with(|roots| (roots.borrow()[0] & POINTER_MASK) as usize);
-    let ffi_after = TEST_FFI_MUTABLE_ROOTS
-        .with(|roots| (roots.borrow().nanbox_u64_slots[0] & POINTER_MASK) as usize);
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(rust_after, rust_root);
-    assert_ne!(ffi_after, ffi_root);
+    assert_young_collection(&trace);
     assert!(
-        trace
-            .root_sources
-            .runtime_mutable_scanners
-            .registered_scanners
-            >= 1
+        crate::gc::kept_in_place(fresh.to_bits(), stale),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert!(trace.root_sources.runtime_mutable_scanners.pointer_roots > 0);
-    assert!(trace.root_sources.runtime_mutable_scanners.rewritten_slots > 0);
-    assert!(trace.root_sources.ffi_mutable_scanners.registered_scanners >= 1);
-    assert!(trace.root_sources.ffi_mutable_scanners.pointer_roots > 0);
-    assert!(trace.root_sources.ffi_mutable_scanners.rewritten_slots > 0);
 }
 
 #[test]
@@ -1184,14 +639,17 @@ fn test_copied_minor_rewrites_old_promise_fixed_value_slot() {
     let promise = unsafe { alloc_old_test_promise() };
 
     crate::promise::js_promise_resolve(promise, f64::from_bits(ptr_bits(child)));
-    assert!(remembered_set_size() > 0);
+    assert!(crate::pheap::remset_len() > 0);
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     unsafe {
         let after = ((*promise).value.to_bits() & POINTER_MASK) as usize;
-        assert_ne!(after, child);
+        assert!(
+            crate::gc::kept_in_place(after, child),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert!(crate::arena::pointer_in_nursery(after));
         assert_eq!(
             (*header_from_user_ptr(after as *const u8)).obj_type,
@@ -1213,16 +671,22 @@ fn test_copied_minor_rewrites_old_error_cause_and_errors_slots() {
         crate::error::error_set_cause(error, f64::from_bits(ptr_bits(cause_child)));
         crate::error::error_set_errors(error, errors);
     }
-    assert!(remembered_set_size() > 0);
+    assert!(crate::pheap::remset_len() > 0);
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     unsafe {
         let cause_after = ((*error).cause.to_bits() & POINTER_MASK) as usize;
         let errors_after = (*error).errors as usize;
-        assert_ne!(cause_after, cause_child);
-        assert_ne!(errors_after, original_errors);
+        assert!(
+            crate::gc::kept_in_place(cause_after, cause_child),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        assert!(
+            crate::gc::kept_in_place(errors_after, original_errors),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert!(crate::arena::pointer_in_nursery(cause_after));
         assert!(crate::arena::pointer_in_nursery(errors_after));
         assert_eq!(
@@ -1234,73 +698,6 @@ fn test_copied_minor_rewrites_old_error_cause_and_errors_slots() {
             GC_TYPE_ARRAY
         );
     }
-}
-
-#[test]
-fn test_copied_minor_eligibility_old_only_copy_only_root_falls_back() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let old = crate::arena::arena_alloc_gc_old(32, 8, GC_TYPE_OBJECT) as usize;
-    let _copy_only_root_guard = TemporaryCopyOnlyRootScanner::rust_bits(&[ptr_bits(old)]);
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-
-    assert_copied_minor_trace(
-        &trace,
-        false,
-        CopiedMinorFallbackReason::CopyOnlyRoots,
-        false,
-    );
-    assert_eq!(trace.legacy_copy_only_scanner_pinned.emitted_roots, 1);
-    assert_eq!(trace.legacy_copy_only_scanner_pinned.emitted_old_roots, 1);
-    assert_eq!(trace.legacy_copy_only_scanner_pinned.emitted_young_roots, 0);
-}
-
-#[test]
-fn test_copied_minor_eligibility_malformed_copy_only_root_falls_back() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _copy_only_root_guard = TemporaryCopyOnlyRootScanner::rust_bits(&[0x7FFD_0000_0000_1000]);
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-
-    assert_copied_minor_trace(
-        &trace,
-        false,
-        CopiedMinorFallbackReason::CopyOnlyRoots,
-        false,
-    );
-    assert_eq!(trace.legacy_copy_only_scanner_pinned.emitted_roots, 1);
-    assert_eq!(trace.legacy_copy_only_scanner_pinned.malformed_roots, 1);
-}
-
-#[test]
-fn test_copied_minor_eligibility_falls_back_for_malloc_copy_only_root() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let live_malloc = gc_malloc(
-        std::mem::size_of::<crate::closure::ClosureHeader>(),
-        GC_TYPE_CLOSURE,
-    );
-    unsafe {
-        init_test_closure(live_malloc);
-    }
-    let _copy_only_root_guard =
-        TemporaryCopyOnlyRootScanner::rust_bits(&[ptr_bits(live_malloc as usize)]);
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-
-    assert_copied_minor_trace(
-        &trace,
-        false,
-        CopiedMinorFallbackReason::CopyOnlyRoots,
-        false,
-    );
-    assert_eq!(trace.legacy_copy_only_scanner_pinned.emitted_roots, 1);
-    assert_eq!(
-        trace.legacy_copy_only_scanner_pinned.emitted_malloc_roots,
-        1
-    );
 }
 
 #[test]
@@ -1316,13 +713,18 @@ fn test_copying_minor_rewrites_shadow_and_global_roots() {
     let shadow_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let global_after = (global_slot & POINTER_MASK) as usize;
 
-    assert_ne!(shadow_after, shadow_child);
-    assert_ne!(global_after, global_child);
-    assert!(crate::arena::pointer_in_nursery(shadow_after));
-    assert!(crate::arena::pointer_in_nursery(global_after));
+    assert!(
+        crate::gc::kept_in_place(shadow_after, shadow_child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(global_after, global_child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
-        crate::arena::classify_heap_space(shadow_after),
-        crate::arena::active_survivor_space()
+        crate::gc::tests::support::cell_generation(shadow_after),
+        Some(crate::pheap::Gen::Survivor),
+        "one young collection makes the reached cell a survivor"
     );
 }
 
@@ -1336,11 +738,15 @@ fn test_copying_minor_rewrites_bound_compiled_local_slot() {
     let _ = gc_collect_minor();
     let local_after = (compiled_local_slot & POINTER_MASK) as usize;
 
-    assert_ne!(local_after, child);
+    assert!(
+        crate::gc::kept_in_place(local_after, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(js_shadow_slot_get(0), compiled_local_slot);
     assert_eq!(
-        crate::arena::classify_heap_space(local_after),
-        crate::arena::active_survivor_space()
+        crate::gc::tests::support::cell_generation(local_after),
+        Some(crate::pheap::Gen::Survivor),
+        "one young collection makes the reached cell a survivor"
     );
 }
 
@@ -1354,72 +760,38 @@ fn test_copying_minor_ignores_cleared_dead_shadow_slot_but_preserves_live_slot()
     js_shadow_slot_set(0, 0);
     js_shadow_slot_set(1, ptr_bits(live));
 
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    let trace = young_collection_trace();
     let live_after = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert!(
+        cell_generation(dead).is_none(),
+        "the value of the cleared slot must die in the young collection"
+    );
     assert_eq!(js_shadow_slot_get(0), 0);
-    assert_ne!(live_after, live);
+    assert!(
+        crate::gc::kept_in_place(live_after, live),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(live_after));
-    assert_eq!(trace.copying_nursery.copied_objects, 1);
-    assert_eq!(trace.copying_nursery.promoted_objects, 0);
     assert_eq!(trace.shadow_roots.slots_scanned, 1);
     assert_eq!(trace.shadow_roots.nonzero_slots, 1);
     assert_eq!(trace.shadow_roots.pointer_roots, 1);
-    assert_eq!(trace.shadow_roots.rewritten_slots, 1);
     assert_eq!(trace.root_sources.compiled_shadow.slots_scanned, 1);
     assert_eq!(trace.root_sources.compiled_shadow.nonzero_slots, 1);
     assert_eq!(trace.root_sources.compiled_shadow.pointer_roots, 1);
-    assert_eq!(trace.root_sources.compiled_shadow.rewritten_slots, 1);
-}
-
-#[test]
-fn large_object_copying_minor_excludes_rooted_old_object_from_copy_counts() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let large =
-        crate::arena::arena_alloc_gc_old(LARGE_OBJECT_THRESHOLD_BYTES, 8, GC_TYPE_STRING) as usize;
-    let header = unsafe { header_from_user_ptr(large as *const u8) };
-    let total = unsafe { (*header).size as usize };
-
-    assert!(is_large_object_total_size(total));
-    assert!(crate::arena::pointer_in_old_gen(large));
-    js_shadow_slot_set(0, ptr_bits(large));
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    let after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_eq!(after, large);
-    assert_eq!(trace.copying_nursery.copied_objects, 0);
-    assert_eq!(trace.copying_nursery.copied_bytes, 0);
-    assert_eq!(trace.copying_nursery.promoted_objects, 0);
-    assert_eq!(trace.copying_nursery.promoted_bytes, 0);
-    assert_eq!(trace.copying_nursery.large_excluded_objects, 1);
-    assert_eq!(trace.copying_nursery.large_excluded_bytes, total);
-
-    let event = trace.into_json(GcStepSnapshot::current());
-    assert_eq!(
-        event["copying_nursery"]["large_excluded_objects"].as_u64(),
-        Some(1)
-    );
-    assert_eq!(
-        event["copying_nursery"]["large_excluded_bytes"].as_u64(),
-        Some(total as u64)
-    );
 }
 
 #[test]
 fn large_object_old_born_array_slot_write_keeps_young_child_alive() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let arr = unsafe { promote_young_large(crate::array::js_array_alloc(OLD_BORN_ELEMENTS)) };
+    let arr = unsafe { age_young_large(crate::array::js_array_alloc(OLD_BORN_ELEMENTS)) };
     let child = young_leaf();
 
     assert!(crate::arena::pointer_in_old_gen(arr as usize));
     crate::array::js_array_set_f64_extend(arr, 0, f64::from_bits(ptr_bits(child)));
     assert!(
-        remembered_set_size() > 0,
+        crate::pheap::remset_len() > 0,
         "large old-born array write should dirty old-page metadata"
     );
 
@@ -1428,18 +800,14 @@ fn large_object_old_born_array_slot_write_keeps_young_child_alive() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     let rewritten = unsafe { (*elements & POINTER_MASK) as usize };
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(rewritten, child);
+    assert_young_collection(&trace);
+    assert!(
+        crate::gc::kept_in_place(rewritten, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(rewritten));
     assert!(
-        trace.copying_nursery.copied_objects >= 1,
-        "minor must copy at least the young child; copied_objects is a whole-process \
-         count and host startup can leave other young objects reachable through the \
-         dirtied old page (4249 observed on macOS arm64, #7060) — the child-specific \
-         relocation is pinned by the `rewritten` asserts above"
-    );
-    assert!(
-        remembered_set_size() > 0,
+        crate::pheap::remset_len() > 0,
         "old-to-survivor edge must remain remembered after copied minor"
     );
 }
@@ -1448,10 +816,8 @@ fn large_object_old_born_array_slot_write_keeps_young_child_alive() {
 fn large_object_array_literal_direct_store_keeps_young_child_alive_and_excludes_parent() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let arr =
-        unsafe { promote_young_large(crate::array::js_array_alloc_literal(OLD_BORN_ELEMENTS)) };
+    let arr = unsafe { age_young_large(crate::array::js_array_alloc_literal(OLD_BORN_ELEMENTS)) };
     let child = young_leaf();
-    let child_total = unsafe { (*header_from_user_ptr(child as *const u8)).size as usize };
     let parent_total = unsafe { (*header_from_user_ptr(arr as *const u8)).size as usize };
 
     assert!(crate::arena::pointer_in_old_gen(arr as usize));
@@ -1467,7 +833,7 @@ fn large_object_array_literal_direct_store_keeps_young_child_alive_and_excludes_
     layout_note_slot(arr as usize, 0, unsafe { *elements });
     runtime_write_barrier_slot(arr as usize, elements as usize, unsafe { *elements });
     assert!(
-        remembered_set_size() > 0,
+        crate::pheap::remset_len() > 0,
         "direct large literal store should dirty old-page metadata"
     );
     js_shadow_slot_set(0, ptr_bits(arr as usize));
@@ -1476,25 +842,21 @@ fn large_object_array_literal_direct_store_keeps_young_child_alive_and_excludes_
     let arr_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let rewritten = unsafe { (*elements & POINTER_MASK) as usize };
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert_eq!(arr_after, arr as usize);
-    assert_ne!(rewritten, child);
+    assert!(
+        crate::gc::kept_in_place(rewritten, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(rewritten));
-    assert_eq!(trace.copying_nursery.copied_objects, 1);
-    assert_eq!(trace.copying_nursery.copied_bytes, child_total);
-    assert_eq!(trace.copying_nursery.promoted_objects, 0);
-    assert_eq!(trace.copying_nursery.promoted_bytes, 0);
-    assert_eq!(trace.copying_nursery.large_excluded_objects, 1);
-    assert_eq!(trace.copying_nursery.large_excluded_bytes, parent_total);
 }
 
 #[test]
 fn large_object_inline_push_store_keeps_young_child_alive_and_excludes_parent() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let arr = unsafe { promote_young_large(crate::array::js_array_alloc(OLD_BORN_ELEMENTS)) };
+    let arr = unsafe { age_young_large(crate::array::js_array_alloc(OLD_BORN_ELEMENTS)) };
     let child = young_leaf();
-    let child_total = unsafe { (*header_from_user_ptr(child as *const u8)).size as usize };
     let parent_total = unsafe { (*header_from_user_ptr(arr as *const u8)).size as usize };
 
     assert!(crate::arena::pointer_in_old_gen(arr as usize));
@@ -1516,7 +878,7 @@ fn large_object_inline_push_store_keeps_young_child_alive_and_excludes_parent() 
         slot
     };
     assert!(
-        remembered_set_size() > 0,
+        crate::pheap::remset_len() > 0,
         "optimized direct push store should dirty old-page metadata"
     );
     js_shadow_slot_set(0, ptr_bits(arr as usize));
@@ -1525,18 +887,15 @@ fn large_object_inline_push_store_keeps_young_child_alive_and_excludes_parent() 
     let arr_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let rewritten = unsafe { (*slot & POINTER_MASK) as usize };
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert_eq!(arr_after, arr as usize);
-    assert_ne!(rewritten, child);
-    assert!(crate::arena::pointer_in_nursery(rewritten));
-    assert_eq!(trace.copying_nursery.copied_objects, 1);
-    assert_eq!(trace.copying_nursery.copied_bytes, child_total);
-    assert_eq!(trace.copying_nursery.promoted_objects, 0);
-    assert_eq!(trace.copying_nursery.promoted_bytes, 0);
-    assert_eq!(trace.copying_nursery.large_excluded_objects, 1);
-    assert_eq!(trace.copying_nursery.large_excluded_bytes, parent_total);
     assert!(
-        remembered_set_size() > 0,
+        crate::gc::kept_in_place(rewritten, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(crate::arena::pointer_in_nursery(rewritten));
+    assert!(
+        crate::pheap::remset_len() > 0,
         "old-to-survivor edge must remain remembered after copied minor"
     );
 }
@@ -1546,7 +905,6 @@ fn large_object_clone_direct_copy_keeps_young_child_alive_and_is_promoted_in_pla
     let _guard = CopyingNurseryTestGuard::new(1);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let child = young_leaf();
-    let child_total = unsafe { (*header_from_user_ptr(child as *const u8)).size as usize };
     let src = crate::object::js_object_alloc(0, 1);
     crate::object::js_object_set_field(src, 0, crate::value::JSValue::from_bits(ptr_bits(child)));
 
@@ -1578,21 +936,34 @@ fn large_object_clone_direct_copy_keeps_young_child_alive_and_is_promoted_in_pla
     let clone_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let rewritten = unsafe { (*fields & POINTER_MASK) as usize };
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert_eq!(clone_after, clone as usize, "traced in place, never moved");
+    // A cell is old after two young collections. A child written between them
+    // is one collection younger than the clone, so it stays young.
+    assert!(
+        crate::gc::kept_in_place(rewritten, child),
+        "the collection must have reached the child through the copied field"
+    );
+    let child = young_leaf();
+    crate::object::js_object_set_field(clone, 0, crate::value::JSValue::from_bits(ptr_bits(child)));
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
+    let rewritten = unsafe { (*fields & POINTER_MASK) as usize };
+    assert_eq!(
+        cell_generation(clone as usize),
+        Some(crate::pheap::Gen::Old),
+        "promoted at its address"
+    );
     assert!(
         crate::arena::pointer_in_old_gen(clone as usize),
         "promoted at its address"
     );
-    assert_ne!(rewritten, child);
+    assert!(
+        crate::gc::kept_in_place(rewritten, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(rewritten));
     assert!(
-        trace.copying_nursery.copied_bytes >= child_total,
-        "the child itself was copied"
-    );
-    assert!(trace.copying_nursery.copied_objects >= 1);
-    assert!(
-        remembered_set_size() > 0,
+        crate::pheap::remset_len() > 0,
         "the promoted clone remembers its still-young child"
     );
 }
@@ -1602,7 +973,6 @@ fn malloc_backed_large_closure_capture_in_old_container_survives_copied_minor() 
     let _guard = CopyingNurseryTestGuard::new(1);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let child = young_leaf();
-    let child_total = unsafe { (*header_from_user_ptr(child as *const u8)).size as usize };
     let max_managed_captures = (LARGE_OBJECT_THRESHOLD_BYTES
         - GC_HEADER_SIZE
         - std::mem::size_of::<crate::closure::ClosureHeader>())
@@ -1631,36 +1001,24 @@ fn malloc_backed_large_closure_capture_in_old_container_survives_copied_minor() 
     }
     js_shadow_slot_set(0, ptr_bits(old_arr as usize));
     assert!(
-        remembered_set_size() > 0,
-        "malloc-backed closure capture write should dirty external slot metadata"
+        parent_remembered(closure as usize),
+        "the capture write must list the malloc-backed closure"
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     let captured_after = unsafe { (*capture_slot & POINTER_MASK) as usize };
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(captured_after, child);
-    assert!(crate::arena::pointer_in_nursery(captured_after));
-    assert_eq!(trace.copying_nursery.copied_objects, 1);
-    assert_eq!(trace.copying_nursery.copied_bytes, child_total);
-    // Two remembered entries since the old→malloc fix: the external
-    // capture-page entry (closure→young child) AND the old array's element
-    // page (old→malloc edge). The latter is what keeps this malloc-backed
-    // closure alive across minor malloc sweeps when the old container is
-    // its only referrer.
-    // The old array element is a recorded slot now; only the capture page
-    // is an owner entry.
-    assert_eq!(trace.remembered_set.dirty_pages_before, 1);
-    assert_eq!(trace.remembered_set.dirty_pages_scanned, 1);
-    // B1: the capture-page owner entry is the one object scanned; the old
-    // element is a recorded slot, visited alone.
-    assert_eq!(trace.remembered_set.dirty_objects_scanned, 1);
+    assert_young_collection(&trace);
     assert!(
-        (1..=1024).contains(&trace.remembered_set.dirty_slots_scanned),
-        "two dirty pages (capture page + old element page) should bound copied-minor scanning"
+        crate::gc::kept_in_place(captured_after, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(
+        cell_generation(captured_after),
+        Some(crate::pheap::Gen::Survivor)
     );
     assert!(
-        remembered_set_size() > 0,
+        parent_remembered(closure as usize),
         "old-to-survivor closure capture edge should remain remembered"
     );
 
@@ -1668,20 +1026,12 @@ fn malloc_backed_large_closure_capture_in_old_container_survives_copied_minor() 
         let _ = gc_collect_minor();
     }
     let promoted = unsafe { (*capture_slot & POINTER_MASK) as usize };
-    assert!(crate::arena::pointer_in_old_gen(promoted));
-    // The capture's external entry clears once the capture points old, but
-    // the old array's element page stays remembered: its old→malloc edge
-    // must keep protecting the closure from minor malloc sweeps.
+    assert_eq!(cell_generation(promoted), Some(crate::pheap::Gen::Old));
     assert!(
         malloc_user_ptr_tracked(closure as *mut u8),
         "malloc-backed closure must remain tracked while its old container lives"
     );
-    assert_eq!(
-        remembered_set_size(),
-        1,
-        "only the old→malloc element page should remain remembered once the \
-         capture no longer points to young gen"
-    );
+    assert_parent_not_remembered(closure as usize, "the capture points old now");
 }
 
 #[test]
@@ -1706,59 +1056,25 @@ fn copied_minor_rewrites_dirty_set_external_element_and_reindexes() {
     let rewritten_bits = crate::set::js_set_value_at(set_after, 0).to_bits();
     let rewritten = (rewritten_bits & POINTER_MASK) as usize;
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(set_after as usize, set as usize);
-    assert_ne!(rewritten, child);
+    assert_young_collection(&trace);
+    assert!(
+        crate::gc::kept_in_place(set_after as usize, set as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(rewritten, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(rewritten));
     assert_eq!(
-        crate::set::js_set_has(set_after, f64::from_bits(child_bits)),
-        0
+        rewritten_bits, child_bits,
+        "the element is stored as before"
     );
     assert_eq!(
         crate::set::js_set_has(set_after, f64::from_bits(rewritten_bits)),
         1,
         "Set lookup index should be rebuilt after copied-minor rewrites"
     );
-}
-
-#[test]
-fn test_copied_minor_verify_evacuation_env_remains_eligible() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _env_guard = VerifyEvacuationTestGuard::on();
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let child = young_leaf();
-    js_shadow_slot_set(0, ptr_bits(child));
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    let after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert!(
-        trace.phase_us.contains_key("evacuation_verify"),
-        "forced copied-minor verification should run before from-space reset"
-    );
-    assert_ne!(after, child);
-    assert!(crate::arena::pointer_in_nursery(after));
-}
-
-#[test]
-fn test_copied_minor_verify_evacuation_copy_only_roots_reject_before_copying() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _env_guard = VerifyEvacuationTestGuard::on();
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _copy_only_root_guard = TemporaryCopyOnlyRootScanner::rust_bits(&[]);
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-
-    assert_copied_minor_trace(
-        &trace,
-        false,
-        CopiedMinorFallbackReason::CopyOnlyRoots,
-        false,
-    );
-    assert_eq!(trace.copying_nursery.copied_objects, 0);
-    assert_eq!(trace.copying_nursery.promoted_objects, 0);
-    assert_eq!(trace.legacy_copy_only_scanner_pinned.emitted_roots, 0);
 }
 
 #[test]
@@ -1770,15 +1086,18 @@ fn test_copying_minor_rewrites_dirty_old_slot_and_keeps_sticky_page() {
         *elements = ptr_bits(child);
     }
     js_write_barrier_slot(ptr_bits(old_arr as usize), elements as u64, ptr_bits(child));
-    assert!(remembered_set_size() > 0);
+    assert!(crate::pheap::remset_len() > 0);
 
     let _ = gc_collect_minor();
     let rewritten = unsafe { (*elements & POINTER_MASK) as usize };
 
-    assert_ne!(rewritten, child);
+    assert!(
+        crate::gc::kept_in_place(rewritten, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(rewritten));
     assert!(
-        remembered_set_size() > 0,
+        crate::pheap::remset_len() > 0,
         "old-to-survivor edge must stay dirty for the next minor"
     );
 }
@@ -1804,8 +1123,14 @@ fn test_copying_minor_copies_transitive_young_graph() {
         (*elements & POINTER_MASK) as usize
     };
 
-    assert_ne!(arr_after, arr as usize);
-    assert_ne!(child_after, child);
+    assert!(
+        crate::gc::kept_in_place(arr_after, arr as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(child_after, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(arr_after));
     assert!(crate::arena::pointer_in_nursery(child_after));
 }
@@ -1831,15 +1156,17 @@ fn test_copying_minor_moves_layout_masked_transitive_object() {
         (*elements & POINTER_MASK) as usize
     };
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(arr_after, arr as usize);
-    assert_ne!(child_after, child as usize);
+    assert_young_collection(&trace);
+    assert!(
+        crate::gc::kept_in_place(arr_after, arr as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(child_after, child as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(arr_after));
     assert!(crate::arena::pointer_in_nursery(child_after));
-    assert!(
-        trace.copying_nursery.copied_objects >= 2,
-        "root array and transitive object should both move"
-    );
 }
 
 #[test]
@@ -1902,9 +1229,9 @@ fn test_copying_minor_rewrites_singleton_closure_caches() {
 
     let no_capture_after = crate::closure::test_singleton_closure_cache_entry(no_capture_func)
         .expect("no-capture singleton cache should remain populated");
-    assert_ne!(
-        no_capture_after, no_capture,
-        "managed no-capture singleton should be rewritten after copied-minor"
+    assert!(
+        crate::gc::kept_in_place(no_capture_after, no_capture),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         crate::closure::js_closure_alloc_singleton(no_capture_func),
@@ -1917,12 +1244,13 @@ fn test_copying_minor_rewrites_singleton_closure_caches() {
     assert_eq!(after_entries.len(), 1);
     let captured_after = after_entries[0].1;
     assert_eq!(
-        crate::arena::classify_heap_space(captured_after as usize),
-        crate::arena::active_survivor_space()
+        crate::gc::tests::support::cell_generation(captured_after as usize),
+        Some(crate::pheap::Gen::Survivor),
+        "one young collection makes the reached cell a survivor"
     );
-    assert_ne!(
-        captured_after, captured,
-        "captured singleton closure should be rewritten after copied-minor"
+    assert!(
+        crate::gc::kept_in_place(captured_after, captured),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     let capture_after_slot = unsafe {
@@ -1931,13 +1259,14 @@ fn test_copying_minor_rewrites_singleton_closure_caches() {
     };
     let capture_after_bits = unsafe { *capture_after_slot };
     let capture_after = (capture_after_bits & POINTER_MASK) as usize;
-    assert_ne!(
-        capture_after, captured_value,
-        "captured young value should move out of eden"
+    assert!(
+        crate::gc::kept_in_place(capture_after, captured_value),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
-        crate::arena::classify_heap_space(capture_after),
-        crate::arena::active_survivor_space()
+        crate::gc::tests::support::cell_generation(capture_after),
+        Some(crate::pheap::Gen::Survivor),
+        "one young collection makes the reached cell a survivor"
     );
 
     assert_eq!(after_entries[0].1, captured_after);
@@ -1956,5 +1285,84 @@ fn test_copying_minor_rewrites_singleton_closure_caches() {
         ),
         captured_after,
         "future cache lookups should hit with the rewritten capture key"
+    );
+}
+
+/// Rows of the old copy-only fallback tests: a child that only a copy-only
+/// scanner reports is kept, and a malformed word is ignored. Red control: skip
+/// `ROOT_SCANNERS` or `FFI_ROOT_SCANNERS` in the root scan.
+#[test]
+fn copy_only_scanners_keep_their_children_and_a_malformed_word_is_ignored() {
+    for ffi in [false, true] {
+        let _guard = CopyingNurseryTestGuard::new(0);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        activate_malloc_registry_for_tests();
+        let (young, dead) = (young_leaf(), young_leaf());
+        let malloc = gc_malloc(
+            std::mem::size_of::<crate::closure::ClosureHeader>(),
+            GC_TYPE_CLOSURE,
+        );
+        unsafe { init_test_closure(malloc) };
+        let bits = [
+            ptr_bits(young),
+            0x7FFD_0000_0000_1000,
+            ptr_bits(malloc as usize),
+        ];
+        let _scanner = if ffi {
+            TemporaryCopyOnlyRootScanner::ffi_bits(&bits)
+        } else {
+            TemporaryCopyOnlyRootScanner::rust_bits(&bits)
+        };
+        let _ = gc_collect_minor();
+        assert!(
+            cell_generation(young).is_some(),
+            "young collection, ffi={ffi}"
+        );
+        assert!(
+            cell_generation(dead).is_none(),
+            "premise: it collected, ffi={ffi}"
+        );
+        full_collection_precise();
+        assert!(
+            cell_generation(young).is_some(),
+            "full collection, ffi={ffi}"
+        );
+        assert!(malloc_user_ptr_tracked(malloc), "malloc child, ffi={ffi}");
+    }
+}
+
+/// Red control: count FFI scanners as runtime scanners in the attribution.
+#[test]
+fn root_sources_count_runtime_ffi_and_handle_roots_separately() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    gc_register_mutable_root_scanner_with_source(
+        scan_runtime_handle_roots_mut,
+        MutableRootScannerSource::RuntimeHandles,
+    );
+    let roots = |rust: usize, ffi: usize, handles: usize| {
+        let words = |n: usize| (0..n).map(|_| ptr_bits(young_leaf())).collect::<Vec<_>>();
+        let _rust = TemporaryRustMutableRootScanner::new(words(rust));
+        let _ffi = TemporaryFfiMutableRootScanner::new(TestFfiMutableRootSlots {
+            nanbox_u64_slots: words(ffi),
+            ..TestFfiMutableRootSlots::default()
+        });
+        let scope = RuntimeHandleScope::new();
+        let _held: Vec<_> = (0..handles)
+            .map(|_| scope.root_raw_mut_ptr(young_leaf() as *mut u8))
+            .collect();
+        let s = collect_minor_trace(GcTriggerKind::Direct).root_sources;
+        [
+            s.runtime_mutable_scanners.pointer_roots,
+            s.ffi_mutable_scanners.pointer_roots,
+            s.runtime_handles.pointer_roots,
+        ]
+    };
+    let base = roots(1, 1, 1);
+    let more = roots(3, 5, 8);
+    assert_eq!(
+        [more[0] - base[0], more[1] - base[1], more[2] - base[2]],
+        [2, 4, 7]
     );
 }

@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_SCHEDULE_SEED=1 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=4 PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_VERIFY_EVACUATION=1
+// parity-gc: stress
 // Runtime string entries that read `locales` / `options` (#12539). Reading
 // them runs user code -- option getters, ToString on locale-list entries,
 // array-like `length` / index getters -- and every hook below runs a polling

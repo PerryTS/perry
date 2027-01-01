@@ -90,6 +90,7 @@ fn enum_facts_are_minted_with_the_record_and_follow_attribute_changes() {
 /// stale key.
 #[test]
 fn a_pruned_loop_word_is_never_reissued_to_the_receiver() {
+    crate::pheap::scan::test_force_scan();
     let _guard = crate::gc::CopyingNurseryTestGuard::new(0);
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     unsafe {

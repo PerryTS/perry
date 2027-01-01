@@ -9,7 +9,7 @@
 use super::source_text::{ModuleText, Origin, What};
 use super::*;
 use crate::closure::{JsFunctionInfo, JsThis};
-use crate::gc::RuntimeHandle;
+use crate::gc::{RootedSlice, RuntimeHandle};
 use crate::promise::Promise;
 use std::rc::Rc;
 
@@ -400,11 +400,12 @@ fn new_module(class: &str, context: &RuntimeHandle<'_>, identifier: &str) -> f64
 fn new_namespace(mut cells: Vec<(String, Cell)>) -> f64 {
     crate::cold_sort::sort_by(&mut cells, |(a, _), (b, _)| a.cmp(b));
     let scope = crate::gc::RuntimeHandleScope::new();
-    let holders: Vec<_> = cells
+    let holders: RootedSlice<'_> = cells
         .iter()
         .map(|(_, cell)| scope.root_nanbox_f64(cell.holder))
         .collect();
-    let getters: Vec<_> = cells
+    // A new getter has no other name than its place in this list.
+    let getters: RootedSlice<'_> = cells
         .iter()
         .zip(&holders)
         .map(|((_, cell), holder)| scope.root_nanbox_f64(cell_getter(cell, holder)))

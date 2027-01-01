@@ -1243,6 +1243,7 @@ mod tests {
     /// they read.
     #[test]
     fn a_restart_leaves_class_rows_on_their_class_word() {
+        crate::pheap::scan::test_force_scan();
         crate::test_support::bootstrap_test_thread();
         const CID: u32 = 0x5134;
         let pid = PROTO_ID_CLASS | u64::from(CID);

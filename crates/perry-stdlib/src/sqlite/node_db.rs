@@ -534,7 +534,7 @@ pub(crate) unsafe fn sqlite_columns_array(raw_stmt: *mut ffi::sqlite3_stmt) -> *
     ];
     for index in 0..column_count {
         let mut values = Vec::with_capacity(5);
-        let mut roots = Vec::with_capacity(5);
+        let mut roots = perry_runtime::gc::RootedSlice::with_capacity(5);
         let meta = column_metadata(raw_stmt, index);
         for ptr in [
             meta.column,

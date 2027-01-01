@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=41 PERRY_GC_SCHEDULE_ALLOC_KB=0
+// parity-gc: stress
 // #7210 §2: an argument staging buffer filled INTERLEAVED with lowering.
 //
 // `setTimeout(cb, 0, {…}, churn())` lowers to

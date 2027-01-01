@@ -1,0 +1,1 @@
+- The analysis of a construct of an unknown typed-array species reads its source once for all typed-array kinds. No change in output.

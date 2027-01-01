@@ -262,7 +262,7 @@ impl<'a> ColdCfg<'a> {
             .into_iter()
             .filter(|site| {
                 site.text.starts_with("store ")
-                    && !is_clear(site.text)
+                    && !is_clear(self.ir, site.text)
                     && store_parts(site.text).is_some_and(|(_, target)| target == slot)
             })
             .collect()
@@ -290,10 +290,15 @@ fn store_parts(line: &str) -> Option<(&str, &str)> {
     Some((value, slot.split(',').next().unwrap().trim()))
 }
 
-fn is_clear(line: &str) -> bool {
+fn is_clear(ir: &str, line: &str) -> bool {
     line.starts_with("store i64 0,")
         || line.starts_with("store double 0.0,")
-        || line.starts_with("store ptr addrspace(1) null,")
+        || line
+            .strip_prefix("store i64 ")
+            .and_then(|rest| rest.split_once(", ptr "))
+            .is_some_and(|(word, _)| {
+                ir.contains(&format!("  {word} = bitcast double 0.0 to i64\n"))
+            })
 }
 
 fn derives_from(ir: &str, value: &str, ancestor: &str, depth: usize) -> bool {
@@ -324,7 +329,7 @@ fn expression_temp_slots(ir: &str, blocks: &BTreeMap<&str, String>) -> BTreeSet<
                     body.lines().map(str::trim).filter_map(move |line| {
                         store_parts(line)
                             .filter(|(_, target)| *target == slot)
-                            .filter(|_| !is_clear(line))
+                            .filter(|_| !is_clear(ir, line))
                             .map(move |(value, _)| (*label, value))
                     })
                 })
@@ -670,9 +675,7 @@ fn imported_constructor_receiver_refreshes_after_call_preparation() {
                 }
                 if mode == "native roots" {
                     assert!(
-                        cfg.definition(this_slot)
-                            .text
-                            .contains("alloca ptr addrspace(1)"),
+                        cfg.definition(this_slot).text.contains("alloca i64"),
                         "constructor this-slot must be a native GC root:\n{ir}"
                     );
                 } else {
@@ -880,7 +883,7 @@ fn imported_constructor_receiver_refreshes_after_call_preparation() {
                         .sites()
                         .into_iter()
                         .filter(|site| {
-                            is_clear(site.text)
+                            is_clear(cfg.ir, site.text)
                                 && cfg.dominates(call, *site)
                                 && store_parts(site.text).is_some_and(|(_, target)| target == slot)
                         })
@@ -903,4 +906,14 @@ fn imported_constructor_receiver_refreshes_after_call_preparation() {
             }
         }
     });
+}
+
+/// The release of a home is told from a store of a value.
+#[test]
+fn is_clear_tells_the_release_zero_from_a_value() {
+    let ir = "  %xnr.b1 = bitcast double %v to i64\n  store i64 %xnr.b1, ptr %s\n  %xnr.b2 = bitcast double 0.0 to i64\n  store i64 %xnr.b2, ptr %s\n";
+    assert!(is_clear(ir, "store i64 %xnr.b2, ptr %s"));
+    assert!(is_clear(ir, "store i64 0, ptr %s"));
+    assert!(!is_clear(ir, "store i64 %xnr.b1, ptr %s"));
+    assert!(!is_clear(ir, "store double %v, ptr %s"));
 }

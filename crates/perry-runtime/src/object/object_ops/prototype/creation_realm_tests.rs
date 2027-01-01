@@ -206,10 +206,11 @@ mod host {
     /// The program's births in the entered realm: literals (`{}`, `{a}` on one
     /// literal shape shared by every realm), `new Object()`, `Object()`,
     /// `JSON.parse("{}")`.
-    fn births(
+    fn births<'s>(
         realm: u32,
-        scope: &crate::gc::RuntimeHandleScope,
-    ) -> Vec<(String, crate::gc::RuntimeHandle)> {
+        scope: &'s crate::gc::RuntimeHandleScope,
+        keep: &mut crate::gc::RootedSlice<'s>,
+    ) -> Vec<(String, crate::gc::RuntimeHandle<'s>)> {
         crate::gc::enter_test_realm(realm);
         let ctor = REALMS.with(|r| r.borrow()[realm as usize - 1].3);
         let empty = || crate::value::js_nanbox_pointer(crate::array::js_array_alloc(0) as i64);
@@ -259,7 +260,7 @@ mod host {
             .map(|(label, value)| {
                 (
                     format!("realm {realm} {label}"),
-                    scope.root_nanbox_u64(value),
+                    scope.root_nanbox_u64(value).held(keep),
                 )
             })
             .collect()
@@ -368,7 +369,8 @@ mod host {
                 // including an image member: nothing is locked before publication.
                 assert_eq!(store(object_proto_1, "toLocaleString", 11.0), Ok(()), "setup write before publication");
                 assert_eq!(get(object_proto_1, "toLocaleString"), 11f64.to_bits());
-                let mut objects = vec![(1u32, births(1, &scope))];
+                let mut keep = crate::gc::RootedSlice::new();
+                let mut objects = vec![(1u32, births(1, &scope, &mut keep))];
                 // Under construction (nothing published) a default link asks
                 // the host for the creation realm.
                 let before = provider_calls();
@@ -401,7 +403,7 @@ mod host {
                 );
                 // One realm published: every default-link follow is the cell,
                 // with no call into the host.
-                objects.push((1, births(1, &scope)));
+                objects.push((1, births(1, &scope, &mut keep)));
                 let before = provider_calls();
                 check_all("realm 1 published", &objects, &mut failures);
                 let published_calls = provider_calls() - before;
@@ -421,7 +423,7 @@ mod host {
                 // A second realm on the thread: the host withdraws, realm 2 is built.
                 crate::object::builtin_proto_host::perry_host_realm_withdraw_pristine_v1();
                 build_realm(2, &scope);
-                objects.push((2, births(2, &scope)));
+                objects.push((2, births(2, &scope, &mut keep)));
                 // Later code of realm 2 runs; realm 1's objects keep realm 1's links.
                 crate::gc::enter_test_realm(2);
                 check_all("two realms", &objects, &mut failures);

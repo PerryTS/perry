@@ -1,0 +1,1 @@
+An object no longer loses its prototype or its properties while the concurrent marker is on: what only a newly made object names (a constructor with few instances, the layout of a parsed JSON object) is kept when a marking cycle ends.

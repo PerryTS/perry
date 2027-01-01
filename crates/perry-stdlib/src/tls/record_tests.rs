@@ -2,13 +2,12 @@
 
 use super::*;
 use perry_runtime::agent::{enter_worker_agent, retire_agent};
-use perry_runtime::gc::{RuntimeHandleScope, js_gc_collect};
+use perry_runtime::gc::RuntimeHandleScope;
 use perry_runtime::object::handle_expando::{handle_expando_get, handle_expando_set};
 
 /// Two full collections: the first one ages an id that was just parked.
 fn collect() {
-    js_gc_collect();
-    js_gc_collect();
+    perry_runtime::gc::testing::collect_rooted_only(2);
 }
 
 /// The number in the object that `handle` holds as `payload`.
@@ -75,12 +74,13 @@ fn an_answer_that_can_still_come_keeps_the_id_of_its_client() {
     on_worker(|_| {
         let id = new_tls_handle();
         let roots = RuntimeHandleScope::new();
-        let answer = roots.root_nanbox_f64(callbacks::answer_function(id));
+        // A slice is named on the handle stack, which these collections read.
+        let answer = roots.root_nanbox_f64_slice(&[callbacks::answer_function(id)]);
         release_ended_handle(id);
         collect();
         assert!(crate::common::handle::handle_exists(id));
 
-        answer.set_nanbox_f64(undefined());
+        answer[0].set_nanbox_f64(undefined());
         collect();
         assert!(!crate::common::handle::handle_exists(id));
     });
@@ -146,7 +146,8 @@ fn a_constructed_socket_ends_with_the_last_value_that_holds_it() {
         };
         let roots = RuntimeHandleScope::new();
         let held = make();
-        let socket = roots.root_nanbox_f64(nanbox_handle(held));
+        // A slice is named on the handle stack, which these collections read.
+        let socket = roots.root_nanbox_f64_slice(&[nanbox_handle(held)]);
         let dropped = make();
         register_listener(held, "error".into(), 0, false, false);
         register_listener(dropped, "error".into(), 0, false, false);
@@ -158,7 +159,7 @@ fn a_constructed_socket_ends_with_the_last_value_that_holds_it() {
         assert!(!listeners::has_listener(dropped, 0, false));
         assert!(!crate::common::handle::handle_exists(dropped));
 
-        socket.set_nanbox_f64(undefined());
+        socket[0].set_nanbox_f64(undefined());
         collect();
         assert!(!sockets().lock().unwrap().contains_key(&held));
         assert!(!crate::common::handle::handle_exists(held));

@@ -213,13 +213,14 @@ unsafe fn format_error_body(error_ptr: *const crate::error::ErrorHeader, depth: 
     let headline = error_h.with_const_ptr::<crate::error::ErrorHeader, _>(|error_ptr| {
         format_error_headline(error_ptr)
     });
+    let mut props_keep = crate::gc::RootedSlice::new();
     let props: Vec<_> = error_h
         .with_const_ptr::<crate::error::ErrorHeader, _>(|error_ptr| {
             crate::node_submodules::error_user_props(error_ptr as usize)
         })
         .into_iter()
         .filter(|(key, _)| !["cause", "errors", "name", "stack"].contains(&key.as_str()))
-        .map(|(key, value)| (key, scope.root_nanbox_f64(value)))
+        .map(|(key, value)| (key, scope.root_nanbox_f64(value).held(&mut props_keep)))
         .collect();
     let mut entries: Vec<(String, String)> = props
         .into_iter()

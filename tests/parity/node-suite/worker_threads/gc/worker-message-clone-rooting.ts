@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=3 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 // GC witness for the message clone. The reader allocates every object of a
 // message while the ones it made before must stay reachable for later
 // references (shared objects, cycles, Map keys, the ArrayBuffer behind a

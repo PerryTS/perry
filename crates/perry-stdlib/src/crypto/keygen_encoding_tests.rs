@@ -2,7 +2,7 @@ use super::*;
 
 fn object(fields: &[(&[u8], f64)]) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let values: Vec<_> = fields
+    let values: perry_runtime::gc::RootedSlice<'_> = fields
         .iter()
         .map(|(_, value)| scope.root_nanbox_f64(*value))
         .collect();

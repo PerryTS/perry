@@ -16,7 +16,7 @@ An addon never sees a heap address. A `napi_value` is a slot number and a genera
 one pointer word.
 
 - The slots form a stack. Opening a scope records its height, and closing it goes back there. The
-  live part is a set of GC roots, so a moving collection rewrites the slots.
+  live part is a set of GC roots, so every collection reads the current value of each slot.
 - Every write takes a new generation. A handle that is used after its scope closed gives
   `napi_invalid_arg` and never another value.
 - The initializer and every callback run in a scope of their own.
@@ -29,7 +29,7 @@ There is one environment for each JavaScript thread. Two threads share neither a
 value.
 
 **References.** With a count above zero, `napi_ref` roots its value. At zero, an object or symbol is
-held weakly: a collection rewrites the reference when the target moves and clears it when the target
+held weakly: a collection clears the reference when the target
 dies, and `napi_get_reference_value` then returns a null pointer. Other values stay strong at zero,
 as in Node.js.
 

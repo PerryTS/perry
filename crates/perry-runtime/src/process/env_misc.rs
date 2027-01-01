@@ -116,7 +116,7 @@ pub extern "C" fn js_process_exit(code: f64) {
     // join a thread that only ends with the process.
     super::finalization::run_process_finalization_exit_callbacks();
     crate::node_submodules::flush_trace_events_output();
-    crate::gc::js_gc_release_current_thread_collection_side_allocations();
+    crate::gc::release_collection_side_allocations();
     terminate_without_atexit(exit_code)
 }
 
@@ -278,7 +278,7 @@ fn terminate_without_atexit(exit_code: i32) -> ! {
 /// skips them.
 pub(crate) fn exit_without_exit_listeners(code: i32) -> ! {
     crate::fs::perform_parked_at_exit();
-    crate::gc::js_gc_release_current_thread_collection_side_allocations();
+    crate::gc::release_collection_side_allocations();
     terminate_without_atexit(code)
 }
 
@@ -294,7 +294,7 @@ pub(crate) fn exit_after_current_thread_collection_teardown(code: i32) -> ! {
     // already ran the sequence pays nothing.
     let code = run_fatal_exit_sequence(code);
     crate::fs::perform_parked_at_exit();
-    crate::gc::js_gc_release_current_thread_collection_side_allocations();
+    crate::gc::release_collection_side_allocations();
     terminate_without_atexit(code)
 }
 
@@ -734,6 +734,8 @@ extern "C" fn process_warning_callback(
     if !hint.is_empty() {
         let _ = writeln!(stderr, "{hint}");
     }
+    // The listeners can write to stderr themselves.
+    drop(stderr);
 
     crate::os_hook_slots::emit_process_event("warning", &[warning_handle.get_nanbox_f64()]);
     f64::from_bits(crate::value::TAG_UNDEFINED)

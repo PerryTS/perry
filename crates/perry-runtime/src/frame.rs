@@ -129,9 +129,14 @@ pub extern "C" fn js_frame_tick(timestamp_ms: f64) -> i32 {
     // leaves #2..#N naked, which is the same shape as #7230's staging buffer.
     // One batch scope, entered before the first call, covers the whole set.
     let batch = crate::gc::RuntimeHandleScope::new();
-    let batch_handles: Vec<_> = pending
+    let batch_handles: crate::gc::RootedSlice<'_> = pending
         .iter()
         .map(|cb| batch.root_raw_const_ptr(cb.callback as *const ClosureHeader))
+        .collect();
+    // The queue no longer holds the contexts of the later callbacks either.
+    let _contexts: Vec<_> = pending
+        .iter()
+        .map(|cb| crate::async_context::root_snapshot(&batch, &cb.context))
         .collect();
 
     let mut fired = 0;
@@ -188,7 +193,33 @@ fn register_thread_exit_release() {
         crate::arena::thread_exit::register_thread_exit_range_hook(
             release_frame_callbacks_in_freed_ranges,
         );
+        PRUNE_DEAD.set(prune_dead);
     });
+}
+
+/// Forget the last-fire time of every closure the collection found dead,
+/// before its address is reused: a closure born there would get the time since
+/// the dead one's last frame as its first `deltaMs`.
+///
+/// The collector calls this in every program; an empty slot means no frame
+/// callback was ever registered.
+pub(crate) fn prune_dead_frame_closures(is_dead: &dyn Fn(usize) -> bool) {
+    if let Some(prune) = PRUNE_DEAD.peek() {
+        prune(is_dead);
+    }
+}
+
+type PruneDeadFn = fn(&dyn Fn(usize) -> bool);
+static PRUNE_DEAD: crate::feature_hooks::Hook<PruneDeadFn> = crate::feature_hooks::Hook::empty();
+
+fn prune_dead(is_dead: &dyn Fn(usize) -> bool) {
+    if let Some(map) = LAST_FIRE_BY_CLOSURE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_mut()
+    {
+        map.retain(|&closure, _| !is_dead(closure as usize));
+    }
 }
 
 /// Thread-exit release (#11471): drop every pending `onFrame` callback whose
@@ -196,7 +227,8 @@ fn register_thread_exit_release() {
 /// `js_on_frame_callback` onto the UI thread, and `js_frame_tick` would call
 /// through the dangling pointer), and every `LAST_FIRE_BY_CLOSURE` entry keyed
 /// by such an address (a closure later allocated there would inherit the dead
-/// one's last-fire time and get a wrong `deltaMs`).
+/// one's last-fire time and get a wrong `deltaMs`). A closure that dies while
+/// its thread runs is dropped by [`prune_dead_frame_closures`].
 ///
 /// Runs in the exiting thread's TLS destructor: plain poison-tolerant locks,
 /// no thread-locals. Dropping a `FrameCallback` drops its
@@ -275,6 +307,57 @@ mod tests {
         assert_eq!(js_frame_has_pending(), 1);
         js_cancel_frame(id);
         assert_eq!(js_frame_has_pending(), 0);
+    }
+
+    extern "C" fn frame_body(
+        _closure: *const ClosureHeader,
+        _this: crate::closure::JsThis,
+        _timestamp: f64,
+        _delta: f64,
+    ) -> f64 {
+        0.0
+    }
+
+    /// One callback that ran and died, and one still held: only the held one
+    /// keeps its last-fire time, after a young and after a full collection.
+    fn check_dead_closures_forgotten(collect: fn()) {
+        let _guard = TEST_LOCK.lock().unwrap();
+        let _lock = crate::gc::global_side_table_test_lock();
+        crate::gc::initialize_runtime_fixture();
+        let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        clear_state();
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let make = || crate::closure::js_closure_alloc(crate::fn_info!(frame_body, 2), 1);
+        let held = scope.root_raw_mut_ptr(make());
+        let dead = make() as i64;
+        js_on_frame_callback(dead);
+        js_on_frame_callback(held.get_raw_mut_ptr::<ClosureHeader>() as i64);
+        assert_eq!(js_frame_tick(100.0), 2);
+        assert!(frame_last_fire_recorded_for_test(dead));
+        // Nothing roots it: a collection that reads no stack word frees it.
+        crate::gc::testing::rooted_only(collect);
+        assert!(
+            !frame_last_fire_recorded_for_test(dead),
+            "a dead closure's last-fire time must go before its address is reused"
+        );
+        assert!(frame_last_fire_recorded_for_test(
+            held.get_raw_mut_ptr::<ClosureHeader>() as i64
+        ));
+        clear_state();
+    }
+
+    #[test]
+    fn a_young_collection_forgets_dead_frame_closures() {
+        check_dead_closures_forgotten(|| {
+            let _ = crate::gc::gc_collect_minor();
+        });
+    }
+
+    #[test]
+    fn a_full_collection_forgets_dead_frame_closures() {
+        check_dead_closures_forgotten(|| {
+            crate::gc::js_gc_collect();
+        });
     }
 
     #[test]

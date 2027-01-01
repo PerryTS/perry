@@ -279,7 +279,7 @@ fn test_gc_pinned_flag() {
 }
 
 #[test]
-fn test_build_valid_pointer_set() {
+fn the_collector_accepts_allocated_objects() {
     // Allocate some objects
     let ptr1 = gc_malloc(32, GC_TYPE_STRING);
     let ptr2 = gc_malloc(64, GC_TYPE_CLOSURE);
@@ -287,17 +287,12 @@ fn test_build_valid_pointer_set() {
         init_test_closure(ptr2);
     }
 
-    let valid_set = build_valid_pointer_set();
-
-    // Our malloc objects should be in the valid set
-    assert!(
-        valid_set.contains(&(ptr1 as usize)),
-        "ptr1 should be in valid set"
-    );
-    assert!(
-        valid_set.contains(&(ptr2 as usize)),
-        "ptr2 should be in valid set"
-    );
+    // A traced edge asks the classifier; the heap itself must hold the object.
+    let (edges, heap) = (ValidPointerSet::new(), heap_objects());
+    for ptr in [ptr1 as usize, ptr2 as usize] {
+        assert!(edges.contains(&ptr), "a traced edge must accept {ptr:#x}");
+        assert!(heap.contains(&ptr), "the heap must hold {ptr:#x}");
+    }
 }
 
 #[test]
@@ -375,7 +370,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -390,7 +384,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -405,7 +398,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: true,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -420,7 +412,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::MallocTracked,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -436,7 +427,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             large_object_policy: GcLargeObjectPolicy::MallocTracked,
             pointer_free: false,
             // #5142: rekey address-keyed promise expandos on GC move.
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::PromiseCleanup,
         },
@@ -451,7 +441,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: true,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -466,7 +455,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -481,7 +469,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::NotApplicable,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::MapForeachStack,
             // #6084: object/bigint keys are indexed by pointer bits/content,
             // so an evacuation that rewrites this Map's entry slots must
             // refresh the owned pointer-key index (mirrors "set" below).
@@ -495,13 +482,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             arena_walkable: true,
             rewrite_descriptor_kind: GcRewriteDescriptorKind::LazyArray,
             layout_slot_kind: GcLayoutSlotKind::None,
-            // Movable since the tape registration follows its owner
-            // (`GcMoveHookKind::LazyArrayTape`) and a header dying in a
-            // copying minor's from-space gives its tape back
-            // (`finalize_dead_copied_minor_from_space_lazy_tapes`). Those two
-            // were the whole reason for `false`; pinning cost a dead cluster's
-            // entire element graph, held live through the remembered set until
-            // a full collection.
             movable: true,
             // #7539: the tape is a `json_tape_store` side allocation, not
             // inline payload. Inline, it made the header as large as the tape
@@ -511,7 +491,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::SideAllocation,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::LazyArrayTape,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::LazyArrayTape,
         },
@@ -526,7 +505,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::ByteStore,
         },
@@ -541,7 +519,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::ByteStore,
         },
@@ -556,7 +533,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::NotApplicable,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::SetForeachStack,
             rewrite_hook_kind: GcRewriteHookKind::OwnedSetElements,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -1056,57 +1032,6 @@ fn test_malloc_kind_telemetry_batch_and_realloc() {
             .saturating_add(new_total)
     );
     assert!(malloc_user_ptr_tracked(new_ptr));
-}
-
-#[test]
-fn test_malloc_kind_telemetry_copied_minor_validation_by_kind() {
-    let _guard = CopyingNurseryTestGuard::new(2);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let live_child = young_leaf();
-    let live_malloc = gc_malloc(
-        std::mem::size_of::<crate::closure::ClosureHeader>() + std::mem::size_of::<u64>(),
-        GC_TYPE_CLOSURE,
-    );
-    let capture_slot =
-        unsafe { init_test_closure_with_one_capture(live_malloc, ptr_bits(live_child)) };
-    js_shadow_slot_set(0, ptr_bits(live_malloc as usize));
-    let rejected_malloc_probe = (live_malloc as usize).saturating_add(16);
-    js_shadow_slot_set(1, ptr_bits(rejected_malloc_probe));
-    activate_malloc_registry_for_tests();
-
-    let churn_headers = allocate_dead_malloc_churn_headers(128);
-    reset_malloc_kind_telemetry_for_tests();
-    trigger_guard.make_malloc_sweep_due();
-    let outcome = gc_collect_minor_with_trigger(GcTriggerSnapshot {
-        kind: GcTriggerKind::ArenaBytes,
-        steps_before: Some(GcStepSnapshot::current()),
-    });
-    let trace = outcome.trace.expect("test requested GC trace capture");
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, true);
-    assert!(
-        trace.copying_nursery.malloc_validation_lookups > 0,
-        "copied-minor should preserve the existing total malloc validation counter"
-    );
-    let closure_stats = malloc_kind_telemetry_for_tests(GC_TYPE_CLOSURE);
-    assert!(
-        closure_stats.copied_minor_validation_lookups > 0,
-        "live malloc closure validation should be attributed to closure"
-    );
-    assert!(
-        closure_stats.copied_minor_validation_lookups < churn_headers.len() as u64,
-        "per-kind validation must scale with reachable malloc candidates, not dead churn"
-    );
-    let unknown_stats = malloc_kind_telemetry_for_tests(0);
-    assert!(
-        unknown_stats.copied_minor_validation_lookups > 0,
-        "rejected copied-minor malloc validation probes should land in unknown"
-    );
-    assert_eq!(tracked_malloc_headers_matching(&churn_headers), 0);
-    assert!(malloc_user_ptr_tracked(live_malloc));
-    let capture_after = unsafe { (*capture_slot & POINTER_MASK) as usize };
-    assert_ne!(capture_after, live_child);
-    assert!(crate::arena::pointer_in_nursery(capture_after));
 }
 
 #[test]

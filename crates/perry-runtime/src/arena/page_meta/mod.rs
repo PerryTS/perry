@@ -1,8 +1,7 @@
 mod region_class;
 pub(crate) use region_class::{
-    classify_heap_generation, classify_heap_space_in_range, classify_heap_storage_in_range,
-    classify_heap_storage_in_range_by, classify_region_ownership, classify_small_block_space_by,
-    uniform_heap_generation,
+    classify_cell_base, classify_heap_generation, classify_heap_space_in_range,
+    classify_heap_storage_in_range, classify_region_ownership, uniform_heap_generation,
 };
 mod maintenance;
 pub(crate) use maintenance::shrink_page_tables;
@@ -59,6 +58,10 @@ pub(crate) enum HeapSpace {
     /// [`HeapSpace::Old`] before the mutator runs again, so no mutator-visible
     /// classification ever observes this variant.
     PromotedYoung,
+    /// A 2 MiB slot of the page heap (`crate::pheap`). Only the reservation's
+    /// descriptor carries it: every query resolves it to the generation of the
+    /// cell that holds the address, so no caller sees this variant.
+    Paged,
 }
 
 impl HeapSpace {
@@ -166,6 +169,7 @@ type PageGenerationMap = crate::fast_hash::PtrHashMap<usize, PageGenerationSlot>
 type OldGenPageObjectMap = PageMap<PageObjects, 8>;
 type OldGenPageMetaMap = PageMetaMap;
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct OldPageMeta {
     pub(crate) page_base: usize,
@@ -197,12 +201,6 @@ pub(crate) struct OldPageSummary {
     pub(crate) pinned_object_count: usize,
     pub(crate) fragmented_pages: usize,
     pub(crate) evacuation_eligible_pages: usize,
-}
-
-#[derive(Default)]
-pub(crate) struct OldArenaSourceBlockSelection {
-    pub(crate) block_indices: crate::fast_hash::PtrHashSet<usize>,
-    pub(crate) pages: crate::fast_hash::PtrHashSet<usize>,
 }
 
 // `PAGE_GENERATIONS` and `PAGE_GENERATION_CACHE` stay raw because they are
@@ -239,11 +237,6 @@ crate::perry_thread_local! {
     pub(crate) static OLD_GEN_RECLAIM_POOLED_BYTES: Cell<usize> = const { Cell::new(0) };
     pub(crate) static OLD_GEN_RECLAIM_RETURNED_BYTES: Cell<usize> = const { Cell::new(0) };
 
-}
-
-#[cfg(test)]
-thread_local! {
-    static OLD_PAGE_META_SNAPSHOT_CALLS: Cell<usize> = const { Cell::new(0) };
 }
 
 // --- #7469 hot-TLS address providers. See `crate::tls_hot`. ---
@@ -306,6 +299,9 @@ fn register_old_block_pages(base: usize, size: usize) {
 }
 
 pub(crate) fn unregister_old_block_pages(pages: &[usize]) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if pages.is_empty() {
         return;
     }
@@ -338,6 +334,9 @@ pub(crate) fn unregister_old_block_pages(pages: &[usize]) {
 /// constructing a page-number vector. Preserve the deferred-entry ordering
 /// and discard promoted runs without parsing the retired backing.
 pub(crate) fn unregister_old_block_range(first: usize, last: usize) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if first > last {
         return;
     }
@@ -352,23 +351,6 @@ pub(crate) fn unregister_old_block_range(first: usize, last: usize) {
             }
         });
     }
-}
-
-#[inline]
-pub(crate) fn address_span_overlaps_pages(
-    start: usize,
-    size: usize,
-    pages: &crate::fast_hash::PtrHashSet<usize>,
-) -> bool {
-    if start == 0 || size == 0 || pages.is_empty() {
-        return false;
-    }
-    let Some(end) = start.checked_add(size) else {
-        return true;
-    };
-    let first_page = generation_page_for_addr(start);
-    let last_page = generation_page_for_addr(end - 1);
-    (first_page..=last_page).any(|page| pages.contains(&page))
 }
 
 #[cfg(test)]
@@ -409,7 +391,6 @@ pub(crate) fn register_block_with_kind(
     if base == 0 || size == 0 || matches!(generation, HeapGeneration::Unknown) {
         return;
     }
-    #[cfg(target_os = "linux")]
     if super::region::reservation::set_space_with_kind(
         base,
         size,
@@ -475,34 +456,6 @@ pub(crate) fn retag_block_space(
     retag_block_space_inner(base, size, generation, space, true);
 }
 
-/// Relabel a block WITHOUT minting the old-gen page-metadata entries an
-/// `Old` retag normally mints (#7937).
-///
-/// For a retag that may be UNDONE — the speculative first-cycle promotion,
-/// which decides from its own trace and rolls back if the trace disagrees —
-/// eager registration is both wasted and expensive: it mints one zeroed
-/// `OldPageMeta` per 4 KB of the whole young generation, and a `HashMap` never
-/// gives its capacity back, so removing the entries afterwards does not undo
-/// the footprint. Measured: `tree_wide` +6 MB, `tree` +3 MB, `churn` +1 MB of
-/// peak RSS for blocks that were handed straight back to the nursery.
-///
-/// Deferring it is sound for that caller specifically because a speculative
-/// attempt requires `skip_remembering` (see `gc::copying`), which is the proof
-/// that NO remembered-set insertion can happen between the retag and the
-/// finish — and the remembered set is the only reader that would want a
-/// promoted page's metadata before it exists. If the attempt commits,
-/// `finish_in_place_promotion` mints the entries on the way past: both
-/// `register_promoted_page_headers`/`_run` (per live page) and its closing
-/// `retag_block_space(.., Old, HeapSpace::Old)` (every page) create them.
-pub(crate) fn retag_block_space_deferring_old_page_registration(
-    base: usize,
-    size: usize,
-    generation: HeapGeneration,
-    space: HeapSpace,
-) {
-    retag_block_space_inner(base, size, generation, space, false);
-}
-
 fn retag_block_space_inner(
     base: usize,
     size: usize,
@@ -513,7 +466,6 @@ fn retag_block_space_inner(
     if base == 0 || size == 0 || matches!(generation, HeapGeneration::Unknown) {
         return;
     }
-    #[cfg(target_os = "linux")]
     if super::region::reservation::set_space(base, size, space, None) {
         if register_old_pages && matches!(generation, HeapGeneration::Old) {
             register_old_block_pages(base, size);
@@ -565,80 +517,6 @@ fn retag_block_space_inner(
         register_old_block_pages(base, size);
     }
     invalidate_generation_cache();
-}
-
-/// Bulk registration of a run of freshly-promoted old-gen objects that share
-/// one 4 KiB page, in **address order**, onto a page whose object list this
-/// promotion is the sole author of.
-///
-/// This is the whole-block-promotion twin of
-/// [`flush_deferred_old_page_registrations_batch`]. It exists because that path
-/// still pays, per object, an `entry(page)` hash lookup, a `contains` scan of
-/// the page's pre-batch list and a `refresh_policy_bits` recompute — costs that
-/// are amortisable when the caller knows, as here, that it is filling one page
-/// once from a linear walk. `headers` is appended wholesale and the meta is
-/// updated once for the whole run.
-///
-/// `bytes` is the number of bytes of the run that fall inside `page` (an object
-/// straddling a page boundary contributes its overlap to each page it touches),
-/// matching `update_old_page_meta_for_object`'s accounting exactly.
-///
-/// # The list is DESCRIBED, not stored
-///
-/// The run is recorded as `(first_header, last_header, count)` and expanded into
-/// [`OLD_GEN_PAGE_OBJECTS`] only if some reader actually asks for this page —
-/// see [`PromotedPageRun`]. The header addresses are recoverable by the same
-/// linear parse `old_arena_walk_objects` already performs over every old block,
-/// so storing them is storing a derivable fact.
-///
-/// Measured on `gc-handoff/bench/retain.ts` (2.11 M promoted objects): building
-/// the per-object list was **6.7 ms of the 18.2 ms** `in_place_promotion` phase
-/// and **20 MB of permanent RSS**, and `retain` never reads one of those pages.
-/// On `retain_wide` (2.94 M) it was 22.9 ms of 34.1 and 28 MB.
-pub(crate) fn register_promoted_page_run(
-    page: usize,
-    first_header: usize,
-    last_header: usize,
-    count: usize,
-    bytes: usize,
-) {
-    if count == 0 {
-        return;
-    }
-    // One promoted block authors a given page exactly once per cycle, but two
-    // blocks can share a page when block bases are not page aligned. Expanding
-    // the incumbent keeps "at most one pending run per page" true by
-    // construction rather than by an alignment argument.
-    //
-    // Taken and expanded OUTSIDE the borrow: `expand_promoted_run` touches a
-    // different thread-local today, and this keeps that from being a fact the
-    // next edit has to re-derive before it can add one line to the expansion.
-    let previous = OLD_GEN_PAGE_PROMOTED_RUNS.with(|runs| runs.borrow_mut().remove(&page));
-    if let Some(previous) = previous {
-        expand_promoted_run(page, previous);
-    }
-    OLD_GEN_PAGE_PROMOTED_RUNS.with(|runs| {
-        runs.borrow_mut().insert(
-            page,
-            PromotedPageRun {
-                first_header,
-                last_header,
-                count,
-            },
-        );
-    });
-    OLD_GEN_PAGE_PROMOTED_RUNS_NONEMPTY.with(|flag| flag.set(true));
-    OLD_GEN_PAGE_META.with(|meta| {
-        let mut meta = meta.borrow_mut();
-        let page_meta = meta.get_or_insert(page);
-        page_meta.allocated_bytes = page_meta.allocated_bytes.saturating_add(page_count(bytes));
-        page_meta.object_count = page_meta.object_count.saturating_add(page_count(count));
-        page_meta.live_bytes = page_meta.live_bytes.saturating_add(page_count(bytes));
-        page_meta.live_object_count = page_meta
-            .live_object_count
-            .saturating_add(page_count(count));
-        page_meta.refresh_policy_bits();
-    });
 }
 
 /// A promoted-block page whose object list has not been built.
@@ -725,6 +603,9 @@ fn expand_promoted_run(page: usize, run: PromotedPageRun) {
 /// registration buffer. `promoted_page_run_materialization_sites` enumerates
 /// the obligation from the source so a new reader cannot silently skip it.
 pub(crate) fn materialize_promoted_page_runs(pages: impl IntoIterator<Item = usize>) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if !OLD_GEN_PAGE_PROMOTED_RUNS_NONEMPTY.with(Cell::get) {
         return;
     }
@@ -750,6 +631,9 @@ pub(crate) fn materialize_promoted_page_runs(pages: impl IntoIterator<Item = usi
 /// whole discards its runs unexpanded (`unregister_old_block_pages`).
 #[inline]
 pub(crate) fn materialize_promoted_page_runs_for_object(header: usize, total_size: usize) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if !OLD_GEN_PAGE_PROMOTED_RUNS_NONEMPTY.with(Cell::get) || header == 0 || total_size == 0 {
         return;
     }
@@ -762,65 +646,13 @@ pub(crate) fn materialize_promoted_page_runs_for_object(header: usize, total_siz
     materialize_promoted_page_runs(first..=last);
 }
 
-/// Expand every pending run. Test builds only: the sweep expands a page only where it
-/// reshapes one ([`materialize_promoted_page_runs_for_object`]).
-#[cfg(test)]
-pub(crate) fn materialize_all_promoted_page_runs() {
-    if !OLD_GEN_PAGE_PROMOTED_RUNS_NONEMPTY.with(Cell::get) {
-        return;
-    }
-    let pending: Vec<(usize, PromotedPageRun)> =
-        OLD_GEN_PAGE_PROMOTED_RUNS.with(|runs| runs.borrow_mut().drain().collect());
-    OLD_GEN_PAGE_PROMOTED_RUNS_NONEMPTY.with(|flag| flag.set(false));
-    for (page, run) in pending {
-        expand_promoted_run(page, run);
-    }
-}
-
-/// Eager per-object registration for a promoted page whose liveness is
-/// [`PromotionLiveness::Marked`] — a TRACED promoting cycle, where the marks
-/// are the only record of which objects are live and they are cleared before
-/// anything could re-derive them. Unchanged from the pre-description path.
-pub(crate) fn register_promoted_page_headers(page: usize, headers: &[usize], bytes: usize) {
-    if headers.is_empty() {
-        return;
-    }
-    OLD_GEN_PAGE_OBJECTS.with(|index| {
-        let mut index = index.borrow_mut();
-        index.get_or_insert(page).extend(page, headers);
-    });
-    OLD_GEN_PAGE_META.with(|meta| {
-        let mut meta = meta.borrow_mut();
-        let page_meta = meta.get_or_insert(page);
-        page_meta.allocated_bytes = page_meta.allocated_bytes.saturating_add(page_count(bytes));
-        page_meta.object_count = page_meta
-            .object_count
-            .saturating_add(page_count(headers.len()));
-        page_meta.live_bytes = page_meta.live_bytes.saturating_add(page_count(bytes));
-        page_meta.live_object_count = page_meta
-            .live_object_count
-            .saturating_add(page_count(headers.len()));
-        page_meta.refresh_policy_bits();
-    });
-}
-
-/// Pending runs, for tests that must prove the subject actually ran.
-#[cfg(test)]
-pub(crate) fn pending_promoted_page_runs() -> usize {
-    OLD_GEN_PAGE_PROMOTED_RUNS.with(|runs| runs.borrow().len())
-}
-
-/// Is `page`'s object list still DESCRIBED by a pending run? Tests only.
-#[cfg(test)]
-pub(crate) fn promoted_page_run_pending(page: usize) -> bool {
-    OLD_GEN_PAGE_PROMOTED_RUNS.with(|runs| runs.borrow().contains_key(&page))
-}
-
 pub(crate) fn unregister_block_generation(base: usize, size: usize) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if base == 0 || size == 0 {
         return;
     }
-    #[cfg(target_os = "linux")]
     if let Some(generation) = super::region::reservation::owned_generation(base) {
         let was_old = generation == HeapGeneration::Old;
         super::region::reservation::set_space(base, size, HeapSpace::Unknown, Some(0));
@@ -891,6 +723,9 @@ pub(crate) fn unregister_block_generation(base: usize, size: usize) {
 #[cfg(any(not(target_os = "linux"), test))]
 #[inline(always)]
 fn legacy_classify_heap_generation(addr: usize) -> HeapGeneration {
+    if !crate::arena::BLOCKS {
+        return HeapGeneration::Unknown;
+    }
     if addr == 0 {
         return HeapGeneration::Unknown;
     }
@@ -916,6 +751,9 @@ fn legacy_classify_heap_generation(addr: usize) -> HeapGeneration {
 /// object on it.
 #[cfg(any(not(target_os = "linux"), test))]
 fn legacy_uniform_heap_generation(base: usize, end: usize) -> Option<HeapGeneration> {
+    if !crate::arena::BLOCKS {
+        return None;
+    }
     if base == 0 || end <= base {
         return None;
     }
@@ -975,6 +813,9 @@ pub(crate) fn classify_heap_space(addr: usize) -> HeapSpace {
 #[cfg(any(not(target_os = "linux"), test))]
 #[inline(always)]
 fn legacy_classify_heap_space_in_range(addr: usize) -> Option<(HeapSpace, usize, *mut u64)> {
+    if !crate::arena::BLOCKS {
+        return None;
+    }
     if addr == 0 {
         return None;
     }
@@ -1028,9 +869,14 @@ pub(crate) fn record_arena_object_start(header_addr: usize, obj_type: u8) {
     if facts == 0 {
         return;
     }
-    #[cfg(target_os = "linux")]
     if obj_type == crate::gc::GC_TYPE_NATIVE_HANDLE {
         super::region::reservation::note_payload_cell(header_addr);
+    }
+    // The cell is a page-heap cell. Its page records the start
+    // (`pheap::is_cell_start`) and whether the kind has a hook (FINALIZE
+    // pages), so the block's start bitmap and facts word are not written.
+    if !crate::arena::BLOCKS || crate::pheap::contains(header_addr) {
+        return;
     }
     if facts & BIRTH_SWEEPS_PER_OBJECT != 0 {
         // SAFETY: `header_addr` was just allocated in a live arena block.
@@ -1105,6 +951,9 @@ const fn records_object_start(obj_type: u8) -> bool {
 /// inside the hole would name an interior word of whatever is later placed
 /// across it as an allocation boundary.
 pub(crate) fn clear_arena_object_starts(addr: usize, len: usize) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if len == 0 {
         return;
     }
@@ -1139,7 +988,11 @@ pub(crate) fn arena_header_is_object_start(
     range_base: usize,
     bitmap: *mut u64,
 ) -> bool {
-    if bitmap.is_null() || header_addr < range_base {
+    if bitmap.is_null() {
+        // No start bitmap: a page-heap slot, whose page says which cells exist.
+        return crate::pheap::is_cell_start(header_addr);
+    }
+    if header_addr < range_base {
         return false;
     }
     let relative = header_addr - range_base;
@@ -1150,39 +1003,6 @@ pub(crate) fn arena_header_is_object_start(
     let word = slot / u64::BITS as usize;
     let bit = slot % u64::BITS as usize;
     unsafe { *bitmap.add(word) & (1u64 << bit) != 0 }
-}
-
-/// The highest object start at or below `header_addr` and at or above
-/// `floor` in the object-start `bitmap` of the range at `range_base`, read a
-/// bitmap word (64 granules) at a time.
-pub(crate) fn arena_object_start_at_or_below(
-    header_addr: usize,
-    floor: usize,
-    range_base: usize,
-    bitmap: *mut u64,
-) -> Option<usize> {
-    if bitmap.is_null() || header_addr < range_base {
-        return None;
-    }
-    let floor_slot = floor.saturating_sub(range_base) >> super::OBJECT_START_SHIFT;
-    let slot = (header_addr - range_base) >> super::OBJECT_START_SHIFT;
-    let bits = u64::BITS as usize;
-    let mut word = slot / bits;
-    // Bits at or below `slot` in its own word.
-    let mut mask = u64::MAX >> (bits - 1 - slot % bits);
-    loop {
-        let set = unsafe { *bitmap.add(word) } & mask;
-        if set != 0 {
-            let found = word * bits + (bits - 1 - set.leading_zeros() as usize);
-            return (found >= floor_slot)
-                .then(|| range_base + (found << super::OBJECT_START_SHIFT));
-        }
-        if word == 0 || word * bits <= floor_slot {
-            return None;
-        }
-        word -= 1;
-        mask = u64::MAX;
-    }
 }
 
 pub(crate) fn old_object_page_overlaps(
@@ -1234,6 +1054,9 @@ fn update_old_page_meta_for_object(page_updates: &[(usize, usize)], adding: bool
 }
 
 pub(crate) fn register_old_object_pages(header_addr: usize, total_size: usize) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if header_addr == 0 || total_size == 0 {
         return;
     }
@@ -1290,42 +1113,6 @@ crate::perry_thread_local! {
         const { RefCell::new(Vec::new()) };
 }
 
-/// Bound on the buffer between flushes, and therefore on its resident
-/// footprint: 16 B/entry × 8k = **128 KB**.
-///
-/// This started at 64k entries (1 MB), inherited from #7623 where the buffer
-/// backed a different shape. Nothing here wanted 64k: the cap exists to amortise
-/// the per-batch loop, 8k already does that ~8,000×, and since the flush is
-/// allocation-free the extra batches cost only the loop entry. So it is sized
-/// for the footprint it has to justify.
-///
-/// It was reduced while chasing a `gc-ratchet` `pinned_host` row —
-/// `11_collect_at_depth.rss_bytes`, ~+1.07 MB above the pinned artifact — on the
-/// theory that the row WAS this buffer. Two measurements later that theory is
-/// dead twice over, and the cap had nothing to do with it:
-///
-/// 1. Shrinking the cap 8× (1 MB → 128 KB) moved the cell +16 KB in the WRONG
-///    direction when it should have shed ~0.9 MB. The probe also promotes
-///    **zero** objects, so this path is inert on it.
-/// 2. Measuring **`origin/main` itself** on the same idle host settled it:
-///    base reads 35,651,584 on that cell (+2.88% over the pinned artifact, just
-///    under the band) against fix's 35,749,888. **fix is +98 KB over base, not
-///    +1.07 MB** — the row is ~91% pre-existing drift between the artifact
-///    (pinned at 0.5.1346) and current `main`, and base fails ten other
-///    `pinned_host` RSS cells on its own.
-///
-/// The smaller cap is kept because 128 KB beats 1 MB on its own terms, not
-/// because it fixed anything.
-pub(crate) const DEFERRED_OLD_PAGE_REGISTRATION_CAP: usize = 8_192;
-
-/// Record `header_addr`'s page registration for the next flush instead of
-/// performing it now. Callers must be old-gen births; see the module comment
-/// for why this is invisible to every consumer of the index.
-#[inline]
-pub(crate) fn defer_old_object_page_registration(header_addr: usize, total_size: usize) {
-    defer_old_page_entry(header_addr, total_size, 0);
-}
-
 /// A deferred entry's header word carries the promotion facts in its low bits
 /// (old-gen headers are 8-byte aligned): the copying minor's promotion owes
 /// the page its live (and pinned) accounting as well as the registration, and
@@ -1334,42 +1121,13 @@ const DEFERRED_PROMOTED_LIVE: usize = 1;
 const DEFERRED_PROMOTED_PINNED: usize = 2;
 const DEFERRED_MARKS: usize = 7;
 
-/// [`defer_old_object_page_registration`] for an object the copying minor
-/// promoted: the flush also counts it live on its pages (and pinned).
-#[inline]
-pub(crate) fn defer_promoted_old_object_page_registration(
-    header_addr: usize,
-    total_size: usize,
-    pinned: bool,
-) {
-    let marks = DEFERRED_PROMOTED_LIVE | if pinned { DEFERRED_PROMOTED_PINNED } else { 0 };
-    defer_old_page_entry(header_addr, total_size, marks);
-}
-
-#[inline]
-fn defer_old_page_entry(header_addr: usize, total_size: usize, marks: usize) {
-    if header_addr == 0 || total_size == 0 {
-        return;
-    }
-    debug_assert_eq!(
-        header_addr & DEFERRED_MARKS,
-        0,
-        "old-gen header is not 8-aligned"
-    );
-    let full = DEFERRED_OLD_PAGE_REGISTRATIONS.with(|buf| {
-        let mut buf = buf.borrow_mut();
-        buf.push((header_addr | marks, total_size));
-        buf.len() >= DEFERRED_OLD_PAGE_REGISTRATION_CAP
-    });
-    if full {
-        flush_deferred_old_page_registrations_batch();
-    }
-}
-
 /// Make the page-objects index complete. Cheap (one thread-local read) when
 /// nothing is pending, which is the case at all but a handful of GC-time calls.
 #[inline]
 pub(crate) fn flush_deferred_old_page_registrations() {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if DEFERRED_OLD_PAGE_REGISTRATIONS.with(|buf| buf.borrow().is_empty()) {
         return;
     }
@@ -1482,14 +1240,10 @@ fn flush_deferred_old_page_registrations_batch() {
     });
 }
 
-/// Entries awaiting a flush. Tests only — the buffer is an implementation
-/// detail everywhere else.
-#[cfg(test)]
-pub(crate) fn deferred_old_page_registrations_len() -> usize {
-    DEFERRED_OLD_PAGE_REGISTRATIONS.with(|buf| buf.borrow().len())
-}
-
 pub(crate) fn unregister_old_object_pages(header_addr: usize, total_size: usize) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if header_addr == 0 || total_size == 0 {
         return;
     }
@@ -1547,6 +1301,9 @@ pub(crate) fn unregister_old_objects_batch(
     dead: &[(usize, usize)],
     scratch: &mut Vec<(usize, usize, usize)>,
 ) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if dead.is_empty() {
         return;
     }
@@ -1631,6 +1388,9 @@ pub(crate) fn unregister_old_objects_batch(
 }
 
 pub(crate) fn old_pages_begin_gc_cycle() {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     // #7624 CYCLE START: all three cycle constructors route through here
     // (`gc/mod.rs`'s minor, `gc/cycle.rs`'s `new_full`, `gc/policy.rs`'s
     // budgeted), so every collection begins with a complete page-objects index
@@ -1641,14 +1401,10 @@ pub(crate) fn old_pages_begin_gc_cycle() {
     OLD_GEN_RECLAIM_RETURNED_BYTES.with(|bytes| bytes.set(0));
 }
 
-/// R-MINOR-IN-CYCLE (TRIGFULL1): a minor inside an open budgeted full starts
-/// with a complete page-objects index like every collection, but leaves the
-/// reclaim counters to the full's sweep, which is still filling them.
-pub(crate) fn old_pages_begin_minor_in_open_full() {
-    flush_deferred_old_page_registrations();
-}
-
 pub(crate) fn old_pages_reset_sweep_accounting() {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     // #7624 READER (`OLD_GEN_PAGE_META`): closes the promote → sweep window
     // inside a full cycle. The per-object accounting that follows calls
     // `refresh_policy_bits`, which reads `allocated_bytes`; flushing here means
@@ -1668,6 +1424,9 @@ pub(crate) fn old_page_account_swept_object(
     live: bool,
     pinned: bool,
 ) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if header_addr == 0 || total_size == 0 {
         return;
     }
@@ -1703,6 +1462,9 @@ pub(crate) fn old_page_account_swept_object(
 /// now on, like a pinned object, until the next sweep recounts the page with
 /// the same rule (`old_page_account_swept_object`).
 pub(crate) fn old_page_account_became_never_move(header_addr: usize, total_size: usize) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if header_addr == 0 || total_size == 0 {
         return;
     }
@@ -1727,11 +1489,9 @@ pub(crate) fn old_page_account_became_never_move(header_addr: usize, total_size:
 mod summary;
 pub(crate) use summary::old_page_summary;
 
+#[cfg(test)]
 pub(crate) fn old_page_meta_snapshot() -> Vec<OldPageMeta> {
-    #[cfg(test)]
-    OLD_PAGE_META_SNAPSHOT_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
-    // #7624 READER (`OLD_GEN_PAGE_META`): this one drives real policy —
-    // `gc/oldgen_defrag.rs` selects evacuation pages from it.
+    // #7624 READER (`OLD_GEN_PAGE_META`).
     flush_deferred_old_page_registrations();
     OLD_GEN_PAGE_META.with(|meta| {
         let mut snapshot = meta
@@ -1744,204 +1504,9 @@ pub(crate) fn old_page_meta_snapshot() -> Vec<OldPageMeta> {
     })
 }
 
-#[cfg(test)]
-pub(crate) fn old_page_meta_snapshot_calls_for_tests() -> usize {
-    OLD_PAGE_META_SNAPSHOT_CALLS.with(Cell::get)
-}
-
-#[cfg(test)]
-pub(crate) fn reset_old_page_meta_snapshot_calls_for_tests() {
-    OLD_PAGE_META_SNAPSHOT_CALLS.with(|calls| calls.set(0));
-}
-
-/// Address ranges of the live old-generation blocks, as
-/// `(base, end_exclusive, global_block_index, size)` sorted by base.
-///
-/// Old-gen memory is released a BLOCK at a time (`old_arena_reclaim_*`), so a
-/// pass that wants its bytes back has to reason in blocks. `OldPageMeta` is
-/// page-granular and carries no block identity, which is why #9772's selection
-/// could predict 44 MB of "releasable block bytes" from page granules and
-/// release nothing.
-#[cfg(test)]
-pub(crate) fn old_arena_block_ranges() -> Vec<(usize, usize, usize, usize)> {
-    old_arena_ranges(false)
-}
-
-/// Movable backing only, using the allocation class stored by the arena.
-/// Oversized object/byte extents stay excluded even if their geometry changes.
-pub(crate) fn old_arena_movable_block_ranges() -> Vec<(usize, usize, usize, usize)> {
-    old_arena_ranges(true)
-}
-
-fn old_arena_ranges(movable_only: bool) -> Vec<(usize, usize, usize, usize)> {
-    let old_block_start = longlived_end();
-    OLD_ARENA.with(|arena| {
-        let arena = unsafe { &*arena.get() };
-        let mut out: Vec<(usize, usize, usize, usize)> = arena
-            .blocks
-            .iter()
-            .enumerate()
-            .filter_map(|(i, block)| {
-                if block.data.is_null() || block.size == 0 {
-                    return None;
-                }
-                if movable_only
-                    && (matches!(block.extent_kind, super::region::Kind::CollectingHolder)
-                        || matches!(block.extent_kind, super::region::Kind::LargeObject))
-                {
-                    return None;
-                }
-                let base = block.data as usize;
-                Some((base, base + block.size, old_block_start + i, block.size))
-            })
-            .collect();
-        crate::cold_sort::sort_by_u64_key(&mut out, |r| r.0 as u64);
-        out
-    })
-}
-
-/// Index into an old-arena range snapshot for the block containing
-/// `addr`, or `None` when the address is not in a live old-gen block.
-pub(crate) fn old_arena_block_range_index(
-    ranges: &[(usize, usize, usize, usize)],
-    addr: usize,
-) -> Option<usize> {
-    let idx = ranges.partition_point(|r| r.0 <= addr).checked_sub(1)?;
-    (addr < ranges[idx].1).then_some(idx)
-}
-
-pub(crate) fn old_arena_source_blocks_for_pages(
-    selected_pages: &crate::fast_hash::PtrHashSet<usize>,
-) -> OldArenaSourceBlockSelection {
-    let mut selection = OldArenaSourceBlockSelection::default();
-    if selected_pages.is_empty() {
-        return selection;
-    }
-
-    let old_block_start = longlived_end();
-    OLD_ARENA.with(|arena| {
-        let arena = unsafe { &*arena.get() };
-        for (i, block) in arena.blocks.iter().enumerate() {
-            if block.data.is_null() || block.size == 0 {
-                continue;
-            }
-            let base = block.data as usize;
-            let first_page = generation_page_for_addr(base);
-            let last_page = generation_page_for_addr(base + block.size - 1);
-            if !(first_page..=last_page).any(|page| selected_pages.contains(&page)) {
-                continue;
-            }
-
-            selection.block_indices.insert(old_block_start + i);
-            for page in first_page..=last_page {
-                selection.pages.insert(page);
-            }
-        }
-    });
-    selection
-}
-
-pub(crate) fn old_arena_walk_objects_on_pages(
-    pages: &crate::fast_hash::PtrHashSet<usize>,
-    mut callback: impl FnMut(*mut u8),
-) -> usize {
-    let headers = old_arena_headers_on_pages(pages);
-    let count = headers.len();
-    for header_addr in headers {
-        callback(header_addr as *mut u8);
-    }
-    count
-}
-
-/// Snapshot the unique owners on these pages before any visitor mutates the
-/// heap. Collectors may use its length to bound their own coverage bookkeeping.
-pub(crate) fn old_arena_headers_on_pages(
-    pages: &crate::fast_hash::PtrHashSet<usize>,
-) -> Vec<usize> {
-    if pages.is_empty() {
-        return Vec::new();
-    }
-
-    // #7624 READER: promotions land in old-gen mid-cycle (a copying minor's
-    // root scan runs before the remembered-set walk), so this cannot rely on
-    // the cycle-start flush alone.
-    flush_deferred_old_page_registrations();
-    // RUN READER: a promoted page's list is built on demand.
-    materialize_promoted_page_runs(pages.iter().copied());
-
-    // The index contains an object once on EVERY page its body overlaps.
-    // Visit selected pages in address order: if a header starts on or before
-    // the preceding selected page, this object was already emitted there.
-    // This removes the per-object exact set and its rehashes. The page index
-    // remains the single authority, including for objects spanning clean gaps.
-    let mut ordered_pages: Vec<_> = pages.iter().copied().collect();
-    ordered_pages.sort_unstable();
-    let mut headers = Vec::new();
-    OLD_GEN_PAGE_OBJECTS.with(|index| {
-        let index = index.borrow();
-        let mut previous_page = None;
-        for page in ordered_pages {
-            if let Some(page_headers) = index.get(&page) {
-                for header_addr in page_headers.iter(page) {
-                    if previous_page
-                        .is_none_or(|previous| generation_page_for_addr(header_addr) > previous)
-                    {
-                        headers.push(header_addr);
-                    }
-                }
-            }
-            previous_page = Some(page);
-        }
-    });
-
-    headers
-}
-
-pub(crate) fn old_arena_page_index_remove_object(header_addr: usize, total_size: usize) {
-    if header_addr == 0 || total_size == 0 {
-        return;
-    }
-    // #7624 REMOVER: see `unregister_old_block_pages`.
-    flush_deferred_old_page_registrations();
-    let overlaps = old_object_page_overlaps(header_addr, total_size);
-    if overlaps.is_empty() {
-        return;
-    }
-    // RUN REMOVER: a removal against a page whose list is still described
-    // would silently no-op, and the later expansion would resurrect the
-    // object. Expand first, then remove from the real list.
-    materialize_promoted_page_runs(overlaps.iter().map(|&(page, _)| page));
-    OLD_GEN_PAGE_OBJECTS.with(|index| {
-        let mut index = index.borrow_mut();
-        for (page, _) in overlaps {
-            let mut remove_page = false;
-            if let Some(headers) = index.get_mut(&page) {
-                headers.retain(page, |addr| addr != header_addr);
-                remove_page = headers.is_empty();
-            }
-            if remove_page {
-                index.remove(&page);
-            }
-        }
-    });
-}
-
 #[path = "dirty.rs"]
 mod dirty;
 pub(crate) use dirty::page_meta_census;
-
-#[cfg(test)]
-pub(crate) fn old_arena_page_index_clear_for_tests() {
-    // #7624: DISCARD rather than flush — a caller asking for an empty index
-    // would get a repopulated one if the pending burst were folded in first.
-    DEFERRED_OLD_PAGE_REGISTRATIONS.with(|buf| buf.borrow_mut().clear());
-    OLD_GEN_PAGE_OBJECTS.with(|index| index.borrow_mut().clear());
-    // DISCARD pending runs for the same reason the deferral buffer is
-    // discarded: a caller asking for an empty index must not get a
-    // repopulated one at the next read.
-    OLD_GEN_PAGE_PROMOTED_RUNS.with(|runs| runs.borrow_mut().clear());
-    OLD_GEN_PAGE_PROMOTED_RUNS_NONEMPTY.with(|flag| flag.set(false));
-}
 
 #[cfg(test)]
 pub(crate) fn old_page_meta_for_tests(page: usize) -> Option<OldPageMeta> {

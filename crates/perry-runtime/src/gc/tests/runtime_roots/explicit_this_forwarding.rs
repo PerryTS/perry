@@ -43,7 +43,6 @@ fn value_of(ptr: *mut crate::closure::ClosureHeader) -> f64 {
 struct Fixture {
     _guard: CopyingNurseryTestGuard,
     _triggers: GcTriggerThresholdTestGuard,
-    _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard,
 }
 
 impl Fixture {
@@ -51,7 +50,6 @@ impl Fixture {
         let fixture = Self {
             _guard: CopyingNurseryTestGuard::new(0),
             _triggers: GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
-            _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard::on(),
         };
         register_runtime_handle_root_scanner_for_tests();
         crate::gc::register_realm_prototype_scanners_for_tests();
@@ -62,16 +60,19 @@ impl Fixture {
 /// Run `f` with `site` armed and assert the minor ran there.
 fn collect_at(site: &'static str, f: impl FnOnce()) {
     crate::gc::arm_collection_point(site);
-    let before = crate::gc::copying_minor_cycles();
+    let before = crate::gc::collections_run();
     f();
     assert!(
-        crate::gc::copying_minor_cycles() > before,
+        crate::gc::collections_run() > before,
         "premise: the armed collection point {site} ran a copying minor"
     );
 }
 
 fn assert_moved(now: f64, original: usize, what: &str) {
-    assert_ne!(addr(now), original, "premise: {what} moved");
+    assert!(
+        crate::gc::kept_in_place(addr(now), original),
+        "{what}, page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
 }
 
 /// `Function.prototype.call` with a primitive receiver: binding it is the

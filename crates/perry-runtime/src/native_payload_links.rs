@@ -10,7 +10,7 @@ pub mod test_census;
 /// # Safety
 /// Call on the creator thread with a live cell, once per outstanding item.
 pub unsafe fn link_ref(link: OwnerLink) {
-    let cell = link.0 as *mut NativeHandleHeader;
+    let cell = link.cell();
     assert_eq!(
         (*cell).creator_thread_id,
         crate::native_handle::current_thread_id()
@@ -23,17 +23,6 @@ pub unsafe fn link_ref(link: OwnerLink) {
         return;
     }
     if (*cell).refs == 1 {
-        #[cfg(test)]
-        if callback_sabotage("latch") {
-            crate::gc::pin_object(
-                crate::value::addr_class::try_read_tracked_gc_header(
-                    ((*cell).owner & crate::value::POINTER_MASK) as usize,
-                )
-                .expect("live payload owner")
-                .as_ptr(),
-            );
-            return;
-        }
         crate::gc::pin_object_non_young(
             crate::value::addr_class::try_read_tracked_gc_header(cell as usize)
                 .expect("live payload cell")
@@ -45,7 +34,7 @@ pub unsafe fn link_ref(link: OwnerLink) {
 /// # Safety
 /// Match a link_ref on the creator thread, even when explicitly closed.
 pub unsafe fn link_unref(link: OwnerLink) {
-    let cell = link.0 as *mut NativeHandleHeader;
+    let cell = link.cell();
     assert_eq!(
         (*cell).creator_thread_id,
         crate::native_handle::current_thread_id()

@@ -11,8 +11,8 @@
 //! holds the literal's key list cell, so the seed is its only mint.
 //!
 //! The seed set must be the same cold and warm (the object cache replays it
-//! from a sidecar). A program whose sidecars were emptied must not link: it
-//! would run with guards no seed backs.
+//! from a sidecar). A program whose sidecars were emptied has no seed: its
+//! guards miss, and it prints the same.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -142,7 +142,8 @@ fn the_seed_makes_a_literals_births_carry_its_guard_immediate_cold_and_warm() {
         "the warm seed set differs from the cold one"
     );
 
-    // Empty sidecars leave the link without the literal's key list cell.
+    // Empty sidecars leave the program without the seed. The literal's births
+    // name their shape by its id alone, so it links, and takes the slow path.
     let objects = dir.path().join("cache");
     let mut emptied = 0;
     for entry in walk(&objects) {
@@ -152,12 +153,17 @@ fn the_seed_makes_a_literals_births_carry_its_guard_immediate_cold_and_warm() {
         }
     }
     assert!(emptied > 0, "no seed sidecar was written under {objects:?}");
-    let (_, linked, log) = try_compile(dir.path(), "unseeded_bin");
+    let (unseeded, log) = compile(dir.path(), "unseeded_bin");
     assert!(
         log.contains("Reused cached object"),
         "unseeded build: {log}"
     );
-    assert!(!linked, "a program without its seeds linked:\n{log}");
+    let (out, lines) = census(&unseeded);
+    assert_eq!(out, EXPECTED);
+    assert!(
+        seeded(&lines).is_empty(),
+        "a seed without its sidecar: {lines:?}"
+    );
 }
 
 fn walk(dir: &Path) -> Vec<PathBuf> {

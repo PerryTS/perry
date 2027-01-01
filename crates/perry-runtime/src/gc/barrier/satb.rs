@@ -124,6 +124,32 @@ pub(crate) unsafe fn satb_log_range(slots: *const u64, n: usize) {
     }
 }
 
+/// [`satb_log_range`] for the store a growing Map or Set retires, which is empty after it:
+/// `used` entries of `words` slots.
+///
+/// # Safety
+/// As [`satb_log_range`].
+pub(crate) unsafe fn satb_retire_run(slots: *const u64, used: &mut usize, words: usize) {
+    let used = std::mem::take(used);
+    if !crate::pheap::cmark::sabotaged2(crate::pheap::cmark::S2_GROWSILENT) {
+        satb_log_range(slots, used * words);
+    }
+}
+
+/// `n` slots a container keeps as room after their values left it (moved down or
+/// dropped; [`satb_log_range`] has logged them). No trace reads that room (R-SLOTS), but the
+/// check of the t0 copy and a dump of the heap are clearer without names of dead cells.
+///
+/// # Safety
+/// `slots..slots + n` are writable, aligned heap slots of one cell.
+#[inline]
+pub(crate) unsafe fn clear_vacated_slots(slots: *mut u64, n: usize) {
+    for i in 0..n {
+        // GC_STORE_AUDIT(NON_POINTER): `undefined` names no cell.
+        slots.add(i).write(crate::value::TAG_UNDEFINED);
+    }
+}
+
 #[cold]
 #[inline(never)]
 unsafe fn satb_log_slot(slot: *const u64) {
@@ -144,7 +170,8 @@ pub(crate) fn satb_log_value(bits: u64) {
     }
     // The marking byte is set for a mark on any thread, but each thread marks
     // only its own heap. A word logged here with no mark on this thread would
-    // stay until the next one, after a minor may have moved what it names.
+    // stay until the next one, after a young collection may have freed what it
+    // names.
     if !SATB_ARMED_HERE.with(std::cell::Cell::get) {
         return;
     }
@@ -157,7 +184,9 @@ pub(crate) fn satb_log_value(bits: u64) {
         log.push(bits);
         log.len() >= SATB_CHUNK
     });
-    if full {
+    if full && crate::pheap::cmark::marking() {
+        SATB_LOG.with(|log| unsafe { crate::pheap::cmark::hand_over(&mut *log.get(), true) });
+    } else if full {
         satb_drain();
     }
 }
@@ -168,6 +197,12 @@ pub(crate) fn satb_log_value(bits: u64) {
 /// are marked and pushed as mark seeds. The log is empty unless this thread's
 /// own full cycle marks.
 pub(in crate::gc) fn satb_drain() -> usize {
+    // cmark: while this heap's full marker runs, the log is its input and
+    // the chunk is handed over whole (`cmark::hand_over`).
+    if crate::pheap::cmark::marking() {
+        return SATB_LOG
+            .with(|log| unsafe { crate::pheap::cmark::hand_over(&mut *log.get(), false) });
+    }
     SATB_LOG.with(|log| {
         let mut n = 0;
         loop {

@@ -109,10 +109,7 @@ pub(crate) fn gc_moving_loop_polls_enabled() -> bool {
 /// it back. Both are met:
 ///
 ///  * **Its correctness reason is closed.** #7161's own title is "pending
-///    #7154"; #7154 closed on 2026-08-01. The class it belongs to now has a
-///    static gate (`gc-root-dominance.yml` over
-///    `scripts/gc/gc_root_dominance_corpus.sh`) whose allowlist is EMPTY, so a new
-///    instance is a red build rather than a field report.
+///    #7154"; #7154 closed on 2026-08-01.
 ///  * **Its codegen-quality reason is discharged.** The other half of the
 ///    stopgap was that a poll at every back-edge defeats auto-vectorization;
 ///    `emit_gc_loop_safepoint` now emits one only where
@@ -170,27 +167,6 @@ impl Drop for LegacyGcPacingGuard {
         GC_MOVING_LOOP_POLLS_TEST_OVERRIDE.with(|cell| cell.set(self.previous));
         GC_NURSERY_CAP_TEST_SUPPRESSED.with(|cell| cell.set(self.cap_previous));
         super::GC_SCAVENGE_TEST_OVERRIDE.with(|cell| cell.set(self.scavenge_previous));
-    }
-}
-
-/// Pin moving-loop polls ON for the duration of the returned guard, so a test
-/// can drive `js_gc_loop_safepoint` without depending on the process-wide
-/// default (which the `OnceLock` fixes from the environment once per test
-/// binary — exactly the ambient dependency #7728's own regression hid behind).
-#[cfg(test)]
-pub(in crate::gc) struct MovingLoopPollsGuard(Option<bool>);
-
-#[cfg(test)]
-impl MovingLoopPollsGuard {
-    pub(in crate::gc) fn on() -> Self {
-        Self(GC_MOVING_LOOP_POLLS_TEST_OVERRIDE.with(|cell| cell.replace(Some(true))))
-    }
-}
-
-#[cfg(test)]
-impl Drop for MovingLoopPollsGuard {
-    fn drop(&mut self) {
-        GC_MOVING_LOOP_POLLS_TEST_OVERRIDE.with(|cell| cell.set(self.0));
     }
 }
 

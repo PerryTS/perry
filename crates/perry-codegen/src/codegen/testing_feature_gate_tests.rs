@@ -3,7 +3,7 @@
 //! `perry_codegen::testing::NativeRootsPin` lets a test declare which root
 //! lowering it asserts on. Its whole safety argument is that with the feature
 //! off, the pin, its thread-local, and the branch it adds to the top of
-//! `rs4gc_enabled()` are `#[cfg]`-ed out of the artifact — and that the only
+//! `scan_roots()` are `#[cfg]`-ed out of the artifact — and that the only
 //! manifest edge which turns the feature on is a `[dev-dependencies]` one,
 //! which cargo resolves for test/bench targets only.
 //!
@@ -252,11 +252,11 @@ testing = []
 ///
 /// It asserts its subject was live rather than merely that nothing threw: the
 /// two pins must produce DIFFERENT answers, and the unsupported-target arm must
-/// produce the opposite default — so an `rs4gc_enabled()` wired to a constant
+/// produce the opposite default — so an `scan_roots()` wired to a constant
 /// fails this test rather than passing it.
 #[test]
 fn host_target_lowering_default_is_native_roots() {
-    use super::helpers::{rs4gc_enabled, set_native_roots_for_target};
+    use super::helpers::{scan_roots, set_scan_target};
     use crate::testing::NativeRootsPin;
 
     for triple in [
@@ -264,10 +264,15 @@ fn host_target_lowering_default_is_native_roots() {
         "arm64-apple-macosx15.0.0",
         "x86_64-unknown-linux-gnu",
         "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "aarch64-linux-android",
+        "x86_64-linux-android",
+        "aarch64-unknown-linux-ohos",
+        "x86_64-unknown-linux-ohos",
     ] {
-        set_native_roots_for_target(triple);
+        set_scan_target(triple);
         assert!(
-            rs4gc_enabled(),
+            scan_roots(),
             "the root-lowering default for {triple} is no longer native roots. \
              If that is intentional, re-pin the suites that assert on a specific \
              lowering BEFORE landing it — crates/perry-codegen/tests/ \
@@ -284,52 +289,41 @@ fn host_target_lowering_default_is_native_roots() {
         {
             let _pin = NativeRootsPin::shadow();
             assert!(
-                !rs4gc_enabled(),
+                !scan_roots(),
                 "NativeRootsPin::shadow() must select the shadow-stack lowering"
             );
         }
-        assert!(
-            rs4gc_enabled(),
-            "the pin must restore the previous decision"
-        );
+        assert!(scan_roots(), "the pin must restore the previous decision");
         {
-            let _pin = NativeRootsPin::native();
+            let _pin = NativeRootsPin::scan();
             assert!(
-                rs4gc_enabled(),
-                "NativeRootsPin::native() must select the native-roots lowering"
+                scan_roots(),
+                "NativeRootsPin::scan() must select the native-roots lowering"
             );
         }
     }
 
-    for triple in [
-        "aarch64-linux-android",
-        "x86_64-linux-android",
-        // OpenHarmony has its own target_os and no native map reader.
-        "aarch64-unknown-linux-ohos",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-freebsd",
-        "wasm32-wasip2",
-    ] {
-        set_native_roots_for_target(triple);
-        assert!(!rs4gc_enabled(), "{triple} has no native map reader");
+    for triple in ["x86_64-unknown-freebsd", "wasm32-unknown-unknown"] {
+        set_scan_target(triple);
+        assert!(!scan_roots(), "{triple} is not scanned");
     }
 
     // A target whose frame bases the runtime cannot resolve must still fall
     // back to the shadow stack — otherwise `gc_map` refuses and the compile
     // fails outright. This arm is what makes the assertion above a statement
     // about the DEFAULT rather than about a constant.
-    set_native_roots_for_target("arm64_32-apple-watchos");
+    set_scan_target("arm64_32-apple-watchos");
     assert!(
-        !rs4gc_enabled(),
+        !scan_roots(),
         "watchOS ILP32 has no native-root map reader; the default must fall \
          back to the shadow stack there"
     );
     // …and an explicit pin still outranks it, which is what lets a test assert
     // native-roots IR while a an unsupported platform is selected.
     {
-        let _pin = NativeRootsPin::native();
+        let _pin = NativeRootsPin::scan();
         assert!(
-            rs4gc_enabled(),
+            scan_roots(),
             "an explicit pin outranks the per-target default"
         );
     }

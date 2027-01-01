@@ -456,6 +456,42 @@ pub struct PayloadVTable {
     pub drop: unsafe extern "C" fn(resource: *mut c_void, hint: *mut c_void),
     /// The stream hooks of a stream family (`None` for every other family).
     pub stream: Option<&'static StreamHooks>,
+    /// What `drop` may touch, which decides where a collection's queued
+    /// release of this payload may run ([`ReleaseKind`]).
+    pub release: ReleaseKind,
+}
+
+/// What the release of a native resource may touch. A collection never runs a
+/// release itself: it queues it (`native_handle::finalize_native_handle_for_gc`)
+/// and the kind decides which points of the program may run it.
+///
+/// A payload type states its kind where it becomes a payload ([`Payload`], or
+/// the `release` word of a hand-written [`PayloadVTable`]); nothing derives it
+/// and nothing lists it.
+#[repr(usize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ReleaseKind {
+    /// The drop frees memory the payload alone owns and does nothing else: no
+    /// state shared with another object or a thread-local, no connection, no
+    /// descriptor, no callback, no JS allocation. It cannot observe the frame
+    /// it runs under, so it may run at any service point, including an
+    /// allocation slow path entered by a runtime function.
+    Leaf = 0,
+    /// Anything else: the C finalizer of an owned handle, an addon's finalize
+    /// callback, a drop that reaches shared state (a connection other
+    /// statements use, a socket, a registry, a counter). It runs only where
+    /// no runtime frame can hold a borrow, a lock or a half-made update: the
+    /// microtask boundary, the event-loop turn, a runtime loop's declared
+    /// safepoint, and the allocation slow path compiled code enters itself
+    /// (`js_inline_arena_slow_alloc`).
+    Foreign = 1,
+}
+
+/// A type that may be the Rust state of a payload cell: it names the kind of
+/// its own release.
+pub trait Payload: 'static {
+    /// See [`ReleaseKind`]. `Leaf` is a claim about every field's drop.
+    const RELEASE: ReleaseKind;
 }
 
 pub use crate::node_stream::native_hooks::{
@@ -465,18 +501,37 @@ pub use crate::node_stream::native_hooks::{
 /// A payload type that is a stream codec: its family's objects are ordinary
 /// runtime Transforms/Writables whose writes the runtime feeds to `HOOKS.step`
 /// (`node_stream::native_hooks`).
-pub trait StreamPayload: 'static {
+pub trait StreamPayload: Payload {
     /// The family's hooks. A `static`, so the vtable naming it is one too.
     const HOOKS: &'static StreamHooks;
+}
+
+/// No payload: the cell of a closed birth ([`alloc_closed`]) and of a family
+/// that keeps no native state.
+impl Payload for () {
+    const RELEASE: ReleaseKind = ReleaseKind::Leaf;
+}
+/// A plain number (a page id): nothing to drop.
+impl Payload for u32 {
+    const RELEASE: ReleaseKind = ReleaseKind::Leaf;
+}
+#[cfg(test)]
+impl Payload for u8 {
+    const RELEASE: ReleaseKind = ReleaseKind::Leaf;
+}
+#[cfg(test)]
+impl Payload for u64 {
+    const RELEASE: ReleaseKind = ReleaseKind::Leaf;
 }
 
 /// The static vtables of a payload type `T`.
 struct VTableOf<T>(std::marker::PhantomData<T>);
 
-impl<T: 'static> VTableOf<T> {
+impl<T: Payload> VTableOf<T> {
     const PLAIN: PayloadVTable = PayloadVTable {
         drop: drop_payload::<T>,
         stream: None,
+        release: T::RELEASE,
     };
 }
 
@@ -484,11 +539,12 @@ impl<T: StreamPayload> VTableOf<T> {
     const HOOKED: PayloadVTable = PayloadVTable {
         drop: drop_payload::<T>,
         stream: Some(T::HOOKS),
+        release: T::RELEASE,
     };
 }
 
 #[inline(always)]
-fn plain_vtable<T: 'static>() -> &'static PayloadVTable {
+fn plain_vtable<T: Payload>() -> &'static PayloadVTable {
     &VTableOf::<T>::PLAIN
 }
 
@@ -608,7 +664,7 @@ pub fn payload_cell_of_value(value: f64) -> Option<*mut NativeHandleHeader> {
 /// it feeds GC pacing until the payload is released. `own` lists node's own
 /// enumerable data properties in node's order (`[("_options", undefined)]`
 /// for a `Hash`); values may be heap values, they are rooted here.
-pub fn alloc<T: 'static>(
+pub fn alloc<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: T,
     external_bytes: usize,
@@ -669,7 +725,7 @@ pub use class::{ordinary_function, require_brand};
 /// first birth reached and later births are allocated directly in them
 /// (`native_payload_birth.rs`). Declare one memo per call site with
 /// [`birth_memo!`](crate::birth_memo).
-pub fn alloc_with_state<T: 'static>(
+pub fn alloc_with_state<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: T,
     external_bytes: usize,
@@ -683,7 +739,7 @@ pub fn alloc_with_state<T: 'static>(
 
 /// [`alloc`] for an instance whose only own key is its payload: born directly
 /// in the shape the site's `memo` recorded, while that record still replays.
-pub fn alloc_memo<T: 'static>(
+pub fn alloc_memo<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: T,
     external_bytes: usize,
@@ -694,7 +750,7 @@ pub fn alloc_memo<T: 'static>(
 
 /// [`alloc_memo`] for a family whose instances are exotic read receivers: born
 /// marked, in the shape the mark reached at the site's first birth.
-pub fn alloc_memo_exotic_read<T: 'static>(
+pub fn alloc_memo_exotic_read<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: T,
     external_bytes: usize,
@@ -712,7 +768,7 @@ pub fn alloc_closed(family: &'static NativePayloadFamily, own: &[(&[u8], f64)]) 
 
 /// Allocate a payload-family instance linked to an already-materialized
 /// constructor prototype, including AsyncLocalStorage and AsyncResource.
-pub fn alloc_with_prototype<T: 'static>(
+pub fn alloc_with_prototype<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: T,
     external_bytes: usize,
@@ -733,7 +789,7 @@ pub fn alloc_with_prototype<T: 'static>(
 /// `slots`: the instance's live inline slots after the payload slot, at
 /// least `own.len()` (a birth that adds keys after `own` sizes for them, so
 /// none spills).
-fn alloc_cell<T: 'static>(
+fn alloc_cell<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: Option<T>,
     vtable: &'static PayloadVTable,
@@ -758,9 +814,10 @@ fn alloc_with_cell(
     proto: *mut ObjectHeader,
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
+    let mut own_roots_keep = crate::gc::RootedSlice::new();
     let own_roots: Vec<_> = own
         .iter()
-        .map(|&(key, value)| (key, scope.root_nanbox_f64(value)))
+        .map(|&(key, value)| (key, scope.root_nanbox_f64(value).held(&mut own_roots_keep)))
         .collect();
     if proto.is_null() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
@@ -863,6 +920,8 @@ unsafe fn mint_birth_record(
         // GC_STORE_AUDIT(POINTER_FREE): a class id and a ShapeId, never a heap
         // reference.
         (*meta).instance_birth = u64::from(class_id) | u64::from(shape_id.0) << 32;
+        // The birth word is a second carrier, on a record that may be young.
+        crate::object::shapes::log_stamped_shape_keys(shape_id.0);
         crate::object::shapes::note_old_generation_carrier(
             crate::object::shapes::shape_record_for_word(shape_id),
         );
@@ -1012,7 +1071,7 @@ pub enum AttachMiss {
 /// CLOSED -> OPEN in the same cell. No JS or GC allocation before install.
 /// On rejection payload is dropped. Check lifecycle before opening a C resource.
 /// One payload type per family, including across reopen.
-pub fn attach<T: 'static>(
+pub fn attach<T: Payload>(
     value: f64,
     family: &'static NativePayloadFamily,
     payload: T,
@@ -1029,7 +1088,7 @@ pub fn attach<T: 'static>(
     )
 }
 
-fn attach_cell<T: 'static>(
+fn attach_cell<T: Payload>(
     value: f64,
     cell: *mut NativeHandleHeader,
     family: &'static NativePayloadFamily,
@@ -1151,9 +1210,29 @@ pub fn close(value: f64, family: &NativePayloadFamily) -> CloseOutcome {
 /// cell alive. Explicit close does not revoke outstanding refs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
-pub struct OwnerLink(pub(crate) usize);
+pub struct OwnerLink(usize);
 
 impl OwnerLink {
+    /// A link back from a token of the runtime's own queues. Inert until [`Self::cell`].
+    #[inline]
+    pub(crate) fn of_token(raw: usize) -> Self {
+        Self(raw)
+    }
+
+    /// The cell the link names: THE ONE WAY from a link to it (R-LINK-READ).
+    ///
+    /// A link is an address no collection sees. While a cycle marks, the cell may have been
+    /// dead when it started: nothing but native code named it, and it is freed at the end
+    /// only. Whoever follows the link holds it again and may store its owner anywhere, so
+    /// the marker gets the cell, as the value of any weak place that is read.
+    #[inline(always)]
+    pub(crate) fn cell(self) -> *mut NativeHandleHeader {
+        if crate::gc::satb_marking() {
+            link_followed(self.0);
+        }
+        self.0 as *mut NativeHandleHeader
+    }
+
     /// The link as a transport word (a native producer's sink context).
     #[inline]
     pub fn as_raw(self) -> usize {
@@ -1170,6 +1249,15 @@ impl OwnerLink {
     }
 }
 
+/// `noweakread` silences this one too.
+#[cold]
+#[inline(never)]
+fn link_followed(cell: usize) {
+    if cell != 0 {
+        crate::gc::gc_weak_read_shade(crate::JSValue::pointer(cell as *const u8).bits());
+    }
+}
+
 /// Cell addresses carried in transport tokens must fit below 2^56.
 pub(crate) const LINK_ADDRESS_LIMIT: u64 = 1 << 56;
 
@@ -1177,7 +1265,7 @@ pub(crate) const LINK_ADDRESS_LIMIT: u64 = 1 << 56;
 /// # Safety
 /// The cell is kept alive by an outstanding resource or link_ref.
 pub(crate) unsafe fn link_open_payload(link: OwnerLink) -> *mut c_void {
-    crate::native_handle::rust_payload_ptr_on_owner_thread(link.0 as *mut NativeHandleHeader)
+    crate::native_handle::rust_payload_ptr_on_owner_thread(link.cell())
 }
 
 /// Obtain a link in any non-finalized state with the traced owner edge enabled.
@@ -1228,7 +1316,7 @@ pub fn owner_link_attached(
 /// `link` must name a live cell, owned by its C resource or kept alive by link_ref.
 #[inline]
 pub unsafe fn link_owner(link: OwnerLink) -> Option<f64> {
-    let cell = link.0 as *mut NativeHandleHeader;
+    let cell = link.cell();
     #[cfg(test)]
     if callback_sabotage("finalized_check") {
         return Some(f64::from_bits((*cell).owner));
@@ -1252,7 +1340,7 @@ pub unsafe fn link_owner(link: OwnerLink) -> Option<f64> {
 /// thread.
 #[inline]
 pub unsafe fn borrowed_link_owner(link: OwnerLink) -> f64 {
-    f64::from_bits((*(link.0 as *mut NativeHandleHeader)).owner)
+    f64::from_bits((*(link.cell())).owner)
 }
 
 /// Owner lookup for pump events, including terminal events after release.
@@ -1262,7 +1350,7 @@ pub unsafe fn borrowed_link_owner(link: OwnerLink) -> f64 {
 /// The cell must be alive on its creator thread, kept by one ref per queued
 /// item. Drop items before worker heap teardown; never dispatch after teardown.
 pub unsafe fn link_event_owner(link: OwnerLink) -> Option<f64> {
-    let cell = link.0 as *mut NativeHandleHeader;
+    let cell = link.cell();
     if (*cell).magic != crate::native_handle::NATIVE_HANDLE_MAGIC
         || (*cell).finalized != 0
         || (*cell).creator_thread_id != crate::native_handle::current_thread_id()
@@ -1318,7 +1406,7 @@ pub fn enter(value: f64, family: &NativePayloadFamily) -> Result<NativeCallGuard
 #[inline]
 pub unsafe fn enter_link(link: OwnerLink) -> Result<NativeCallGuard, PayloadMiss> {
     {
-        let cell = link.0 as *mut NativeHandleHeader;
+        let cell = link.cell();
         if crate::native_handle::rust_payload_ptr_on_owner_thread(cell).is_null() {
             return Err(PayloadMiss::Closed);
         }
@@ -1374,7 +1462,7 @@ impl NativeCallGuard {
     /// deferred close at zero. Return the exception to throw outside C frames.
     pub fn finish(self) -> Result<(), CallEnd> {
         unsafe {
-            let cell = self.link.0 as *mut NativeHandleHeader;
+            let cell = self.link.cell();
             assert_ne!((*cell).busy, 0, "unbalanced native call");
             (*cell).busy -= 1;
             let closing = (*cell).flags & CLOSING != 0;
@@ -1633,7 +1721,8 @@ pub unsafe fn call_from_native(
     let owner = scope.root_nanbox_f64(owner);
     let callee = scope.root_nanbox_f64(callee);
     let this = scope.root_nanbox_f64(this);
-    let args_roots: Vec<_> = args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
+    let args_roots: crate::gc::RootedSlice<'_> =
+        args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
     // Pre-create the pending field before running JS. The throw landing only
     // writes an existing slot: it must not allocate with an unrooted exception.
     ensure_pending_slot(cell, owner.get_nanbox_f64(), class_id);
@@ -1701,7 +1790,7 @@ pub unsafe fn call_from_link(
     callee: f64,
     args: &[f64],
 ) -> Result<f64, CallRefused> {
-    let cell = link.0 as *mut NativeHandleHeader;
+    let cell = link.cell();
     if !cell_open(cell) || ((*cell).flags & PENDING != 0 && !pending_sabotage()) {
         return Err(CallRefused);
     }
@@ -1721,10 +1810,11 @@ unsafe fn first_call_from_link(
     callee: f64,
     args: &[f64],
 ) -> Result<f64, CallRefused> {
-    let cell = link.0 as *mut NativeHandleHeader;
+    let cell = link.cell();
     let scope = crate::gc::RuntimeHandleScope::new();
     let callee_root = scope.root_nanbox_f64(callee);
-    let roots: Vec<_> = args.iter().map(|v| scope.root_nanbox_f64(*v)).collect();
+    let roots: crate::gc::RootedSlice<'_> =
+        args.iter().map(|v| scope.root_nanbox_f64(*v)).collect();
     ensure_pending_slot(cell, f64::from_bits((*cell).owner), (*cell).type_id as u32);
     let args: Vec<f64> = roots.iter().map(|v| v.get_nanbox_f64()).collect();
     call_from_link(link, callee_root.get_nanbox_f64(), &args)
@@ -1818,7 +1908,7 @@ pub use links::{link_ref, link_unref};
 /// Unlike [`close`], this accepts an object whose own class id differs from
 /// the native base family.  The typed probe is what proves that the attached
 /// cell belongs to `family`; a foreign native cell is never disposed.
-pub fn close_attached<T: 'static>(value: f64, family: &NativePayloadFamily) -> bool {
+pub fn close_attached<T: Payload>(value: f64, family: &NativePayloadFamily) -> bool {
     if unsafe { payload_mut_attached::<T>(value, family) }.is_err() {
         return false;
     }

@@ -38,5 +38,5 @@ webpki-roots = "1"
 
 [dev-dependencies]
 # GC and async test shims call runtime internals; production code uses only perry-ffi.
-perry-runtime = { workspace = true, features = ["default", "stdlib", "native-payload-test-census", "test-layout-descriptors"] }
+perry-runtime = { workspace = true, features = ["default", "stdlib", "native-payload-test-census", "test-layout-descriptors", "gc-test-hooks"] }
 perry-ffi = { workspace = true, features = ["runtime-link"] }

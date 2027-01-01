@@ -1,24 +1,13 @@
-//! #7903 — a "time-budgeted" step is only as bounded as its largest single
-//! work unit.
+//! Records of a `FinalizationRegistry` across the steps of a full.
 //!
-//! Two units need slicing to stay bounded: weak processing, where a `FinalizationRegistry`
-//! is one holder however many records it owns, and final root remark, which re-scans the
-//! roots and then drains everything they newly reach.
-//!
-//! These tests are adversarial in the sense the issue asked for: they build the
-//! pathological shape rather than assert that an ordinary run stays quiet.
-//! Every one of them asserts a **liveness counter** — that the sliced path
-//! actually ran — before asserting the bound, because a run where the sliced
-//! path never executed reports the same zeros as a run where it worked
-//! perfectly.
+//! The registry is one weak holder however many records it owns, so weak processing
+//! walks the records with a cursor and may stop between two of them. Every collection
+//! of the page heap runs its steps back to back, so no program runs between two of
+//! them today; the cursor still belongs to the one full there is, and these tests run
+//! it with small budgets and change the records between two steps.
 
 use super::super::*;
 use super::support::*;
-
-fn reset_old_reclaim_pressure() {
-    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
-    GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(0));
-}
 
 extern "C" fn finreg_step_bounds_callback(
     _closure: *const crate::closure::ClosureHeader,
@@ -54,119 +43,18 @@ fn add_one_registration() {
     );
 }
 
-/// Start a budgeted cycle and return once it is active.
-fn start_budgeted_cycle(result: &mut JsGcStepResult) {
-    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
-    assert_eq!(
-        js_gc_step_work_units(1, result),
-        JS_GC_STEP_STATUS_ACTIVE,
-        "old-gen pressure must start a budgeted cycle"
-    );
-}
-
-/// Drive the active cycle one work unit at a time, calling `between` after each
-/// step. Returns the number of steps taken.
-fn drive_one_unit_at_a_time(mut between: impl FnMut(usize)) -> usize {
-    let mut result = JsGcStepResult::default();
-    let mut steps = 0usize;
-    loop {
-        let status = js_gc_step_work_units(1, &mut result);
-        if status != JS_GC_STEP_STATUS_ACTIVE {
-            return steps;
+/// A full in steps of `budget` units, `between` after each.
+fn full_in_steps(budget: usize, mut between: impl FnMut()) {
+    let mut state = GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::Manual));
+    state.set_progress_kind(GcProgressKind::NormalIncremental);
+    for _ in 0..200_000 {
+        if state.step(GcWorkBudget::bounded(budget)).completed {
+            let _ = state.take_outcome();
+            return;
         }
-        steps += 1;
-        assert!(
-            steps < 200_000,
-            "budgeted cycle did not complete in a sane number of one-unit steps"
-        );
-        between(steps);
+        between();
     }
-}
-
-/// The bound itself: one registry's record array must be spread across steps,
-/// with no single step charging more records than its budget.
-#[test]
-fn one_registry_record_array_is_sliced_across_budgeted_steps() {
-    const RECORDS: usize = 64;
-    let _guard = CopyingNurseryTestGuard::new(2);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    reset_old_reclaim_pressure();
-    crate::weakref::test_support::clear_weak_holders();
-    instruments::reset_step_bound_counters();
-
-    rooted_registry_with_records(RECORDS);
-
-    let mut result = JsGcStepResult::default();
-    start_budgeted_cycle(&mut result);
-    drive_one_unit_at_a_time(|_| {});
-
-    // LIVENESS FIRST: without this the two bounds below are satisfied by a run
-    // that never reached weak processing at all.
-    //
-    // ★ But note exactly how much this proves, because it is less than it
-    // looks. A step can end "mid-registry" at the ENTRY park — budget already
-    // spent on resolving the holder, so the cursor is stashed before a single
-    // record is scanned. Sabotaging the slice (`take` = the whole array)
-    // therefore still satisfies THIS assertion; what catches it is the
-    // per-step ceiling below, which fails with `charged 64`. Verified by
-    // sabotage, not assumed. So: a zero here means the path did not run, but a
-    // nonzero does NOT by itself mean records were sliced.
-    assert!(
-        instruments::weak_steps_sliced() > 0,
-        "no step ended mid-registry — the sliced path did not run, so the \
-         bounds asserted below are vacuous"
-    );
-    assert!(
-        instruments::weak_records_scanned() >= RECORDS as u64,
-        "every registered record must be scanned: scanned={} expected>={RECORDS}",
-        instruments::weak_records_scanned()
-    );
-    assert!(
-        instruments::weak_max_records_per_step() <= 1,
-        "a one-work-unit step must charge at most one record; charged {}",
-        instruments::weak_max_records_per_step()
-    );
-}
-
-/// A bigger budget must scale the slice, not remove it: the per-step ceiling
-/// tracks the budget rather than the registry size.
-#[test]
-fn record_slice_size_tracks_the_work_budget() {
-    const RECORDS: usize = 128;
-    const BUDGET: u64 = 8;
-    let _guard = CopyingNurseryTestGuard::new(2);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    reset_old_reclaim_pressure();
-    crate::weakref::test_support::clear_weak_holders();
-    instruments::reset_step_bound_counters();
-
-    rooted_registry_with_records(RECORDS);
-
-    let mut result = JsGcStepResult::default();
-    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
-    assert_eq!(
-        js_gc_step_work_units(BUDGET, &mut result),
-        JS_GC_STEP_STATUS_ACTIVE
-    );
-    let mut steps = 0usize;
-    while js_gc_step_work_units(BUDGET, &mut result) == JS_GC_STEP_STATUS_ACTIVE {
-        steps += 1;
-        assert!(steps < 200_000, "budgeted cycle did not complete");
-    }
-
-    assert!(
-        instruments::weak_steps_sliced() > 0,
-        "the registry must still be sliced at budget {BUDGET}, not swallowed whole"
-    );
-    assert!(
-        instruments::weak_max_records_per_step() <= BUDGET,
-        "a {BUDGET}-unit step charged {} records",
-        instruments::weak_max_records_per_step()
-    );
-    assert!(
-        instruments::weak_max_records_per_step() < RECORDS as u64,
-        "the whole {RECORDS}-record array went into one step — not sliced at all"
-    );
+    panic!("the full did not end");
 }
 
 /// The correctness half. The mutator restructures the entries array between two
@@ -180,18 +68,17 @@ fn mutating_the_entries_array_between_slices_restarts_the_cursor() {
     const RECORDS: usize = 32;
     let _guard = CopyingNurseryTestGuard::new(2);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    reset_old_reclaim_pressure();
     crate::weakref::test_support::clear_weak_holders();
-    instruments::reset_step_bound_counters();
+    // Process-wide counters: what this test adds to them.
+    let scanned = instruments::weak_records_scanned();
+    let restarts = instruments::weak_registry_restarts();
 
     rooted_registry_with_records(RECORDS);
 
-    let mut result = JsGcStepResult::default();
-    start_budgeted_cycle(&mut result);
     // Mutate once, as soon as the first record slice has been charged.
     let mut mutated = false;
-    drive_one_unit_at_a_time(|_| {
-        if !mutated && instruments::weak_records_scanned() > 0 {
+    full_in_steps(1, || {
+        if !mutated && instruments::weak_records_scanned() > scanned {
             mutated = true;
             add_one_registration();
         }
@@ -202,7 +89,7 @@ fn mutating_the_entries_array_between_slices_restarts_the_cursor() {
         "the fixture never reached a record slice to mutate"
     );
     assert!(
-        instruments::weak_registry_restarts() > 0,
+        instruments::weak_registry_restarts() > restarts,
         "restructuring the entries array under a live cursor was not detected — \
          a resumed cursor would silently skip records, leaving weak slots \
          un-tombstoned"
@@ -217,52 +104,30 @@ fn relentless_mutation_falls_back_to_a_bounded_atomic_finish() {
     const RECORDS: usize = 32;
     let _guard = CopyingNurseryTestGuard::new(2);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    reset_old_reclaim_pressure();
     crate::weakref::test_support::clear_weak_holders();
-    instruments::reset_step_bound_counters();
+    // Process-wide counters: what this test adds to them.
+    let scanned = instruments::weak_records_scanned();
+    let restarts = instruments::weak_registry_restarts();
+    let finishes = instruments::weak_registry_atomic_finishes();
 
     rooted_registry_with_records(RECORDS);
 
-    let mut result = JsGcStepResult::default();
-    start_budgeted_cycle(&mut result);
     // Restructure after EVERY step for as long as weak processing is running.
-    drive_one_unit_at_a_time(|_| {
-        if instruments::weak_records_scanned() > 0
-            && instruments::weak_registry_atomic_finishes() == 0
+    full_in_steps(1, || {
+        if instruments::weak_records_scanned() > scanned
+            && instruments::weak_registry_atomic_finishes() == finishes
         {
             add_one_registration();
         }
     });
 
     assert!(
-        instruments::weak_registry_restarts() > 0,
+        instruments::weak_registry_restarts() > restarts,
         "the adversary never managed to invalidate a cursor"
     );
     assert!(
-        instruments::weak_registry_atomic_finishes() > 0,
+        instruments::weak_registry_atomic_finishes() > finishes,
         "a registry mutated in every window restarted forever instead of \
          falling back to the bounded atomic finish"
-    );
-}
-
-/// Final root remark is intentionally atomic (see
-/// `docs/src/internals/gc-step-bounds.md`). The obligation this test enforces
-/// is that it is *measured* rather than claimed: an atomic phase that nobody
-/// times is indistinguishable from one that does not exist.
-#[test]
-fn final_root_remark_is_accounted_as_a_separate_atomic_phase() {
-    let _guard = CopyingNurseryTestGuard::new(2);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    reset_old_reclaim_pressure();
-    instruments::reset_step_bound_counters();
-
-    let mut result = JsGcStepResult::default();
-    start_budgeted_cycle(&mut result);
-    drive_one_unit_at_a_time(|_| {});
-
-    assert!(
-        instruments::final_remark_count() > 0,
-        "a completed budgeted cycle must record at least one atomic final \
-         remark; zero means the phase is unmeasured again"
     );
 }

@@ -189,6 +189,7 @@ mod tests {
 
     #[test]
     fn calls_setup_for_objects_and_functions_without_running_hooks() {
+        crate::pheap::scan::test_force_scan();
         // Build the realm global before anything else. This test forces a
         // collection mid-setup and then reads the builder's fields back, and
         // that only works on a thread that owns a realm global, so the test says what it needs.

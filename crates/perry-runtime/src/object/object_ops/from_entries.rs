@@ -97,9 +97,9 @@ unsafe fn object_from_entries_source(
 /// definition. Each of them can run user code; an abrupt completion closes the
 /// iterator (`iter_to_close`, `None` for an indexed walk) and is rethrown.
 fn object_from_entries_add(
-    obj_handle: crate::gc::RuntimeHandle<'_>,
+    obj_handle: &crate::gc::RuntimeHandle<'_>,
     entry: f64,
-    iter_to_close: Option<crate::gc::RuntimeHandle<'_>>,
+    iter_to_close: Option<&crate::gc::RuntimeHandle<'_>>,
 ) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let entry = scope.root_nanbox_f64(entry);
@@ -174,7 +174,7 @@ pub extern "C" fn js_object_from_entries(entries_value: f64) -> f64 {
         let mut index = 0u32;
         loop {
             let entry = if indexed {
-                crate::collection_iter::array_step_value(source_handle, index)
+                crate::collection_iter::array_step_value(&source_handle, index)
             } else {
                 crate::collection_iter::iterator_next_value(
                     source_handle.get_nanbox_f64(),
@@ -185,7 +185,7 @@ pub extern "C" fn js_object_from_entries(entries_value: f64) -> f64 {
                 break;
             };
             index = index.wrapping_add(1);
-            object_from_entries_add(obj_handle, entry, (!indexed).then_some(source_handle));
+            object_from_entries_add(&obj_handle, entry, (!indexed).then_some(&source_handle));
         }
 
         crate::value::js_nanbox_pointer(obj_handle.get_raw_mut_ptr::<ObjectHeader>() as i64)

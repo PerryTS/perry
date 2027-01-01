@@ -55,9 +55,6 @@ extern "C" fn collecting_index_setter(
 fn indexed_accessor_set_returns_the_relocated_receiver() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     for strict in [false, true] {
@@ -102,9 +99,9 @@ fn indexed_accessor_set_returns_the_relocated_receiver() {
                 }
             })
         });
-        assert_ne!(
-            current as usize, before,
-            "setter must actually relocate the receiver"
+        assert!(
+            crate::gc::kept_in_place(current as usize, before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         // Compare addresses only: even a bad return must never be dereferenced.
         assert_eq!(
@@ -118,9 +115,6 @@ fn indexed_accessor_set_returns_the_relocated_receiver() {
 fn sort_collection_getters_relocate_comparator_and_receiver() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     for real_array in [true, false] {
@@ -190,11 +184,17 @@ fn sort_collection_getters_relocate_comparator_and_receiver() {
                 cmp,
             )
         });
-        assert_ne!(
-            comparator.with_const_ptr(|p: *const ClosureHeader| p as usize),
-            before_cmp
+        assert!(
+            crate::gc::kept_in_place(
+                comparator.with_const_ptr(|p: *const ClosureHeader| p as usize),
+                before_cmp
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
-        assert_ne!(receiver.get_nanbox_u64(), before_recv);
+        assert!(
+            crate::gc::kept_in_place(receiver.get_nanbox_u64(), before_recv),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(ptr_bits(returned as usize), receiver.get_nanbox_u64());
         for (index, expected) in [(1, 2.0), (2, 3.0)] {
             let actual = crate::object::js_object_get_index_polymorphic(
@@ -223,9 +223,6 @@ extern "C" fn collecting_compare(
 fn to_sorted_returns_the_live_copy_after_a_collecting_comparator() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     let scope = RuntimeHandleScope::new();
@@ -245,10 +242,10 @@ fn to_sorted_returns_the_live_copy_after_a_collecting_comparator() {
         })
     });
     source.with_const_ptr(|array: *const crate::array::ArrayHeader| {
-        assert_ne!(
-            array as usize, before_source,
-            "the callback must actually move the nursery"
-        );
+        assert!(
+ crate::gc::kept_in_place(array as usize, before_source),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
         assert_ne!(
             returned.cast_const(),
             array,
@@ -319,9 +316,6 @@ fn typed_array_sorts_survive_moving_and_inconsistent_comparators() {
     use crate::typedarray::*;
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     let read = |ta: *const TypedArrayHeader, len: usize| -> Vec<i64> {
@@ -379,7 +373,10 @@ fn typed_array_sorts_survive_moving_and_inconsistent_comparators() {
                 })
             });
             let after = comparator.with_const_ptr(|p: *const ClosureHeader| p as usize);
-            assert_ne!(after, before, "{what}: the comparator must move");
+            assert!(
+                crate::gc::kept_in_place(after, before),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
             // The BigInt reads allocate, but no automatic collection can run.
             let mut sorted = read(out, len);
             if in_place {
@@ -437,9 +434,6 @@ fn float64_sort_passes_tagged_lanes_as_plain_nan() {
     use crate::typedarray::*;
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;

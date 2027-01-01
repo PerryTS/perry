@@ -594,11 +594,6 @@ pub(crate) fn test_set_last_exec_groups(ptr: *mut ObjectHeader) {
     });
 }
 
-#[cfg(all(test, feature = "regex-engine"))]
-pub(crate) fn test_last_exec_groups() -> usize {
-    LAST_EXEC_GROUPS.with(|g| *g.borrow() as usize)
-}
-
 /// Get regex.source — returns the pattern string
 #[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_get_source(re: *const RegExpHeader) -> *mut StringHeader {

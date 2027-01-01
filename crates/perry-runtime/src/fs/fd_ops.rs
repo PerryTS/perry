@@ -1158,76 +1158,89 @@ pub(crate) fn dir_mark_closed(id: usize) {
     });
 }
 
+/// Why a directory refuses an operation. The error object is made after the
+/// borrow of `DIR_REGISTRY` ends: its allocation can collect, and the root
+/// scanner borrows the registry.
+type DirError = fn() -> crate::error::CoreError;
+
 pub(crate) fn dir_close_result(id: usize) -> Result<(), crate::error::CoreError> {
-    DIR_REGISTRY.with(|r| {
-        let mut reg = r.borrow_mut();
-        let Some(state) = reg.get_mut(&id) else {
-            return Err(dir_closed_error_value());
-        };
-        if state.closed {
-            return Err(dir_closed_error_value());
-        }
-        state.closed = true;
-        state.entries.clear();
-        Ok(())
-    })
+    DIR_REGISTRY
+        .with(|r| {
+            let mut reg = r.borrow_mut();
+            let Some(state) = reg.get_mut(&id) else {
+                return Err(dir_closed_error_value as DirError);
+            };
+            if state.closed {
+                return Err(dir_closed_error_value as DirError);
+            }
+            state.closed = true;
+            state.entries.clear();
+            Ok(())
+        })
+        .map_err(|error| error())
 }
 
 fn dir_close_sync_result(id: usize) -> Result<(), crate::error::CoreError> {
-    DIR_REGISTRY.with(|r| {
-        let mut reg = r.borrow_mut();
-        let Some(state) = reg.get_mut(&id) else {
-            return Err(dir_closed_error_value());
-        };
-        if state.closed {
-            return Err(dir_closed_error_value());
-        }
-        if state.operation_pending {
-            return Err(dir_concurrent_operation_error_value());
-        }
-        state.closed = true;
-        state.entries.clear();
-        Ok(())
-    })
+    DIR_REGISTRY
+        .with(|r| {
+            let mut reg = r.borrow_mut();
+            let Some(state) = reg.get_mut(&id) else {
+                return Err(dir_closed_error_value as DirError);
+            };
+            if state.closed {
+                return Err(dir_closed_error_value as DirError);
+            }
+            if state.operation_pending {
+                return Err(dir_concurrent_operation_error_value as DirError);
+            }
+            state.closed = true;
+            state.entries.clear();
+            Ok(())
+        })
+        .map_err(|error| error())
 }
 
 pub(crate) fn dir_read_next_result(id: usize) -> Result<Option<f64>, crate::error::CoreError> {
-    DIR_REGISTRY.with(|r| {
-        let mut reg = r.borrow_mut();
-        let Some(state) = reg.get_mut(&id) else {
-            return Err(dir_closed_error_value());
-        };
-        if state.closed {
-            return Err(dir_closed_error_value());
-        }
-        if state.index >= state.entries.len() {
-            return Ok(None);
-        }
-        let value = state.entries[state.index];
-        state.index += 1;
-        Ok(Some(value))
-    })
+    DIR_REGISTRY
+        .with(|r| {
+            let mut reg = r.borrow_mut();
+            let Some(state) = reg.get_mut(&id) else {
+                return Err(dir_closed_error_value as DirError);
+            };
+            if state.closed {
+                return Err(dir_closed_error_value as DirError);
+            }
+            if state.index >= state.entries.len() {
+                return Ok(None);
+            }
+            let value = state.entries[state.index];
+            state.index += 1;
+            Ok(Some(value))
+        })
+        .map_err(|error| error())
 }
 
 fn dir_read_next_sync_result(id: usize) -> Result<Option<f64>, crate::error::CoreError> {
-    DIR_REGISTRY.with(|r| {
-        let mut reg = r.borrow_mut();
-        let Some(state) = reg.get_mut(&id) else {
-            return Err(dir_closed_error_value());
-        };
-        if state.closed {
-            return Err(dir_closed_error_value());
-        }
-        if state.operation_pending {
-            return Err(dir_concurrent_operation_error_value());
-        }
-        if state.index >= state.entries.len() {
-            return Ok(None);
-        }
-        let value = state.entries[state.index];
-        state.index += 1;
-        Ok(Some(value))
-    })
+    DIR_REGISTRY
+        .with(|r| {
+            let mut reg = r.borrow_mut();
+            let Some(state) = reg.get_mut(&id) else {
+                return Err(dir_closed_error_value as DirError);
+            };
+            if state.closed {
+                return Err(dir_closed_error_value as DirError);
+            }
+            if state.operation_pending {
+                return Err(dir_concurrent_operation_error_value as DirError);
+            }
+            if state.index >= state.entries.len() {
+                return Ok(None);
+            }
+            let value = state.entries[state.index];
+            state.index += 1;
+            Ok(Some(value))
+        })
+        .map_err(|error| error())
 }
 
 pub(crate) fn dir_read_next(id: usize) -> f64 {
@@ -1264,17 +1277,19 @@ pub(crate) extern "C" fn dir_close_sync_impl(
 }
 
 fn dir_begin_async_operation(id: usize) -> Result<(), crate::error::CoreError> {
-    DIR_REGISTRY.with(|r| {
-        let mut reg = r.borrow_mut();
-        let Some(state) = reg.get_mut(&id) else {
-            return Err(dir_closed_error_value());
-        };
-        if state.closed {
-            return Err(dir_closed_error_value());
-        }
-        state.operation_pending = true;
-        Ok(())
-    })
+    DIR_REGISTRY
+        .with(|r| {
+            let mut reg = r.borrow_mut();
+            let Some(state) = reg.get_mut(&id) else {
+                return Err(dir_closed_error_value as DirError);
+            };
+            if state.closed {
+                return Err(dir_closed_error_value as DirError);
+            }
+            state.operation_pending = true;
+            Ok(())
+        })
+        .map_err(|error| error())
 }
 
 fn dir_clear_operation_pending(id: usize) {

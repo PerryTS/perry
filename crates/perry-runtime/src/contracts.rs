@@ -315,12 +315,16 @@ fn main_image_bias() -> Option<usize> {
     }
     unsafe extern "C" {
         fn dl_iterate_phdr(
-            cb: unsafe extern "C" fn(*mut Info, usize, *mut std::ffi::c_void) -> i32,
+            cb: unsafe extern "C" fn(*mut std::ffi::c_void, usize, *mut std::ffi::c_void) -> i32,
             data: *mut std::ffi::c_void,
         ) -> i32;
     }
-    unsafe extern "C" fn first(info: *mut Info, _: usize, data: *mut std::ffi::c_void) -> i32 {
-        *data.cast::<Option<usize>>() = Some((*info).addr);
+    unsafe extern "C" fn first(
+        info: *mut std::ffi::c_void,
+        _: usize,
+        data: *mut std::ffi::c_void,
+    ) -> i32 {
+        *data.cast::<Option<usize>>() = Some((*info.cast::<Info>()).addr);
         1
     }
     let mut out: Option<usize> = None;

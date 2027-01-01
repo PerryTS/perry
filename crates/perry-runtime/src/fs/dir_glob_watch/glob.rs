@@ -53,6 +53,8 @@ struct FsGlobOptions<'s> {
     with_file_types: bool,
     follow_symlinks: bool,
     exclude_patterns: Vec<GlobExcludeRegex<'s>>,
+    /// Roots the programs of `exclude_patterns`, which are on the Rust heap.
+    _programs: crate::gc::RootedSlice<'s>,
     exclude_fn: Option<RuntimeHandle<'s>>,
 }
 
@@ -64,6 +66,8 @@ struct BunGlobOptions<'s> {
     absolute: bool,
     follow_symlinks: bool,
     ignore_patterns: Vec<GlobExcludeRegex<'s>>,
+    /// Roots the programs of `ignore_patterns`, which are on the Rust heap.
+    _programs: crate::gc::RootedSlice<'s>,
 }
 
 #[cfg(feature = "regex-engine")]
@@ -234,6 +238,7 @@ fn compile_exclude_patterns_result<'s>(
     scope: &'s RuntimeHandleScope,
     exclude_value: f64,
     cwd_actual: &str,
+    programs: &mut crate::gc::RootedSlice<'s>,
 ) -> Result<Vec<GlobExcludeRegex<'s>>, f64> {
     let Some(arr) = array_ptr_from_value(exclude_value) else {
         let message = format!(
@@ -268,6 +273,7 @@ fn compile_exclude_patterns_result<'s>(
             join_slash(cwd_actual, &normalized)
         };
         if let Some(re) = glob_segment_regex(scope, &absolute, IGNORE_CASE)? {
+            programs.push(re.root());
             patterns.push(re);
         }
     }
@@ -309,6 +315,7 @@ fn glob_options_from_value_result<'s>(
     let follow_symlinks =
         unsafe { options_bool_field(options.get_nanbox_f64(), b"followSymlinks") };
     let mut exclude_patterns = Vec::new();
+    let mut programs = crate::gc::RootedSlice::new();
     let mut exclude_fn = None;
     unsafe {
         if let Some(exclude) = options_field_value(options.get_nanbox_f64(), b"exclude") {
@@ -316,8 +323,12 @@ fn glob_options_from_value_result<'s>(
             if !is_nullish(exclude_value) {
                 let callable = extract_closure_ptr(exclude_value);
                 if callable.is_null() {
-                    exclude_patterns =
-                        compile_exclude_patterns_result(scope, exclude_value, &cwd_actual)?;
+                    exclude_patterns = compile_exclude_patterns_result(
+                        scope,
+                        exclude_value,
+                        &cwd_actual,
+                        &mut programs,
+                    )?;
                 } else {
                     exclude_fn = Some(scope.root_nanbox_f64(exclude_value));
                 }
@@ -330,6 +341,7 @@ fn glob_options_from_value_result<'s>(
         with_file_types,
         follow_symlinks,
         exclude_patterns,
+        _programs: programs,
         exclude_fn,
     })
 }
@@ -364,6 +376,7 @@ fn bun_glob_cwd_result(options_value: f64) -> Result<String, f64> {
 fn bun_ignore_patterns_result<'s>(
     scope: &'s RuntimeHandleScope,
     options_value: f64,
+    programs: &mut crate::gc::RootedSlice<'s>,
 ) -> Result<Vec<GlobExcludeRegex<'s>>, f64> {
     let options = scope.root_nanbox_f64(options_value);
     if is_nullish(options_value) || decode_string_value(options_value).is_some() {
@@ -384,6 +397,7 @@ fn bun_ignore_patterns_result<'s>(
     let mut compiled = Vec::new();
     for pattern in patterns {
         if let Some(program) = glob_regex_from_pattern(scope, &pattern)? {
+            programs.push(program.root());
             compiled.push(program);
         }
     }
@@ -414,13 +428,17 @@ fn bun_glob_options_from_value_result<'s>(
     } else {
         (true, false, false, false)
     };
+    let mut programs = crate::gc::RootedSlice::new();
+    let ignore_patterns =
+        bun_ignore_patterns_result(scope, options.get_nanbox_f64(), &mut programs)?;
     Ok(BunGlobOptions {
         cwd_actual,
         only_files,
         dot,
         absolute,
         follow_symlinks,
-        ignore_patterns: bun_ignore_patterns_result(scope, options.get_nanbox_f64())?,
+        ignore_patterns,
+        _programs: programs,
     })
 }
 

@@ -109,8 +109,9 @@ unsafe fn bundle_rooted(
 ) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let callee = scope.root_raw_const_ptr(callee);
-    // The scope owns the root descriptors. Array construction reads the
-    // collector-rewritten caller cells directly and needs no handle vector.
+    // The caller's cells are named once, wherever they lie. Array construction
+    // reads them directly and needs no handle vector.
+    let _values = scope.root_cells(values);
     // The existing arguments-object builder consumes explicit handles.
     let handles = if flags & crate::codegen_abi::FN_ARGUMENTS_OBJECT != 0 {
         values
@@ -118,9 +119,6 @@ unsafe fn bundle_rooted(
             .map(|cell| scope.root_nanbox_cell(cell))
             .collect()
     } else {
-        for cell in values {
-            scope.root_nanbox_cell(cell);
-        }
         Vec::new()
     };
     let rest = if flags & crate::codegen_abi::FN_ARGUMENTS_OBJECT != 0 {

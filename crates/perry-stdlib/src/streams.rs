@@ -893,6 +893,8 @@ fn alloc_writable_with_strategy(
     hwm: f64,
     strategy_size_cb: i64,
 ) -> usize {
+    // An owed handle trace runs here: no table lock is held.
+    idalloc::birth_point();
     let id = next_stream_id();
     let high_water_mark = if hwm.is_nan() { 1.0 } else { hwm.max(0.0) };
     insert_ws(

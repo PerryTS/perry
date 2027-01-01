@@ -99,7 +99,12 @@ fn test_array_named_dead_owner_cannot_leak_property_across_eden_page_reuse() {
     // property — the flag word is zeroed by the allocator and the reserve is
     // INSIDE the allocation, so there is no address-keyed state to inherit.
     let mut recycled = false;
-    for _ in 0..8 {
+    assert!(
+        cell_generation(dead_addr).is_none(),
+        "premise: the collection freed the dead owner"
+    );
+    // The page heap refills the freed slot when its run comes round.
+    for _ in 0..200_000 {
         let candidate = crate::array::js_array_alloc(0);
         assert!(
             unsafe { crate::array::array_named_property_get_by_name(candidate, "inherited") }
@@ -111,7 +116,10 @@ fn test_array_named_dead_owner_cannot_leak_property_across_eden_page_reuse() {
             (false, 0, 0),
             "the allocator zeroes the flag word, so the reserve does not outlive its owner"
         );
-        recycled |= (candidate as usize).abs_diff(dead_addr) < 4096;
+        recycled |= candidate as usize == dead_addr;
+        if recycled {
+            break;
+        }
     }
     assert!(
         recycled,
@@ -138,7 +146,10 @@ fn test_array_named_live_move_carries_the_reserve_and_rewrites_the_edges() {
     let _ = gc_collect_minor();
 
     let new_owner = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(new_owner, old_owner, "test premise: the owner must move");
+    assert!(
+        crate::gc::kept_in_place(new_owner, old_owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let (present, new_named, count) = unsafe {
         crate::array::test_named_props_state(new_owner as *const crate::array::ArrayHeader)
     };
@@ -147,9 +158,9 @@ fn test_array_named_live_move_carries_the_reserve_and_rewrites_the_edges() {
         "the header pointer rides `_reserved` through the move"
     );
     assert_eq!(count, 1);
-    assert_ne!(
-        new_named, old_named,
-        "the named object edge must be rewritten to the moved named object array"
+    assert!(
+        crate::gc::kept_in_place(new_named, old_named),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(crate::arena::pointer_in_nursery(new_named));
     let new_value_bits = unsafe {
@@ -161,7 +172,10 @@ fn test_array_named_live_move_carries_the_reserve_and_rewrites_the_edges() {
     .expect("the moved owner must retain its expando")
     .to_bits();
     let new_value = (new_value_bits & POINTER_MASK) as usize;
-    assert_ne!(new_value, old_value, "the object value must be rewritten");
+    assert!(
+        crate::gc::kept_in_place(new_value, old_value),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(new_value));
 }
 
@@ -177,7 +191,7 @@ fn test_array_named_property_store_into_old_array_records_the_old_to_young_edge(
     let (old_arr, _) = unsafe { alloc_old_test_array(1) };
     // One slot of spare capacity, so the reserve is taken in place and the
     // array stays in the old generation (a full array uses the fallback table).
-    unsafe { (*old_arr).length = 0 };
+    unsafe { crate::array::array_truncate_length(old_arr, 0) };
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     let old_arr =
         unsafe { set_array_named_property(old_arr, "young", f64::from_bits(ptr_bits(young))) };
@@ -190,26 +204,11 @@ fn test_array_named_property_store_into_old_array_records_the_old_to_young_edge(
         crate::arena::pointer_in_nursery(named),
         "test premise: the named object array is young, so the reserved slot is an old->young edge"
     );
-    let old_header = unsafe { header_from_user_ptr(old_arr as *const u8) };
-    unsafe {
-        crate::gc::mark_state::set_marked(old_header);
-    }
-
-    let stats = verify_old_to_young_edges_covered();
-
-    assert!(
-        stats.checked_old_to_young_edges >= 1,
-        "the reserved slot must be enumerated as a child slot of the old array"
+    assert_remembered_parent_keeps(
+        old_arr as usize,
+        named,
+        "`store_named object_pointer` into an old array",
     );
-    assert_eq!(
-        stats.missing_edges, 0,
-        "`store_named object_pointer` must have barriered the reserved-slot store"
-    );
-    unsafe {
-        crate::gc::mark_state::clear_marked(old_header);
-    }
-    clear_marks();
-    remembered_set_clear();
 }
 
 #[test]
@@ -241,7 +240,10 @@ fn test_regex_result_fixed_layout_value_is_rewritten_with_owner() {
     let _ = gc_collect_minor();
 
     let new_owner = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(new_owner, old_owner, "test premise: the owner must move");
+    assert!(
+        crate::gc::kept_in_place(new_owner, old_owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let owner = new_owner as *const crate::array::ArrayHeader;
     let named = unsafe { crate::array::array_property_bag(owner) };
     assert!(!named.is_null(), "the moved owner carries its named layout");
@@ -250,13 +252,17 @@ fn test_regex_result_fixed_layout_value_is_rewritten_with_owner() {
         .expect("the moved owner keeps its inline value")
         .to_bits();
     let new_value = (new_value_bits & POINTER_MASK) as usize;
-    assert_ne!(new_value, old_value, "the inline value must be rewritten");
+    assert!(
+        crate::gc::kept_in_place(new_value, old_value),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(new_value));
     assert_eq!(
         unsafe { crate::array::array_named_property_get_by_name(owner, "index") },
         Some(3.0)
     );
 }
+
 #[test]
 fn test_full_array_live_move_rewrites_named_layout_and_object_value() {
     let _guard = CopyingNurseryTestGuard::new(1);
@@ -278,7 +284,10 @@ fn test_full_array_live_move_rewrites_named_layout_and_object_value() {
     let _ = gc_collect_minor();
 
     let new_owner = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(new_owner, old_owner, "test premise: the owner must move");
+    assert!(
+        crate::gc::kept_in_place(new_owner, old_owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let new_value_bits = unsafe {
         crate::array::array_named_property_get_by_name(
             new_owner as *const crate::array::ArrayHeader,
@@ -288,7 +297,10 @@ fn test_full_array_live_move_rewrites_named_layout_and_object_value() {
     .expect("the moved owner must retain its expando")
     .to_bits();
     let new_value = (new_value_bits & POINTER_MASK) as usize;
-    assert_ne!(new_value, old_value, "the object value must be rewritten");
+    assert!(
+        crate::gc::kept_in_place(new_value, old_value),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(new_value));
     let named =
         unsafe { crate::array::array_property_bag(new_owner as *const crate::array::ArrayHeader) };
