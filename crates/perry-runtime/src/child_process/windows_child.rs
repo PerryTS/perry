@@ -6,8 +6,9 @@ use std::io;
 use std::os::windows::io::{AsRawHandle, OwnedHandle, RawHandle};
 use std::os::windows::process::ExitStatusExt;
 use std::process::{Command, ExitStatus};
-pub(super) use windows_sys::Win32::System::Threading::TerminateProcess;
-use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
+use windows_sys::Win32::System::Threading::{
+    GetExitCodeProcess, INFINITE, TerminateProcess, WaitForSingleObject,
+};
 
 use super::{CpStdio, windows_fork};
 
@@ -93,12 +94,12 @@ impl Child {
         }
     }
 
+    /// An error for a child that has exited, whose exit code stays; std reports success.
     pub(crate) fn kill(&mut self) -> io::Result<()> {
-        match &mut self.process {
-            Process::Std(child) => child.kill(),
-            Process::Native { handle, .. } => {
+        match &self.process {
+            Process::Std(_) | Process::Native { .. } => {
                 // SAFETY: the owned process handle cannot be reused during this call.
-                if unsafe { TerminateProcess(handle.as_raw_handle().cast(), 1) } == 0 {
+                if unsafe { TerminateProcess(self.as_raw_handle().cast(), 1) } == 0 {
                     Err(io::Error::last_os_error())
                 } else {
                     Ok(())

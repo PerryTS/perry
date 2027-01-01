@@ -22,6 +22,8 @@ if (process.env[ROLE] === "inherit") {
     stdio: ["ignore", "inherit", "inherit", "inherit"],
   });
   child.on("close", (code) => process.exit(code ?? 1));
+} else if (process.env[ROLE] === "gap") {
+  process.exit();
 } else if (process.env[ROLE] === "fork") {
   writeSync(4, "from the fork");
   process.send!("ready", () => process.disconnect());
@@ -63,6 +65,13 @@ if (process.env[ROLE] === "inherit") {
     const four = text(child.stdio[4]);
     const message = new Promise((resolve) => child.on("message", resolve));
     console.log("fork", await message, await closed(child), four.all);
+  }
+
+  {
+    // An empty element is no slot, also before the channel.
+    const child = fork(process.argv[1], { env: env("gap"), stdio: ["ignore", "ignore", "ignore", , "pipe", "ipc"] as any });
+    console.log("gap", child.stdio.map((stream) => stream !== null).join());
+    await closed(child);
   }
 
   {

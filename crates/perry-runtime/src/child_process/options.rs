@@ -246,7 +246,7 @@ fn cp_stdio_kind(value: f64, fd_index: usize) -> CpStdio {
 
 /// The indices of the stdio array that are slots: Node skips the empty elements,
 /// so the entry after one takes its number.
-fn cp_stdio_entries(arr: *const crate::array::ArrayHeader) -> Vec<u32> {
+pub(super) fn cp_stdio_entries(arr: *const crate::array::ArrayHeader) -> Vec<u32> {
     (0..crate::array::js_array_length(arr))
         // SAFETY: `arr` is the live array the length was read from.
         .filter(|&i| unsafe { crate::array::array_has_own_index(arr, i) })

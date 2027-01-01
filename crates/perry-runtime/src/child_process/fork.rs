@@ -99,24 +99,17 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
     // An element read can run a getter and the string read can allocate: the
     // list is rooted and looked up again for every element.
     let stdio_field = scope.root_nanbox_f64(cp_get_field(opts.get_nanbox_f64(), b"stdio"));
-    let mut ipc_fd = 3;
-    let mut fd = 0;
-    while let Some(stdio) = cp_array_ptr(stdio_field.get_nanbox_f64()) {
-        if fd >= crate::array::js_array_length(stdio) {
-            break;
-        }
-        let item = crate::array::js_array_get_f64(stdio, fd);
-        if cp_value_to_string(item).as_deref() == Some("ipc") {
-            ipc_fd = fd;
-            break;
-        }
-        fd += 1;
-    }
-    let ipc_fd = ipc_fd as usize;
-    let stdio_count = cp_array_ptr(stdio_field.get_nanbox_f64())
-        .map(|stdio| crate::array::js_array_length(stdio) as usize)
-        .unwrap_or(4)
-        .max(4);
+    // By slot, like `cp_read_stdio`: an empty element of the array is none.
+    let entries = cp_array_ptr(stdio_field.get_nanbox_f64())
+        .map_or_else(Vec::new, |stdio| options::cp_stdio_entries(stdio));
+    let ipc_fd = entries
+        .iter()
+        .position(|&i| {
+            let stdio = cp_array_ptr(stdio_field.get_nanbox_f64()).expect("the stdio array");
+            cp_value_to_string(crate::array::js_array_get_f64(stdio, i)).as_deref() == Some("ipc")
+        })
+        .unwrap_or(3);
+    let stdio_count = entries.len().max(4);
     let mut stdio_kinds = cp_read_stdio(opts.get_nanbox_f64(), stdio_count);
     // The IPC socket is installed by fork_launch after live stdio setup.
     stdio_kinds[ipc_fd] = CpStdio::Ignore;
