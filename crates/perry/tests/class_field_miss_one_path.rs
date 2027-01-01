@@ -56,12 +56,9 @@ fn run_census(source: &str, ext: &str) -> (String, impl Fn(&str) -> u64 + use<>)
     let line = stderr
         .lines()
         .find(|l| l.starts_with("PERRY_RECV_ROUTES"))
-        .map(str::to_owned);
-    // No line: no site of the program took a counted route.
+        .unwrap_or_else(|| panic!("no PERRY_RECV_ROUTES line: the census did not run\n{stderr}"))
+        .to_owned();
     let count = move |name: &str| -> u64 {
-        let Some(line) = &line else {
-            return 0;
-        };
         line.split_whitespace()
             .find_map(|w| w.strip_prefix(name)?.strip_prefix('=')?.parse().ok())
             .unwrap_or_else(|| panic!("route {name} missing from `{line}`"))
@@ -250,7 +247,8 @@ console.log(px, p.sum(n), calls, p.sum("4"));
 
 /// `this.a` in an object literal's method, after a by-name overwrite of the
 /// receiver, is a stateless layout read: no class guard runs for any of the
-/// 3000 reads. (There is no MRU word, `generic_mru_hit`, to count.)
+/// 3000 reads. The one read that the program's last call makes on an
+/// `Object.create` child is counted, so the census ran.
 #[test]
 fn a_this_read_in_a_literal_method_runs_no_class_guard() {
     let (stdout, count) = run_census(
@@ -271,11 +269,15 @@ function run(n: number, o: any): number {
     }
     return h + o.d;
 }
-console.log(px, run(N, { a: 1, b: 2, c: 4, e: 8, d: 16, m() { return this.a; } }));
+const PROTO: any = { pa: 2, getPa(): number { return this.pa; } };
+const child: any = Object.create(PROTO);
+child.own = 3;
+console.log(px, run(N, { a: 1, b: 2, c: 4, e: 8, d: 16, m() { return this.a; } }), child.getPa());
 "#,
         "ts",
     );
-    assert_eq!(stdout, "5 5999");
+    assert_eq!(stdout, "5 5999 2");
+    assert_eq!(count("generic"), 1, "only the read on `child` is counted");
     assert_eq!(count("class_read"), 0, "no class read guard may run");
 }
 

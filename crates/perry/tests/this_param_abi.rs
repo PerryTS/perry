@@ -155,7 +155,7 @@ fn installed_bodies(ir: &str) -> Vec<String> {
         ir.lines().any(|line| {
             line.contains(info)
                 && !line.starts_with(info)
-                && !line.contains("$fnrec = ")
+                && !line.contains("$fnrec")
                 && !line.starts_with("@llvm.")
         })
     };

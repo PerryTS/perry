@@ -53,10 +53,11 @@ try {
 }
 console.log("stringify-after:", JSON.stringify([1, 2]))
 
-// A clone may follow any depth; where it does not, its error is a RangeError.
+// Deeper than the native stack of any system: a level takes more than 40 bytes.
 for (let i = 0; i < 200000; i++) value = [value]
 try {
-  console.log("clone:", Array.isArray(structuredClone(value)))
+  structuredClone(value)
+  console.log("clone: missed")
 } catch (error) {
   console.log("clone:", error instanceof RangeError)
 }

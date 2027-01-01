@@ -201,7 +201,9 @@ fn an_unproven_site_admits_nothing_and_mutation_stays_correct() {
     }
     // No `describe` is ever written, so the facts close the last loop's
     // site over `Shape.describe` and `Tagged.describe`: the proof, not the
-    // name, admits them (where inline chains name their frames).
+    // name, admits them (where inline chains name their frames). The loop's
+    // bound is `mixed.length`: with a literal one it is unrolled into reads
+    // that may be out of bounds, whose `undefined` no set of classes covers.
     for (class, method) in [("Shape", "describe"), ("Tagged", "describe")] {
         let line = definition(&built.ir, class, method);
         assert_eq!(
