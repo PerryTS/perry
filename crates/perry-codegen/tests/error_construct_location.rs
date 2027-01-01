@@ -63,6 +63,7 @@ fn opts(debug: bool, target: &str) -> CompileOptions {
         target: Some(target.to_string()),
         emit_ir_only: true,
         is_entry_module: true,
+        program_is_synchronous: true,
         output_type: "executable".to_string(),
         debug_locations: debug,
         module_source: debug.then(|| SRC.to_string()),

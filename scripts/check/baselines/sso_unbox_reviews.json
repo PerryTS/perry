@@ -514,6 +514,14 @@
       "claim": "Reviewed 2026-12-30: a Key holds a property atom (STRING_TAG) or a symbol, never a text or an inline string (Key::of_atom, Key::of_value and Key::of_named make no other). The test tells an atom from a symbol; a symbol does not begin with `#`.",
       "rule": "heap-tag-only",
       "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/json/parse_api.rs",
+      "function": "collect_before_parse",
+      "rule": "heap-tag-only",
+      "body_sha256": "4a3e3c72a8b72f041edfc61930a5f9716f010f6d5c72de0343c74794b2d0c3a6",
+      "claim": "The root read back is the one pushed two lines above from text_ptr, a non-null *const StringHeader (js_json_parse checks it before the tail call). JSValue::string_ptr gives it the heap string tag, so it can never be a short inline string.",
+      "support_files": []
     }
   ],
   "support_files": {

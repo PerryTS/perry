@@ -339,3 +339,23 @@ fn a_literal_is_an_exact_integer_or_none() {
         assert_eq!(integer_literal(&Expr::Number(f)), None);
     }
 }
+
+/// The reads of a loop can go back and jump, if the counter does.
+#[test]
+fn a_counter_may_step_back_or_jump() {
+    let hash = set(
+        X,
+        bin(
+            BinaryOp::BitAnd,
+            bin(BinaryOp::Add, get(X), code(get(C))),
+            int(0xffff),
+        ),
+    );
+    let back = bin(BinaryOp::Sub, get(C), int(1));
+    let jump = bin(BinaryOp::Add, bin(BinaryOp::Mul, get(C), int(7)), int(3));
+    for (step, mask) in [(back, 65535), (jump, 1023)] {
+        let step = set(C, bin(BinaryOp::BitAnd, step, int(mask)));
+        let plan = plan(&below(member(A, "length")), None, &[hash.clone(), step]);
+        assert!(plan.is_some(), "{mask}");
+    }
+}

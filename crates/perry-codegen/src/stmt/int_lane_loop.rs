@@ -26,11 +26,14 @@
 //! When a test fails, the loop runs in its ordinary lowering. Inside the clone
 //! every value is an integer below 2^53, so 64-bit integer arithmetic gives
 //! the exact Number, and the low 32 bits are its `ToInt32`. The clone makes no
-//! allocation, and its one call, the decoder of a payload that is not ASCII,
-//! makes none either: nothing can move a receiver or replace a method.
+//! allocation, and its one call, for the rare reads that [`unit_read`] does
+//! not do inline, makes none either: nothing can move a receiver or replace a
+//! method.
 
 mod ranges;
+mod unit_read;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use anyhow::Result;
@@ -40,8 +43,9 @@ use perry_hir::{BinaryOp, CompareOp, Expr, LogicalOp, Stmt, UnaryOp, UpdateOp};
 use crate::expr::{FnCtx, SlotRep, int64_local, lower_expr, with_non_escaping_read};
 use crate::lower_string_method::STRING_HEADER_SIZE;
 use crate::nanbox::{POINTER_MASK_I64, double_literal};
-use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 use ranges::{Bound, Node, Plan, Span};
+use unit_read::Place;
 
 /// The value of `id` at the loop's entry. Only its bits are tested, so the
 /// read does not mark a string held: `s += x` in front of the next such loop
@@ -176,13 +180,15 @@ pub(super) fn lower(
     let pristine = ctx.block().xor(I1, &patched, "true");
     ok = ctx.block().and(I1, &ok, &pristine);
     // `c < bound` then puts every index inside every receiver.
+    let bound = match plan.bound {
+        Bound::Length(owner) => lane.strings[&owner].length.clone(),
+        Bound::Local(local) => lane.inputs[&local].clone(),
+        Bound::Literal(n) => n.to_string(),
+    };
     for id in &plan.indexed {
-        let bound = match plan.bound {
-            Bound::Length(owner) if owner == *id => continue,
-            Bound::Length(owner) => lane.strings[&owner].length.clone(),
-            Bound::Local(local) => lane.inputs[&local].clone(),
-            Bound::Literal(n) => n.to_string(),
-        };
+        if matches!(plan.bound, Bound::Length(owner) if owner == *id) {
+            continue;
+        }
         let length = lane.strings[id].length.clone();
         let inside = ctx.block().icmp_sle(I64, &bound, &length);
         ok = ctx.block().and(I1, &ok, &inside);
@@ -197,7 +203,7 @@ pub(super) fn lower(
     }
     let parts = (condition.expect("matched"), update, body);
     if plan.ascii {
-        // The decoder's call in the loop of an ASCII string, even one that
+        // The runtime's call in the loop of an ASCII string, even one that
         // never runs, keeps that loop out of its tightest form.
         let ascii_idx = ctx.new_block("for.int_lane.ascii");
         let units_idx = ctx.new_block("for.int_lane.units");
@@ -208,14 +214,27 @@ pub(super) fn lower(
         lane.run(ctx, "for.int_lane", parts, &exit_label);
         ctx.current_block = units_idx;
     }
-    // The offsets of a cursor belong to one string, and this run of the loop
-    // may have another one than the last.
+    let start = ctx.block().load(I64, &lane.slots[&plan.counter]);
     for id in &plan.indexed {
-        let cursor = ctx.func.alloca_entry("[3 x i32]");
-        ctx.block().store("[3 x i32]", "zeroinitializer", &cursor);
-        lane.cursors.insert(*id, cursor);
+        let place = unit_read::place_of_start(ctx, &lane.strings[id], &start, &bound);
+        lane.places.insert(*id, (place, RefCell::default()));
     }
+    // Each read of a unit keeps its own place in the string. The reads are
+    // known when the loop is lowered, so the block in front of it that fills
+    // the places is completed last.
+    let start_idx = ctx.current_block;
+    let loop_idx = ctx.new_block("for.int_lane.unit.start");
+    let loop_label = ctx.block_label(loop_idx);
+    ctx.current_block = loop_idx;
     lane.run(ctx, "for.int_lane.unit", parts, &exit_label);
+    ctx.current_block = start_idx;
+    for (start, reads) in lane.places.values() {
+        for slots in reads.borrow().iter() {
+            ctx.block().store(I64, &start.unit, &slots.unit);
+            ctx.block().store(I64, &start.byte, &slots.byte);
+        }
+    }
+    ctx.block().br(&loop_label);
 
     ctx.current_block = exit_idx;
     for (id, _) in &plan.written {
@@ -321,9 +340,10 @@ struct Lane {
     /// Locals the loop only reads: their value.
     inputs: BTreeMap<u32, String>,
     strings: BTreeMap<u32, Text>,
-    /// In the loop for strings that are not all ASCII, the decoder's cursor
-    /// of each receiver with a `charCodeAt`. Empty in the other.
-    cursors: BTreeMap<u32, String>,
+    /// In the loop for strings that are not all ASCII, for each receiver of
+    /// `charCodeAt`: the place where the loop begins, and the slots of the places
+    /// of the reads lowered so far ([`unit_read`]). Empty in the other loop.
+    places: BTreeMap<u32, (Place, RefCell<Vec<Place>>)>,
 }
 
 impl Lane {
@@ -433,19 +453,15 @@ impl Lane {
     /// The code unit at `index`, which is inside the string.
     fn char_code(&self, ctx: &mut FnCtx<'_>, receiver: u32, index: &str) -> String {
         let text = &self.strings[&receiver];
-        let blk = ctx.block();
-        let Some(cursor) = self.cursors.get(&receiver) else {
-            let at = blk.gep_inbounds(I8, &text.bytes, &[(I64, index)]);
-            let byte = blk.load(I8, &at);
-            return blk.zext(I8, &byte, I64);
-        };
-        let at = blk.trunc(I64, index, I32);
-        let unit = blk.call(
-            I32,
-            "js_string_utf16_unit_at_cursor",
-            &[(I64, &text.handle), (I32, &at), (PTR, cursor)],
-        );
-        blk.zext(I32, &unit, I64)
+        match self.places.get(&receiver) {
+            Some((_, places)) => unit_read::unit_at_place(ctx, text, index, places),
+            None => {
+                let blk = ctx.block();
+                let at = blk.gep_inbounds(I8, &text.bytes, &[(I64, index)]);
+                let byte = blk.load(I8, &at);
+                blk.zext(I8, &byte, I64)
+            }
+        }
     }
 
     fn value(&self, ctx: &mut FnCtx<'_>, e: &Expr) -> String {

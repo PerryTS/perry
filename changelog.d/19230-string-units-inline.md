@@ -1,0 +1,1 @@
+A loop that computes bounded integers from `charCodeAt` of a string with characters outside ASCII reads the characters of one to three bytes inline instead of calling the runtime for each code unit. Next.js hashes a whole prerendered page this way for the ETag of every request.
