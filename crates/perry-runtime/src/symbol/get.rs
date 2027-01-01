@@ -414,7 +414,7 @@ unsafe fn web_stream_symbol_property(obj_f64: f64, sym_f64: f64) -> Option<f64> 
 
 /// `Symbol.toStringTag` for Perry's Web/runtime built-ins that have no
 /// registered prototype-chain or class-id hook reachable from the generic
-/// resolvers below (#10555) -- see `web_builtin_to_string_tag`'s doc comment
+/// resolvers below (#10555) -- see `host_builtin_to_string_tag`'s doc comment
 /// for the full inventory and why each kind needs this. An own override
 /// (`Object.defineProperty(x, Symbol.toStringTag, …)`) still wins: the
 /// side-table read is a pointer-KEYED lookup, safe even for the
@@ -435,7 +435,7 @@ unsafe fn web_builtin_to_string_tag_symbol_property(obj_f64: f64, sym_f64: f64) 
     if let Some(v) = own_symbol_property(obj_f64, sym_f64) {
         return Some(v);
     }
-    let tag = crate::object::web_builtin_to_string_tag(obj_f64)?;
+    let tag = crate::object::host_builtin_to_string_tag(obj_f64)?;
     let str_ptr = js_string_from_bytes(tag.as_ptr(), tag.len() as u32);
     Some(f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK)))
 }

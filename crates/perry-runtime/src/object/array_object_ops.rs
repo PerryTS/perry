@@ -562,8 +562,9 @@ pub(crate) unsafe fn define_array_property(
             // A NEW index defined with an attributes-only / generic descriptor
             // (`Object.defineProperty(arr, i, { enumerable: true })`, no `value`)
             // still becomes an own data property whose value defaults to
-            // `undefined`, and so does one that was an accessor. Materialize the slot so the index counts as an own
-            // property for reflection (`hasOwnProperty`, `verifyProperty`).
+            // `undefined`, and so does one that was an accessor. Materialize the
+            // slot so the index counts as an own property for reflection
+            // (`hasOwnProperty`, `verifyProperty`).
             crate::array::js_array_set_f64_extend(
                 current_arr(),
                 index,

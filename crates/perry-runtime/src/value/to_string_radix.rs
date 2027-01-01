@@ -249,7 +249,7 @@ pub extern "C" fn js_jsvalue_to_string_radix(
     } else if jsval.is_number() {
         number_to_radix_string(value, checked_radix(radix_value))
     } else {
-        match object_door!(NUMBER_OBJECT_RADIX, number_object_to_radix) {
+        match object_door!(NUMBER_OBJECT_RADIX, numeric_object_to_radix) {
             Some(convert) => convert(value, radix_value),
             None => js_jsvalue_to_string(value),
         }
@@ -263,21 +263,21 @@ fn checked_radix(radix_value: f64) -> i32 {
 
 /// `Number.prototype.toString` brand semantics (ECMA-262 21.1.3): a boxed
 /// `Number` exposes its [[NumberData]], and `Number.prototype` itself has
-/// [[NumberData]] +0.
-pub(crate) fn number_object_to_radix(
+/// [[NumberData]] +0. A boxed BigInt exposes its [[BigIntData]] (21.2.3).
+pub(crate) fn numeric_object_to_radix(
     value: f64,
     radix_value: f64,
 ) -> *mut crate::string::StringHeader {
     const CLASS_ID_BOXED_NUMBER: u32 = 0xFFFF_00D0;
     const CLASS_ID_BOXED_BIGINT: u32 = 0xFFFF_00D3;
-    if let Some((cid, payload)) = crate::builtins::boxed_primitive_payload(value)
-        && cid == CLASS_ID_BOXED_NUMBER
-    {
-        return number_to_radix_string(payload, checked_radix(radix_value));
-    }
-    if let Some((CLASS_ID_BOXED_BIGINT, payload)) = crate::builtins::boxed_primitive_payload(value)
-    {
-        return js_jsvalue_to_string_radix(payload, radix_value);
+    match crate::builtins::boxed_primitive_payload(value) {
+        Some((CLASS_ID_BOXED_NUMBER, payload)) => {
+            return number_to_radix_string(payload, checked_radix(radix_value));
+        }
+        Some((CLASS_ID_BOXED_BIGINT, payload)) => {
+            return js_jsvalue_to_string_radix(payload, radix_value);
+        }
+        _ => {}
     }
     if value.to_bits() == crate::object::builtin_prototype_value("Number").to_bits() {
         return number_to_radix_string(0.0, checked_radix(radix_value));

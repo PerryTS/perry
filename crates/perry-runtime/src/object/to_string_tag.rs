@@ -95,7 +95,7 @@ pub fn fetch_handle_property(addr: usize, name: &str, key: &[u8]) -> crate::valu
 
 /// Remaining Web and host built-ins without a tag property. Migrated
 /// event and text objects resolve their tags through their real prototypes.
-pub(crate) fn web_builtin_to_string_tag(value: f64) -> Option<&'static str> {
+pub(crate) fn host_builtin_to_string_tag(value: f64) -> Option<&'static str> {
     let bits = value.to_bits();
     let top16 = bits >> 48;
     if top16 != 0x7FFD && top16 != (crate::value::HANDLE_TAG >> 48) {
@@ -469,7 +469,7 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
     }
     let value = receiver.get_nanbox_f64();
     // After the property: a tag of the instance's own wins.
-    if let Some(tag) = web_stream_to_string_tag(value).or_else(|| web_builtin_to_string_tag(value))
+    if let Some(tag) = web_stream_to_string_tag(value).or_else(|| host_builtin_to_string_tag(value))
     {
         let formatted = format!("[object {}]", tag);
         let bytes = formatted.as_bytes();
