@@ -989,14 +989,13 @@ unsafe fn spill_slot(
 #[cold]
 #[inline(never)]
 unsafe fn text_entry_matches(word: u64, key_bits: u64) -> bool {
-    if !crate::value::is_heap_string_bits(key_bits) {
-        return false;
-    }
-    let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
-    let key_text =
-        std::slice::from_raw_parts(crate::string::string_data(key), (*key).byte_len as usize);
-    let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    crate::string::js_string_key_bytes(crate::JSValue::from_bits(word), &mut sso) == Some(key_text)
+    let (mut a, mut b) = (
+        [0u8; crate::value::SHORT_STRING_MAX_LEN],
+        [0u8; crate::value::SHORT_STRING_MAX_LEN],
+    );
+    let key = crate::string::js_string_key_bytes(crate::JSValue::from_bits(key_bits), &mut a);
+    key.is_some()
+        && key == crate::string::js_string_key_bytes(crate::JSValue::from_bits(word), &mut b)
 }
 
 /// Probe bucket `pos` (an entry of a derived index) for `key_bits` (hash

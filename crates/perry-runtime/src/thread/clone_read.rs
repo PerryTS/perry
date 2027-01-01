@@ -236,6 +236,7 @@ impl<'s, 'm> Reader<'s, 'm> {
 
     #[optimize(size)]
     unsafe fn value(&mut self, sv: &'m SerializedValue) -> u64 {
+        crate::stack_guard::check_native_stack();
         if let SerializedValue::Message { root, data } = sv {
             self.prepare_message(data);
             return self.value(root);

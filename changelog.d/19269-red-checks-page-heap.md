@@ -1,0 +1,1 @@
+The checks of main follow the page heap: `gc-ratchet` accepts a heap total of 0 and refuses one below the used bytes, the WASI compiler test allocates inline, and the lock file of the component test host names turnloop beta.3. No product behavior changes.

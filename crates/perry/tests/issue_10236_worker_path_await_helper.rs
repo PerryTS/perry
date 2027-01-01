@@ -90,7 +90,7 @@ const file = await target();
     );
     let log = compile(dir.path(), &source);
     assert!(!log.contains("Worker path helper:"), "{log}");
-    assert!(!log.contains("this Worker will throw"), "{log}");
+    assert!(!log.contains("ERR_WORKER_NOT_COMPILED"), "{log}");
     assert!(
         log.contains("skipping candidate") && log.contains("../x/worker.js"),
         "{log}"
@@ -117,7 +117,7 @@ const file = target();
 "#
     );
     let log = compile(dir.path(), &source);
-    assert!(!log.contains("this Worker will throw"), "{log}");
+    assert!(!log.contains("ERR_WORKER_NOT_COMPILED"), "{log}");
     assert!(log.contains("Found 3 module(s): 3 native"), "{log}");
     assert_eq!(run(dir.path(), &[]), "choose\nreply ready\n");
     assert_eq!(run(dir.path(), &["--other"]), "choose\nreply other\n");
@@ -135,24 +135,25 @@ fn await_literal_returning_async_helper() {
 }
 
 #[test]
-fn missing_runtime_selection_throws_instead_of_starting_another_candidate() {
+fn missing_runtime_selection_fails_instead_of_starting_another_candidate() {
     let dir = fixture();
     let source = r#"
 function target() {
     if (process.argv.includes('--missing')) return './missing.ts';
     return './worker.ts';
 }
-try {
-    new Worker(target());
+const worker = new Worker(target());
+worker.onmessage = () => {
     console.log('unexpected worker');
     process.exit(2);
-} catch (error) { console.log('caught', error.message); }
+};
+worker.onerror = (error) => console.log('caught', error.message);
 "#;
     let log = compile(dir.path(), source);
     assert!(log.contains("skipping candidate"), "{log}");
     assert!(
         run(dir.path(), &["--missing"])
-            .contains("did not match an existing compile-time-resolved worker entry")
+            .contains("this Worker's script was not compiled into the binary")
     );
 }
 
@@ -177,7 +178,7 @@ fn fully_opaque_and_recursive_helpers_keep_existing_warnings() {
             log.contains("Worker path helper:") && log.contains(warning),
             "{log}"
         );
-        assert!(log.contains("this Worker will throw"), "{log}");
+        assert!(log.contains("ERR_WORKER_NOT_COMPILED"), "{log}");
         assert_eq!(run(dir.path(), &[]), "cold\n");
     }
 }
@@ -193,23 +194,27 @@ function target() {{
     return new URL('./worker.ts', import.meta.url);
 }}
 const file = target();
-try {{
 {START}
-}} catch (error) {{ console.log('caught', error.message); }}
+worker.onerror = (error) => {{
+    console.log('caught', error.message);
+    process.exit(0);
+}};
 "#
     );
     let log = compile(dir.path(), &source);
     assert!(log.contains("Found 2 module(s): 2 native"), "{log}");
-    assert!(!log.contains("this Worker will throw"), "{log}");
+    assert!(!log.contains("ERR_WORKER_NOT_COMPILED"), "{log}");
     assert_eq!(run(dir.path(), &[]), "reply ready\n");
     let worker_path = dir.path().join("worker.ts").canonicalize().unwrap();
     assert_eq!(
         run(dir.path(), &["--opaque", worker_path.to_str().unwrap()]),
         "opaque\nreply ready\n"
     );
-    assert_eq!(
-        run(dir.path(), &["--opaque", "./missing.ts"]),
-        "opaque\ncaught worker_threads Worker filename did not match an existing compile-time-resolved worker entry\n"
+    let missing = run(dir.path(), &["--opaque", "./missing.ts"]);
+    assert!(
+        missing.starts_with("opaque\ncaught ")
+            && missing.contains("this Worker's script was not compiled into the binary"),
+        "{missing}"
     );
 }
 

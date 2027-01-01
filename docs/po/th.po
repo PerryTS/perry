@@ -52699,15 +52699,6 @@ msgstr "`PERRY_GC_PROMOTE_IN_PLACE=0`"
 msgid "Prints how each array write is compiled."
 msgstr ""
 
-#: src/contributing/environment-variables.md:395
-#, fuzzy
-msgid "`PERRY_STORE_CENSUS`"
-msgstr "`PERRY_TARGET_CPU`"
-
-#: src/contributing/environment-variables.md:395
-msgid "Makes the program count its writes by kind; set it when you compile."
-msgstr ""
-
 #: src/contributing/environment-variables.md:396
 #, fuzzy
 msgid "`PERRY_RECV_ROUTE_COUNT`"

@@ -22,6 +22,13 @@ pub(super) fn evaluates_unknown_text(call: &ast::CallExpr) -> bool {
     is_direct_eval(call) && crate::dynamic_code::constant_source(&call.args, true).is_none()
 }
 
+/// The text a direct eval compiles, when it is a compile-time constant.
+pub(super) fn constant_eval_text(call: &ast::CallExpr) -> Option<String> {
+    is_direct_eval(call)
+        .then(|| crate::dynamic_code::constant_source(&call.args, true))
+        .flatten()
+}
+
 fn is_direct_eval(call: &ast::CallExpr) -> bool {
     matches!(&call.callee, ast::Callee::Expr(callee)
         if matches!(callee.as_ref(), ast::Expr::Ident(i) if i.sym.as_ref() == "eval"))

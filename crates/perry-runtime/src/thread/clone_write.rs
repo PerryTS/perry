@@ -559,6 +559,7 @@ impl Writer<'_> {
 
     #[optimize(size)]
     unsafe fn pointer(&mut self, bits: u64) -> SerializedValue {
+        crate::stack_guard::check_native_stack();
         let addr = (bits & POINTER_MASK) as usize;
         if addr == 0 {
             return SerializedValue::Inline(TAG_UNDEFINED);
