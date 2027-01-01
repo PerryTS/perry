@@ -38,6 +38,28 @@ fn fetch_redirect_mode_maps_onto_the_engines_redirect_mode() {
     );
 }
 
+/// A body or an abort reason can be stored before the thread's first Request,
+/// Response or Headers, whose id would register the scanner that visits it.
+#[test]
+fn a_value_stored_before_the_first_handle_has_a_scanner() {
+    let stores: [fn(); 3] = [
+        || set_pending_fetch_body_stream(1.5),
+        || set_pending_fetch_body_iterable(1.5),
+        abort_bridge::store_reason_for_test,
+    ];
+    for (index, store) in stores.into_iter().enumerate() {
+        let (before, after) = std::thread::spawn(move || {
+            let before = perry_runtime::gc::gc_named_ffi_mutable_root_scanner_count();
+            store();
+            let after = perry_runtime::gc::gc_named_ffi_mutable_root_scanner_count();
+            (before, after)
+        })
+        .join()
+        .expect("store thread panicked");
+        assert_eq!((before, after), (0, 1), "store {index}");
+    }
+}
+
 /// #8546: Coop hosts each in-process deployment on its own dedicated Perry
 /// thread. The Fetch scanner registry is thread-local, so a process-global
 /// registration latch makes the first Next application safe and leaves the
@@ -280,9 +302,12 @@ fn fetch_root_scanner_rewrites_relocated_slots_in_place() {
     };
     let signal_before = js_request_get_signal(request);
 
-    gc::scan_fetch_roots_with(&mut Relocate {
-        targets: vec![form_before.to_bits(), signal_before.to_bits()],
-    });
+    gc::scan_fetch_roots_with(
+        &mut Relocate {
+            targets: vec![form_before.to_bits(), signal_before.to_bits()],
+        },
+        false,
+    );
 
     // The cache HIT path must hand back the relocated value, not the planted one.
     assert_eq!(

@@ -433,6 +433,16 @@ pub extern "C" fn perry_geisterhand_pump() {
         Ok(mut q) => q.drain(..).collect(),
         Err(_) => return,
     };
+    // The queue no longer names these, and each call can collect.
+    let _held = crate::gc::PinnedValues::new(actions.iter().flat_map(|action| {
+        let (closure, args) = match action {
+            PendingAction::InvokeCallback { closure_f64, args } => {
+                (Some(*closure_f64), args.as_slice())
+            }
+            _ => (None, &[][..]),
+        };
+        closure.into_iter().chain(args.iter().copied())
+    }));
     for action in actions {
         match action {
             PendingAction::InvokeCallback { closure_f64, args } => {

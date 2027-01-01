@@ -30,6 +30,8 @@ unsafe fn evaluate(value: f64) -> f64 {
         .expect("deferred namespace evaluator slot");
     let address = key_attrs::private_element_word(obj, keys.storage_slot(pos))
         .expect("deferred namespace evaluator value");
+    #[cfg(feature = "pheap-audit")]
+    crate::pheap::audit::held::entering();
     // NOT-A-JS-BODY: this is the compiler's own `double ()` module evaluator,
     // which takes no callee and no receiver, so it is not a JS function body.
     let callback: extern "C" fn() -> f64 = std::mem::transmute(address as usize);
@@ -139,6 +141,11 @@ pub(crate) fn enumerable_keys(receiver: f64) -> Option<*mut crate::ArrayHeader> 
     })
 }
 
+/// A new object with the enumerable exports of a deferred namespace.
+pub(crate) fn enumerable_copy(receiver: f64) -> Option<f64> {
+    is_deferred(receiver).then(|| unsafe { super::assign::js_object_assign_fresh(receiver) })
+}
+
 /// Create an unevaluated namespace. Its callback is immutable native code and
 /// returned namespace is held by the module, so neither requires a side table.
 #[unsafe(no_mangle)]
@@ -193,6 +200,11 @@ pub extern "C" fn js_create_deferred_namespace(evaluate: i64) -> f64 {
         // prototype memos, not just the generic property probes.
         obj.with_mut_ptr::<ObjectHeader, _>(|obj_ptr| {
             super::proto_validity::mark_exotic_read_receiver(obj_ptr as usize)
+        });
+        // Its layout lists none of the exports: a spread and a rest read by key.
+        obj.with_mut_ptr::<ObjectHeader, _>(|obj_ptr| {
+            (*crate::gc::header_from_trusted_user_ptr(obj_ptr as *const u8).cast_mut())
+                ._reserved |= crate::gc::OBJ_FLAG_HAS_DESCRIPTORS;
         });
         // Exotic-read marking moves prototype authority into metadata. Null
         // has no shape identity word to copy, so publish its explicit link

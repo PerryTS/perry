@@ -19,7 +19,7 @@ fn collect_between_allocation_and_copy(source: f64) {
     // deterministically without dereferencing reclaimed memory.
     clear_marks();
     clear_mark_seeds();
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     mark_mutable_registered_roots(&valid);
     let owner = JSValue::from_bits(source.to_bits()).as_pointer::<u8>() as usize;
     assert_marked_user_ptr(owner, "copy source before destination collection");
@@ -33,8 +33,8 @@ fn collect_between_allocation_and_copy(source: f64) {
 
 #[test]
 fn typed_array_copy_roots_source_across_destination_collection() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_named_mutable_root_scanner("pinned", crate::gc::pin::scan_pinned_object_roots_mut);
     let buffer = buffer::buffer_alloc(8);
@@ -64,8 +64,8 @@ fn typed_array_copy_roots_source_across_destination_collection() {
 
 #[test]
 fn ranged_byte_copy_retains_source_and_counts_typed_elements() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_named_mutable_root_scanner("pinned", crate::gc::pin::scan_pinned_object_roots_mut);
     for kind in crate::typedarray::KIND_INT8..=crate::typedarray::KIND_FLOAT16 {
@@ -127,8 +127,8 @@ fn ranged_byte_copy_retains_source_and_counts_typed_elements() {
 
 #[test]
 fn typed_lane_copies_preserve_bits_and_retain_their_source() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_named_mutable_root_scanner("pinned", crate::gc::pin::scan_pinned_object_roots_mut);
     for kind in crate::typedarray::KIND_INT8..=crate::typedarray::KIND_FLOAT16 {
@@ -181,6 +181,14 @@ fn typed_lane_copies_preserve_bits_and_retain_their_source() {
     });
 }
 
+/// The runtime's handles are stack words, which only a collection reads.
+fn assert_live_user_ptr(at: usize, label: &str) {
+    assert!(
+        crate::gc::mark::heap_objects().contains(&at),
+        "{label} should be live"
+    );
+}
+
 extern "C" fn collect_in_typed_find(
     callback: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
@@ -188,20 +196,14 @@ extern "C" fn collect_in_typed_find(
     index: f64,
     receiver: f64,
 ) -> f64 {
-    clear_marks();
-    clear_mark_seeds();
-    let valid = build_valid_pointer_set();
-    mark_mutable_registered_roots(&valid);
     let owner = JSValue::from_bits(receiver.to_bits()).as_pointer::<u8>() as usize;
-    assert_marked_user_ptr(owner, "find receiver across its callback");
-    assert_marked_user_ptr(callback as usize, "find callback across its body");
     let candidate = (candidate.to_bits() & crate::value::POINTER_MASK) as usize;
-    assert_marked_user_ptr(candidate, "BigInt find candidate across its callback");
-    clear_marks();
-    clear_mark_seeds();
     let before = gc_total_collection_count();
     let _ =
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    assert_live_user_ptr(owner, "find receiver across its callback");
+    assert_live_user_ptr(callback as usize, "find callback across its body");
+    assert_live_user_ptr(candidate, "BigInt find candidate across its callback");
     assert!(gc_total_collection_count() > before);
     f64::from_bits(if index == 1.0 {
         crate::value::TAG_TRUE
@@ -212,6 +214,7 @@ extern "C" fn collect_in_typed_find(
 
 #[test]
 fn shared_typed_copies_keep_atomic_lane_width_and_raw_bits() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     register_runtime_handle_root_scanner_for_tests();
     gc_register_named_mutable_root_scanner("pinned", crate::gc::pin::scan_pinned_object_roots_mut);
@@ -259,21 +262,15 @@ extern "C" fn collect_in_typed_loop(
     _index: f64,
     receiver: f64,
 ) -> f64 {
-    clear_marks();
-    clear_mark_seeds();
-    let valid = build_valid_pointer_set();
-    mark_mutable_registered_roots(&valid);
     let owner = JSValue::from_bits(receiver.to_bits()).as_pointer::<u8>() as usize;
-    assert_marked_user_ptr(owner, "typed callback-loop receiver across its callback");
-    assert_marked_user_ptr(
-        callback as usize,
-        "typed callback-loop callback across its body",
-    );
-    clear_marks();
-    clear_mark_seeds();
     let before = gc_total_collection_count();
     let _ =
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    assert_live_user_ptr(owner, "typed callback-loop receiver across its callback");
+    assert_live_user_ptr(
+        callback as usize,
+        "typed callback-loop callback across its body",
+    );
     assert!(gc_total_collection_count() > before);
     // Recycle whatever the sweep freed, so a reclaimed result is overwritten
     // rather than read back intact by luck.
@@ -291,6 +288,7 @@ extern "C" fn collect_in_typed_loop(
 /// back as the same live TypedArray.
 #[test]
 fn typed_callback_loops_retain_receiver_callback_and_result() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     register_runtime_handle_root_scanner_for_tests();
     let (source, callback) = {
@@ -328,8 +326,8 @@ fn typed_callback_loops_retain_receiver_callback_and_result() {
 
 #[test]
 fn typed_find_retains_receiver_callback_and_bigint_candidate() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     use crate::typedarray as ta;
     // Element 1 is the match: the third call is `find`'s missing one.
@@ -377,7 +375,7 @@ extern "C" fn collect_and_keep(
 ) -> f64 {
     // A copying minor retires what no root holds; the BigInts after it reuse the space.
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     for _ in 0..64 {
         let _ = crate::bigint_hooks::js_bigint_from_u64(u64::MAX);
     }
@@ -388,11 +386,10 @@ extern "C" fn collect_and_keep(
 fn typed_filter_keeps_bigint_elements_across_collecting_callbacks() {
     use crate::typedarray as ta;
     let _guard = CopyingNurseryTestGuard::new(0);
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let source = ta::typed_array_alloc(ta::KIND_BIGINT64, 32);
-    scope.root_raw_mut_ptr(source);
+    let _root = scope.root_raw_mut_ptr(source);
     for i in 0..32 {
         ta::set_bigint_lane_bits(source, i, 37 + i as u64);
     }
@@ -418,22 +415,17 @@ extern "C" fn collect_in_value_of(
     _callback: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    clear_marks();
-    clear_mark_seeds();
-    let valid = build_valid_pointer_set();
-    mark_mutable_registered_roots(&valid);
     let [target, source] = SET_OPERANDS.get();
-    assert_marked_user_ptr(target, "set receiver across an element conversion");
-    assert_marked_user_ptr(source, "set source across an element conversion");
-    clear_marks();
-    clear_mark_seeds();
     let _ =
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    assert_live_user_ptr(target, "set receiver across an element conversion");
+    assert_live_user_ptr(source, "set source across an element conversion");
     7.0
 }
 
 #[test]
 fn typed_set_retains_receiver_and_source_across_collecting_conversions() {
+    crate::pheap::scan::test_force_scan();
     use crate::typedarray as ta;
     let _guard = CopyingNurseryTestGuard::new(0);
     register_runtime_handle_root_scanner_for_tests();
@@ -476,7 +468,6 @@ fn typed_set_retains_receiver_and_source_across_collecting_conversions() {
 #[test]
 fn views_observe_owner_resize_and_detach_after_a_live_collection() {
     let _guard = CopyingNurseryTestGuard::new(1);
-    let _force = ForcedEvacuationTestGuard::on();
     gc_register_named_mutable_root_scanner("pinned", crate::gc::pin::scan_pinned_object_roots_mut);
     let options = crate::object::js_object_alloc(0, 1);
     let key = crate::string::js_string_from_bytes(b"maxByteLength".as_ptr(), 13);
@@ -501,7 +492,7 @@ fn views_observe_owner_resize_and_detach_after_a_live_collection() {
     js_shadow_slot_set(0, string_bits(young));
     let before = gc_total_collection_count();
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         gc_total_collection_count() > before,
         "collection must run while bytes are held"
@@ -618,7 +609,6 @@ fn detached_bit_and_nested_pin_count_do_not_overlap() {
 #[test]
 fn large_concat_and_nested_views_preserve_one_visible_window() {
     let _guard = CopyingNurseryTestGuard::new(1);
-    let _force = ForcedEvacuationTestGuard::on();
     let (nested, owner) = {
         let handles = RuntimeHandleScope::new();
         let array = handles.root_raw_mut_ptr(crate::array::js_array_alloc(300));
@@ -656,7 +646,7 @@ fn large_concat_and_nested_views_preserve_one_visible_window() {
     };
     let before = gc_total_collection_count();
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(gc_total_collection_count() > before);
     let _ =
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
@@ -698,6 +688,12 @@ fn persistent_symbols_have_a_leaf_header_at_p_minus_eight() {
     }
 }
 
+/// A receiver, source or callback of these entries is a word of the running
+/// frame, handle or not: what keeps it is the stack scan, and that is what the
+/// fault takes away (a `PHEAP_SABOTAGE` word).
+/// The registers too: which of them still names a source is the compiler's choice.
+const NO_STACK_SCAN: &str = "nostack,noregs";
+
 #[test]
 fn each_compatible_b4_sabotage_turns_its_witness_red() {
     assert!(!fault("unused"));
@@ -727,23 +723,23 @@ fn each_compatible_b4_sabotage_turns_its_witness_red() {
             "gc::tests::buffer_b4::shared_typed_copies_keep_atomic_lane_width_and_raw_bits",
         ),
         (
-            "find_receiver_root",
+            NO_STACK_SCAN,
             "gc::tests::buffer_b4::typed_find_retains_receiver_callback_and_bigint_candidate",
         ),
         (
-            "typed_loop_root",
+            NO_STACK_SCAN,
             "gc::tests::buffer_b4::typed_callback_loops_retain_receiver_callback_and_result",
         ),
         (
-            "typed_copy_root",
+            NO_STACK_SCAN,
             "gc::tests::buffer_b4::typed_lane_copies_preserve_bits_and_retain_their_source",
         ),
         (
-            "copy_root",
+            NO_STACK_SCAN,
             "gc::tests::buffer_b4::ranged_byte_copy_retains_source_and_counts_typed_elements",
         ),
         (
-            "copy_root",
+            NO_STACK_SCAN,
             "gc::tests::buffer_b4::typed_array_copy_roots_source_across_destination_collection",
         ),
         (
@@ -787,9 +783,14 @@ fn each_compatible_b4_sabotage_turns_its_witness_red() {
             "gc::tests::buffer_b4::a_bagged_view_holds_its_owner_at_the_fixed_first_slot",
         ),
     ] {
+        let word = if fault == NO_STACK_SCAN {
+            "PHEAP_SABOTAGE"
+        } else {
+            "PERRY_B4_SABOTAGE"
+        };
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", witness, "--nocapture"])
-            .env("PERRY_B4_SABOTAGE", fault)
+            .env(word, fault)
             .output()
             .unwrap();
         assert!(
@@ -836,15 +837,12 @@ fn pool_identity_alignment_rollover_and_root_are_real_owner_edges() {
     );
     let u8 = buffer::js_uint8array_alloc(3);
     assert_eq!(unsafe { buffer::store::owner(u8 as usize) }, u8 as usize);
-    clear_marks();
-    clear_mark_seeds();
-    let valid = build_valid_pointer_set();
-    mark_mutable_registered_roots(&valid);
-    assert_marked_user_ptr(owner, "pool retained by its per-agent root");
-    clear_marks();
-    clear_mark_seeds();
     let _ =
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    assert!(
+        cell_generation(owner).is_some(),
+        "pool retained by its per-agent root across a full"
+    );
     // No JS view or pin roots the pool at this collection; its own scanner must.
     let next = buffer::pool::copy(3);
     assert_eq!(unsafe { buffer::store::owner(next as usize) }, owner);
@@ -862,7 +860,6 @@ fn pool_identity_alignment_rollover_and_root_are_real_owner_edges() {
 #[test]
 fn a_bagged_view_holds_its_owner_at_the_fixed_first_slot() {
     let _guard = CopyingNurseryTestGuard::new(1);
-    let _force = ForcedEvacuationTestGuard::on();
     let owner = buffer::buffer_alloc(32) as usize;
     unsafe { buffer::store::set_length(owner, 32) };
     let view = buffer::store::new_view(GC_TYPE_BUFFER_UINT8ARRAY, owner, 4, 8, false) as usize;

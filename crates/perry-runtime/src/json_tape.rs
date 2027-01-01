@@ -542,7 +542,7 @@ enum TapeSource<'a, 'scope> {
         bytes: &'a [u8],
     },
     Lazy {
-        hdr_handle: crate::gc::RuntimeHandle<'scope>,
+        hdr_handle: &'a crate::gc::RuntimeHandle<'scope>,
     },
 }
 
@@ -1148,8 +1148,8 @@ impl LazyArrayHeader {
 /// moving the tape out shrank it to ~88 bytes and the old-gen request was kept
 /// only because `json_tape_store` keyed a tape by its owner's address and the
 /// copying minor's flip ran no finalize hook, so a young header would have
-/// orphaned or leaked its tape. `GcMoveHookKind::LazyArrayTape` and
-/// `finalize_dead_copied_minor_from_space_lazy_tapes` remove both reasons.
+/// orphaned or leaked its tape. No header moves, and every collection finalizes
+/// the headers it frees, so neither reason holds.
 ///
 /// Pinning was expensive: a minor never sweeps old-gen, so a DEAD cluster held
 /// its whole element graph live through the remembered set until a full
@@ -1466,7 +1466,9 @@ pub(crate) unsafe fn lazy_get_rooted_impl(hdr: *mut LazyArrayHeader, i: u32) -> 
     }
 
     // Cold path: walk tape to entry i, materialize subtree, cache.
-    let source = TapeSource::Lazy { hdr_handle };
+    let source = TapeSource::Lazy {
+        hdr_handle: &hdr_handle,
+    };
     let root = (*hdr).root_idx as usize;
     let Some(root_entry) = source.entry(root) else {
         return JSValue::from_bits(crate::value::TAG_UNDEFINED);
@@ -1795,7 +1797,9 @@ pub(crate) unsafe fn force_materialize_lazy_impl(
 
     // Element-wise: walk the tape once and materialize each hole into its
     // own slot. Cached slots are kept (identity).
-    let source = TapeSource::Lazy { hdr_handle };
+    let source = TapeSource::Lazy {
+        hdr_handle: &hdr_handle,
+    };
     let root = (*hdr).root_idx as usize;
     if let Some(root_entry) = source.entry(root)
         && root_entry.kind == KIND_ARR_START

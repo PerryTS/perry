@@ -335,6 +335,12 @@ pub(crate) fn cluster_emit_event(event: &str, args: &[f64]) -> bool {
     if listeners.is_empty() {
         return false;
     }
+    // The registry may no longer name these, and each call can collect.
+    let _held = crate::gc::PinnedValues::new(
+        listeners
+            .iter()
+            .map(|listener| f64::from_bits(listener.callback_bits)),
+    );
     for listener in listeners {
         let cb = f64::from_bits(listener.callback_bits);
         unsafe {
@@ -391,10 +397,10 @@ pub extern "C" fn js_cluster_emit(event: f64, args: *const ArrayHeader) -> f64 {
         return TAG_FALSE_F64;
     };
     let values = if args.is_null() {
-        Vec::new()
+        crate::gc::HeldValues::new()
     } else {
         let len = crate::array::js_array_length(args);
-        let mut out = Vec::with_capacity(len as usize);
+        let mut out = crate::gc::HeldValues::with_capacity(len as usize);
         for i in 0..len {
             out.push(crate::array::js_array_get_f64(args, i));
         }
@@ -663,9 +669,9 @@ pub extern "C" fn js_cluster_disconnect(callback: f64) -> f64 {
             .worker_bits_by_id
             .iter()
             .map(|&(_, bits)| scope.root_nanbox_u64(bits))
-            .collect::<Vec<_>>()
+            .collect::<crate::gc::RootedSlice>()
     });
-    for worker in workers {
+    for worker in workers.iter() {
         // Worker.prototype owns disconnect. Its receiver identifies the IPC channel.
         unsafe {
             crate::runtime_state_key!(b"disconnect").call_value(
@@ -1476,6 +1482,8 @@ fn drain_disconnect_callbacks_if_idle() {
         std::mem::take(&mut state.disconnect_callbacks)
     });
 
+    // The state no longer names these, and each closure allocation can collect.
+    let _held = crate::gc::PinnedValues::new(callbacks.iter().copied().map(f64::from_bits));
     for bits in callbacks {
         let deferred = crate::closure::js_closure_alloc(&infos::CLUSTER_CALLBACK_THUNK, 1);
         crate::closure::js_closure_set_capture_ptr(deferred, 0, bits as i64);
@@ -1585,6 +1593,8 @@ fn invoke_disconnect_callbacks_if_idle() {
         }
         std::mem::take(&mut state.disconnect_callbacks)
     });
+    // The state no longer names these, and each call can collect.
+    let _held = crate::gc::PinnedValues::new(callbacks.iter().copied().map(f64::from_bits));
     for bits in callbacks {
         let callback = f64::from_bits(bits);
         unsafe {

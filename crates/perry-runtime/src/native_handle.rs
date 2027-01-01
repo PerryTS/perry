@@ -29,6 +29,7 @@ pub(crate) static PAYLOAD_FINALIZED: std::sync::atomic::AtomicUsize =
 static MAIN_THREAD_ID: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) type NativeHandleFinalizer = unsafe extern "C" fn(*mut c_void, *mut c_void);
+use crate::native_payload::ReleaseKind;
 
 /// GC payload for a Perry native handle.
 #[repr(C)]
@@ -211,6 +212,11 @@ fn init_debug_name(dst: &mut [u8; DEBUG_NAME_CAP], ptr: *const u8, len: usize) -
     copy_len as u16
 }
 
+/// The one function that allocates a native handle cell. Never inlined: the
+/// effects analyzer finds what can create such a cell as the callers of this
+/// name (`perry-gc-effects`, `native_births.rs`), and an archive without the
+/// name is an error there.
+#[inline(never)]
 unsafe fn native_handle_new(
     resource_ptr: i64,
     HandleSpec {
@@ -412,6 +418,8 @@ struct OwedRelease {
     finalizer: Option<NativeHandleFinalizer>,
     resource: *mut c_void,
     bytes: u64,
+    /// What `finalizer` may touch: where a queued release may run.
+    kind: ReleaseKind,
 }
 
 impl OwedRelease {
@@ -426,25 +434,47 @@ impl OwedRelease {
     }
 }
 
-/// This thread's owed releases, oldest first: one FIFO. Thread exit runs what
-/// is left, as the arena's teardown walk does for its own cells.
-struct DeferredReleases(std::cell::RefCell<std::collections::VecDeque<OwedRelease>>);
+/// This thread's owed releases, oldest first, one FIFO per [`ReleaseKind`]:
+/// the two kinds run at different points, and a leaf release cannot tell in
+/// which order it ran. [`release_thread_handles`] empties both at the thread's
+/// end; the destructor runs leaf releases only.
+struct DeferredReleases {
+    leaf: std::cell::RefCell<std::collections::VecDeque<OwedRelease>>,
+    foreign: std::cell::RefCell<std::collections::VecDeque<OwedRelease>>,
+}
+
+impl DeferredReleases {
+    fn of(
+        &self,
+        kind: ReleaseKind,
+    ) -> &std::cell::RefCell<std::collections::VecDeque<OwedRelease>> {
+        match kind {
+            ReleaseKind::Leaf => &self.leaf,
+            ReleaseKind::Foreign => &self.foreign,
+        }
+    }
+}
 
 impl Drop for DeferredReleases {
     fn drop(&mut self) {
-        for owed in self.0.get_mut().drain(..) {
+        // A foreign release may use any thread-local, and some are gone by
+        // now. One that is still queued here belongs to a thread that ended
+        // without its end point: its resource stays.
+        for owed in self.leaf.get_mut().drain(..) {
             unsafe { owed.run(false) };
         }
     }
 }
 
 crate::perry_thread_local! {
-    static DEFERRED_RELEASES: DeferredReleases =
-        DeferredReleases(std::cell::RefCell::new(std::collections::VecDeque::new()));
+    static DEFERRED_RELEASES: DeferredReleases = DeferredReleases {
+        leaf: std::cell::RefCell::new(std::collections::VecDeque::new()),
+        foreign: std::cell::RefCell::new(std::collections::VecDeque::new()),
+    };
 }
 
-/// Releases one precise safepoint runs before it returns to the program; the
-/// rest wait for the next safepoint, which the remainder re-arms. Bounds the
+/// Releases of one kind one service point runs before it returns to the program; the
+/// rest wait for the next point, which the remainder re-arms. Bounds the
 /// mutator time one safepoint spends on native drops.
 const OWED_RELEASE_BATCH: usize = 64;
 
@@ -452,9 +482,11 @@ const OWED_RELEASE_BATCH: usize = 64;
 /// collector's finalize (SW2 contract, which may run inside a no-collect
 /// region). A collection never runs foreign code (a C finalizer, a Rust
 /// payload's drop): the cell is detached now, the drop is queued on this
-/// thread's FIFO and the precise safepoint poll is armed, so the next precise
-/// safepoint runs it on this thread, outside every collection
-/// ([`drain_deferred_releases`]).
+/// thread's FIFO of its [`ReleaseKind`] and the precise safepoint poll is
+/// armed, so a later point of the program runs it on this thread, outside
+/// every collection: any service point for a leaf release
+/// ([`drain_leaf_releases`]), only a point no runtime frame holds state above
+/// for a foreign one ([`drain_deferred_releases`]).
 ///
 /// The cell's external bytes are released here, by the collection whose
 /// verdict made them garbage, exactly as before the drop moved out: every
@@ -478,50 +510,172 @@ pub(crate) unsafe fn finalize_native_handle_for_gc(handle: *mut NativeHandleHead
         }
         let mut owed = Some(owed);
         let queued = DEFERRED_RELEASES.try_with(|queue| {
-            queue
-                .0
-                .borrow_mut()
-                .push_back(owed.take().expect("owed release"))
+            let owed = owed.take().expect("owed release");
+            queue.of(owed.kind).borrow_mut().push_back(owed)
         });
         match (queued, owed) {
             (Ok(()), _) => crate::gc::arm_precise_safepoint(),
-            // The thread's queue is already destroyed: this is its exit, which
-            // runs every owed release.
-            (Err(_), Some(owed)) => owed.run(false),
-            (Err(_), None) => {}
+            // The thread's queue is already destroyed: only a leaf release may
+            // still run (`DeferredReleases::drop`).
+            (Err(_), Some(owed)) if owed.kind == ReleaseKind::Leaf => owed.run(false),
+            (Err(_), _) => {}
         }
     });
 }
 
-/// Run up to [`OWED_RELEASE_BATCH`] queued releases, oldest first. Only from a
-/// declared precise safepoint, after its collection (the end of
-/// `gc_safepoint_moving_minor`: the outermost microtask boundary and armed loop
-/// polls; `gc::external::host_precise_safepoint`; an explicit `gc()`, which
-/// drains to empty), never inside a collection or a no-collect region. A release may allocate,
-/// collect and so queue more; they join the same FIFO. A remainder re-arms the
-/// poll. True when anything ran.
-pub(crate) fn drain_deferred_releases() -> bool {
+/// Run a queued foreign release. Nothing above it can receive what it throws:
+/// the frame is whatever reached a service point, and compiled code there may
+/// have no unwind edge. The error is the program's, as `uncaughtException`, at
+/// its next microtask boundary, as Node reports the throw of a finalizer. A
+/// landing abandons the frames up to its trap, so the trap stands here, below
+/// the drains and their state.
+///
+/// An explicit release (`finalize_once`) has a caller, who gets the error.
+#[cold]
+#[inline(never)]
+unsafe fn run_queued_foreign(mut owed: OwedRelease) {
+    let bytes = std::mem::take(&mut owed.bytes);
+    let outcome = crate::exception::catch_thrown(|| owed.run(false));
+    if bytes != 0 {
+        crate::gc::gc_note_external_side_free(bytes as usize);
+    }
+    if let Err(error) = outcome {
+        crate::node_submodules::diagnostics::schedule_uncaught(
+            crate::node_submodules::diagnostics::UncaughtError::Caught(error),
+        );
+    }
+}
+
+/// Run up to [`OWED_RELEASE_BATCH`] queued releases of `kind`, oldest first.
+/// A release may allocate, collect and so queue more; they join the same
+/// FIFOs. True when anything ran.
+fn drain_releases_of(kind: ReleaseKind) -> bool {
     for ran in 0..OWED_RELEASE_BATCH {
-        let next = DEFERRED_RELEASES.with(|queue| queue.0.borrow_mut().pop_front());
+        let next = DEFERRED_RELEASES.with(|queue| queue.of(kind).borrow_mut().pop_front());
         let Some(owed) = next else {
             return ran != 0;
         };
-        unsafe { owed.run(true) };
-    }
-    if deferred_releases_pending() {
-        crate::gc::arm_precise_safepoint();
+        match kind {
+            ReleaseKind::Leaf => unsafe { owed.run(true) },
+            ReleaseKind::Foreign => unsafe { run_queued_foreign(owed) },
+        }
     }
     true
 }
 
+/// Run a batch of the queued LEAF releases ([`ReleaseKind::Leaf`]): legal at
+/// every service point outside a collection and outside an allocation,
+/// whatever frame is above (an allocation slow path a runtime function
+/// entered, an external birth). The caller re-arms for a remainder. True when
+/// anything ran.
+pub(crate) fn drain_leaf_releases() -> bool {
+    drain_releases_of(ReleaseKind::Leaf)
+}
+
+/// Run a batch of the queued FOREIGN releases ([`ReleaseKind::Foreign`]).
+///
+/// RULE (R-RELEASE-FREE): a foreign release is arbitrary native code, so when
+/// it runs no frame above it holds a borrow, a lock or a half-made update of
+/// state the release can reach. The callers are the points that hold by
+/// construction: the precise safepoint (the outermost microtask boundary, the
+/// event-loop turn, a compiled loop poll, a runtime loop's declared
+/// safepoint), the host's precise safepoint, an explicit `gc()`, and the
+/// allocation slow path compiled code enters itself
+/// (`js_inline_arena_slow_alloc`, whose caller is compiled code by its
+/// symbol), and the two points before native code that can create a handle
+/// (R-RELEASE-ENTRY: `js_gc_native_entry`, whose only caller is compiled code,
+/// and `gc::value_call_point`, the call of a native function value). An allocation slow path or an external birth reached from a
+/// runtime function is NOT one: it runs leaf releases only.
+pub(crate) fn drain_foreign_releases() -> bool {
+    debug_assert!(
+        crate::gc::foreign_release_point_is_free(),
+        "R-RELEASE-FREE: a foreign native release ran inside an allocation, a \
+         no-collect region or under a root lock"
+    );
+    #[cfg(test)]
+    assert_eq!(
+        crate::arena::arena_borrow_depth(),
+        0,
+        "R-RELEASE-FREE: a foreign native release ran under an open arena borrow"
+    );
+    drain_releases_of(ReleaseKind::Foreign)
+}
+
+/// Fixtures (sabotage): foreign releases with no claim about the frame above.
+#[cfg(test)]
+pub(crate) fn test_drain_foreign_releases_anywhere() -> bool {
+    drain_releases_of(ReleaseKind::Foreign)
+}
+
+/// Run a batch of each kind. Only from a point where a foreign release may run
+/// (see [`drain_foreign_releases`]), never inside a collection or a no-collect
+/// region. A remainder re-arms the poll. True when anything ran.
+pub(crate) fn drain_deferred_releases() -> bool {
+    let foreign = drain_foreign_releases();
+    let leaf = drain_leaf_releases();
+    if deferred_releases_pending() {
+        crate::gc::arm_precise_safepoint();
+    }
+    foreign || leaf
+}
+
+/// Run every foreign release this thread owes or still holds: the queued ones,
+/// then those of its live cells, oldest first. Called where the thread's JS is
+/// over and its state is whole: the natural end of the program's thread
+/// (`js_gc_release_current_thread_collection_side_allocations`) and of a worker
+/// (`agent::retire_agent`). A thread-local destructor is no such point: which
+/// other thread-locals still exist there is unspecified, and a foreign release
+/// may use any of them. `process.exit()` runs none, as in Node.
+///
+/// A release may create handles, so it repeats until none is left.
+pub(crate) fn release_thread_handles() {
+    loop {
+        while drain_foreign_releases() {}
+        // Taken out of the registry first: a release may allocate.
+        let live = crate::gc::live_native_handles();
+        let mut ran = false;
+        for handle in live {
+            // Only queued here: nothing runs, allocates or collects between the
+            // listing and the last cell of it.
+            if unsafe { (*handle).finalized != 0 || cell_release_kind(handle) == ReleaseKind::Leaf }
+            {
+                continue;
+            }
+            let _ = unsafe {
+                release_once_with(handle, |owed| {
+                    if owed.finalizer.is_some() {
+                        DEFERRED_RELEASES.with(|queue| queue.foreign.borrow_mut().push_back(owed));
+                    }
+                })
+            };
+            ran = true;
+        }
+        if !ran {
+            break;
+        }
+    }
+    // No microtask boundary follows: an error a release threw is printed.
+    crate::node_submodules::diagnostics::print_left_uncaught();
+}
+
 /// Whether this thread still owes queued releases.
 pub(crate) fn deferred_releases_pending() -> bool {
-    DEFERRED_RELEASES.with(|queue| !queue.0.borrow().is_empty())
+    leaf_releases_pending() || foreign_releases_pending()
+}
+
+/// Whether this thread still owes queued leaf releases.
+pub(crate) fn leaf_releases_pending() -> bool {
+    DEFERRED_RELEASES.with(|queue| !queue.leaf.borrow().is_empty())
+}
+
+/// Whether this thread still owes queued foreign releases.
+pub(crate) fn foreign_releases_pending() -> bool {
+    DEFERRED_RELEASES.with(|queue| !queue.foreign.borrow().is_empty())
 }
 
 #[cfg(test)]
 pub(crate) fn deferred_release_count() -> usize {
-    DEFERRED_RELEASES.with(|queue| queue.0.borrow().len())
+    DEFERRED_RELEASES.with(|queue| queue.leaf.borrow().len() + queue.foreign.borrow().len())
 }
 
 /// Detach the cell's resource at most once and hand its [`OwedRelease`] to
@@ -557,6 +711,7 @@ unsafe fn release_once_with(
         finalizer: if should_finalize { drop_fn } else { None },
         resource: (*handle).resource_ptr,
         bytes: std::mem::take(&mut (*handle).external_bytes),
+        kind: cell_release_kind(handle),
     });
     (*handle).finalized = 1;
     (*handle).resource_ptr = ptr::null_mut();
@@ -584,6 +739,17 @@ pub(crate) unsafe fn cell_drop_fn(
     Some(std::mem::transmute::<*mut c_void, NativeHandleFinalizer>(
         word,
     ))
+}
+
+/// The kind of the cell's release: what its payload type stated
+/// (`PayloadVTable::release`), and foreign for the bare C finalizer of a plain
+/// handle, which is code this runtime cannot read.
+#[inline]
+unsafe fn cell_release_kind(handle: *const NativeHandleHeader) -> ReleaseKind {
+    match cell_vtable(handle) {
+        Some(vtable) => vtable.release,
+        None => ReleaseKind::Foreign,
+    }
 }
 
 /// The static vtable of a Rust-payload cell (`None` for a plain handle).
@@ -657,6 +823,8 @@ pub(crate) unsafe fn native_handle_set_external_bytes(
     (*handle).external_bytes = bytes as u64;
     if bytes > old {
         crate::gc::gc_note_external_side_alloc(bytes - old);
+        // Scan targets: the cell is reachable (this function's contract).
+        crate::gc::external_birth_point();
     } else if old > bytes {
         crate::gc::gc_note_external_side_free(old - bytes);
     }
@@ -748,12 +916,24 @@ pub(crate) unsafe fn native_handle_attach_rust_payload(
 
 /// Thread teardown: run a dying thread's handle finalizers without touching
 /// the collector's pacing counters (they are thread-locals in destruction).
-/// Called from the malloc state's `Drop` for every `GC_TYPE_NATIVE_HANDLE`
-/// cell it frees, so a worker's owned payloads are dropped exactly once
-/// instead of leaking at exit.
+/// The malloc state's `Drop` calls it for the leaf cells it frees
+/// ([`finalize_leaf_handle_at_teardown`]); foreign ones were released at the
+/// thread's end point ([`release_thread_handles`]).
 pub(crate) unsafe fn finalize_native_handle_at_teardown(handle: *mut NativeHandleHeader) {
     if !handle.is_null() && (*handle).magic == NATIVE_HANDLE_MAGIC {
         let _ = finalize_once_with(handle, false);
+    }
+}
+
+/// [`finalize_native_handle_at_teardown`] from a thread-local destructor: a
+/// leaf release touches no thread-local, a foreign one may, so its resource
+/// stays.
+pub(crate) unsafe fn finalize_leaf_handle_at_teardown(handle: *mut NativeHandleHeader) {
+    if !handle.is_null()
+        && (*handle).magic == NATIVE_HANDLE_MAGIC
+        && cell_release_kind(handle) == ReleaseKind::Leaf
+    {
+        finalize_native_handle_at_teardown(handle);
     }
 }
 
@@ -950,6 +1130,17 @@ pub extern "C" fn js_native_handle_dispose(value: f64) -> i32 {
         if handle.is_null() {
             return 0;
         }
+        if (*handle).finalized == 0
+            && !crate::pheap::cmark::sabotaged2(crate::pheap::cmark::S2_DISPOSESILENT)
+        {
+            // SATB: a finalized cell names nothing any more, for the marker of a cycle too,
+            // and the program may have taken what it named before the marker came. Only here:
+            // the collector finalizes dead cells, and a thread that ends has no cycle.
+            crate::gc::satb_pre_store(std::ptr::addr_of!((*handle).owner) as *const u64);
+            if let Some(slot) = crate::native_payload::callback_slot_address(handle) {
+                crate::gc::satb_pre_store(slot);
+            }
+        }
         if finalize_once(handle) {
             1
         } else {
@@ -959,6 +1150,12 @@ pub extern "C" fn js_native_handle_dispose(value: f64) -> i32 {
             0
         }
     }
+}
+
+/// Unit tests: the slot of the owner.
+#[cfg(test)]
+pub(crate) fn owner_slot_in_tests(handle: f64) -> *mut u64 {
+    unsafe { std::ptr::addr_of_mut!((*handle_from_value(handle)).owner) as *mut u64 }
 }
 
 #[cfg(test)]

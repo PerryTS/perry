@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=41 PERRY_GC_SCHEDULE_ALLOC_KB=0
+// parity-gc: stress
 // GC rooting for typed-array CONSTRUCTOR SOURCES (#6981).
 //
 // `new Int32Array(src)` / `Int32Array.from(src)` hand the source to a runtime

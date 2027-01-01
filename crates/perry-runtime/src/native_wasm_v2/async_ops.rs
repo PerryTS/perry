@@ -188,7 +188,7 @@ extern "C" fn work(closure: *const ClosureHeader, _this: JsThis, body: f64) -> f
         let scope = RuntimeHandleScope::new();
         let closure = scope.root_raw_const_ptr(closure);
         let body = scope.root_nanbox_f64(body);
-        let values: Vec<_> = (0..4)
+        let values: crate::gc::RootedSlice<'_> = (0..4)
             .map(|i| {
                 scope.root_nanbox_f64(
                     closure.with_const_ptr(|c| crate::closure::js_closure_get_capture_f64(c, i)),
@@ -248,7 +248,7 @@ extern "C" fn response(closure: *const ClosureHeader, _this: JsThis, response: f
         let scope = RuntimeHandleScope::new();
         let closure = scope.root_raw_const_ptr(closure);
         let response = scope.root_nanbox_f64(response);
-        let values: Vec<_> = (0..4)
+        let values: crate::gc::RootedSlice<'_> = (0..4)
             .map(|i| {
                 scope.root_nanbox_f64(
                     closure.with_const_ptr(|c| crate::closure::js_closure_get_capture_f64(c, i)),

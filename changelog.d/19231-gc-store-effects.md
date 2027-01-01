@@ -1,0 +1,1 @@
+The effect analysis of the runtime proves the store functions free of collections again, so compiled code reloads fewer values after a store. An error thrown by a foreign release inside a collection becomes an uncaught exception.

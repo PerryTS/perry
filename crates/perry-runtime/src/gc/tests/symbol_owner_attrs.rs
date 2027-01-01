@@ -23,7 +23,10 @@ fn check_symbol_attrs() {
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as usize;
     let symbol = (js_shadow_slot_get(1) & crate::value::POINTER_MASK) as usize;
-    assert_ne!(moved, original);
+    assert!(
+        crate::gc::kept_in_place(moved, original),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let attrs = crate::symbol::get_symbol_property_attrs(moved, symbol).unwrap();
     assert!(!attrs.writable());
     assert!(!attrs.enumerable());

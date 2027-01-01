@@ -1,4 +1,5 @@
-// parity-env: PERRY_REALM_TEST_FIXTURE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_SCHEDULE_SEED=1301 PERRY_GC_SCHEDULE_RATE=0.2 PERRY_GC_SCHEDULE_ALLOC_KB=64
+// parity-gc: stress
+// parity-env: PERRY_REALM_TEST_FIXTURE=1
 // WRT step 1: GC-headed cells in the realm image (`perry_realm`).
 // PERRY_REALM_TEST_FIXTURE makes the compiler emit one function cell (body:
 // the runtime's fixture, returns 42) and one `{value, done}` object whose
@@ -24,7 +25,7 @@ if (fx === undefined) {
 } else {
   let a = 0;
   for (let r = 0; r < 20; r++) {
-    churn(20000);
+    churn(8000);
     if (typeof collect === "function") collect();
     if (fx.value() === 42 && fx.done === false) a++;
   }
@@ -32,13 +33,13 @@ if (fx === undefined) {
 
   for (let r = 0; r < 20; r++) {
     fx.done = { round: r, list: [r, r + 1, "s" + r] };
-    churn(20000);
+    churn(8000);
     if (typeof collect === "function") collect();
   }
   console.log("b", JSON.stringify(fx.done));
 
   for (let k = 0; k < 30; k++) fx["k" + k] = "v" + k + "-" + "y".repeat(k);
-  churn(50000);
+  churn(20000);
   if (typeof collect === "function") collect();
   let c = 0;
   for (let k = 0; k < 30; k++) if (fx["k" + k] === "v" + k + "-" + "y".repeat(k)) c++;

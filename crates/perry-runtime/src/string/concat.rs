@@ -1342,7 +1342,7 @@ fn append_chain_all_heap_strings<const MAX_PARTS: usize>(
     }
 
     let scope = crate::gc::RuntimeHandleScope::new();
-    let mut handles = [None; MAX_PARTS];
+    let mut handles = [const { None }; MAX_PARTS];
     for i in 0..n {
         handles[i] = Some(scope.root_string_ptr(piece_ptrs[i]));
     }
@@ -1355,6 +1355,7 @@ fn append_chain_all_heap_strings<const MAX_PARTS: usize>(
                 continue;
             }
             handles[i]
+                .as_ref()
                 .expect("append-chain string handle")
                 .with_const_ptr::<StringHeader, _>(|piece| {
                     ptr::copy_nonoverlapping(string_data(piece), cursor, len);
@@ -1590,7 +1591,7 @@ fn concat_primitive_rooted_copy<const MAX_PARTS: usize>(
     flags: u32,
 ) -> *mut StringHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let mut handles = [None; MAX_PARTS];
+    let mut handles = [const { None }; MAX_PARTS];
     for i in 0..n {
         let bits = unsafe { *parts.add(i) }.to_bits();
         if crate::value::is_heap_string_bits(bits) && piece_lens[i] != 0 {
@@ -1606,7 +1607,7 @@ fn concat_primitive_rooted_copy<const MAX_PARTS: usize>(
             if len == 0 {
                 continue;
             }
-            if let Some(handle) = handles[i] {
+            if let Some(handle) = &handles[i] {
                 piece_ptrs[i] = handle.with_const_ptr::<StringHeader, _>(string_data);
             }
             ptr::copy_nonoverlapping(piece_ptrs[i], cursor, len);
@@ -1643,7 +1644,7 @@ fn concat_chain_sized<const MAX_PARTS: usize>(parts: *const f64, n: usize) -> *m
     // len is the byte count; flags carries STRING_FLAG_HAS_LONE_SURROGATES
     // if the part is a string with that flag set.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let mut piece_string_handles = [None; MAX_PARTS];
+    let mut piece_string_handles = [const { None }; MAX_PARTS];
     let mut piece_ptrs: [*const u8; MAX_PARTS] = [std::ptr::null(); MAX_PARTS];
     let mut piece_lens: [u32; MAX_PARTS] = [0; MAX_PARTS];
     let mut piece_u16: [u32; MAX_PARTS] = [0; MAX_PARTS];
@@ -1739,7 +1740,7 @@ fn concat_chain_sized<const MAX_PARTS: usize>(parts: *const f64, n: usize) -> *m
             if l == 0 {
                 continue;
             }
-            if let Some(handle) = piece_string_handles[i] {
+            if let Some(handle) = &piece_string_handles[i] {
                 handle.with_const_ptr::<StringHeader, _>(|piece| {
                     if is_valid_string_ptr(piece) {
                         ptr::copy_nonoverlapping(string_data(piece), cursor, l);

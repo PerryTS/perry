@@ -252,10 +252,24 @@ fn switch(insns: &[Insn], i: usize, arch: Arch) -> bool {
     } else {
         let reg = ops.split(',').next().unwrap().trim();
         let prefix = format!("{reg},");
-        window.iter().any(|w| {
+        // A table of bytes or halfwords holds word distances. A table of words
+        // holds byte distances: `ldrsw d, [table, index, lsl #2]`, `add r, r, d`.
+        let wide = |k: usize| {
+            let last = !window[k + 1..].iter().any(|w| writes(w, reg, arch));
+            let ops = &window[k].ops;
+            last && ops
+                .strip_prefix(&format!("{reg}, {reg}, "))
+                .is_some_and(|d| {
+                    let load = format!("{d}, [");
+                    window.iter().any(|l| {
+                        l.mn == "ldrsw" && l.ops.starts_with(&load) && l.ops.ends_with(", lsl #2]")
+                    })
+                })
+        };
+        window.iter().enumerate().any(|(k, w)| {
             w.mn == "add"
                 && w.ops.starts_with(&prefix)
-                && (w.ops.contains("sxtw #2") || w.ops.contains("lsl #2"))
+                && (w.ops.contains("sxtw #2") || w.ops.contains("lsl #2") || wide(k))
         }) && window
             .iter()
             .any(|w| w.mn == "adr" && w.ops.starts_with(&prefix))
@@ -1070,6 +1084,31 @@ mod tests {
             analyze_node(&mut n, &body, Arch::Arm64);
             assert_eq!(n.indirect_jmps, usize::from(clobber));
             assert_eq!(n.calls.contains("__tlv_get_addr"), !clobber);
+        }
+    }
+    /// A jump table of 32-bit distances. Twins: an entry that is a pointer
+    /// from memory, and a target loaded after the sum; both stay unknown.
+    #[test]
+    fn arm64_table_of_words_is_a_switch() {
+        for sabotage in [None, Some("entry"), Some("target")] {
+            let mut body = vec![
+                ("adrp", "x11, 0x0"),
+                ("add", "x11, x11, #0x0"),
+                ("adr", "x12, 0x8"),
+                match sabotage {
+                    Some("entry") => ("ldr", "x13, [x11, x10, lsl #3]"),
+                    _ => ("ldrsw", "x13, [x11, x10, lsl #2]"),
+                },
+                ("add", "x12, x12, x13"),
+            ];
+            if sabotage == Some("target") {
+                body.push(("ldr", "x12, [x0]"));
+            }
+            body.push(("br", "x12"));
+            let mut n = Node::new("fixture.o".into(), "__TEXT,__text".into(), 0, Format::MachO);
+            analyze_node(&mut n, &fixture(&body), Arch::Arm64);
+            assert_eq!(n.switches, usize::from(sabotage.is_none()));
+            assert_eq!(n.indirect_jmps, usize::from(sabotage.is_some()));
         }
     }
     #[test]

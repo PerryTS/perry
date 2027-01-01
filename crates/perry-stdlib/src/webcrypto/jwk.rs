@@ -816,7 +816,15 @@ fn jwk_import_key_bytes(jwk: &Limits, key_algo: KeyAlgo, kind: KeyKind) -> Optio
         Some(RsaBigUint::from_bytes_be(&bytes))
     };
     let (n, e) = (number("n")?, number("e")?);
+    if jwk.has_more_primes() {
+        return None;
+    }
     if kind == KeyKind::Private {
+        for name in ["dp", "dq", "qi"] {
+            if number(name)?.bits() > n.bits() {
+                return None;
+            }
+        }
         let (d, p, q) = (number("d")?, number("p")?, number("q")?);
         let private_key = rsa_private_key_from_components(&n, &e, &d, &[&p, &q])?;
         let der = private_key.to_pkcs8_der().ok()?;

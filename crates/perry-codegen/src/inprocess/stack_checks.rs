@@ -1004,16 +1004,6 @@ ok:
         );
     }
 
-    /// The two-part run is the one pass string, cut after the inlining.
-    #[test]
-    fn the_split_pipeline_is_the_statepoint_pipeline() {
-        use crate::linker::*;
-        assert_eq!(
-            format!("{STATEPOINT_INLINE_PASS},{STATEPOINT_REWRITE_AFTER_INLINE}"),
-            STATEPOINT_REWRITE_PASSES
-        );
-    }
-
     #[test]
     fn the_switch_turns_it_off() {
         assert!(prologue_cost_enabled_from_env(None));

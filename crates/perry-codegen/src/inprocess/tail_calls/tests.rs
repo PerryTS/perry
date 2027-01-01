@@ -248,46 +248,29 @@ entry:
     }
 }
 
-// The wasm32 shapes: shadow frames instead of statepoints. `is_even` clears a
-// frame slot after its call; `is_odd` returns through a phi, which the
-// optimizer merges into a shared `ret`.
+// `is_even` clears a stack slot after its call; `is_odd` returns through a phi,
+// which the optimizer merges into a shared `ret`.
 #[cfg(feature = "target-wasi")]
-const SHADOW: &str = r#"
-declare ptr @__perry_shadow_frame_enter(i32)
-declare void @__perry_shadow_frame_pop(i64)
-declare void @js_shadow_slot_bind(i32, ptr)
-declare void @js_shadow_slot_set(i32, i64)
+const SIBLINGS: &str = r#"
 declare void @may_collect()
 
 define double @is_even(i32 %n) noinline "perry-js-frame" "perry-proper-tail-calls" {
 entry:
-  %handle = alloca i64
   %slot = alloca double
-  %frame = call ptr @__perry_shadow_frame_enter(i32 1)
-  store i64 7, ptr %handle
-  call void @js_shadow_slot_bind(i32 0, ptr %slot)
   call void @may_collect()
   %z = icmp eq i32 %n, 0
   br i1 %z, label %done, label %next
 done:
-  %h0 = load i64, ptr %handle
-  call void @__perry_shadow_frame_pop(i64 %h0)
   ret double 1.0
 next:
   %m = sub i32 %n, 1
   %r = call double @is_odd(i32 %m)
   store double 0.0, ptr %slot
-  call void @js_shadow_slot_set(i32 0, i64 0)
-  %h1 = load i64, ptr %handle
-  call void @__perry_shadow_frame_pop(i64 %h1)
   ret double %r
 }
 
 define double @is_odd(i32 %n) noinline "perry-js-frame" "perry-proper-tail-calls" {
 entry:
-  %handle = alloca i64
-  %frame = call ptr @__perry_shadow_frame_enter(i32 0)
-  store i64 7, ptr %handle
   call void @may_collect()
   %z = icmp eq i32 %n, 0
   br i1 %z, label %merge, label %next
@@ -298,8 +281,6 @@ next:
   br label %merge
 merge:
   %v = phi double [ 0.0, %entry ], [ %r, %next ]
-  %h = load i64, ptr %handle
-  call void @__perry_shadow_frame_pop(i64 %h)
   ret double %v
 }
 
@@ -319,16 +300,15 @@ next:
 
 #[cfg(feature = "target-wasi")]
 #[test]
-fn wasm_shadow_frames_pop_before_a_return_call() {
+fn wasm_bodies_leave_their_frame_for_a_sibling() {
     crate::function::set_program_proper_tail_calls(true);
     let context = inkwell::context::Context::create();
-    let module = crate::inprocess::parse_ir_text(&context, SHADOW, "tail_calls").unwrap();
-    // wasm32 roots through shadow frames, not statepoints.
+    let module = crate::inprocess::parse_ir_text(&context, SIBLINGS, "tail_calls").unwrap();
     let pieces = crate::inprocess::optimize_and_emit_module(
         &module,
         "wasm32-unknown-wasip1",
         &["-O3".into(), "-S".into()],
-        false,
+        true,
     )
     .unwrap();
     let asm = String::from_utf8(crate::inprocess::single_piece(pieces)).unwrap();
@@ -351,17 +331,6 @@ fn wasm_shadow_frames_pop_before_a_return_call() {
         assert!(
             body[sibling].starts_with("return_call"),
             "`{f}` must leave its frame for the sibling:\n{asm}"
-        );
-        // The shadow frame is gone before the jump that reuses the wasm frame.
-        let pops: Vec<_> = body
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| l.contains("__perry_shadow_frame_pop"))
-            .map(|(i, _)| i)
-            .collect();
-        assert!(
-            f == "is_even_num" || pops.iter().any(|&i| i < sibling),
-            "`{f}` must pop its shadow frame before the jump:\n{asm}"
         );
     }
 }

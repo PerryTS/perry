@@ -10,10 +10,10 @@ pub(crate) use budgeted::gc_runtime_safepoint;
 #[cfg(test)]
 pub(in crate::gc) use budgeted::test_start_budgeted_minor_fallback_state_with_trace;
 pub(in crate::gc) use budgeted::{
-    BudgetedGcTrigger, LimitAsk, ask_open_full_limit, gc_budgeted_full_cycle_active,
-    gc_budgeted_full_holds_young_out, gc_drain_active_budgeted_cycle, gc_idle_reclaim_step,
-    gc_idle_reclaim_try_start, gc_park_try_start_old_reclaim, pace_open_full_after_minor,
-    with_open_full,
+    BudgetedGcTrigger, gc_budgeted_full_cycle_active, gc_budgeted_full_holds_young_out,
+    gc_drain_active_budgeted_cycle, gc_idle_reclaim_step, gc_idle_reclaim_sync_full,
+    gc_idle_reclaim_sync_may_start, gc_idle_reclaim_try_start, gc_park_try_start_old_reclaim,
+    pace_open_full_after_minor,
 };
 use budgeted::{
     GC_BUDGETED_STEP_ACTIVE, defer_nursery_cap_to_precise_safepoint,
@@ -25,12 +25,7 @@ pub use budgeted::{
     js_gc_step_work_units,
 };
 #[cfg(test)]
-pub(in crate::gc) use budgeted::{
-    budgeted_test, test_assist_step, test_automatic_work_units_ceiling, test_charge_pacer,
-    test_full_reading_parts, test_mature_reading, test_open_escalated_full, test_open_full_assists,
-    test_open_full_goal, test_open_full_pacer, test_open_full_remaining,
-    test_open_old_full_at_safepoint, test_set_full_bytes_per_work_unit,
-};
+pub(in crate::gc) use budgeted::{budgeted_test, test_open_escalated_full};
 pub(crate) use budgeted::{
     gc_boundary_safepoint_poll, gc_budgeted_cycle_active, gc_runtime_safepoint_poll,
     open_full_assist_quantum,
@@ -66,29 +61,21 @@ mod knobs;
 pub(crate) use knobs::moving_loop_polls_enabled_from_env;
 #[cfg(test)]
 pub(in crate::gc) use knobs::{
-    LegacyGcPacingGuard, MovingLoopPollsGuard, TestGcTraceCaptureGuard,
-    force_alloc_point_minor_pacing, force_legacy_gc_pacing, force_moving_gc_pacing,
+    LegacyGcPacingGuard, TestGcTraceCaptureGuard, force_alloc_point_minor_pacing,
+    force_legacy_gc_pacing, force_moving_gc_pacing,
 };
 pub(crate) use knobs::{
     gc_incremental_enabled, gc_moving_loop_polls_enabled, gc_moving_safepoint_enabled,
 };
 pub(in crate::gc) use knobs::{gc_trace_enabled, gc_trace_known_off};
 
-mod leaf_window;
-use leaf_window::leaf_memory_due_at_cap;
-pub(in crate::gc) use leaf_window::leaf_service_precedes_copying_cap;
-#[cfg(test)]
-pub(in crate::gc) use leaf_window::leaf_window_due;
-
 mod major_pacing;
 use major_pacing::{
-    MAJOR_PACING_PRODUCTIVE_YIELD_PCT, MAJOR_PACING_RETAINING_GROWTH_MULTIPLIER,
-    MAJOR_PACING_RETAINING_SURVIVAL_PERMILLE, pacing_old_in_use_bytes, update_major_pacing_backoff,
+    MAJOR_PACING_PRODUCTIVE_YIELD_PCT, pacing_old_in_use_bytes, update_major_pacing_backoff,
 };
 pub(in crate::gc) use major_pacing::{
-    arena_growth_full_escalation_due, major_pacing_live_growth_multiplier,
-    note_collection_finished_arena_occupancy, old_gen_growth_since_last_full_bytes,
-    pacing_arena_in_use_bytes,
+    arena_growth_full_escalation_due, note_collection_finished_arena_occupancy,
+    old_gen_growth_since_last_full_bytes, pacing_arena_in_use_bytes,
 };
 #[cfg(test)]
 pub(in crate::gc) use major_pacing::{
@@ -96,9 +83,7 @@ pub(in crate::gc) use major_pacing::{
     major_pacing_escalation_threshold_for,
 };
 #[cfg(any(perry_diagnostics, test))]
-pub(in crate::gc) use major_pacing::{
-    major_pacing_retaining, major_pacing_snapshot, pacing_escalation_reading_bytes,
-};
+pub(in crate::gc) use major_pacing::{major_pacing_snapshot, pacing_escalation_reading_bytes};
 #[cfg(test)]
 pub(in crate::gc) use major_pacing::{
     test_major_pacing_pre_in_use_bytes, test_note_full_cycle_reclaimed,
@@ -135,22 +120,30 @@ mod nursery_cap;
 use nursery_cap::GC_NURSERY_CAP_TEST_SUPPRESSED;
 #[cfg(test)]
 pub(in crate::gc) use nursery_cap::ScavengeNurseryCapTestGuard;
+#[cfg(test)]
+pub(in crate::gc) use nursery_cap::dueness_limit;
+pub(in crate::gc) use nursery_cap::scavenge_nursery_cap_dueness_bytes;
 pub(crate) use nursery_cap::young_generation_holds_a_nursery;
+use nursery_cap::young_scavenge_cap_probe;
 pub(in crate::gc) use nursery_cap::{
-    effective_next_arena_trigger, gc_scavenge_nursery_cap_bytes, next_arena_trigger_base,
-    young_scavenge_cap_due,
+    committed_trigger_base, effective_next_arena_trigger, gc_scavenge_nursery_cap_bytes,
+    next_arena_trigger_base, set_arena_trigger, young_scavenge_cap_due,
 };
-use nursery_cap::{scavenge_nursery_cap_dueness_bytes, young_scavenge_cap_probe};
 
 mod old_reclaim;
+pub(in crate::gc) mod park_marker;
+#[cfg(test)]
+pub(crate) use old_reclaim::cmark_old_bytes;
 pub use old_reclaim::js_gc_old_reclaim_valve_test_override;
 pub(in crate::gc) use old_reclaim::{
     GC_OLD_GEN_RECLAIM_GROWTH_BYTES, GC_OLD_GEN_RECLAIM_THRESHOLD_BYTES,
     finish_full_old_reclaim_baseline, gc_old_reclaim_growth_band_bytes,
     maybe_schedule_old_reclaim_after_copied_minor, old_gen_reclaimable_pressure_bytes,
-    old_reclaim_pressure_due, request_old_reclaim_for_untraced_promotions,
+    old_reclaim_pressure_due, promotions_make_start_due, survivors_make_full_due,
 };
 use old_reclaim::{OldReclaimReentryGuard, old_reclaim_at_allocation_point};
+pub(crate) use old_reclaim::{cmark_band, cmark_external_bytes, survivors_alone_make_full_due};
+pub(in crate::gc) use old_reclaim::{note_cycle_swept, note_swept_external};
 #[cfg(test)]
 pub(in crate::gc) use old_reclaim::{
     old_reclaim_defer_within_slack, old_reclaim_open_bytes, old_reclaim_pressure_due_inner,
@@ -183,21 +176,6 @@ pub use parse_pressure::{
     gc_schedule_tiny_parse_boundary_collection_if_pressure,
 };
 
-mod promotion_handoff;
-#[cfg(test)]
-pub(in crate::gc) use promotion_handoff::survivor_promotion_handoff_suppressions;
-pub(in crate::gc) use promotion_handoff::{
-    GC_COPY_PROMOTION_HANDOFF_MIN_BYTES, copied_minor_promotion_handoff_due,
-    credit_promoted_bytes_to_old_baseline, note_copying_minor_completed,
-    note_copying_minor_young_survival, note_survivor_promotion_handoff_full,
-    note_sweep_measured_young_survival_for_pacing,
-};
-#[cfg(test)]
-pub(in crate::gc) use promotion_handoff::{
-    copied_minor_promotable_active_survivor_bytes, copied_minor_promotion_handoff_pressure_due,
-    survivor_promotion_handoff_awaiting_minor,
-};
-
 mod rebaseline;
 #[cfg(test)]
 pub(in crate::gc) use rebaseline::ArenaRebaselineAllTestGuard;
@@ -206,17 +184,24 @@ use rebaseline::{gc_finish_arena_trigger_collection, gc_finish_malloc_trigger_co
 
 mod safepoint;
 pub use safepoint::js_gc_loop_safepoint;
+pub use safepoint::js_gc_native_entry;
+#[cfg(any(test, all(feature = "wasm-image-selftest", target_family = "wasm")))]
+pub(crate) use safepoint::test_owe_full_to_safepoint;
 pub(in crate::gc) use safepoint::{
     GC_MOVING_DEFER_SLACK_BYTES, contract_scan_heal_guard, moving_defer_within_slack,
 };
 #[cfg(test)]
-pub(in crate::gc) use safepoint::{
-    SafepointOnlyContract, run_promoted_cohort_full_if_due, safepoint_only_contract_from_value,
-    test_safepoint_moving_minor_with,
-};
+pub(in crate::gc) use safepoint::{SafepointOnlyContract, safepoint_only_contract_from_value};
 pub(crate) use safepoint::{
-    arm_precise_safepoint, gc_safepoint_moving_minor, gc_safepoint_moving_minor_nothing_due,
-    set_safepoint_pending,
+    arm_precise_safepoint, compiled_allocation_point, evaluate_at_external_birth,
+    external_birth_point, foreign_release_point_is_free, gc_safepoint_moving_minor,
+    gc_safepoint_moving_minor_nothing_due, old_birth_point, runtime_loop_safepoint,
+    set_safepoint_pending, value_call_point,
+};
+#[cfg(test)]
+pub(crate) use safepoint::{
+    test_allocation_slow_path, test_compiled_allocation_slow_path, test_sabotage_release_kind,
+    test_sabotage_scan_service, test_safepoint_owed,
 };
 
 #[cfg(feature = "external-gc")]
@@ -403,7 +388,6 @@ pub(super) enum GcTriggerKind {
     ArenaBytes,
     MallocCount,
     OldGenBytes,
-    SurvivorPromotionBytes,
     Emergency,
     Manual,
     Direct,
@@ -411,11 +395,6 @@ pub(super) enum GcTriggerKind {
     /// event loop's park site because the mutator went quiet, not because any
     /// allocation threshold was crossed.
     IdleReclaim,
-    /// The idle-time compaction (`gc/idle_compact.rs`): a synchronous moving
-    /// minor with old-page defrag selected, started at the park site because
-    /// the old-gen free list has grown past what a non-moving sweep can give
-    /// back.
-    IdleCompact,
 }
 
 impl GcTriggerKind {
@@ -426,12 +405,10 @@ impl GcTriggerKind {
             GcTriggerKind::ArenaBytes => "arena_bytes",
             GcTriggerKind::MallocCount => "malloc_count",
             GcTriggerKind::OldGenBytes => "old_gen_bytes",
-            GcTriggerKind::SurvivorPromotionBytes => "survivor_promotion_bytes",
             GcTriggerKind::Emergency => "emergency",
             GcTriggerKind::Manual => "manual",
             GcTriggerKind::Direct => "direct",
             GcTriggerKind::IdleReclaim => "idle_reclaim",
-            GcTriggerKind::IdleCompact => "idle_compact",
         }
     }
 
@@ -441,12 +418,10 @@ impl GcTriggerKind {
             GcTriggerKind::ArenaBytes => 1,
             GcTriggerKind::MallocCount => 2,
             GcTriggerKind::OldGenBytes => 3,
-            GcTriggerKind::SurvivorPromotionBytes => 4,
             GcTriggerKind::Manual => 5,
             GcTriggerKind::Direct => 6,
             GcTriggerKind::Emergency => 7,
             GcTriggerKind::IdleReclaim => 8,
-            GcTriggerKind::IdleCompact => 9,
         }
     }
 
@@ -460,11 +435,9 @@ impl GcTriggerKind {
                 GcTriggerKind::ArenaBytes
                 | GcTriggerKind::MallocCount
                 | GcTriggerKind::OldGenBytes
-                | GcTriggerKind::SurvivorPromotionBytes
                 | GcTriggerKind::Emergency
                 | GcTriggerKind::Direct
-                | GcTriggerKind::IdleReclaim
-                | GcTriggerKind::IdleCompact,
+                | GcTriggerKind::IdleReclaim,
                 _,
             ) => GcProgressKind::LegacySynchronous,
         }
@@ -545,6 +518,9 @@ crate::perry_thread_local! {
     /// since the last trigger decision (`note_young_leaf_born_old`).
     pub(super) static GC_YOUNG_LEAF_BORN_OLD: TriggerInput<bool> = const { TriggerInput::new(false) };
     pub(super) static GC_LAST_OLD_RECLAIM_IN_USE_BYTES: TriggerInput<usize> = const { TriggerInput::new(0) };
+    /// The priced reading a marking cycle left, until its sweep is over: what
+    /// the sweep gives back of it is not known before (`note_cycle_swept`).
+    pub(super) static GC_UNSWEPT_POST_BYTES: Cell<Option<usize>> = const { Cell::new(None) };
     /// Reclaimable old bytes measured right after the last FULL
     /// mark-sweep — the baseline for major-GC pacing
     /// (`arena_growth_full_escalation_due`).
@@ -596,26 +572,10 @@ crate::perry_thread_local! {
     /// same live set) from one that found the live set GROWING. Zero before
     /// the first full, which reads as "everything this full found is new".
     pub(super) static GC_OLD_RECLAIM_LAST_POST_IN_USE_BYTES: Cell<usize> = const { Cell::new(0) };
-    /// Survival-adaptive arm of major-GC pacing: `true` once a copying minor
-    /// has measured a young-survival ratio at or above
-    /// `MAJOR_PACING_RETAINING_SURVIVAL_PERMILLE`, cleared by any minor that
-    /// measures less. See `MAJOR_PACING_RETAINING_GROWTH_MULTIPLIER`.
-    ///
-    /// Deliberately the LAST minor's verdict rather than a running maximum: a
-    /// heap that stops retaining must pace tightly again on its very next
-    /// collection, not after a decay window.
-    pub(super) static GC_MAJOR_PACING_RETAINING: TriggerInput<bool> = const { TriggerInput::new(false) };
     /// Re-entrancy guard for the #5476 direct old-gen reclaim driven from
     /// `gc_check_trigger`: the full collection must not recursively trigger
     /// another reclaim if a hook it runs allocates.
     pub(super) static GC_OLD_RECLAIM_IN_PROGRESS: Cell<bool> = const { Cell::new(false) };
-    /// #7592: a survivor-promotion handoff full has run and the copying minor
-    /// it was scheduled for has not. See
-    /// `survivor_promotion_handoff_awaiting_minor`.
-    static SURVIVOR_HANDOFF_AWAITING_MINOR: Cell<bool> = const { Cell::new(false) };
-    /// Count of handoffs the latch has suppressed — see
-    /// `survivor_promotion_handoff_suppressions`.
-    static SURVIVOR_HANDOFF_SUPPRESSIONS: Cell<u64> = const { Cell::new(0) };
     /// Phase 2/3 of the moving-GC project: set when an alloc-point nursery
     /// trigger fires while moving mode is on, deferring the collection to the
     /// next precise-root safepoint (event-loop boundary or a codegen loop
@@ -682,7 +642,16 @@ pub(super) fn flush_deferred_gc_request() {
         let _ = take_deferred_gc_request();
         return;
     }
-    run_gc_request(take_deferred_gc_request());
+    let request = take_deferred_gc_request();
+    if crate::pheap::scan::compiled_points_only() && !matches!(request, DeferredGcRequest::None) {
+        // The lock is closed by a runtime function (R-COMPILED-POINT).
+        if matches!(request, DeferredGcRequest::Collect(_)) {
+            GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+        }
+        arm_precise_safepoint();
+        return;
+    }
+    run_gc_request(request);
 }
 
 fn run_gc_request(request: DeferredGcRequest) {
@@ -734,6 +703,14 @@ pub fn gc_check_trigger() {
     gc_check_trigger_inlined();
 }
 
+/// Does the published "nothing is due" hold? Asked by
+/// the refill entry of generated code before it opens a run without a
+/// runtime birth.
+#[inline]
+pub(crate) fn birth_trigger_quiet() -> bool {
+    super::trigger_watermark::nothing_due()
+}
+
 /// A budgeted minor holds IN_ALLOC for the whole cycle, including mutator
 /// windows. Exclude only actual collector work from allocation debt.
 #[inline(always)]
@@ -750,7 +727,31 @@ pub(super) fn gc_check_trigger_inlined() {
         super::trigger_watermark::verify_nothing_due();
         return;
     }
-    gc_check_trigger_evaluate();
+    gc_check_trigger_due();
+}
+
+/// The rest of [`gc_check_trigger_inlined`], out of line: a request of an allocation is one
+/// call by this name wherever the check in front of it is inlined, and so the collection is
+/// a collection for the table of runtime effects (`scripts/gc_call_effects/seeds.txt`).
+#[cold]
+#[inline(never)]
+fn gc_check_trigger_due() {
+    gc_check_trigger_evaluate_from(crate::pheap::scan::from_entry);
+}
+
+/// [`gc_check_trigger`] for an entry only compiled code calls: `origin` is what it saw
+/// there (`pheap::scan::from_compiled`).
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+#[cold]
+#[inline(never)]
+pub(crate) fn gc_check_trigger_of(origin: &crate::pheap::scan::ScanOrigin) {
+    if super::trigger_watermark::nothing_due() {
+        if crate::pheap::verifying() {
+            old_reclaim::verify_quiet();
+        }
+        return;
+    }
+    gc_check_trigger_evaluate_from(|f| crate::pheap::scan::from_compiled(origin, f));
 }
 
 #[cfg(test)]
@@ -804,12 +805,100 @@ fn allocation_point_may_collect() -> bool {
     !defer_gc_request(DeferredGcRequest::CheckTrigger)
 }
 
-#[inline(never)]
-fn gc_check_trigger_evaluate() {
-    if !allocation_point_may_collect() {
-        return;
+/// The entry of every allocation-point request (arena
+/// and page-heap slow paths, `gc_malloc`, JSON, the suppress scope's owed
+/// trigger, the idle hint). The frames of the trigger evaluation and of the
+/// collection lie below the scan origin.
+#[inline(always)]
+fn gc_check_trigger_evaluate_from(enter: impl FnOnce(fn() -> bool) -> bool) {
+    let evaluated = enter(gc_check_trigger_evaluate);
+    // Scan targets: this slow path is where the runtime serves what is owed to
+    // the precise safepoint (no compiled poll will), after and outside the
+    // evaluation's own collection.
+    if GC_SAFEPOINT_PENDING.with(Cell::get) && crate::pheap::scan::any_point() {
+        safepoint::serve_owed_at_allocation_point(evaluated);
     }
+}
 
+/// False: the guards of an allocation point declined, nothing was evaluated.
+#[inline(never)]
+fn gc_check_trigger_evaluate() -> bool {
+    if !allocation_point_may_collect() {
+        return false;
+    }
+    if crate::pheap::scan::compiled_points_only() {
+        owe_to_compiled_code();
+    } else {
+        // A program that grows by large births alone may reach no other point.
+        super::pheap_cycle::pay_sweep_debt();
+        gc_check_trigger_ladder(scheduled_at_allocation_point());
+    }
+    true
+}
+
+/// One full trace for a handle registry that has no id left
+/// (`full_trace::perry_ffi_gc_free_handle_ids`). The end of a cycle that is open
+/// already is no answer: its snapshot is older than the question.
+pub(super) fn collect_for_handle_ids() -> bool {
+    if !allocation_point_may_collect() || GC_OLD_RECLAIM_IN_PROGRESS.with(Cell::get) {
+        return false;
+    }
+    let _reentry = OldReclaimReentryGuard::enter();
+    let older = crate::pheap::cmark::marking();
+    for _ in 0..1 + older as usize {
+        super::gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+            GcTriggerKind::Emergency,
+        ))
+        .emit_after_current();
+    }
+    true
+}
+
+/// R-COMPILED-POINT: where the scan cannot read a runtime function's locals
+/// (wasm), no collection starts inside an allocation, whatever is due: a
+/// helper may hold the only reference to a cell there. What is due is owed to
+/// the next point in compiled code, which has stored what it holds: a loop
+/// poll, the refill of its own allocation window
+/// ([`compiled_allocation_point`]) or the entry of a function that calls the
+/// runtime (`stack_stores/entry_poll.rs` in the compiler). No slack ends the
+/// wait: every loop, recursion and callback of compiled code passes such a
+/// point. A callee that is not compiled holds none, so the runtime polls for
+/// it: before it calls a native function value ([`value_call_point`]), and in
+/// the interpreter (`dyn_eval::interp_safepoint`).
+#[inline(never)]
+fn owe_to_compiled_code() {
+    let (due, _, watermark) = gc_budgeted_due_trigger_probe();
+    match due {
+        None => {
+            if !super::schedule::gc_schedule_enabled() {
+                super::trigger_watermark::publish_trigger_watermark(watermark);
+            }
+        }
+        Some(due) => {
+            if matches!(due, BudgetedGcTrigger::OldReclaim) {
+                GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+            }
+            arm_precise_safepoint();
+        }
+    }
+}
+
+/// Scan targets: the seeded schedule (`gc::schedule`) considers every evaluated
+/// allocation slow path, because their compiled code holds no poll. An open
+/// budgeted cycle owns the point (the assist below pays it), and a point that
+/// cannot start a collection consumes no schedule slot.
+#[inline(always)]
+fn scheduled_at_allocation_point() -> bool {
+    super::schedule::gc_schedule_enabled()
+        && crate::pheap::scan::any_point()
+        && !gc_budgeted_cycle_active()
+        && super::schedule::schedule_allocation_point_tick()
+}
+
+/// `scheduled`: the seeded schedule selected this point, which collects even if
+/// nothing is due.
+#[inline(always)]
+fn gc_check_trigger_ladder(scheduled: bool) {
     // This function asks "what is due?" up to three times on the path where
     // nothing is (the old-reclaim arm, the nursery arm, the assist gate). Every
     // arm that acts returns, so the state each later question sees is the
@@ -941,10 +1030,17 @@ fn gc_check_trigger_evaluate() {
                 Some(GcTriggerKind::ArenaBytes)
             }
             Some(BudgetedGcTrigger::MallocCount) => Some(GcTriggerKind::MallocCount),
+            None if scheduled => {
+                super::schedule::note_schedule_forced_collection();
+                Some(GcTriggerKind::ArenaBytes)
+            }
             _ => None,
         };
         if let Some(kind) = direct_kind {
-            if matches!(kind, GcTriggerKind::ArenaBytes) && super::json_defer::should_defer(false) {
+            if !scheduled
+                && matches!(kind, GcTriggerKind::ArenaBytes)
+                && super::json_defer::should_defer(false)
+            {
                 defer_nursery_cap_to_precise_safepoint();
                 return;
             }
@@ -963,7 +1059,7 @@ fn gc_check_trigger_evaluate() {
             // an explicit PERRY_GC_HEAP_LIMIT "a trigger is due" and "the
             // deferral is allowed" became exact complements and this branch was
             // dead — see `GC_MOVING_DEFER_SLACK_BYTES`.
-            if gc_moving_loop_polls_enabled() {
+            if gc_moving_loop_polls_enabled() && !crate::pheap::scan::any_point() {
                 let arena_total = crate::arena::arena_total_bytes();
                 let already_deferred = GC_SAFEPOINT_PENDING.with(Cell::get);
                 let deferred_at =
@@ -1068,6 +1164,7 @@ fn gc_check_trigger_evaluate() {
     // point itself only assists: a minor here would scan conservatively,
     // decline the copy and finish the full.
     if gc_moving_loop_polls_enabled()
+        && !crate::pheap::scan::any_point()
         && !GC_SAFEPOINT_PENDING.with(Cell::get)
         && gc_budgeted_full_holds_young_out()
         && young_pressure_beside_open_full()
@@ -1077,7 +1174,10 @@ fn gc_check_trigger_evaluate() {
     }
 
     if !gc_budgeted_cycle_active() && due().is_none() {
-        super::trigger_watermark::publish_trigger_watermark(nothing_due_watermark.get());
+        // Under a seeded schedule every slow path is evaluated.
+        if !super::schedule::gc_schedule_enabled() {
+            super::trigger_watermark::publish_trigger_watermark(nothing_due_watermark.get());
+        }
         return;
     }
 
@@ -1096,19 +1196,6 @@ fn open_cycle_assist() {
     let _ =
         gc_mutator_assist_step_work_units_inner_with_progress(units, GcProgressKind::MutatorAssist);
     probe.end(units, super::diag_sites::ChargeKind::Assist);
-}
-
-/// R-ASSIST-QUANTUM: the nursery bump crossed the open full's quantum
-/// (`open_full_assist_quantum`) with room left in its block. The allocation
-/// pays the full as `gc_check_trigger` pays it at a block refill: the limit
-/// ask, then one slice of at most the ceiling `C`. Nothing else
-/// (no minor, no trigger evaluation): the block still has room.
-#[cold]
-#[inline(never)]
-pub(crate) fn gc_assist_quantum_trip() {
-    if gc_budgeted_full_cycle_active() && allocation_point_may_collect() {
-        open_cycle_assist();
-    }
 }
 
 /// Debt-proportional assist pacing (#6180 Stage 2, measured 2026-07-10).

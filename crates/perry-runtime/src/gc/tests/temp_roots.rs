@@ -71,10 +71,7 @@ fn temp_rooted_value_survives_a_real_collection() {
     let bare = js_gc_temp_root_push(POINTER_TAG | live as u64);
     let tagged = js_gc_temp_root_push(POINTER_TAG | live as u64);
 
-    GC_NEXT_MALLOC_TRIGGER.with(|trigger| trigger.set(malloc_object_count().saturating_sub(1)));
-    gc_check_trigger();
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
+    full_collection_precise();
 
     assert_eq!(
         tracked_malloc_headers_matching(&dead_headers),
@@ -245,10 +242,7 @@ fn rewriting_a_slot_roots_the_new_value_and_releases_the_replaced_one() {
     let slot = js_gc_temp_root_push(POINTER_TAG | replaced as u64);
     js_gc_temp_root_set(slot, POINTER_TAG | successor as u64);
 
-    GC_NEXT_MALLOC_TRIGGER.with(|trigger| trigger.set(malloc_object_count().saturating_sub(1)));
-    gc_check_trigger();
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
+    full_collection_precise();
 
     assert_eq!(
         tracked_malloc_headers_matching(&dead_headers),

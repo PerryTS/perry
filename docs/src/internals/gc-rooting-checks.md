@@ -1,109 +1,39 @@
 # Finding a rooting bug
 
-How to check the [rooting invariant](gc-rooting-invariant.md): a static checker that finds the cause
-in the emitted IR, and runtime instruments that turn a stale pointer into an immediate fault. For
-anybody who changes a lowering, or who has a crash that moves around.
+How to check the [rooting invariant](gc-rooting-invariant.md): heap checkers that turn a freed object
+into an immediate fault, and a static checker for targets with shadow frames. For anybody who changes
+a lowering, or who has a crash that moves around.
 
-Start with the checker on the file you are working on:
-
-```bash
-PERRY_GC_MOVING_LOOP_POLLS=1 perry compile mycase.ts -o mycase --trace llvm
-python3 scripts/gc/gc_root_dominance_check.py .perry-trace/llvm -v
-```
-
-Then run the program with a collection at every candidate safepoint and with freed memory protected:
+Run the program with many collections, a check of the heap at each one, and freed memory protected:
 
 ```bash
-PERRY_GC_SCHEDULE_SEED=1 PERRY_GC_SCHEDULE_RATE=1 \
-PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_PROTECT_FROMSPACE_DEPTH=800 ./mycase
+PERRY_GC_HEAP_LIMIT=8 PHEAP_YOUNG=1 PHEAP_VERIFY=1 PHEAP_EXIT_REPORT=1 ./mycase
+PHEAP_STRESS=everyalloc PHEAP_POISON=1 ./mycase
 ```
+
+The second line is the stress run of the tests. `scripts/gc/stress.env` holds its switches; a parity
+test asks for it with `// parity-gc: stress`, a test of the `perry` crate with `support/gc_stress.rs`.
+It collects at every birth of a small object, so a value that the collector does not see is gone
+at the next one. The `[poison]` line at the end counts the collections. The run needs address space
+for all memory the program ever used.
+
+`// parity-gc: verify` is the `PHEAP_VERIFY=1` run (`scripts/gc/verify.env`), for tests of the
+remembered list: it checks the list itself. A dead parent on the list does no harm that a stress
+run would see.
 
 ## Which tool sees what
 
 | Fault | Tool |
 |---|---|
-| Stale register or missing root in emitted code | The static checker. The runtime only sees the consequence, later. |
-| A runtime cache without a scanner, or an unrooted local in runtime Rust | The runtime instruments. The checker reads only emitted IR. |
-| A slot the collector was told not to visit | `PERRY_GC_PROTECT_FROMSPACE_HOLDERS=1`. The holder is live and its neighbour slots were rewritten. |
-| A missing write barrier | An [assertion on the IR](gc-rooting-invariant.md#write-barriers). Nothing else. |
+| A runtime cache without a scanner, or a reference only on the Rust heap | The stress run. The static checker reads only emitted IR. |
+| A missing root in compiled code for wasm | The stress run on WASI: `scripts/wasi/wasi_run.py <perry> --suite gc-stress`. |
+| A missing handle in a runtime function on wasm | `scripts/gc/wasm_runtime_roots_check.py`, which reads the MIR of the runtime. |
+| A missing root in code for a shadow-frame target | The static checker. The runtime only sees the consequence, later. |
+| A missing write barrier | The stress run, or `PHEAP_VERIFY=1` for the edges the run produced, and an [assertion on the IR](gc-rooting-invariant.md#write-barriers). |
 
 A small program is weak evidence. Libraries spread objects into objects, capture variables in
 closures that outlive their frame, and build values field by field; a test written by hand does
 little of that. Try a program that uses a real npm package.
-
-## The static checker {#checker}
-
-`scripts/gc/gc_root_dominance_check.py` parses the LLVM IR, computes dominance, and reports each
-collection point that can run between the instruction that produces a GC value and the store that
-roots it. An unknown call counts as collecting, so a gap in its model gives a false report, not a
-missed one.
-
-| Mode | Reports |
-|---|---|
-| (default) | A root store that does not come before every later collection point |
-| `--stale-registers` | A value read out of a root and used after a collection point |
-| `--unrooted-allocas` | A heap value that lives in a plain `alloca` and is never rooted |
-| `--statepoints` | The same questions on the native lowering, from the `"gc-live"` bundles |
-
-`--moving-only` keeps the windows in which a moving minor can run. A window that contains only
-`gc()` disappears with it, because a full collection frees and does not move. Check such code
-without the flag.
-
-### Two lowerings, two corpora
-
-Native targets use LLVM statepoints and WASI uses shadow frames, so there are two corpora. Each mode
-refuses the other's corpus instead of calling it clean.
-
-```bash
-# Native: build perry and the static wrapper crates first.
-./scripts/gc/gc_root_dominance_corpus.sh ir-corpus-native --lowering native
-python3 scripts/gc/gc_root_dominance_check.py ir-corpus-native --statepoints --moving-only -v
-
-# Shadow frames: build the compiler with --features target-wasi.
-./scripts/gc/gc_root_dominance_corpus.sh ir-corpus
-python3 scripts/gc/gc_root_dominance_check.py ir-corpus --moving-only \
-  --allowlist scripts/gc/gc_root_dominance_allowlist.json -v
-```
-
-`scripts/gc/gc_root_dominance_dep_corpus.sh` makes a third one from a real npm dependency. Its entry
-point is `tests/fixtures/programs/gc-dep-corpus/main.ts`.
-
-With `--statepoints` a value is a root when it is in the safepoint's `"gc-live"` bundle, and
-afterwards only the relocated value is valid. LLVM follows `ptr addrspace(1)` values. It does not
-follow a NaN-boxed value in a `double`. The report has two classes:
-
-| Class | Meaning | Fix |
-|---|---|---|
-| `unrooted` | Nothing in the bundle names the object | Root it |
-| `stale` | The object is in the bundle, but a copy of its old address is used afterwards | Derive the value again from the relocated one |
-
-### The checker's own tables
-
-`ALLOC_RE` names the calls whose result is a heap value. `POLL_CAPABLE_RUNTIME` names the helpers
-that can re-enter JavaScript, by their **exact emitted symbol**. A name that codegen never emits
-covers nothing and looks like coverage. A missing name makes `--moving-only` drop a real fault.
-
-**When you add a runtime helper that can run JavaScript, or that allocates through a path that can,
-add it to `POLL_CAPABLE_RUNTIME` in the same commit.** The audits find most omissions, but not a
-helper whose name has neither `_alloc`, `_new` nor `_create`:
-
-- `--audit-alloc-re` and `--audit-poll-capable` fail on a name that no exported runtime function
-  has. Replace such a name with the real symbol; if you only delete it, the hole stays.
-- `--audit-poll-reach` fails when an allocating symbol reaches a listed helper through the runtime's
-  call graph and is not listed itself.
-
-The audits run before the corpus is built, so a failed audit means that nothing else was checked.
-
-### In CI
-
-The `gc-root-dominance` suite of `.github/workflows/gc.yml` runs all this on a schedule, and on a
-pull request that has the `run-extended-tests` label. It does not block a merge. It has minimum
-counts of files, functions and safepoints, so an empty corpus fails, and it plants violations into
-the real IR to prove that the checker still reports them.
-
-Known violations go into `scripts/gc/gc_root_dominance_allowlist.json`, one entry each, with an
-issue and a reason. An entry that matches nothing fails the build, and an entry covers at most its
-`count`. Do not raise a `count` to make a build pass.
 
 ## Runtime instruments {#instruments}
 
@@ -111,31 +41,75 @@ All are off by default.
 
 | Variable | Effect |
 |---|---|
-| `PERRY_GC_SCHEDULE_SEED=<u64>` | Adds minor collections at safepoints chosen by a function of the seed and the thread's safepoint number. A seed that fails is a reproducer. |
-| `PERRY_GC_SCHEDULE_RATE=<0..1>` | The share of candidate safepoints that collect (default `0.05`). `1` takes every one. Without a seed it does nothing. |
-| `PERRY_GC_SCHEDULE_ALLOC_KB=<n>` | A safepoint is a candidate after this much new nursery memory (default `4`). `0` makes every poll a candidate, and is much slower. |
-| `PERRY_GC_PROTECT_FROMSPACE=1` | After a copying minor, poisons the old copies and removes all access to their pages. A stale read faults at once, and the report names the object that lived there. `poison` skips the page protection. |
-| `PERRY_GC_PROTECT_FROMSPACE_DEPTH=<n>` | How many retired sets stay protected (default `4`). Use `800`: with the default a stale value usually outlives its set. |
-| `PERRY_GC_FROMSPACE_SCAN_ABORT=1` | Scans the heap for references to old copies, and aborts on the first with its holder. |
-| `PERRY_GC_PROTECT_OLD_SWEEP=1` | The same for collections that do not move: what a sweep frees is poisoned, protected and never reused. `poison` skips the page protection. |
-| `PERRY_GC_BUDGETED_OLD_RECLAIM=1` | Reclaims old objects only in steps between which the program runs. |
-| `PERRY_GC_FORCE_EVACUATE=1` | Moves live nursery objects whenever that is allowed. |
-| `PERRY_GC_VERIFY_EVACUATION=1` | Panics if a live slot still points to a moved object after the rewrite. |
+| `PHEAP_VERIFY=1` | Checks the heap's invariants at every page refill and every collection; a failure aborts. |
+| `PHEAP_POISON=1` | Overwrites or protects freed cells and never reuses them, so a use after free fails at once. |
+| `PHEAP_STRESS=everyalloc` | A collection at every birth of a small object, one in 16 a full one. After 10,000 collections at every second birth, after 20,000 at every fourth, and so on. |
+| `PHEAP_STRESS=everyentry` | A collection at every runtime call that makes an object, on the same schedule, while compiled code goes on making small objects without a call. `everyalloc` takes that path away, so only this word tests an object that was made there. |
+| `PHEAP_STRESS=everyslow` | A young collection each time a thread takes a new run of cells. Births that follow each other in one size class pass without one. |
+| `PHEAP_EXIT_REPORT=1` | Checks once at thread exit and prints counts, including collections. |
+| `PHEAP_YOUNG=N` | Young window of N regions. |
+| `PERRY_GC_HEAP_LIMIT=N` | Heap budget in MiB; a small value makes collections frequent. |
+| `PHEAP_SABOTAGE=nostack` | The scan reads no stack word: a test of the checkers. |
+| `PHEAP_SABOTAGE=remembered` | Old-to-young stores are not remembered: a test of the checkers. |
 
-`scripts/gc/gc_schedule_fuzz.sh <binary> [seed-count]` tries many seeds and prints a command for
-each failure. Running one seed many times runs the same schedule many times.
-
-### Reading the result
-
-- **A clean run needs proof that something ran.** The exit line `[gc-schedule] done:` counts the
-  safepoints, the loop polls and the collections. With rate `1` the program ends with code 70 when
-  it forced or moved nothing. For the page protection, look for
-  `[gc-fromspace-protect] retired_set=` under `PERRY_GC_DIAG=1`.
-- **Loop polls are chosen at compile time.** A program compiled with `PERRY_GC_MOVING_LOOP_POLLS=0`
-  has none, and a loop that only computes then never collects.
-- **A fault on a protected page is always a real stale read**, at any depth. A deeper ring can only
-  find more. If the static checker disagrees, suspect the checker first.
+- **A clean run needs proof that something ran.** It shows something only if collections happened
+  while the value in question was live. Read the exit report.
+- **A fault on a freed cell is always a real use after free.** If the static checker disagrees,
+  suspect the checker first.
 - **Walk up the stack.** The frame that faults often received the stale value from its caller.
-- **A seed repeats exactly only in a program with one thread.** With `perry/thread`, each thread has
-  its own count, and the system decides how they interleave.
-- **Windows has no page protection here.** `=1` acts as `poison`.
+- No runtime check can see a value that was not used again before the program ended.
+
+`scripts/gc/pheap_gate.sh <perry>` runs programs under both checkers, and the sabotage rows that must
+fail. `scripts/gc/gc_repsel_matrix.py` runs the GC programs in each arm of its matrix.
+
+## The static checker {#checker}
+
+`scripts/gc/gc_root_dominance_check.py` reads emitted LLVM IR of a
+shadow-frame build. It reports every collection point that can run between the
+instruction that produces a GC value and the root store that publishes it. An
+unknown call counts as collecting.
+
+No target the compiler emits code for today has shadow frames, so CI runs its
+self-tests only.
+
+`ir-corpus/` holds the `.ll` files of `perry compile --trace llvm`, which writes
+them to `.perry-trace/llvm/`.
+
+```bash
+python3 scripts/gc/gc_root_dominance_check.py ir-corpus --moving-only -v
+```
+
+| mode | finds |
+|---|---|
+| default | a root store that does not dominate a collection point |
+| `--unrooted-allocas` | a value that lives in a plain `alloca` and never gets a root store |
+| `--stale-registers` | a value read from a root and held in a register across a collection point |
+
+`--moving-only` keeps the findings whose window holds a loop poll or a runtime
+helper that can run user code.
+
+It does not see runtime tables and caches, locals in runtime Rust, symbols
+missing from its symbol sets, or a slot the object's layout tells the collector
+to skip. A clean report says nothing about those.
+
+### The symbol sets
+
+`POLL_CAPABLE_RUNTIME` and `ALLOC_RE` match exact emitted symbol names. A name
+codegen does not emit matches nothing and looks like coverage. When you add a
+runtime helper that allocates or can run user code, add it in the same change,
+and confirm the name against emitted IR:
+
+```bash
+grep -ho 'call [^@]*@js_[A-Za-z0-9_.$]*(' ir-corpus/*.ll \
+  | sed -E 's/.*@([A-Za-z0-9_.$]+)\($/\1/' | sort | uniq -c | sort -rn
+```
+
+`--audit-alloc-re`, `--audit-poll-capable` and `--audit-poll-reach` check the
+sets against the runtime's symbols. Nothing checks for a helper that none of
+them can name.
+
+### Accepted findings
+
+`--allowlist FILE` takes a JSON list of known violations. An entry that matches
+nothing fails, an entry suppresses at most its `count`, and an unlisted
+violation fails.

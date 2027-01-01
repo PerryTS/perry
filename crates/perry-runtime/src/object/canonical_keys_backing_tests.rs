@@ -199,8 +199,12 @@ fn every_writer_leaves_the_other_lists_on_a_backing_unchanged() {
                 run_writer(writer, target);
 
                 let label = format!("writer {name} (tip={mutate_tip})");
-                assert_eq!(object_names(tip), strings(&["a", "b", "c"]), "{label}");
-                assert_eq!(object_names(short), strings(&["a", "b"]), "{label}");
+                assert_eq!(
+                    object_names(tip.dup()),
+                    strings(&["a", "b", "c"]),
+                    "{label}"
+                );
+                assert_eq!(object_names(short.dup()), strings(&["a", "b"]), "{label}");
                 let short_keys = short.with_const_ptr(|o| crate::object::object_keys(o));
                 let tip_keys = tip.with_const_ptr(|o| crate::object::object_keys(o));
                 assert_eq!(short_keys.arr(), tip_keys.arr(), "{label}: shape moved");

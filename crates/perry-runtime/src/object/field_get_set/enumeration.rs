@@ -169,17 +169,7 @@ pub extern "C" fn js_object_keys_value(value: f64) -> *mut ArrayHeader {
     // `length`/`name`/`prototype` and static methods are non-enumerable. Backs
     // `Object.keys(C)` / `for (k in C)` (test262 class/elements static-field-*).
     if let Some(class_id) = super::super::class_ref_id(value) {
-        // Static accessors are defined before static fields, so an
-        // enumerable one (#10480) precedes them.
-        let mut names: Vec<String> =
-            crate::object::class_value::class_static_accessor_names(class_id)
-                .into_iter()
-                .filter(|name| {
-                    crate::object::class_value::class_static_own_accessor(class_id, name)
-                        .is_some_and(|(_, enumerable, _)| enumerable)
-                })
-                .collect();
-        names.extend(super::super::class_registry::class_own_enumerable_field_names(class_id));
+        let mut names = crate::object::class_value::class_static_enumerable_names(class_id);
         super::super::descriptors::sort_property_names_ecma(&mut names);
         let arr = crate::array::js_array_alloc(names.len().max(1) as u32);
         let mut out = arr;
@@ -234,6 +224,14 @@ pub extern "C" fn js_object_keys_value(value: f64) -> *mut ArrayHeader {
                 out = crate::array::js_array_push(out, JSValue::string_ptr(key));
             }
             return out;
+        }
+        if super::super::is_es_module_namespace(value) {
+            // EnumerableOwnProperties reads every export's descriptor.
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let ns = scope.root_nanbox_f64(value);
+            super::super::namespace_create::read_namespace_bindings(value, u32::MAX);
+            let ns = JSValue::from_bits(ns.get_nanbox_f64().to_bits());
+            return object_keys_fallback(ns.as_pointer::<ObjectHeader>());
         }
         return object_keys_fallback(ptr as *const ObjectHeader);
     }
@@ -524,15 +522,15 @@ const VISITED_INLINE: usize = 8;
 struct VisitedLevels<'s> {
     inline: [Option<crate::gc::RuntimeHandle<'s>>; VISITED_INLINE],
     len: usize,
-    spill: Vec<crate::gc::RuntimeHandle<'s>>,
+    spill: Option<crate::gc::RootedSlice<'s>>,
 }
 
 impl Default for VisitedLevels<'_> {
     fn default() -> Self {
         Self {
-            inline: [None; VISITED_INLINE],
+            inline: [const { None }; VISITED_INLINE],
             len: 0,
-            spill: Vec::new(),
+            spill: None,
         }
     }
 }
@@ -551,7 +549,9 @@ impl<'s> VisitedLevels<'s> {
             self.inline[self.len] = Some(handle);
             self.len += 1;
         } else {
-            self.spill.push(handle);
+            self.spill
+                .get_or_insert_with(crate::gc::RootedSlice::new)
+                .push(handle);
         }
     }
 
@@ -560,7 +560,7 @@ impl<'s> VisitedLevels<'s> {
     fn as_slice(&self) -> VisitedSlice<'_, 's> {
         VisitedSlice {
             head: &self.inline[..self.len],
-            tail: &self.spill,
+            tail: self.spill.as_deref().unwrap_or(&[]),
         }
     }
 }
@@ -727,6 +727,9 @@ pub extern "C" fn js_object_values_value(value: f64) -> *mut ArrayHeader {
         && let Some(out) = ordinary_keys::own_enumerable_values_of_value(value.to_bits(), false)
     {
         return out;
+    }
+    if let Some(exports) = super::super::deferred_namespace::enumerable_copy(value) {
+        return js_object_values_value(exports);
     }
     let jv = JSValue::from_bits(value.to_bits());
     if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
@@ -946,6 +949,9 @@ pub extern "C" fn js_object_entries_value(value: f64) -> *mut ArrayHeader {
         && let Some(out) = ordinary_keys::own_enumerable_values_of_value(value.to_bits(), true)
     {
         return out;
+    }
+    if let Some(exports) = super::super::deferred_namespace::enumerable_copy(value) {
+        return js_object_entries_value(exports);
     }
     let jv = JSValue::from_bits(value.to_bits());
     if crate::proxy_hooks::proxy_is_proxy(value) != 0 {

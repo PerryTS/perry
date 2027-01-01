@@ -38,7 +38,7 @@ Usage
     python3 scripts/gc/gc_root_dominance_check.py .perry-trace/llvm --moving-only
 
 The WASI platform emits every root store in the `@js_shadow_slot_bind`
-call form; native targets use the statepoint mode.
+call form; native targets have no root records (the collector scans the stack).
 `PERRY_GC_MOVING_LOOP_POLLS=1` is what puts `js_gc_loop_safepoint` in the IR,
 which is what the `MOVING` classification keys on.
 
@@ -726,6 +726,40 @@ def codegen_birth_bodies():
         for m in re.finditer(r'publish\(\s*ctx,\s*(\w+),.*?r#"(.*?)"#', src, re.S):
             if m.group(1) in names:
                 bodies[names[m.group(1)]] = m.group(2)
+        bodies.update(_bodies_published_by_parameter(src, names))
+    return bodies
+
+
+def _bodies_published_by_parameter(src, names):
+    """Helpers whose builder takes the name to publish as a parameter.
+
+    `fn build(ctx, helper: &str, ..)` with `publish(ctx, helper, ..)` defines
+    every constant its callers pass. The body is the raw LLVM text of the
+    builder and of the argument-free functions it takes text from.
+    """
+    fns = {
+        m.group(1): (m.group(2), m.group(3))
+        for m in re.finditer(
+            r"^(?:pub(?:\([^)]*\))? )?fn (\w+)\((.*?)\)[^{;]*\{\n(.*?)^\}",
+            src, re.S | re.M)
+    }
+
+    def raw(text):
+        return "\n".join(re.findall(r'r#"(.*?)"#', text, re.S))
+
+    bodies = {}
+    for builder, (params, body) in fns.items():
+        published = re.search(r"\bpublish\(\s*ctx,\s*(\w+),", body)
+        if not published or f"{published.group(1)}: &str" not in params:
+            continue
+        text = raw(body) + "".join(
+            raw(fns[callee][1])
+            for callee in re.findall(r"\b(\w+)\(\)", body) if callee in fns)
+        if not text:
+            continue
+        for const in re.findall(rf"\b{builder}\(\s*ctx,\s*(\w+),", src):
+            if const in names:
+                bodies[names[const]] = text
     return bodies
 
 
@@ -779,16 +813,19 @@ _EXTERN_C_FN_RE = re.compile(r'extern\s+"C(?:-unwind)?"\s+fn\s+(js_\w+)')
 # macro family should fail loudly rather than silently.
 _MACRO_ITEM_OPEN_RE = re.compile(r'^(?:\w+::)*\w+!\s*[({]')
 _MACRO_ITEM_INLINE_RE = re.compile(
-    r'^(?:\w+::)*\w+!\s*[({]\s*(js_\w+)\s*(?:=>|[,)])')
+    r'^(?:\w+::)*\w+!\s*[({]\s*(js_\w+)\s*(?:=>|=(?!=)|[,)])')
 # Export declarations can put a receiver-kind token before a literal fn.
 # Read the declaration shape rather than listing the seven generated names.
 _MACRO_ITEM_FN_RE = re.compile(
     r'(?m)^(?:\w+::)*\w+!\s*[({]\s*(?:\w+\s*,\s*)?fn\s+(js_\w+)\s*\(')
-_MACRO_ITEM_ARG_RE = re.compile(r'^[ \t]+(js_\w+)\s*(?:=>|[,)])')
+_MACRO_ITEM_ARG_RE = re.compile(r'^[ \t]+(js_\w+)\s*(?:=>|=(?!=)|[,)])')
 # A checked/body declaration names two exports, with the shared operation
 # after '='. Recognize its syntax, independent of the macro or method name.
 _MACRO_ITEM_PAIR_RE = re.compile(
     r'^[ \t]*(js_\w+)\s*/\s*(js_\w+)\s*=')
+# A row of an export list handed to a consumer macro: the symbol as an
+# identifier, then the JavaScript name as a string.
+_MACRO_ROW_RE = re.compile(r'(?m)^[ \t]+\((js_\w+),\s*"\w+",')
 
 # The runtime crates that export the C-ABI surface perry-codegen calls.
 SYMBOL_ROOTS = (
@@ -796,7 +833,30 @@ SYMBOL_ROOTS = (
     # The default stdlib archive bundles this provider after zlib's move out
     # of perry-stdlib. --verify-symbols found 47 otherwise invisible exports.
     "crates/perry-ext-zlib/src",
+    # So does it these three (`perry-stdlib-static`'s dependencies).
+    "crates/perry-ext-http/src", "crates/perry-ext-net/src",
+    "crates/perry-ext-ws/src",
 )
+
+# One export per member of a Node module, named from a table at build time: no
+# source spells the names, so they are known by their form. The templates are
+# the builder's; if one changes there, its family is unseen again.
+_NATIVE_EXPORT_SOURCE = "crates/perry-dispatch/src/native_callable_exports.rs"
+_NATIVE_EXPORT_FAMILIES = ("js_native_export", "js_native_value")
+
+
+def table_generated_symbols(names, source=_NATIVE_EXPORT_SOURCE):
+    """The members of `names` that the native export table generates."""
+    try:
+        with open(source, encoding="utf-8") as fh:
+            code = fh.read()
+    except OSError:
+        return set()
+    families = [f for f in _NATIVE_EXPORT_FAMILIES if f'"{f}_{{}}_{{}}"' in code]
+    if not families:
+        return set()
+    form = re.compile(rf"(?:{'|'.join(families)})_(?:[0-9a-f]{{2}})+_(?:[0-9a-f]{{2}})+\Z")
+    return {name for name in names if form.match(name)}
 
 
 def _macro_declaration_code(text):
@@ -808,12 +868,15 @@ def _macro_declaration_code(text):
 def _macro_defined_symbols(text):
     """`js_*` names passed to an ITEM-POSITION macro invocation in `text`.
 
-    Three shapes occur in the tree, and all three define real exports:
+    These shapes occur in the tree, and all of them define real exports:
       regex_value!(js_string_replace_regex_fn, false);
       wasm_export_call_shim!(js_wasm_export_call_0);
       two_operand_value_entry!(
           /// doc
           js_path_basename_ext_value => super::js_path_basename_ext, ..);
+      concat_parts_fixed_entry! {
+          js_string_concat_parts_2 = 2,
+      }
     """
     out, lines, i = set(_MACRO_ITEM_FN_RE.findall(_macro_declaration_code(text))), _macro_declaration_code(text).split("\n"), 0
     while i < len(lines):
@@ -841,6 +904,8 @@ def _macro_defined_symbols(text):
                 break
         else:
             i += 1
+    if "macro_rules!" in text:
+        out.update(_MACRO_ROW_RE.findall(text))
     return out
 
 
@@ -1221,10 +1286,12 @@ def verify_symbols_against_archives(archives, roots=SYMBOL_ROOTS):
         return 2
     print(f"=== verify-symbols: read with {reader}")
     scanner = runtime_symbols(roots)
-    unseen = sorted(nm - scanner)
+    table = table_generated_symbols(nm)
+    unseen = sorted(nm - scanner - table)
     macro = macro_generated_symbols(roots)
     print(f"=== verify-symbols: nm defines {len(nm)}, scanner sees "
-          f"{len(scanner)} ({len(macro)} of them macro-generated)")
+          f"{len(scanner)} ({len(macro)} of them macro-generated), "
+          f"{len(table)} come from the native export table")
     if unseen:
         print(f"error: {len(unseen)} symbol(s) the archives DEFINE that the "
               "scanner cannot see. Every consumer of `runtime_symbols` is "
@@ -1659,9 +1726,8 @@ def is_collecting(callee):
 # Measured on the gate corpus at the commit that added these six names: 55
 # `--stale-registers` uses have an emitted property-GET helper in their window
 # and 31 of them classified `MOVING: no`, so `--moving-only` dropped all 31 —
-# including the shape that faults deterministically under
-# `PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_PROTECT_FROMSPACE_DEPTH=800` at zod's
-# `clone`. The protector and the checker disagreed and the checker was wrong.
+# including a shape at zod's `clone` that faults deterministically when run.
+# The run and the checker disagreed and the checker was wrong.
 #
 # The premise for each addition is the SAME premise the set already grants
 # `js_object_get_field_by_name`: it runs a user getter through a transmuted
@@ -4631,9 +4697,8 @@ __SAFEPOINT__
 
 # The property-GET window, both directions.
 #
-# This is the shape at which `--stale-registers` and
-# `PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_PROTECT_FROMSPACE_DEPTH=800`
-# disagreed at zod's `clone(schema, def, params)`: the protector faulted
+# This is the shape at which `--stale-registers` and a run under from-space
+# protection disagreed at zod's `clone(schema, def, params)`: the run faulted
 # deterministically, the checker classified the window `MOVING: no`, and
 # `--moving-only` — the arm `gc-root-dominance.yml` gates on — dropped it. The
 # checker was the wrong one. `POLL_CAPABLE_RUNTIME` held
@@ -4747,9 +4812,7 @@ entry.0:
 #
 # Everything above this line reads the SHADOW-STACK lowering. Since #7370 that
 # is not the lowering that ships on any target whose frames the runtime can
-# walk, and `gc_root_dominance_corpus.sh` says so in a paragraph that ends
-# "teaching the checker to read relocation bundles is a separate change". This
-# is that change (#7663).
+# walk. This mode reads the relocation bundles of the native one (#7663).
 #
 # ## What replaces the bind
 #
@@ -7329,7 +7392,7 @@ entry.0:
                   "and routes a Proxy to js_proxy_get (:84), so a register held "
                   "across it MUST classify MOVING and survive --moving-only. "
                   f"Got {pget_moving!r}. This is the shape that faults under "
-                  "PERRY_GC_PROTECT_FROMSPACE_DEPTH=800 at zod's `clone` while "
+                  "under from-space protection at zod's `clone` while "
                   "the checker called the window non-moving; a gate that cannot "
                   "see a live bug is the failure mode this whole file exists "
                   "to avoid.", file=sys.stderr)
@@ -8222,8 +8285,8 @@ def main():
                     help="check the NATIVE (RS4GC) root lowering instead: "
                          "report every register naming a GC object that is USED "
                          "below a `gc.statepoint` without being the relocated "
-                         "value (#7663). Needs a corpus emitted with "
-                         "`gc_root_dominance_corpus.sh --lowering native`; the "
+                         "value (#7663). Needs IR after the RS4GC "
+                         "rewrite; the "
                          "shadow corpus has no statepoints and is refused.")
     ap.add_argument("--min-statepoints", type=int, default=1, metavar="N",
                     help="with --statepoints, fail unless at least N safepoints "
@@ -8419,8 +8482,8 @@ def main():
         if n_sp < ns.min_statepoints:
             print(f"error: {n_sp} gc.statepoint(s) in the corpus, need at least "
                   f"{ns.min_statepoints}. Either this is the SHADOW corpus "
-                  "(regenerate with `gc_root_dominance_corpus.sh --lowering "
-                  "native`), or the RS4GC rewrite did not run. A clean verdict "
+                  "(take the IR of the native lowering), "
+                  "or the RS4GC rewrite did not run. A clean verdict "
                   "over zero safepoints is a statement about nothing.",
                   file=sys.stderr)
             return 2

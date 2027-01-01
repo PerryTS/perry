@@ -40,6 +40,7 @@ pub mod facts;
 mod file_source;
 pub use file_source::FileSource;
 pub mod layouts;
+pub mod pheap_classes;
 pub mod shape_record;
 pub mod snap_image;
 pub mod snap_image_read;
@@ -365,6 +366,8 @@ pub const AGENT_PTR_STACK_LIMIT: usize = 2;
 /// `tls_hot::HotTls::agent_ptrs` (Apple aarch64 TSD path; LP64): the first
 /// inline value, behind fixed-size fields only.
 pub const HOT_TLS_AGENT_PTRS_OFFSET: usize = 104;
+/// `tls_hot::HotTls::pheap_states` (Apple aarch64 TSD path; LP64).
+pub const HOT_TLS_PHEAP_STATES_OFFSET: usize = 72;
 
 /// `closure::ClosureHeader` (LP64): the u32 capture count at 0, the ShapeId
 /// at 4 (the same word as `ObjectHeader`), the function's
@@ -471,6 +474,9 @@ pub const GC_TYPE_BUFFER_UINT8ARRAY: u8 = 0x40;
 /// type byte carries `BYTES_TYPE_VIEW` too). Emitted DataView accessors
 /// (`lower_call/dataview_intrinsic.rs`) admit exactly this brand.
 pub const GC_TYPE_BUFFER_DATA_VIEW: u8 = 0x4d;
+/// `gc::GC_TYPE_DATE_CELL`: a `Date`. An emitted setter call tests it before its
+/// arguments (`property_get/read_first.rs`).
+pub const GC_TYPE_DATE_CELL: u8 = 17;
 /// `gc::GC_TYPE_BUFFER_ARRAY_BUFFER`: an `ArrayBuffer` owner. An emitted
 /// DataView `buffer` read answers a view's owner of exactly this type
 /// (`property_get/data_view_named.rs`).
@@ -1279,6 +1285,10 @@ pub const METHOD_SITE_BY_NAME: u64 = 0x7FFC_0000_0000_0010;
 /// `bits | 2 == METHOD_SITE_BY_NAME_DIRECT` tests for either by-name answer.
 pub const METHOD_SITE_BY_NAME_DIRECT: u64 = 0x7FFC_0000_0000_0012;
 const _: () = assert!(METHOD_SITE_BY_NAME | 2 == METHOD_SITE_BY_NAME_DIRECT);
+/// Set in the site operand of a call half, or in the dispatch id of a by-name
+/// spread call, whose method was read before the
+/// arguments. Neither a site number nor a dispatch id has it.
+pub const METHOD_SITE_LOOKED_UP: u64 = 1 << 63;
 /// What a native handle's method dispatcher returns when it ran no method: the
 /// receiver has none of that name, or is no handle it knows. A method that ran
 /// may return `undefined`. In the same never-a-value namespace.
@@ -1600,8 +1610,8 @@ mod call_entry_layout_tests {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WasmEhCheckpoint {
     pub handles: u64,
-    pub shadow_frame_top: u64,
-    pub shadow_len: u64,
+    /// The birth number of the next self-naming list (`gc/roots/held_list.rs`).
+    pub held_lists: u64,
     pub async_context: u64,
     pub temp_roots: u64,
     pub pump: u64,

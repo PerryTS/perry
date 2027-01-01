@@ -29,7 +29,7 @@ fi
 
 # Kernels excluded from the gate, one `name:reason` per line. An entry that
 # names a kernel which no longer exists FAILS below — the same rule
-# `scripts/gc/gc_root_dominance_allowlist.json` uses, so a fixed kernel cannot keep
+# `scripts/gc/gc_root_dominance_check.py` uses, so a fixed kernel cannot keep
 # its exemption by inertia.
 #
 # EMPTY IS THE INTENDED STEADY STATE. `promise_all_chains` was the only entry;
@@ -99,7 +99,7 @@ fi
 # detail — CLAUDE.md is explicit, and node patch releases change observable
 # output (error-message text, `v8` heap fields). Every kernel here is diffed
 # byte for byte against this node, so a mismatched one silently turns the
-# comparison into a different experiment. `scripts/gc/gc_repsel_matrix.sh` refuses
+# comparison into a different experiment. `scripts/gc/gc_repsel_matrix.py` refuses
 # on the same grounds; do the same rather than quietly measuring the wrong pin.
 if [[ -f "$ROOT/.node-version" ]]; then
   pinned_node="$(tr -d '[:space:]' < "$ROOT/.node-version")"

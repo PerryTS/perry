@@ -125,6 +125,8 @@ pub(crate) use deep_equal::{Mode as DeepEqualMode, deep_equal};
 mod formatting;
 mod function_definition;
 pub(crate) use formatting::custom_inspect_params;
+#[cfg(target_family = "wasm")]
+pub(crate) use formatting::{begin_default_lengths, stylize_text};
 pub(crate) use formatting::{
     format_primitive_json, inspect_table_cell, install_json_format, retire_inspect_runs,
     retire_inspect_settings, rooted_array, scan_inspect_runs_mut,
@@ -245,8 +247,8 @@ pub(crate) use console::{test_console_log_singleton, test_set_console_log_single
 
 #[cfg(test)]
 pub(crate) use globals::{
-    test_clear_queued_jobs, test_queued_microtask_snapshot, test_seed_queued_job_owner,
-    test_seed_queued_microtask, test_seed_queued_microtask_previous_context,
+    test_clear_queued_jobs, test_seed_queued_job_owner, test_seed_queued_microtask,
+    test_seed_queued_microtask_previous_context,
 };
 
 pub(crate) use globals::{clone_with_transfers, js_structured_clone_with_options};

@@ -2358,6 +2358,11 @@ pub(crate) enum Presence {
     /// (`Cons::NotObjectProto`): not `%Object.prototype%`, while the global
     /// holds the intrinsic constructor.
     NotObjectProto,
+    /// Rule PROTO-EQ: `ns.getPrototypeOf(local) === Object.prototype` true
+    /// (`Cons::PlainProto`): no value whose [[Prototype]] is surely another
+    /// object, while `ns.getPrototypeOf` is the intrinsic function and the
+    /// global `Object` holds the intrinsic constructor.
+    PlainProto(crate::model::BuiltinNs),
     /// Rule NOT-ERROR: `local instanceof Error` failed, the bare global
     /// name (`Cons::NotInstance`): no value whose prototype chain surely
     /// reaches `%Error.prototype%`, while the global holds the intrinsic

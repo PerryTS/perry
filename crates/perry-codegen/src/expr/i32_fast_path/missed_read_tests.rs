@@ -58,7 +58,7 @@ fn slot_reads_into(f: &str, before: &str, after: &str) -> usize {
         .filter(|v| {
             // A slot that may hold a pointer is loaded as one (`%v.rs4p`).
             f.contains(&format!("{v} = load double, ptr "))
-                || f.contains(&format!("{v}.rs4p = load ptr addrspace(1), ptr "))
+                || f.contains(&format!("{v}.xnr = load i64, ptr "))
         })
         .count()
 }

@@ -84,7 +84,8 @@ pub extern "C" fn js_object_define_properties(target: f64, properties: f64) -> f
         let key_count = name_count + symbols.as_ref().map(length_of).unwrap_or(0);
         // Per-key work runs in its own scope; only the finished record is
         // pushed into `scope`, so records sit back to back from `base`.
-        let base = crate::gc::runtime_handle_stack_len();
+        let records = crate::gc::StackRoots::new();
+        let base = records.base();
         let mut entries = 0usize;
         for index in 0..key_count {
             let words = {
@@ -139,7 +140,7 @@ pub extern "C" fn js_object_define_properties(target: f64, properties: f64) -> f
             };
             // No allocation between reading the words and rooting them.
             for word in words {
-                scope.root_nanbox_u64(word);
+                records.push_nanbox_u64(word);
             }
             entries += 1;
         }
@@ -255,7 +256,9 @@ pub extern "C" fn js_object_set_prototype_of(obj_value: f64, proto: f64) -> f64 
     if crate::object::obj_value_no_extend(obj_value) {
         let current = js_object_get_prototype_of(obj_value);
         if current.to_bits() != proto_bits {
-            throw_object_type_error(b"#<Object> is not extensible");
+            let noun = crate::error::object_display_name(obj_value)
+                .unwrap_or_else(|| "#<Object>".to_string());
+            crate::collection_iter::throw_type_error(&format!("{noun} is not extensible"));
         }
         return obj_value;
     }

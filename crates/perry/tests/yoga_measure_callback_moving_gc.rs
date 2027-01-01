@@ -26,17 +26,13 @@
 //! — an allocation, hence a possible copying minor — so the `width` read could
 //! move the result object and the `height` read would dereference from-space.
 //!
-//! The knobs matter. `PERRY_GC_FORCE_EVACUATE` is read only on the MINOR path,
-//! so this fixture must create real allocation pressure inside the callback
-//! rather than call `gc()`; a `gc()`-driven probe here is a full mark-sweep that
-//! moves nothing and would pass against both bugs.
-//! `PERRY_GC_PROTECT_FROMSPACE` then makes a stale *use* fault at the point of
-//! use instead of silently reading a stale copy that happens to still be intact.
-//! It must be paired with `PERRY_GC_INSTRUMENTS=1` on the COMPILE step: the
-//! instruments are in `default` features but the auto-optimize rebuild drops
-//! them, and a binary without them aborts at startup rather than running with a
-//! dead instrument. Both arms of this test's sabotage check abort identically if
-//! that is forgotten, which reads exactly like a proven sabotage.
+//! The heap does not move any more, so what the test asks today is whether the
+//! callbacks and their results are found while the layout pass alone holds them.
+//! The run is a GC stress run (`support/gc_stress.rs`): what is not found is
+//! freed and poisoned at the next birth.
+
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -77,7 +73,7 @@ import {
 
 const C_HEIGHT = 3
 
-// Real allocation pressure, because PERRY_GC_FORCE_EVACUATE only arms minors.
+// Allocates inside the callback: every birth of a stress run collects.
 function churn(n) {
   let sink = null
   for (let i = 0; i < n; i++) {
@@ -146,13 +142,6 @@ fn measure_callbacks_survive_an_evacuating_minor_mid_layout() {
         .arg("-o")
         .arg(&output)
         .env("PERRY_RUNTIME_DIR", runtime_dir())
-        // The instruments live in perry-runtime's `default` features, but the
-        // auto-optimize rebuild PRUNES them unless an instrument knob (or this
-        // flag) is set at COMPILE time. Without it the binary aborts at startup
-        // the moment `PERRY_GC_PROTECT_FROMSPACE` is set at run time — which is
-        // deliberate: an instrument that silently did nothing would turn this
-        // gate green against both bugs.
-        .env("PERRY_GC_INSTRUMENTS", "1")
         .output()
         .expect("run perry compile");
     assert!(
@@ -164,8 +153,7 @@ fn measure_callbacks_survive_an_evacuating_minor_mid_layout() {
 
     let run = Command::new(&output)
         .current_dir(root)
-        .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .env("PERRY_GC_PROTECT_FROMSPACE", "1")
+        .envs(gc_stress::ENV)
         .output()
         .expect("run compiled binary");
     let stdout = String::from_utf8_lossy(&run.stdout);
@@ -191,4 +179,5 @@ fn measure_callbacks_survive_an_evacuating_minor_mid_layout() {
         "every leaf must report the height its own measure callback returned\n\
          stdout:\n{stdout}\nstderr:\n{stderr}"
     );
+    gc_stress::assert_ran(&stderr, "yoga layout");
 }

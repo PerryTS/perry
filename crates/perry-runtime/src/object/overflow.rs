@@ -629,6 +629,11 @@ unsafe fn reserve(obj: *mut ObjectHeader) -> *mut Table {
 #[inline(always)]
 pub(crate) unsafe fn append_plain(t: *mut Table, key: u64, hash: u64, value: u64) {
     let slot = (*t).length;
+    // No log entry: the room behind the length holds what the memory held before, no slot.
+    #[cfg(test)]
+    if crate::pheap::cmark::sabotaged2(crate::pheap::cmark::S2_RAISELOGS) {
+        crate::gc::satb_pre_store(value_at(t, slot));
+    }
     // GC_STORE_AUDIT(BARRIERED): new entry's key atom; the resolved-slot barrier below covers it.
     *key_at(t, slot) = key;
     // GC_STORE_AUDIT(BARRIERED): new entry's value word; the resolved-slot barrier below covers it.
@@ -818,6 +823,39 @@ pub(crate) unsafe fn entry_attrs(keys: *const ArrayHeader, slot: u32) -> u8 {
 pub(crate) unsafe fn visit_slots(t: *mut Table, mut visit: impl FnMut(*mut u64)) {
     for i in 0..(*t).length {
         visit(key_at(t, i));
+        if *attrs_at(t, i) & SLOT_REF == 0 {
+            visit(value_at(t, i));
+        }
+    }
+}
+
+/// The two runs that hold every slot [`visit_slots`] visits, as addresses: the values and
+/// the keys of the entries. A value that is a slot number (`SLOT_REF`) lies in its run and
+/// names nothing: the number is boxed as an internal word.
+pub(crate) unsafe fn cmark_columns(user: usize) -> ((usize, usize), (usize, usize)) {
+    let t = user as *const Table;
+    let column = |first: *mut u64| (first as usize, first as usize + (*t).length as usize * 8);
+    (column(values(t)), column(keys_ptr(t)))
+}
+
+/// [`visit_slots`] for the slots with an address in `[lo, hi)`: the work is
+/// the entries of that range, whatever the length of the table.
+pub(crate) unsafe fn visit_slots_within(
+    t: *mut Table,
+    (lo, hi): (usize, usize),
+    mut visit: impl FnMut(*mut u64),
+) {
+    let entries = |column: *mut u64| {
+        let entry = |at: usize| {
+            let i = at.saturating_sub(column as usize).div_ceil(8);
+            i.min((*t).length as usize) as u32
+        };
+        entry(lo)..entry(hi)
+    };
+    for i in entries(key_at(t, 0)) {
+        visit(key_at(t, i));
+    }
+    for i in entries(value_at(t, 0)) {
         if *attrs_at(t, i) & SLOT_REF == 0 {
             visit(value_at(t, i));
         }

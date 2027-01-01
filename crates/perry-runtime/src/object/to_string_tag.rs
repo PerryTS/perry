@@ -84,7 +84,7 @@ pub fn fetch_handle_property(addr: usize, name: &str, key: &[u8]) -> crate::valu
     }
     let key = crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32);
     let key = crate::value::js_nanbox_string(key as i64);
-    let receiver = f64::from_bits(crate::value::HANDLE_TAG | addr as u64);
+    let receiver = f64::from_bits(crate::value::JSValue::handle(addr).bits());
     let value = crate::proxy::js_reflect_get_with_explicit_receiver(
         prototype.get_nanbox_f64(),
         key,

@@ -116,13 +116,14 @@ pub(super) fn destroy_streams(session: i64, error: Option<f64>, code: Option<u32
     let error = scope.root_nanbox(error.unwrap_or(f64::from_bits(TAG_UNDEFINED)));
     let mut streams = Vec::new();
     iter_handle_ids_of::<Http2StreamHandle, _>(|id| {
-        if get_handle::<Http2StreamHandle>(id)
-            .is_some_and(|stream| stream.session_handle == session && stream.exchange.is_some())
+        if let Some(stream) = get_handle::<Http2StreamHandle>(id)
+            .filter(|stream| stream.session_handle == session && stream.exchange.is_some())
         {
-            streams.push(id);
+            streams.push((stream.id, id));
         }
     });
-    for stream in streams {
+    streams.sort_unstable();
+    for (_, stream) in streams {
         // The refusal of a program can be a number, which is a code.
         let number = numeric_value(error.get()).map(|code| code as u32);
         let error = number.is_none().then_some(error.get());
@@ -239,8 +240,7 @@ pub unsafe extern "C" fn js_node_http2_connect(
             true => options_f64,
             false => f64::from_bits(JsValue::UNDEFINED.bits()),
         });
-        let authority = jsvalue_to_owned_string(authority_f64)
-            .unwrap_or_else(|| "http://localhost:80".to_string());
+        let authority = authority_text(authority_f64, options.get());
         let secure = authority.starts_with("https:");
         let (host, port, host_port) = parse_authority(&authority);
         // A bad option throws, so the session does not exist yet.
@@ -258,6 +258,9 @@ pub unsafe extern "C" fn js_node_http2_connect(
             context: perry_ext_net::ClientContext::read(options.get()),
             custom_identity: judged,
         });
+        let most_origins = super::origin_frames::most_origins(options.get());
+        let server_name = tls.as_ref().map_or("", |tls| tls.servername.as_str());
+        let origins = super::origin_frames::OriginSet::of_client(server_name, most_origins);
         let local_server_handle = h2_listening_server_for_authority(&host_port).unwrap_or(0);
         let mut listeners = HashMap::new();
         if callback.get() != 0 {
@@ -299,6 +302,7 @@ pub unsafe extern "C" fn js_node_http2_connect(
             identity_callback: closure_arg(Some(identity.get())),
             turnloop_conn: 0,
             destroy_error: f64::from_bits(TAG_UNDEFINED),
+            origins,
         });
 
         // Both schemes go on the loop, so concurrent `session.request()` calls are
@@ -356,6 +360,64 @@ unsafe fn client_servername(options: f64) -> Option<String> {
 /// `(host, port, host:port)` for an `http2.connect` authority.
 ///
 /// The default port follows the SCHEME: 443 for `https:`, 80 for `http:`.
+/// The URL that `authority` names. Throws for a protocol that is neither of the
+/// two that Node opens a socket for.
+fn authority_text(authority: f64, options: f64) -> String {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let options = scope.root_nanbox(options);
+    let object = scope.root_nanbox(authority);
+    let read = |of: &perry_ffi::TransientRootedNanbox, name: &str| {
+        let value = JsValue::from_bits(of.get().to_bits());
+        value
+            .is_pointer()
+            .then(|| perry_ffi::object_field_by_name(value, name))
+            .and_then(|value| match value.is_number() {
+                true => Some(value.to_number().to_string()),
+                false => jsvalue_to_owned_string(f64::from_bits(value.bits())),
+            })
+            .filter(|text| !text.is_empty())
+    };
+    let text = jsvalue_to_owned_string(authority);
+    let given = match &text {
+        Some(text) => scheme_of(text).map(str::to_ascii_lowercase),
+        None => read(&object, "protocol"),
+    };
+    let protocol = given
+        .clone()
+        .or_else(|| read(&options, "protocol"))
+        .unwrap_or_else(|| "https:".to_string());
+    if !matches!(protocol.as_str(), "http:" | "https:") {
+        perry_ffi::throw_with_code(
+            &format!("protocol \"{protocol}\" is unsupported."),
+            "ERR_HTTP2_UNSUPPORTED_PROTOCOL",
+            perry_ffi::ErrorKind::Error,
+        );
+    }
+    if let Some(text) = text {
+        return text;
+    }
+    let host = read(&object, "hostname")
+        .or_else(|| read(&object, "host"))
+        .unwrap_or_else(|| "localhost".to_string());
+    let host = match host.contains(':') && !host.starts_with('[') {
+        true => format!("[{host}]"),
+        false => host,
+    };
+    let default = if given.as_deref() == Some("http:") {
+        "80"
+    } else {
+        "443"
+    };
+    let port = read(&object, "port").unwrap_or_else(|| default.to_string());
+    format!("{protocol}//{host}:{port}")
+}
+
+/// The scheme of a URL with its colon.
+fn scheme_of(url: &str) -> Option<&str> {
+    let end = url.find("://")? + 1;
+    Some(&url[..end])
+}
+
 pub(crate) fn parse_authority(authority: &str) -> (String, u16, String) {
     let default_port = if authority.starts_with("https://") {
         443
@@ -478,6 +540,7 @@ pub(crate) mod tests {
             identity_callback: 0,
             turnloop_conn,
             destroy_error: f64::from_bits(TAG_UNDEFINED),
+            origins: Default::default(),
         }
     }
 

@@ -307,6 +307,10 @@ pub(crate) fn link_parent(value: f64, parent: f64) -> f64 {
             dispatch(module.as_ptr(), module.len(), name.as_ptr(), name.len(), &proto.get_nanbox_f64(), 1);
         }
     }
+    if (module, name) == ("http", "Agent") {
+        let agent = crate::value::js_nanbox_get_pointer(ctor.get_nanbox_f64()) as usize;
+        crate::closure::closure_set_dynamic_prop(agent, "defaultMaxSockets", f64::INFINITY);
+    }
     if let Some(parent_value) = native_parent(module, name) {
         let parent = scope.root_nanbox_f64(parent_value());
         if module == "crypto" && matches!(name, "Hash" | "Hmac") {
@@ -507,11 +511,8 @@ extern "C" fn own_static_thunk(
     // argument cells to the collector rather than copying unrooted doubles.
     let args = [a, b, c, d, e].map(std::cell::UnsafeCell::new);
     let argument_scope = crate::gc::RuntimeHandleScope::new();
-    for arg in &args {
-        unsafe {
-            argument_scope.root_nanbox_cell(arg);
-        }
-    }
+    // SAFETY: the cells outlive the guard.
+    let argument_roots = unsafe { argument_scope.root_cells(&args) };
     let result = crate::exception::catch_thrown(|| unsafe {
         let dispatch: crate::value::JsNativeNetDispatchFn = std::mem::transmute(ptr);
         dispatch(
@@ -521,6 +522,7 @@ extern "C" fn own_static_thunk(
             args.len(),
         )
     });
+    drop(argument_roots);
     drop(argument_scope);
     match result {
         Ok(value) => value,

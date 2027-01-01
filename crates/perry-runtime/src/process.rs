@@ -27,7 +27,7 @@ pub(crate) use env_misc::run_process_exit_sequence;
 pub(crate) use env_misc::{
     exit_after_current_thread_collection_teardown, exit_without_exit_listeners,
     memory_usage_rss_info, process_env_delete_field, process_env_get_field, process_env_has_field,
-    process_env_set_field, refresh_process_env, run_fatal_exit_sequence,
+    process_env_set_field, process_env_takes_store, refresh_process_env, run_fatal_exit_sequence,
     scan_process_env_cache_roots_mut,
 };
 pub(crate) mod finalization;
@@ -546,6 +546,8 @@ pub(crate) unsafe extern "C" fn js_set_process_args(
     }
     #[cfg(not(unix))]
     let _ = (argc, argv);
+    #[cfg(windows)]
+    crate::eh::refuse_closed_descriptors();
 }
 
 /// The host process's raw arguments: the generated `main`'s argv when it

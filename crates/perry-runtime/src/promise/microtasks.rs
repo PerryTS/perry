@@ -361,20 +361,6 @@ pub(super) fn test_set_running_jobs(frames: &[(*mut Promise, ClosurePtr, f64, *m
     });
 }
 
-#[cfg(test)]
-pub(super) fn test_running_job(index: usize) -> Option<(usize, usize, u64, usize)> {
-    RUNNING_JOBS.with(|jobs| {
-        jobs.borrow().get(index).map(|j| {
-            (
-                j.promise as usize,
-                j.callback as usize,
-                j.value.to_bits(),
-                j.next as usize,
-            )
-        })
-    })
-}
-
 /// Whether this thread is already executing a microtask pump, including its
 /// rejection and timer phases. Used by the event-path profiler.
 #[inline(always)]
@@ -828,6 +814,14 @@ pub(crate) fn empty_checkpoint_eligible_for_test() -> bool {
 }
 
 fn finish_gc_boundary() {
+    collect_at_gc_boundary();
+    // A native release the boundary ran can throw, and the loop may end here.
+    if crate::node_submodules::diagnostics::uncaught_work_pending() {
+        crate::node_submodules::diagnostics_channel_drain_uncaught();
+    }
+}
+
+fn collect_at_gc_boundary() {
     let outermost = MICROTASK_RUN_DEPTH.with(|depth| depth.get().pump) == 1;
     let _burst_boundary = outermost.then(crate::gc::allocation_pacing::BurstBoundaryGuard::enter);
     if !(crate::gc::gc_moving_safepoint_enabled() && outermost) {
@@ -1316,9 +1310,8 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     // before the context switch and the hooks, which can
                     // collect; the popped entry is no longer a scanned root.
                     let scope = crate::gc::RuntimeHandleScope::new();
-                    if let Some(state) = crate::async_hook_slots::resource_state::get(async_id) {
-                        scope.root_raw_mut_ptr(state);
-                    }
+                    let _state = crate::async_hook_slots::resource_state::get(async_id)
+                        .map(|state| scope.root_raw_mut_ptr(state));
                     let outer_handle = scope.root_raw_mut_ptr(outer);
                     let inner_handle = scope.root_nanbox_f64(inner);
                     enter_microtask_context(context);

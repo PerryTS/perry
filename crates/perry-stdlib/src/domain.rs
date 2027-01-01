@@ -13,6 +13,11 @@ const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
 
 #[derive(Default)]
 struct DomainPayload;
+/// No state.
+impl perry_runtime::native_payload::Payload for DomainPayload {
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Leaf;
+}
 
 static DOMAIN_FAMILY: NativePayloadFamily = NativePayloadFamily {
     class_id: perry_runtime::native_class_ids::DOMAIN,
@@ -119,9 +124,9 @@ fn scan_domain_roots_mut(visitor: &mut perry_runtime::gc::RuntimeRootVisitor<'_>
     });
 }
 
-unsafe fn collect_array_args(args: *const ArrayHeader) -> Vec<f64> {
+unsafe fn collect_array_args(args: *const ArrayHeader) -> perry_runtime::gc::HeldValues {
     if args.is_null() {
-        return Vec::new();
+        return perry_runtime::gc::HeldValues::new();
     }
     (0..js_array_length(args))
         .map(|i| perry_runtime::array::js_array_get_f64(args, i))
@@ -160,7 +165,7 @@ fn active_stack_value() -> f64 {
     let values = ACTIVE_DOMAINS.with(|stack| stack.borrow().clone());
     let values = scope.root_nanbox_f64_slice(&values);
     let mut array = scope.root_nanbox_f64(js_nanbox_pointer(perry_runtime::realm_decl! { birth perry_runtime::array::realm_array_alloc(0, perry_runtime::array::ArrayElements::Scalars, false); realm { "node:domain._stack"; "node:domain.default._stack"; } } as i64));
-    for domain in values {
+    for domain in values.iter() {
         let next = js_array_push_f64(
             js_nanbox_get_pointer(array.get_nanbox_f64()) as *mut ArrayHeader,
             domain.get_nanbox_f64(),
@@ -256,7 +261,7 @@ unsafe fn emit_domain_event(domain: f64, event: &str, args: &[f64]) -> bool {
         event.as_ptr(),
         event.len() as u32,
     ) as i64);
-    let mut call_args = Vec::with_capacity(args.len() + 1);
+    let mut call_args = perry_runtime::gc::HeldValues::with_capacity(args.len() + 1);
     call_args.push(event_value);
     call_args.extend(perry_runtime::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args));
     perry_runtime::value::js_is_truthy(event_method(domain.get_nanbox_f64(), b"emit", &call_args))

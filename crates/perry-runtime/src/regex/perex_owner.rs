@@ -409,7 +409,7 @@ impl<'scope> GcProgram<'scope> {
 
     /// This program's registered root, which survives consuming the owner.
     pub(crate) fn root(&self) -> RuntimeHandle<'scope> {
-        self.root
+        self.root.dup()
     }
 
     /// Establish a separate operation root, so reentrant receiver recompilation
@@ -601,7 +601,7 @@ pub(crate) struct InPlace {
     /// The program's word count, validated against the cell's size once.
     word_count: usize,
     /// The roots the first poll takes, slots of `scope`.
-    rooted: std::cell::Cell<Option<Rooted>>,
+    rooted: std::cell::OnceCell<Rooted>,
     /// The handle scope the first poll opens. A search that never polls opens
     /// none. It is the innermost scope when it opens (nothing between this
     /// search's start and its polls opens one), and it closes when this does,
@@ -616,7 +616,7 @@ pub(crate) struct InPlace {
 /// The roots the first poll takes. Their lifetime is `InPlace::scope`'s, which
 /// the type system cannot name for a field of the same struct; they never
 /// leave the `InPlace` that owns that scope.
-#[derive(Clone, Copy)]
+
 struct Rooted {
     receiver: RuntimeHandle<'static>,
     cell: RuntimeHandle<'static>,
@@ -651,7 +651,7 @@ impl InPlace {
             cell: std::cell::Cell::new(cell),
             input: std::cell::Cell::new(input),
             word_count,
-            rooted: std::cell::Cell::new(None),
+            rooted: std::cell::OnceCell::new(),
             scope: std::cell::OnceCell::new(),
             #[cfg(debug_assertions)]
             generation: std::cell::Cell::new(crate::gc::heap_generation::heap_generation()),
@@ -750,11 +750,11 @@ impl super::perex_runtime::PollRoots for InPlace {
             // drops last; they are only read through `self`.
             let scope: &'static RuntimeHandleScope = unsafe { &*(scope as *const _) };
             let input = scope.root_string_ptr(self.input.get());
-            self.rooted.set(Some(Rooted {
+            let _ = self.rooted.set(Rooted {
                 receiver: scope.root_raw_const_ptr(self.receiver.get()),
                 cell: scope.root_raw_const_ptr(self.cell.get()),
                 input,
-            }));
+            });
         }
     }
 

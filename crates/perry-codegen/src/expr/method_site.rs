@@ -1268,8 +1268,8 @@ pub(crate) fn emit_method_site_lookup(
 }
 
 /// [`emit_method_site_lookup`] behind a guard: when `skip` (an `i1`) holds,
-/// no lookup runs, and the caller answers from `skip` itself before
-/// the call half. The interface tower's implementor arms read nothing and
+/// no lookup runs and the answer is by name: the caller answers from `skip`
+/// itself before the call half, or takes the by-name half. The interface tower's implementor arms read nothing and
 /// skip it.
 pub(crate) fn emit_method_site_lookup_unless(
     ctx: &mut FnCtx<'_>,
@@ -1291,10 +1291,12 @@ pub(crate) fn emit_method_site_lookup_unless(
     let looked_end = ctx.block().label.clone();
     ctx.block().br(&join_l);
     ctx.current_block = join_idx;
-    let undefined = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+    let by_name = crate::nanbox::double_literal(f64::from_bits(
+        crate::runtime_abi::METHOD_SITE_BY_NAME_DIRECT,
+    ));
     let value = ctx.block().phi(
         DOUBLE,
-        &[(&looked.value, &looked_end), (&undefined, &skip_end)],
+        &[(&looked.value, &looked_end), (&by_name, &skip_end)],
     );
     SiteLookup { value, ..looked }
 }
@@ -1341,7 +1343,7 @@ pub(crate) fn emit_lookup_nullish(
 
 /// `bits | 2 == BY_NAME_DIRECT`: either by-name answer (no JS value, and no
 /// hit's closure, has either pattern).
-fn emit_by_name_test(blk: &mut crate::block::LlBlock, bits: &str) -> String {
+pub(crate) fn emit_by_name_test(blk: &mut crate::block::LlBlock, bits: &str) -> String {
     let either = blk.or(I64, bits, "2");
     blk.icmp_eq(
         I64,
@@ -1428,12 +1430,17 @@ pub(crate) fn emit_method_site_call(
         let named = emit_by_name_test(ctx.block(), &value_bits);
         ctx.block().cond_br(&named, &entry_l, &value_l);
         ctx.current_block = entry_idx;
+        let looked_up = feedback_site.parse::<u64>().map(|site| {
+            let bit = crate::runtime_abi::METHOD_SITE_LOOKED_UP;
+            debug_assert_eq!(site & bit, 0, "a site's number leaves the bit free");
+            ((site | bit) as i64).to_string()
+        });
         let r = emit_slow_call(
             ctx,
             &lookup.property,
             recv_box,
             lowered_args,
-            feedback_site,
+            looked_up.as_deref().unwrap_or(feedback_site),
             method_id,
         );
         results.push((r, ctx.block().label.clone()));

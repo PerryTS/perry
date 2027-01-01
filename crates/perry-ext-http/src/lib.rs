@@ -559,7 +559,7 @@ unsafe fn string_url(arg: f64) -> Option<String> {
 /// reads as an empty object.
 unsafe fn options_of(arg: f64) -> serde_json::Value {
     use serde_json::Value;
-    const READ: [&str; 9] = [
+    const READ: [&str; 11] = [
         "protocol",
         "hostname",
         "host",
@@ -567,7 +567,9 @@ unsafe fn options_of(arg: f64) -> serde_json::Value {
         "path",
         "method",
         "timeout",
+        "maxHeaderSize",
         "insecureHTTPParser",
+        "joinDuplicateHeaders",
         "auth",
     ];
     if is_string_value(arg) || is_nullish(arg) {
@@ -581,6 +583,12 @@ unsafe fn options_of(arg: f64) -> serde_json::Value {
         let value = JsValue::from_bits(option.to_bits());
         let value = if value.is_undefined() {
             continue;
+        } else if name == "path" && !value.is_any_string() {
+            // As in Node, `String(path)` of any but a falsy one.
+            match server::response_payload::truthy(option) {
+                true => Value::String(header_values::string(option)),
+                false => continue,
+            }
         } else if let Some(text) = value.to_owned_string() {
             Value::String(text)
         } else if value.is_number() {
@@ -599,7 +607,7 @@ unsafe fn options_of(arg: f64) -> serde_json::Value {
         opts.insert(name.to_string(), value);
     }
     let opts = Value::Object(opts);
-    validate_client_options(&opts); // #4907
+    validate_client_options(&opts, |name| request_agent::option(arg.get(), name));
     opts
 }
 
@@ -685,6 +693,14 @@ impl ClientRequestHandle {
             agent_bits: 0,
         }
     }
+}
+
+/// Emit the destroy hook of the request's provider and forget its id. The id
+/// is the address of the provider's state cell, which lives until this call:
+/// kept longer, it could name the state of another resource made there.
+pub(crate) fn destroy_request_provider(request: Handle, async_id: u64) {
+    with_handle_mut::<ClientRequestHandle, _, _>(request, |request| request.async_id = 0);
+    unsafe { js_async_hooks_provider_destroy(async_id) };
 }
 
 fn make_request_handle(
@@ -920,6 +936,7 @@ unsafe fn open_request(
     url: f64,
     options: f64,
     callback: i64,
+    refusal: Option<String>,
     module: &'static str,
     get: bool,
 ) -> Handle {
@@ -941,6 +958,10 @@ unsafe fn open_request(
         }
         let from_url = url.is_some();
         let settled = request_agent::settle(options.get(), &target, module, scheme);
+        if let Some(refusal) = refusal {
+            let kind = perry_ffi::ErrorKind::TypeError;
+            perry_ffi::throw_with_code(&refusal, "ERR_INVALID_ARG_TYPE", kind);
+        }
         let agent = scope.root_nanbox(settled.agent);
         let option = |name| request_agent::option(options.get(), name);
         let defaults = option("setDefaultHeaders").to_bits() != TAG_FALSE;
@@ -1001,6 +1022,7 @@ unsafe fn open_request(
         note_connect_options(handle, options.get());
         if let Some(req) = get_handle_mut::<ClientRequestHandle>(handle) {
             req.surface.written_target = target.written;
+            req.surface.parser = client_request_surface::ParserOptions::new(&opts);
             // A raw array, or an `Expect`, fixes the head here.
             let expects = req.headers.get("expect");
             let fixed =
@@ -1033,7 +1055,7 @@ unsafe fn request_common(arg: f64, callback: i64, module: &'static str, get: boo
     let scope = perry_ffi::TransientRootScope::enter();
     let callback = scope.root_addr(callback);
     let arg = client_overload::href_or_self(arg);
-    unsafe { open_request(arg, arg, callback.get(), module, get) }
+    unsafe { open_request(arg, arg, callback.get(), None, module, get) }
 }
 
 /// `http.request(target, callback)` with a URL or an options object.
@@ -1082,9 +1104,7 @@ pub unsafe extern "C" fn js_https_get(arg_f64: f64, callback_i64: i64) -> Handle
 // Codegen routes `http.request` / `http.get` / `https.request` /
 // `https.get` to these `*_overload` entry points with a single
 // `NA_VARARGS` argument — a JS array holding every user argument.
-// `parse_client_args` resolves `(url, options, callback)` by value
-// type so all overloads work: `(url[, cb])`, `(options[, cb])`, and
-// `(url, options[, cb])`. The URL supplies protocol/host/port/path;
+// `parse_client_args` sorts them. The URL supplies protocol/host/port/path;
 // options override method/headers/timeout/agent (and any explicitly
 // set protocol/host/port/path).
 // ------------------------------------------------------------------
@@ -1092,7 +1112,14 @@ pub unsafe extern "C" fn js_https_get(arg_f64: f64, callback_i64: i64) -> Handle
 unsafe fn request_overload(args_array: i64, module: &'static str, get: bool) -> Handle {
     unsafe {
         let parsed = parse_client_args(args_array);
-        open_request(parsed.url, parsed.opts, parsed.callback, module, get)
+        open_request(
+            parsed.url,
+            parsed.opts,
+            parsed.callback,
+            parsed.refusal,
+            module,
+            get,
+        )
     }
 }
 

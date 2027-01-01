@@ -156,6 +156,14 @@ pub(super) fn literal_index(desc: *const PerryLayoutDesc) -> Option<u32> {
     (index < LAYOUT_INDEX_LIMIT).then_some(index)
 }
 
+/// Every layout of the linked image, the eager section's and the literals'.
+#[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
+pub(super) fn image_descriptors() -> impl Iterator<Item = *const PerryLayoutDesc> {
+    records::<PerryLayoutDesc>(layout_bounds())
+        .chain(records::<PerryLayoutDesc>(bounds()))
+        .map(|desc| desc.cast_const())
+}
+
 #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
 pub(super) fn check_image_indices() {
     let eager = records::<PerryLayoutDesc>(layout_bounds()).map(|desc| (desc, false));

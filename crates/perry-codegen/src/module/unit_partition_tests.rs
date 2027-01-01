@@ -241,7 +241,7 @@ fn split_global_declarations_match_native_and_text_streams() {
         }
         module
     }
-    let _native = crate::codegen::helpers::NativeRootsPin::native();
+    let _native = crate::codegen::helpers::NativeRootsPin::scan();
     let text =
         crate::linker::compile_streamed_units_to_object(fixture().into_codegen_unit_texts(2), None)
             .unwrap();
@@ -332,7 +332,7 @@ fn mach_o_offset_alias_has_one_hidden_owner() {
     );
     #[cfg(all(feature = "llvm-inprocess", target_os = "macos"))]
     {
-        let _native = crate::codegen::helpers::NativeRootsPin::native();
+        let _native = crate::codegen::helpers::NativeRootsPin::scan();
         let object = crate::native_emit::compile_module_units_native(
             &mut fixture(),
             2,

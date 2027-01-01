@@ -288,7 +288,8 @@ pub(crate) unsafe fn try_construct(
     } else {
         std::slice::from_raw_parts(args, len)
     };
-    let roots: Vec<_> = input.iter().map(|v| scope.root_nanbox_f64(*v)).collect();
+    let roots: crate::gc::RootedSlice<'_> =
+        input.iter().map(|v| scope.root_nanbox_f64(*v)).collect();
     let values = RuntimeHandleScope::refreshed_nanbox_f64_slice(&roots);
     let pointer = CONSTRUCTOR_PROVIDER.load(Ordering::Acquire);
     if pointer.is_null() {
@@ -307,7 +308,7 @@ pub(crate) unsafe fn construct_direct(function: f64, args: &[f64], new_target: f
     let scope = RuntimeHandleScope::new();
     let function = scope.root_nanbox_f64(function);
     let target = scope.root_nanbox_f64(new_target);
-    let args: Vec<_> = args.iter().map(|v| scope.root_nanbox_f64(*v)).collect();
+    let args: crate::gc::RootedSlice<'_> = args.iter().map(|v| scope.root_nanbox_f64(*v)).collect();
     if !crate::object::class_registry::js_value_is_constructor(target.get_nanbox_f64()) {
         crate::object::throw_object_type_error(b"Native intrinsic newTarget is not a constructor");
     }

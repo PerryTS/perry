@@ -52,6 +52,19 @@ pub(crate) fn collect_pinned_arena_headers(
     out: &mut Vec<*mut GcHeader>,
 ) {
     sync_inline_arena_state();
+    // Every pinned page-heap cell, a leaf included: the
+    // page pass frees what has no mark, so a pin has to be a mark. (A
+    // young collection asks with `include_tenured` false and must still
+    // get the young pinned cells.)
+    crate::pheap::for_each_pinned_candidate(&mut |cell| {
+        let header = cell as *mut GcHeader;
+        // SAFETY: an allocated cell with a written header.
+        let pinned = unsafe { (*header).gc_flags } & crate::gc::GC_FLAG_PINNED != 0;
+        if pinned {
+            out.push(header);
+        }
+        pinned
+    });
     let walk = |arena: &mut Arena, every_block: bool, out: &mut Vec<*mut GcHeader>| {
         for block in arena.blocks.iter_mut() {
             if !every_block && !block.pinned_summary {

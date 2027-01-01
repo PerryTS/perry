@@ -238,10 +238,7 @@ fn array_length_fast_lane(arr: *const ArrayHeader) -> Option<u32> {
     if raw >= crate::gc::GC_HEADER_SIZE
         && raw % std::mem::align_of::<crate::gc::GcHeader>() == 0
         && crate::value::addr_class::is_plausible_heap_addr(raw)
-        && !matches!(
-            crate::arena::classify_heap_generation(raw),
-            crate::arena::HeapGeneration::Unknown
-        )
+        && crate::arena::classify_cell_base(raw).is_some()
     {
         // SAFETY: owned arena page, header-aligned; the header word
         // precedes every arena block.
@@ -1077,7 +1074,8 @@ fn array_strict_index_write_guard_resolved(clean: *mut ArrayHeader, index: u32, 
         let key = index.to_string();
         if let Some(accessor) = crate::object::get_accessor_descriptor(clean as usize, &key) {
             if accessor.set == 0 {
-                throw_frozen_array_index_write(index);
+                let array = crate::value::js_nanbox_pointer(clean as i64);
+                crate::error::throw_getter_only(array, &key);
             }
             return;
         }
@@ -1167,10 +1165,7 @@ pub(crate) unsafe fn try_strict_dense_number_store(
         if target < crate::gc::GC_HEADER_SIZE
             || !target.is_multiple_of(std::mem::align_of::<crate::gc::GcHeader>())
             || !crate::value::addr_class::is_plausible_heap_addr(target)
-            || matches!(
-                crate::arena::classify_heap_generation(target),
-                crate::arena::HeapGeneration::Unknown
-            )
+            || crate::arena::classify_cell_base(target).is_none()
         {
             return None;
         }
@@ -1908,9 +1903,7 @@ pub(crate) fn array_spec_set(
                     // A getter-only inherited index rejects the Set. Sloppy
                     // code observes that as a no-op (#9394); strict throws.
                     if strict {
-                        crate::collection_iter::throw_type_error(&format!(
-                            "Cannot set property {index} which has only a getter"
-                        ));
+                        crate::error::throw_getter_only(receiver(), &key);
                     }
                 } else {
                     crate::object::invoke_accessor_setter(

@@ -82,6 +82,18 @@ pub(crate) enum StoreTransform<V = f64> {
     NonCallable,
 }
 
+/// Root a copy of a channel's stores: a transform can unbind a later store,
+/// and each call can collect.
+pub(super) fn hold_stores(stores: &[(f64, StoreTransform)]) -> crate::gc::PinnedValues {
+    crate::gc::PinnedValues::new(stores.iter().flat_map(|&(store, transform)| {
+        let callback = match transform {
+            StoreTransform::Callable(callback) => Some(callback),
+            StoreTransform::None | StoreTransform::NonCallable => None,
+        };
+        std::iter::once(store).chain(callback)
+    }))
+}
+
 pub(crate) struct DiagChannelState {
     pub(crate) name: f64,
     pub(crate) obj: *mut ObjectHeader,
@@ -355,61 +367,6 @@ pub(crate) fn channel_key(name: f64) -> Option<DiagChannelKey> {
         return Some(DiagChannelKey::Symbol(bits));
     }
     None
-}
-
-/// Rekey the symbol-address lookup after an evacuating collection.
-///
-/// `DIAG_CHANNELS[*].name` owns and roots the symbol. This map is only its
-/// identity index, so following an existing forwarding address here must not
-/// make the map key an additional root.
-pub(crate) fn scan_diagnostics_channel_key_roots_mut(
-    visitor: &mut crate::gc::RuntimeRootVisitor<'_>,
-) {
-    if !visitor.is_metadata_rewrite_phase() {
-        return;
-    }
-    DIAG_CHANNEL_BY_KEY.with(|map| {
-        let mut map = map.borrow_mut();
-        if !map
-            .keys()
-            .any(|key| matches!(key, DiagChannelKey::Symbol(_)))
-        {
-            return;
-        }
-
-        let old = std::mem::take(&mut *map);
-        for (mut key, id) in old {
-            if let DiagChannelKey::Symbol(bits) = &mut key {
-                let mut addr = (*bits & crate::value::POINTER_MASK) as usize;
-                if visitor.visit_metadata_usize_slot(&mut addr) {
-                    *bits = crate::value::POINTER_TAG | (addr as u64 & crate::value::POINTER_MASK);
-                }
-            }
-            map.insert(key, id);
-        }
-    });
-}
-
-#[cfg(test)]
-pub(crate) fn test_seed_diag_symbol_key(bits: u64) {
-    DIAG_CHANNEL_BY_KEY.with(|map| {
-        let mut map = map.borrow_mut();
-        map.clear();
-        map.insert(DiagChannelKey::Symbol(bits), 1);
-    });
-}
-
-#[cfg(test)]
-pub(crate) fn test_diag_symbol_keys() -> Vec<u64> {
-    DIAG_CHANNEL_BY_KEY.with(|map| {
-        map.borrow()
-            .keys()
-            .filter_map(|key| match key {
-                DiagChannelKey::Symbol(bits) => Some(*bits),
-                DiagChannelKey::String(_) => None,
-            })
-            .collect()
-    })
 }
 
 /// True when `value` is a JS Symbol. `channel(symbol)` accepts symbols, but
@@ -725,6 +682,27 @@ pub(crate) fn report_job_uncaught(err: UncaughtError) {
     }
 }
 
+/// The end of the thread: no turn follows that could hand the errors still
+/// queued to a listener, so each goes to standard error.
+pub(crate) fn print_left_uncaught() {
+    let left = DIAG_PENDING_UNCAUGHT.with(|queue| std::mem::take(&mut *queue.borrow_mut()));
+    if left.is_empty() {
+        return;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let errors: crate::gc::RootedSlice<'_> = left
+        .iter()
+        .map(|(error, _)| scope.root_nanbox_f64(error.value()))
+        .collect();
+    drop(left);
+    for error in errors.iter() {
+        let print = || crate::exception::print_uncaught(error.get_nanbox_f64());
+        if crate::exception::catch_thrown(print).is_err() {
+            eprintln!("Uncaught exception");
+        }
+    }
+}
+
 pub(crate) fn uncaught_work_pending() -> bool {
     DIAG_PENDING_UNCAUGHT.with(|queue| {
         queue
@@ -773,12 +751,12 @@ pub fn diagnostics_channel_drain_uncaught() {
             .collect()
     });
     let scope = crate::gc::RuntimeHandleScope::new();
-    let errors: Vec<_> = pending
+    let errors: crate::gc::RootedSlice<'_> = pending
         .iter()
         .map(|(err, _)| scope.root_nanbox_f64(err.value()))
         .collect();
     drop(pending);
-    for err in errors {
+    for err in errors.iter() {
         crate::os_hook_slots::emit_process_uncaught_exception(err.get_nanbox_f64());
     }
 }
@@ -794,16 +772,20 @@ pub(crate) fn suppress_uncaught_drain<F: FnOnce() -> f64>(f: F) -> f64 {
 }
 
 pub(crate) fn update_channel_active(id: i64) {
-    DIAG_CHANNELS.with(|channels| {
-        if let Some(ch) = channels.borrow_mut().get_mut(&id) {
+    // The store may collect, and the collection borrows the map to visit it.
+    let channel = DIAG_CHANNELS.with(|channels| {
+        channels.borrow().get(&id).map(|ch| {
             let active = !ch.subscribers.is_empty()
                 || !ch.stores.is_empty()
                 || channel_key(ch.name)
                     .as_ref()
                     .is_some_and(|key| global_active_count(key) > 0);
-            set_field_value(ch.obj, "hasSubscribers", bool_value(active));
-        }
+            (ch.obj, active)
+        })
     });
+    if let Some((obj, active)) = channel {
+        set_field_value(obj, "hasSubscribers", bool_value(active));
+    }
     update_all_tracing_active();
     super::diagnostics_tail::update_all_bounded_active();
 }
@@ -818,12 +800,18 @@ pub(crate) fn update_all_tracing_active() {
                 .unwrap_or(false)
         })
     };
-    DIAG_TRACES.with(|traces| {
-        for trace in traces.borrow_mut().values_mut() {
-            let active = trace.events.iter().copied().any(active_for);
-            set_field_value(trace.obj, "hasSubscribers", bool_value(active));
-        }
+    // No borrow of the map is held at a store (see `update_channel_active`).
+    // The objects stay in the map, which is a root.
+    let traces: Vec<(*mut ObjectHeader, bool)> = DIAG_TRACES.with(|traces| {
+        traces
+            .borrow()
+            .values()
+            .map(|trace| (trace.obj, trace.events.iter().copied().any(active_for)))
+            .collect()
     });
+    for (obj, active) in traces {
+        set_field_value(obj, "hasSubscribers", bool_value(active));
+    }
 }
 
 // #1309: soft cap on the number of live diagnostics channels. Node holds
@@ -1027,7 +1015,7 @@ pub(crate) fn publish_channel_local(id: i64, data: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let (data, name) = (scope.root_nanbox_f64(data), scope.root_nanbox_f64(name));
     let subscribers = scope.root_nanbox_f64_slice(&subscribers);
-    for subscriber in subscribers {
+    for subscriber in subscribers.iter() {
         // Match Node's safe subscriber behavior for the happy path; exceptions
         // propagate through Perry's exception mechanism and are catchable.
         if let Err(err) = catch_js(|| {
@@ -1359,13 +1347,13 @@ unsafe fn build_arg_array(values: &[f64]) -> f64 {
 
 /// Decode a NaN-boxed JS array value into a `Vec<f64>` of its elements.
 /// Returns an empty vec for null/non-array inputs.
-pub(crate) fn unbox_arg_array(arr_value: f64) -> Vec<f64> {
+pub(crate) fn unbox_arg_array(arr_value: f64) -> crate::gc::HeldValues {
     let arr = js_nanbox_get_pointer(arr_value) as *const crate::array::ArrayHeader;
     if arr.is_null() {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     let len = js_array_length(arr);
-    let mut out = Vec::with_capacity(len as usize);
+    let mut out = crate::gc::HeldValues::with_capacity(len as usize);
     for i in 0..len {
         out.push(js_array_get_f64(arr, i));
     }
@@ -1465,6 +1453,8 @@ pub(crate) fn run_stores(id: i64, data: f64, fn_value: f64, this_arg: f64, cb_ar
     let data = scope.root_nanbox_f64(data);
     let fn_value = scope.root_nanbox_f64(fn_value);
     let this_arg = scope.root_nanbox_f64(this_arg);
+    // The list of handles is no memory a collection reads.
+    let _held = hold_stores(&stores);
     let stores = root_stores(&scope, stores);
     // Re-bundle the trailing callback arguments into a JS array so the chained
     // store-`run` thunk can forward the full list (closure captures are

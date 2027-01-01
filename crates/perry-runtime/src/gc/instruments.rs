@@ -79,12 +79,6 @@ impl Counter {
         #[cfg(not(any(test, perry_gc_instruments)))]
         0
     }
-
-    #[cfg(test)]
-    pub(crate) fn reset(&self) {
-        #[cfg(any(test, perry_gc_instruments))]
-        self.cell.store(0, Ordering::Relaxed);
-    }
 }
 
 // The default release archives carry no counter state at all: the cfg is the
@@ -97,19 +91,6 @@ const _: () = assert!(std::mem::size_of::<Counter>() == 0);
 
 static COPYING_MINORS: Counter = Counter::new();
 static MOVED_OBJECTS: Counter = Counter::new();
-
-/// Called once per COMPLETED copying minor, with what it relocated.
-///
-/// `copied + promoted`, not `copied` alone: #7657 made the explicit-`gc()` path
-/// precise, which lets `gc/tenuring.rs` seed the adaptive threshold from these
-/// cycles, and on two ratchet probes survivors are now promoted on first copy
-/// rather than copied into survivor space. A `copied_objects > 0` liveness
-/// assertion would have been pinned permanently false on exactly those probes.
-#[inline]
-pub(crate) fn note_copying_minor_moved(copied_objects: usize, promoted_objects: usize) {
-    COPYING_MINORS.add(1);
-    MOVED_OBJECTS.add((copied_objects + promoted_objects) as u64);
-}
 
 /// How many COPYING minors have completed in this process.
 pub fn copying_minor_cycles() -> u64 {
@@ -168,13 +149,6 @@ pub(crate) fn note_incremental_step() {
 pub(crate) fn note_incremental_completion() {
     INCREMENTAL_COMPLETIONS.add(1);
     THREAD_INCREMENTAL_COMPLETIONS.with(|count| count.set(count.get().saturating_add(1)));
-}
-
-/// Budgeted cycles completed on the collection thread.  Failure diagnostics
-/// compare this with the value at the preceding verified minor, rather than
-/// using the process-wide count (which would mix independent agent heaps).
-pub(crate) fn incremental_completions_on_current_thread() -> u64 {
-    THREAD_INCREMENTAL_COMPLETIONS.with(Cell::get)
 }
 
 /// Budgeted incremental cycles started in this process.
@@ -464,12 +438,6 @@ static MINOR_TOTAL_US: Counter = Counter::new();
 /// Total microseconds spent inside synchronous `js_gc_collect` calls.
 static FULL_TOTAL_US: Counter = Counter::new();
 
-/// Record one copying minor's pause duration.
-#[inline]
-pub(crate) fn note_copying_minor_pause_us(us: u64) {
-    MINOR_TOTAL_US.add(us);
-}
-
 /// Record one synchronous full collection's wall duration.
 #[inline]
 pub(crate) fn note_full_collect_us(us: u64) {
@@ -581,20 +549,6 @@ pub fn weak_registry_atomic_finishes() -> u64 {
     WEAK_REGISTRY_ATOMIC_FINISHES.get()
 }
 
-/// Reset the #7903 step-boundedness counters. Test-only: the process-wide
-/// statics would otherwise leak between in-process test cases.
-#[cfg(test)]
-pub(crate) fn reset_step_bound_counters() {
-    STEP_MAX_US.reset();
-    REMARK_MAX_US.reset();
-    REMARK_COUNT.reset();
-    WEAK_RECORDS.reset();
-    WEAK_MAX_RECORDS_PER_STEP.reset();
-    WEAK_STEPS_SLICED.reset();
-    WEAK_REGISTRY_RESTARTS.reset();
-    WEAK_REGISTRY_ATOMIC_FINISHES.reset();
-}
-
 /// Times one atomic final remark and records it on drop.
 ///
 /// An RAII guard rather than a pair of calls so that an early `return` out of
@@ -619,20 +573,17 @@ impl Drop for FinalRemarkTimer {
 ///
 /// A binary built without the feature cannot run these instruments, and a
 /// run that sets one of them is always asking a question the instrument was
-/// supposed to answer (a stress schedule, a fault on stale from-space
-/// access, a census dump). Answering it with silence would let every gate
+/// supposed to answer (a stress schedule, a mark check,
+/// a census dump). Answering it with silence would let every gate
 /// built on the knob pass having exercised nothing, so the process aborts at
 /// startup instead — see CLAUDE.md "Four ways a gate can be unable to fail".
 // Read only by the feature-off startup check below.
 #[cfg(not(perry_gc_instruments))]
 pub(crate) const INSTRUMENT_KNOBS: &[&str] = &[
     "PERRY_GC_CENSUS",
-    "PERRY_GC_PROTECT_FROMSPACE",
     "PERRY_GC_PROTECT_OLD_SWEEP",
     "PERRY_GC_BUDGETED_OLD_RECLAIM",
     "PERRY_GC_SCHEDULE_SEED",
-    "PERRY_GC_FROMSPACE_SCAN",
-    "PERRY_GC_FROMSPACE_SCAN_ABORT",
     "PERRY_ALLOC_SITE_SAMPLE",
     "PERRY_GC_VERIFY_MARK",
     "PERRY_STACK_SYMBOLS",
@@ -705,7 +656,5 @@ mod counter_tests {
         c.set_if_zero(7);
         c.set_if_zero(8);
         assert_eq!(c.get(), 7);
-        c.reset();
-        assert_eq!(c.get(), 0);
     }
 }

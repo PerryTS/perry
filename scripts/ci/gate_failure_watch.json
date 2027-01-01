@@ -53,12 +53,6 @@
           "path": "gc-native-roots.yml"
         },
         {
-          "id": "gc-moving-witnesses",
-          "name": "GC Moving Witnesses",
-          "job": "gc-moving-witnesses",
-          "path": "gc-moving-witnesses.yml"
-        },
-        {
           "id": "gc-parse-churn-gate",
           "name": "GC Parse-Churn Layout Gate",
           "job": "gc-parse-churn-gate",

@@ -46,12 +46,11 @@ const COPIES: [(&str, Copy); 4] = [
 ];
 
 #[test]
-fn a_birth_that_moves_its_source_reads_it_at_its_new_address() {
+fn a_birth_that_collects_reads_its_source_after_the_collection() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
     let _scan = ConservativeScanDisabledGuard::new();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
+    crate::gc::testing::poison();
     let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
     for (name, copy) in &COPIES {
@@ -60,12 +59,18 @@ fn a_birth_that_moves_its_source_reads_it_at_its_new_address() {
         js_shadow_slot_set(0, ptr_bits(source as usize));
         let empty = js_array_alloc(0);
         force_next_general_arena_alloc_slow();
-        triggers.make_arena_trigger_due();
+        arm_birth_collection(&triggers);
         let born = copy(source, empty);
-        let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *const ArrayHeader;
-        assert_ne!(moved, source as *const _, "{name}: the source must move");
-        let after = words(moved);
-        assert_ne!(after[100..], before[100..], "{name}: the strings move too");
+        let kept = (js_shadow_slot_get(0) & POINTER_MASK) as *const ArrayHeader;
+        assert!(
+            crate::gc::kept_in_place(kept, source as *const _),
+            "{name}: the birth must collect, and the source must stay"
+        );
+        let after = words(kept);
+        assert!(
+            crate::gc::kept_in_place(&after[100..], &before[100..]),
+            "{name}: the strings must stay too"
+        );
         assert_eq!(after[..100], before[..100], "{name}");
         assert_eq!(words(born), after, "{name}");
     }
@@ -82,11 +87,10 @@ fn young_arrays(count: u32) -> *mut ArrayHeader {
 }
 
 fn assert_holds_its_arrays(array: *const ArrayHeader, count: u32, when: &str) {
-    let live = build_valid_pointer_set();
     for (i, word) in words(array).into_iter().enumerate() {
         let child = (word & POINTER_MASK) as usize;
         assert!(
-            live.contains(&child),
+            crate::gc::cell_generation(child).is_some(),
             "{when}: element {i} is no live object"
         );
         let held = crate::array::js_array_get_f64(child as *const ArrayHeader, 0);
@@ -119,10 +123,13 @@ fn a_large_copy_keeps_its_young_elements_through_minors_and_a_full() {
         let first = words(born)[0];
         for minor in ["the first minor", "the second minor"] {
             let trace = collect_minor_trace(GcTriggerKind::Direct);
-            assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+            assert_young_collection(&trace);
             assert_holds_its_arrays(born, COUNT, &format!("{name}, {minor}"));
         }
-        assert_ne!(words(born)[0], first, "{name}: the elements must move");
+        assert!(
+            crate::gc::kept_in_place(words(born)[0], first),
+            "{name}: the minors must reach the elements"
+        );
         assert!(crate::arena::pointer_in_old_gen(address), "{name}");
         let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot {
             kind: GcTriggerKind::Direct,
@@ -133,14 +140,13 @@ fn a_large_copy_keeps_its_young_elements_through_minors_and_a_full() {
 }
 
 /// An array of `JSON.parse` is built when `slice` or `concat` reads it. The
-/// collection inside that moves the other sources.
+/// collection inside that must keep the other sources.
 #[test]
 fn a_copy_reads_its_sources_after_an_unbuilt_one_is_built() {
     let _guard = CopyingNurseryTestGuard::new(3);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _scan = ConservativeScanDisabledGuard::new();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
+    crate::gc::testing::poison();
     register_runtime_handle_root_scanner_for_tests();
     let unbuilt = || {
         let input = b"[0.5,1.5,2.5,3.5]";
@@ -174,7 +180,10 @@ fn a_copy_reads_its_sources_after_an_unbuilt_one_is_built() {
             if i == place {
                 expected.extend(numbers);
             } else {
-                assert_ne!(now, sources[i].to_bits(), "source {i} must move");
+                assert!(
+                    crate::gc::kept_in_place(now, sources[i].to_bits()),
+                    "source {i}: the building must collect, and the source must stay"
+                );
                 expected.extend(words((now & POINTER_MASK) as *const ArrayHeader));
             }
         }
@@ -202,8 +211,7 @@ fn a_concat_source_by_source_reads_them_after_the_birth_of_its_result() {
     let _guard = CopyingNurseryTestGuard::new(3);
     let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
     let _scan = ConservativeScanDisabledGuard::new();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
+    crate::gc::testing::poison();
     let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
     for (case, count) in [("object", 2), ("nine", 9), ("hole", 1)] {
@@ -222,11 +230,17 @@ fn a_concat_source_by_source_reads_them_after_the_birth_of_its_result() {
         }
         args[count - 1] = f64::from_bits(ptr_bits(last as usize));
         force_next_general_arena_alloc_slow();
-        triggers.make_arena_trigger_due();
+        arm_birth_collection(&triggers);
         let joined = crate::array::js_array_concat_variadic(receiver, args.as_ptr(), count as i32);
         let now = |slot| (js_shadow_slot_get(slot) & POINTER_MASK) as *const ArrayHeader;
-        assert_ne!(now(1), receiver.cast_const(), "{case}: the receiver moves");
-        assert_ne!(now(2), last.cast_const(), "{case}: the argument moves");
+        assert!(
+            crate::gc::kept_in_place(now(1), receiver.cast_const()),
+            "{case}: the birth must collect, and the receiver must stay"
+        );
+        assert!(
+            crate::gc::kept_in_place(now(2), last.cast_const()),
+            "{case}: the argument must stay"
+        );
         let mut expected = words(now(1));
         match case {
             "object" => expected.push(js_shadow_slot_get(0)),

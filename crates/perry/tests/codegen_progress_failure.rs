@@ -3,7 +3,7 @@
 
 use std::process::Command;
 
-fn compile_over_budget(units: &str) -> String {
+fn compile_failing_units(units: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("entry.ts");
     std::fs::write(
@@ -28,17 +28,17 @@ fn compile_over_budget(units: &str) -> String {
         .env("PERRY_CODEGEN_PROGRESS", "all")
         .env("PERRY_CODEGEN_UNIT_TIMINGS", "1")
         .env("PERRY_CODEGEN_UNITS", units)
-        // Every function that can collect is over this budget.
-        .env("PERRY_LL_RS4GC_MAX_INSTRS", "1")
+        // Every LLVM unit fails.
+        .env("PERRY_CODEGEN_UNIT_SABOTAGE", "fail")
         .output()
         .unwrap();
-    assert!(!output.status.success(), "the budget refuses the program");
+    assert!(!output.status.success(), "no unit compiles");
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 #[test]
 fn a_failed_module_is_named_before_the_last_module_finishes() {
-    let stderr = compile_over_budget("1");
+    let stderr = compile_failing_units("1");
     let line = |found: &dyn Fn(&str) -> bool, what: &str| {
         stderr
             .lines()
@@ -55,7 +55,7 @@ fn a_failed_module_is_named_before_the_last_module_finishes() {
         !stderr
             .lines()
             .any(|l| l.contains("module job ") && l.contains(" finished in ")),
-        "both modules are over the budget:\n{stderr}"
+        "both modules fail:\n{stderr}"
     );
 }
 
@@ -96,7 +96,7 @@ fn a_compile_without_a_terminal_prints_its_steps_as_lines() {
 
 #[test]
 fn a_failed_unit_is_not_reported_as_finished() {
-    let stderr = compile_over_budget("2");
+    let stderr = compile_failing_units("2");
     let lines: Vec<&str> = stderr.lines().collect();
     let failed = lines
         .iter()

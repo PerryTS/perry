@@ -28,7 +28,7 @@ pub(crate) unsafe fn js_fs_truncate_result(
     match fs::open_with(fs::OpenOptions::new().write(true), path_str.as_path()) {
         Ok(file) => match file.set_len(len) {
             Ok(()) => Ok(()),
-            Err(err) => Err(fs_error(&err, "ftruncate", &path_str)),
+            Err(err) => Err(fs_error_no_path(&err, "ftruncate")),
         },
         Err(err) => Err(fs_error(&err, "open", &path_str)),
     }
@@ -321,7 +321,7 @@ pub(crate) fn fstat_stats_value(fd: i32, bigint: bool) -> Result<f64, crate::err
         };
         let file = match file {
             FdEntry::Owned(file) => file,
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             FdEntry::Adopted(file) => file,
             FdEntry::Embedded(cursor) => {
                 return Ok(unsafe { embedded_file_stats(cursor.get_ref().len(), bigint) });
@@ -339,7 +339,7 @@ pub(crate) fn fstat_stats_value(fd: i32, bigint: bool) -> Result<f64, crate::err
                     0o666
                 };
                 let (uid, gid) = metadata_owner_ids(&meta);
-                let nlink = file_nlink(file, &meta);
+                let links = file_links(file, &meta);
                 let (atime, mtime, ctime, birth) = metadata_times_ms(&meta);
                 Ok(unsafe {
                     build_stats_object(
@@ -351,7 +351,7 @@ pub(crate) fn fstat_stats_value(fd: i32, bigint: bool) -> Result<f64, crate::err
                             mode,
                             uid,
                             gid,
-                            nlink,
+                            links,
                             atime_ms: atime,
                             mtime_ms: mtime,
                             ctime_ms: ctime,
@@ -362,7 +362,13 @@ pub(crate) fn fstat_stats_value(fd: i32, bigint: bool) -> Result<f64, crate::err
                     )
                 })
             }
-            Err(_) => Err(crate::fs::validate::ebadf_error("fstat")),
+            Err(_) => {
+                #[cfg(windows)]
+                if super::fd_ops::is_null_device(file) {
+                    return Ok(crate::fs::stats::null_device_stats(bigint));
+                }
+                Err(crate::fs::validate::ebadf_error("fstat"))
+            }
         }
     })
 }

@@ -7,7 +7,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'scripts/gc'))
 
-from gc_root_dominance_check import _scan, runtime_symbols, macro_generated_symbols
+from gc_root_dominance_check import (
+    _scan, macro_generated_symbols, runtime_symbols, table_generated_symbols)
 
 # The object is bound to its slot only after the call.
 LATE_BIND = """define double @perry_fn_import__late() {
@@ -44,13 +45,22 @@ wasm_export_call_shim!(js_wasm_export_call_0);
 two_operand_value_entry!(
     /// An attributed multiline invocation.
     js_path_basename_ext_value => super::js_path_basename_ext, f64, KEEP);
+counted_entry! {
+    js_string_concat_parts_2 = 2,
+}
+macro_rules! export_list {
+    ($consumer:ident) => { $consumer! {
+        (js_node_export_sys_format, "format", thunk),
+    } };
+}
 pub extern "C-unwind" fn js_literal_unwind() {}
 fn body() {
     assert_eq!(js_decoy, 0);
 }
 ''')
         expected = {"js_string_replace_regex_fn", "js_string_replace_all_regex_fn",
-                    "js_wasm_export_call_0", "js_path_basename_ext_value"}
+                    "js_wasm_export_call_0", "js_path_basename_ext_value",
+                    "js_string_concat_parts_2", "js_node_export_sys_format"}
         assert macro_generated_symbols((tmp,)) == expected
         assert runtime_symbols((tmp,)) == expected | {"js_literal_unwind"}
         # Removing a macro call removes its symbol; a hard-coded set of names
@@ -58,6 +68,14 @@ fn body() {
         source.write_text(source.read_text().replace(
             "regex_value!(js_string_replace_regex_fn, false);", ""))
         assert "js_string_replace_regex_fn" not in runtime_symbols((tmp,))
+    names = {"js_native_export_6e6574_4e6574", "js_native_value_6e6574_4e6574",
+             "js_native_export_plain", "js_native_other_6e6574_4e6574"}
+    with tempfile.TemporaryDirectory() as tmp:
+        table = Path(tmp) / "table.rs"
+        table.write_text('format!("js_native_export_{}_{}", a, b)')
+        assert table_generated_symbols(names, table) == {"js_native_export_6e6574_4e6574"}
+        table.write_text("")
+        assert table_generated_symbols(names, table) == set()
     assert moving_violations("js_module_dynamic_import_evaluate") == 1
     assert moving_violations("js_module_no_such_helper") == 0
     print("GC macro export regression: inline, multiline and unwind symbols visible; indented assertions excluded")

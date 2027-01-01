@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=41
+// parity-gc: stress
 // The class objects, their prototypes, the methods and the receivers of two
 // evaluations move while super calls and private accesses stay warm.
 function make(tag: string) {

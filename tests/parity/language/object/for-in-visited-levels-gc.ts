@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=9869 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 
 // #9869: `for-in` defers building its shadow set until a prototype level has
 // an enumerable key to filter. The retained earlier levels must remain rooted

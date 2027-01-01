@@ -1,0 +1,15 @@
+start
+evaluated
+{ a: 1, b: 'x', default: 7 }
+{ z: 0, a: 1, b: 'x', default: 7, y: 1 }
+{"a":1,"b":"x","default":7} {"x":{"a":1,"b":"x","default":7}} {
+ "a": 1,
+ "b": "x",
+ "default": 7
+}
+[ 'a', 'b', 'default' ] [ 1, 'x', 7 ] [ [ 'a', 1 ], [ 'b', 'x' ], [ 'default', 7 ] ]
+{ a: 1, b: 'x', default: 7 }
+1 { b: 'x', default: 7 }
+a
+b
+default

@@ -10,7 +10,7 @@ fixture_dir=$(cd "$(dirname "$0")" && pwd)
 tmp_dir=$(mktemp -d)
 trap 'rm -rf "$tmp_dir"' EXIT
 for n in 40 41; do
-  PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 "$binary" "$n" > "$tmp_dir/out" 2> "$tmp_dir/err"
+  PHEAP_STRESS=everyalloc PHEAP_POISON=1 "$binary" "$n" > "$tmp_dir/out" 2> "$tmp_dir/err"
   cmp "$fixture_dir/expected.txt" "$tmp_dir/out"
 done
 echo ok

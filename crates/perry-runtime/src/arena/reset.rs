@@ -50,240 +50,20 @@ pub fn arena_reset_all_blocks_to_zero() {
     });
 }
 
-/// Is layout-neutral from-space poisoning on? Parsed BY VALUE (#7993).
-fn poison_fromspace_enabled() -> bool {
-    use std::sync::OnceLock;
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *crate::once_init::get_or_init(&ENABLED, || {
-        matches!(
-            std::env::var("PERRY_GC_POISON_FROMSPACE").ok().as_deref(),
-            Some("1") | Some("on") | Some("true")
-        )
-    })
-}
-
-/// Scribble every live byte of a retiring region with the quarantine's poison
-/// word, IN PLACE — no detach, no hold, no `mprotect`, so the blocks recycle
-/// into Eden exactly as they would have.
-///
-/// Only `[0, offset)` is touched: beyond the bump pointer there was never an
-/// object, and writing there would dirty pages the allocator has not faulted
-/// in yet, which would be a layout change of its own.
-fn poison_region_in_place(arena: &mut Arena) {
-    for block in arena.blocks.iter_mut() {
-        if !block.bump_target() || block.offset == 0 {
-            continue;
-        }
-        // SAFETY: `[data, data+offset)` is this block's allocated span, owned
-        // by the arena and dead at this point in the flip.
-        unsafe {
-            let words = block.offset / 8;
-            let p = block.data as *mut u64;
-            for i in 0..words {
-                // GC_STORE_AUDIT(POINTER_FREE): this dead from-space span
-                // receives non-pointer diagnostic poison.
-                p.add(i)
-                    .write(crate::arena::quarantine::QUARANTINE_POISON_WORD);
-            }
-            let tail = block.offset % 8;
-            let base = block.data;
-            for i in 0..tail {
-                // GC_STORE_AUDIT(POINTER_FREE): trailing dead bytes repeat
-                // the non-pointer poison pattern.
-                base.add(words * 8 + i).write(
-                    (crate::arena::quarantine::QUARANTINE_POISON_WORD >> (8 * (i % 8))) as u8,
-                );
-            }
-        }
-    }
-}
-
-/// What a from-space reset does with each block's idle-cycle count.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DeadCycles {
-    /// Survivor semispaces: start every block's count afresh.
-    Clear,
-    /// Eden: [`release_idle_eden_blocks`] has just counted this collection,
-    /// and the reset must not erase what it counted.
-    Keep,
-}
-
-fn reset_region_to_zero(arena: &mut Arena, dead_cycles: DeadCycles) -> (usize, usize) {
-    crate::gc::heap_generation::debug_assert_heap_change_open();
-    let mut reset_blocks = 0usize;
-    let mut reusable_bytes = 0usize;
-    for block in arena.blocks.iter_mut() {
-        if block.data.is_null() || block.extent_kind == super::region::Kind::LargeObject {
-            continue;
-        }
-        if block.offset != 0 {
-            reset_blocks += 1;
-            reusable_bytes = reusable_bytes.saturating_add(block.offset);
-        }
-        block.clear_object_starts();
-        block.offset = 0;
-        if dead_cycles == DeadCycles::Clear {
-            block.dead_cycles = 0;
-        }
-    }
-    // Delta-maintain the cached old-gen in-use counter. Only Eden and
-    // the survivor semispaces are reset through here today, but this
-    // takes any `&mut Arena` — keep the counter honest if an old-gen
-    // caller ever appears.
-    if arena.generation == HeapGeneration::Old {
-        old_gen_in_use_bytes_sub(reusable_bytes);
-    }
-    // Slot 0 may hold a dedicated large extent; `point_eden_at_first_mapped_block`
-    // still covers an all-tombstone prefix.
-    let first = arena
-        .blocks
-        .iter()
-        .position(ArenaBlock::bump_target)
-        .unwrap_or(0);
-    arena.set_current(first);
-    (reset_blocks, reusable_bytes)
-}
-
-/// Reset the inactive survivor semispace before a copying minor starts.
-pub(crate) fn copying_prepare_to_space() -> usize {
-    let idx = inactive_survivor_index();
-    with_survivor_arena_mut(idx, |arena| reset_region_to_zero(arena, DeadCycles::Clear)).0
-}
-
-/// Bytes currently allocated in the active survivor from-space.
-pub(crate) fn copying_active_survivor_in_use_bytes() -> usize {
-    let active = ACTIVE_SURVIVOR.with(|active| active.get());
-    with_survivor_arena(active, |arena| {
-        arena.blocks.iter().map(|b| b.offset).sum::<usize>()
-    })
-}
-
 /// Bytes currently allocated in Eden plus the active survivor from-space.
 /// O(1) between layout changes; see `arena/from_space.rs`.
-pub(crate) use super::from_space::copying_from_space_in_use_bytes;
-
-/// #7901: is `block_idx` inside the copying collector's from-space (Eden plus
-/// the ACTIVE survivor semispace)? The inactive semispace is to-space and is
-/// empty at sweep time, so it deliberately does not count.
-#[inline]
-pub(crate) fn block_in_copying_from_space(
-    block_idx: usize,
-    general_n: usize,
-    active_survivor: &std::ops::Range<usize>,
-) -> bool {
-    block_idx < general_n || active_survivor.contains(&block_idx)
-}
+pub(crate) use super::stats::copying_from_space_in_use_bytes;
 
 /// Global block indices of both survivor arenas (the region between the
 /// general arena and the longlived arena).
 pub(crate) fn survivor_block_index_range() -> std::ops::Range<usize> {
+    if !crate::arena::BLOCKS {
+        return 0..0;
+    }
     let general_n = ARENA.with(|a| unsafe { (*a.get()).blocks.len() });
     let survivor0_n = SURVIVOR_ARENA_0.with(|a| unsafe { (*a.get()).blocks.len() });
     let survivor1_n = SURVIVOR_ARENA_1.with(|a| unsafe { (*a.get()).blocks.len() });
     general_n..general_n + survivor0_n + survivor1_n
-}
-
-pub(crate) fn active_survivor_block_index_range() -> std::ops::Range<usize> {
-    let general_n = ARENA.with(|a| unsafe { (*a.get()).blocks.len() });
-    let survivor0_n = SURVIVOR_ARENA_0.with(|a| unsafe { (*a.get()).blocks.len() });
-    let survivor1_n = SURVIVOR_ARENA_1.with(|a| unsafe { (*a.get()).blocks.len() });
-    match ACTIVE_SURVIVOR.with(|active| active.get()) {
-        0 => general_n..general_n + survivor0_n,
-        1 => general_n + survivor0_n..general_n + survivor0_n + survivor1_n,
-        _ => general_n..general_n,
-    }
-}
-
-/// Reset Eden and the active survivor from-space, then flip the survivor
-/// roles so the to-space populated by the copying collector becomes active.
-///
-/// **This is the single site `PERRY_GC_PROTECT_FROMSPACE` gates** (#7154
-/// tooling). With the knob on, the from-space blocks are quarantined instead of
-/// recycled, so a stale pointer faults immediately; with it off — the default —
-/// the branch below is not taken and this function behaves exactly as it always
-/// has. No other reclaim path (the non-moving minor's `arena_reset_empty_blocks`,
-/// the full mark-sweep, old-gen defrag) is affected by that knob.
-pub(crate) fn copying_reset_from_spaces_and_flip() -> ArenaResetStats {
-    crate::gc::heap_generation::debug_assert_heap_change_open();
-    if protect_fromspace_enabled() {
-        return copying_quarantine_from_spaces_and_flip();
-    }
-    // #7803: LAYOUT-NEUTRAL from-space poisoning, behind
-    // `PERRY_GC_POISON_FROMSPACE=1`.
-    //
-    // Note what this function does NOT do: `reset_region_to_zero` resets
-    // `block.offset`, it does not zero the bytes. Retired from-space therefore
-    // keeps the dead objects intact until new allocations bump over them, and
-    // THAT is why every existing instrument suppresses #7803:
-    //
-    //   unprotected  pages recycle into Eden, new objects overwrite the dead
-    //                ones, and a stale pointer reads A DIFFERENT OBJECT ->
-    //                property miss -> `undefined`. The failure.
-    //   quarantined  pages are held out of Eden, nothing overwrites them, a
-    //                stale pointer reads its own dead object, still intact,
-    //                and the program is CORRECT. The suppression.
-    //
-    // So the quarantine does not fail to catch the bug by bad luck; it hides
-    // it by construction, and `--debug-symbols` hides it for the same family
-    // of reasons (a different layout reuses different bytes). Both of the
-    // interventions that make #7803 vanish are LAYOUT interventions, while
-    // four separate rooting fixes left it untouched.
-    //
-    // This mode changes no layout at all — same pages, same order, same
-    // addresses, recycled at the same moment — and only scribbles the retired
-    // bytes first. A stale read then finds the poison word rather than a
-    // plausible object, which turns "wrong answer, cycles later, somewhere
-    // else" into a value that names itself at the point of use
-    // (`obj_type == QUARANTINE_POISON_OBJ_TYPE`).
-    let poison = poison_fromspace_enabled();
-    sync_inline_arena_state();
-    let mut reset_blocks = 0usize;
-    let mut reusable_bytes = 0usize;
-    let mut released = ArenaResetStats::default();
-    ARENA.with(|arena| unsafe {
-        let arena = &mut *arena.get();
-        if poison {
-            poison_region_in_place(arena);
-        }
-        // #11736: before the reset erases which blocks the mutator touched.
-        released = release_idle_eden_blocks(arena);
-        let (blocks, bytes) = reset_region_to_zero(arena, DeadCycles::Keep);
-        reset_blocks += blocks;
-        reusable_bytes = reusable_bytes.saturating_add(bytes);
-        point_eden_at_first_mapped_block(arena);
-        crate::gc::ARENA_FREE_LIST.with(|fl| fl.borrow_mut().clear());
-        crate::gc::ARENA_FREE_LIST_NONEMPTY.with(|c| c.set(false));
-        INLINE_STATE.with(|s| {
-            let inline = &mut *s.get();
-            if !inline.data.is_null() {
-                let block = &arena.blocks[arena.current];
-                inline.data = block.data;
-                inline.offset = block.offset;
-                inline.size =
-                    super::inline::allocation_limit(block.data, block.offset, block.bump_end);
-            }
-        });
-    });
-
-    let active = ACTIVE_SURVIVOR.with(|active| active.get());
-    if poison {
-        with_survivor_arena_mut(active, |a| {
-            poison_region_in_place(a);
-            (0usize, 0usize)
-        });
-    }
-    let (blocks, bytes) = with_survivor_arena_mut(active, |arena| {
-        reset_region_to_zero(arena, DeadCycles::Clear)
-    });
-    reset_blocks += blocks;
-    reusable_bytes = reusable_bytes.saturating_add(bytes);
-    ACTIVE_SURVIVOR.with(|active_cell| active_cell.set(1 - active));
-
-    ArenaResetStats {
-        reset_blocks,
-        reusable_bytes,
-        ..released
-    }
 }
 
 /// Discard empty Eden pages before collector scratch reaches its high-water.
@@ -292,6 +72,9 @@ pub(crate) fn copying_reset_from_spaces_and_flip() -> ArenaResetStats {
 /// Advice keeps mappings, bitmaps, age and allocator accounting unchanged.
 /// Call once at collection entry, never at each budgeted slice.
 pub(crate) fn discard_previously_idle_eden_pages() -> usize {
+    if !crate::arena::BLOCKS {
+        return 0;
+    }
     sync_inline_arena_state();
     ARENA.with(|cell| unsafe {
         let arena = &mut *cell.get();
@@ -314,89 +97,6 @@ pub(crate) fn discard_previously_idle_eden_pages() -> usize {
         }
         released
     })
-}
-
-/// #11736: age Eden's blocks for a moving minor by the rule the non-moving
-/// reclaim ages them, and release the ones idle for
-/// [`GENERAL_DEALLOC_DEAD_CYCLES`] consecutive collections.
-///
-/// Without this the layout a collection leaves behind depended on which
-/// collector ran. The non-moving reclaim releases an Eden block that two
-/// collections in a row found empty; the moving minor's from-space reset
-/// zeroed every count and kept every block. The whole-arena trigger re-arms
-/// from `arena_total_bytes()`, so the same heap re-armed a block's worth higher
-/// for every idle block the moving minor kept: 62 MB on TypeScript, where the
-/// first collection after a full was a coin flip between the two collectors.
-///
-/// The count is of collections that found the block **idle** — not allocated
-/// into since the previous collection, `offset == 0` on entry. A block the
-/// mutator filled this cycle is the moving minor's working nursery: its count
-/// starts over, so a steady copying workload, which fills the same blocks
-/// every cycle, never releases or re-maps any of them. The window
-/// `current-4..=current` is kept for the same reason the non-moving reclaim
-/// keeps it: those are the blocks allocation is about to use again.
-///
-/// Must run before the reset, which is what erases `offset`. A released block
-/// leaves the tombstone every walker already skips, through the same
-/// pool-or-deallocate funnel and the same `ARENA_TOTAL_BYTES` delta as the
-/// non-moving reclaim. The caller drops Eden's free list wholesale, so no
-/// entry can point into a released block.
-pub(super) fn release_idle_eden_blocks(arena: &mut Arena) -> ArenaResetStats {
-    crate::gc::heap_generation::debug_assert_heap_change_open();
-    debug_assert!(
-        matches!(arena.space, HeapSpace::NurseryEden),
-        "only Eden's idle blocks are aged by the moving minor"
-    );
-    let current = arena.current;
-    let keep_low = current.saturating_sub(4);
-    let mut stats = ArenaResetStats::default();
-    for (i, block) in arena.blocks.iter_mut().enumerate() {
-        if block.data.is_null() || block.extent_kind == super::region::Kind::LargeObject {
-            continue;
-        }
-        if (keep_low..=current).contains(&i) || block.offset != 0 {
-            block.dead_cycles = 0;
-            continue;
-        }
-        block.dead_cycles = block.dead_cycles.saturating_add(1);
-        if block.dead_cycles < GENERAL_DEALLOC_DEAD_CYCLES {
-            continue;
-        }
-        let size = block.size;
-        unregister_block_generation(block.data as usize, size);
-        let release = release_arena_block(block.data, size);
-        ARENA_TOTAL_BYTES.with(|total| total.set(total.get().saturating_sub(size)));
-        stats.record_block_release(size, release);
-        block.retire_extent();
-        block.object_starts = super::BlockMeta::default();
-        block.offset = 0;
-        block.dead_cycles = 0;
-    }
-    if stats.removed_blocks > 0 && crate::gc::diagnostic_hooks::enabled() {
-        eprintln!(
-            "[gc-block-release] moving_minor removed {} idle Eden blocks ({} bytes): pooled={} bytes, deallocated={} bytes",
-            stats.removed_blocks, stats.removed_bytes, stats.pooled_bytes, stats.deallocated_bytes
-        );
-    }
-    stats
-}
-
-/// After a whole-Eden reset, point allocation at the first block that is still
-/// mapped. `reset_region_to_zero` points it at slot 0, which a release may have
-/// tombstoned; allocating there would map a fresh block while empty ones sit
-/// behind it.
-pub(super) fn point_eden_at_first_mapped_block(arena: &mut Arena) {
-    if arena.blocks[arena.current].bump_target() {
-        return;
-    }
-    match arena.blocks.iter().position(ArenaBlock::bump_target) {
-        Some(first) => arena.set_current(first),
-        // Only large extents remain mapped: never bump inside one.
-        None if arena.blocks.iter().any(|block| !block.data.is_null()) => {
-            arena.install_fresh_block(BLOCK_SIZE);
-        }
-        None => {}
-    }
 }
 
 /// Reset arena blocks that have zero live objects after a GC sweep.

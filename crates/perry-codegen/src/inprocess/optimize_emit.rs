@@ -120,7 +120,7 @@ pub(super) fn optimize_and_emit(
     mllvm: &[String],
     emit_asm: bool,
     sanitizer: Option<crate::native_mode::Sanitizer>,
-    native_roots: bool,
+    scan_roots: bool,
     mut stats: Option<&mut UnitCodegenStats>,
 ) -> Result<Vec<Vec<u8>>> {
     let verification = if crate::verify_facts::enabled() {
@@ -132,6 +132,11 @@ pub(super) fn optimize_and_emit(
     crate::wasi_toolchain::check_linked(effective_target)?;
     global_init(mllvm);
     announce();
+    // Negative control (`PERRY_CODEGEN_UNIT_SABOTAGE=fail`): every unit fails
+    // here, so that a test can read how a failed unit is reported.
+    if std::env::var("PERRY_CODEGEN_UNIT_SABOTAGE").as_deref() == Ok("fail") {
+        return Err(anyhow!("PERRY_CODEGEN_UNIT_SABOTAGE=fail"));
+    }
 
     // A debug build (`-O0`) is compiled for the time to the first run. It
     // leaves out what changes only the speed or size of the code, and checks
@@ -139,7 +144,7 @@ pub(super) fn optimize_and_emit(
     // two before it would, unless a pass in between already failed on it. A
     // compiler built with assertions keeps all three.
     let fast_compile = opt == '0';
-    let verify_once = fast_compile && native_roots && !cfg!(debug_assertions);
+    let verify_once = fast_compile && scan_roots && !cfg!(debug_assertions);
     if !verify_once {
         module
             .verify()
@@ -220,42 +225,30 @@ pub(super) fn optimize_and_emit(
     // triple the module text states, and the module optimizes under the
     // machine's real datalayout.
     module.set_triple(&triple);
-    super::set_gc_data_layout(module, &tm);
+    super::set_data_layout(module, &tm);
     super::coff::coalesce_helpers(module, effective_target);
-    // Before the statepoint rewrite hides the callees (see `cold_paths`).
+    // Before the inlining (see `cold_paths`).
     // Branch weights: they move blocks and spills, never what runs.
     if !fast_compile {
         super::cold_paths::apply(module);
     }
 
-    // RS4GC must run BEFORE the optimization pipeline, and — critically — in
-    // this process, against this LLVM.
-    //
-    // The external path shells `rewrite-statepoints-for-gc` out to an `opt`
-    // binary and then hands the rewritten IR to `clang -c`. When those are
-    // different LLVM versions (Homebrew 22 and Apple clang 21 is the ordinary
-    // macOS case) the emitted IR uses constructs the older parser rejects, and
-    // the compile dies with `error: unterminated attribute group`. That is why
-    // RS4GC on that path needs `PERRY_LLVM_CLANG` pointed at a version-matched toolchain.
-    //
-    // Here the same `TargetMachine` runs the pass and emits the object, so the
-    // skew cannot exist. This matters beyond convenience: RS4GC is the only
-    // backend that can root an `invoke`, and since #7302 every call inside a
-    // `try` is one — 26% of the gap suite (128 of 479 files) contains a `try`,
-    // which the explicit bridge refuses outright (#7327/#7330).
+    // Scan target: perry's own early pipeline. The inlining of the bodies the
+    // front end admitted runs here, in parts, so that the stack checks
+    // (`stack_checks`), the tail calls and the inline-chain scopes
+    // (`inline_frames`) work on the inlined bodies before LLVM's pipeline.
     let mut inline_chains = String::new();
-    if native_roots {
-        // Remove unused pure reload chains before deciding which memory homes
-        // survive. DCE does not promote an alloca or forward a live root load.
+    // The scopes of a unit that stamped a chain stay until it is emitted:
+    // the chain's carrier is the call's location.
+    let mut carried_frames = None;
+    if scan_roots {
+        // Unused pure reads of a home go before the inlining judges sizes.
         module
             .run_passes("function(dce)", &tm, PassBuilderOptions::create())
-            .map_err(|e| anyhow!("native-home dead-code cleanup failed: {e}"))?;
-        native_homes::retain(module);
-        // Sizes before the rewrite: the budget message below names them, and
-        // the per-unit report compares them with the post-rewrite census.
-        let budget = rs4gc_instruction_budget();
-        let rewritten_functions = rs4gc_functions(module);
-        let pre_sizes = if budget == RewriteBudget::Off && stats.is_none() {
+            .map_err(|e| anyhow!("early dead-code cleanup failed: {e}"))?;
+        // Sizes before the inlining: the per-unit report compares them with
+        // the census after it.
+        let pre_sizes = if stats.is_none() {
             std::collections::HashMap::new()
         } else {
             pre_rewrite_sizes(module)
@@ -268,98 +261,58 @@ pub(super) fn optimize_and_emit(
                 .max_by_key(|(_, n)| **n)
                 .map(|(name, n)| (name.clone(), *n));
         }
-        // Rewrite the retained-memory and ordinary SSA roots together. The
-        // post-rewrite census bounds unrelated optimizer expansion without
-        // changing the rooting mechanism.
         let rewrite_started = std::time::Instant::now();
-        // With the switch off this is the one run it always was. On, the
-        // same passes run in two parts around the dominated stack checks
-        // (`stack_checks`): after the inlining that duplicates them, before
-        // the rewrite turns their overflow arms into statepoints.
-        let rewrite = |passes: &str| {
+        let early = |passes: &str| {
             module
                 .run_passes(passes, &tm, PassBuilderOptions::create())
                 .map_err(|e| {
                     anyhow!(
-                        "in-process rewrite-statepoints-for-gc failed:\n{}",
+                        "in-process early pass `{passes}` failed:\n{}",
                         e.to_string()
                     )
                 })
         };
-        // The same passes as `STATEPOINT_REWRITE_PASSES`, always in parts:
-        // around the dominated stack checks (`stack_checks`, after the
-        // inlining that duplicates them, before the rewrite turns their
-        // overflow arms into statepoints), and around the inline-chain
-        // stamps (`inline_frames`: the forwarders inlined first, scopes
-        // before the inlining of the bodies, the stamp directly before the
-        // rewrite).
+        // The forwarders inlined first, scopes before the inlining of the
+        // bodies, the stack checks after the inlining that duplicates them.
         let scopes = super::inline_frames::inline_forwarders(module, &|| {
-            rewrite(crate::linker::STATEPOINT_INLINE_PASS)
+            early(crate::linker::EARLY_INLINE_PASS)
         })?;
-        let frames = super::inline_frames::prepare(module, scopes);
-        rewrite(crate::linker::STATEPOINT_INLINE_PASS)?;
+        let frames =
+            super::inline_frames::prepare(module, scopes, super::inline_frames::HOST_EMITS);
+        early(crate::linker::EARLY_INLINE_PASS)?;
         if super::stack_checks::prologue_cost_enabled() {
             super::stack_checks::apply(module);
         }
-        rewrite(crate::linker::STATEPOINT_PRE_REWRITE_CLEANUP)?;
+        early(crate::linker::EARLY_CLEANUP_PASSES)?;
         // Before `stamp`: a gc-leaf call records no frame.
         super::tail_calls::apply(
             module,
             super::loop_interrupt::polls_enabled_for(effective_target),
         )?;
         if let Some(frames) = frames.as_ref() {
-            inline_chains = super::inline_frames::stamp(module, frames, emit_asm)?;
+            inline_chains = super::inline_frames::stamp(
+                module,
+                frames,
+                super::inline_frames::section_applies(effective_target),
+            )?;
         }
-        super::landing_pads::separate(module);
-        rewrite(crate::linker::STATEPOINT_REWRITE_ONLY)?;
+        // LLVM's inliner, below, names no chain.
+        super::inline_frames::keep_physical_frames(module);
         if let Some(frames) = frames {
-            super::inline_frames::finish(module, frames);
+            if inline_chains.is_empty() {
+                super::inline_frames::finish(module, frames);
+            } else {
+                carried_frames = Some(frames);
+            }
         }
-        // Verify the rewritten module before it reaches the backend. RS4GC
-        // has produced verifier-invalid IR in the wild (#8121: it wrapped an
-        // inline-asm barrier into a gc.statepoint), and unlike the external
-        // `opt` path — whose verifier aborts with the broken instruction —
-        // the in-process pipeline would feed the broken module straight to
-        // ISel, where it dies as a bare SIGBUS with no diagnostic.
-        if !verify_once {
-            module.verify().map_err(|e| {
-                anyhow!(
-                    "in-process rewrite-statepoints-for-gc produced a module the \
-                     verifier rejects (this is a Perry codegen bug — the input \
-                     shape must be exempted or fixed):\n{}",
-                    e.to_string()
-                )
-            })?;
-        }
-        // The rewrite has placed every relocation; the root boxes go back to
-        // plain casts before the optimizer sees them (`root_box`). A box that
-        // is left (an `invoke`) is reported: an error in debug builds, a
-        // warning in release (`function::check_root_boxes_left`).
-        crate::function::check_root_boxes_left(&super::root_box::lower(module))?;
-        #[cfg(test)]
-        super::capture_rewritten(module);
         if let Some(stats) = stats.as_deref_mut() {
             stats.rewrite_secs = rewrite_started.elapsed().as_secs_f64();
             let (_, total, widest) = module_instruction_census(module);
             stats.post_rewrite_instructions = total;
             stats.post_rewrite_widest = widest;
         }
-        // The relocation-fan-out backstop (#8583/#8679): stop before the
-        // super-linear optimizer and ask codegen to retry the named functions
-        // with precise shadow-frame roots. The retry keeps this same pipeline
-        // and optimization level; only the GC-root representation changes.
-        enforce_rs4gc_instruction_budget(module, budget, &pre_sizes, &rewritten_functions)?;
     }
 
-    // Shadow frames: no statepoint rewrite, so the frame pops move instead.
-    // ARM64 Windows also roots through shadow frames and keeps its calls.
-    let wasm32 = effective_target.starts_with("wasm32");
-    if wasm32 {
-        super::tail_calls::apply(
-            module,
-            super::loop_interrupt::polls_enabled_for(effective_target),
-        )?;
-    }
     // A debug build optimizes nothing, and `-Oz` asks for the smallest code.
     let hold = !matches!(opt, '0' | 'z');
     if hold {
@@ -400,19 +353,22 @@ pub(super) fn optimize_and_emit(
         // After every pass that rewrites branches: the slow arms' weights.
         super::cold_paths::reassert(module);
     }
-    if wasm32 {
+    if effective_target.starts_with("wasm32") {
         super::tail_calls::return_in_place(module);
     }
-    if native_roots {
-        // After the optimizer, which is what shows the last constants. At
-        // every level: a landing pad that reads a constant's relocation reads
-        // a register no one wrote.
-        super::constant_relocates::fold(module);
-        native_homes::publish(module)?;
-        super::sincos_spills::fence(module);
+    // Behind the optimizer, before the last check of the module.
+    if scan_roots && crate::codegen::helpers::linear_memory_stack(effective_target) {
+        super::stack_stores::poll_at_entries(module);
+        super::owner_words::apply(module);
+        super::stack_stores::apply(module);
+        super::owner_words::drop_marks(module);
+    }
+    if scan_roots {
+        // The one check of a debug build (`verify_once`), and the last of
+        // every other: the module as it goes to the backend.
         module
             .verify()
-            .map_err(|e| anyhow!("native root homes: {e}"))?;
+            .map_err(|e| anyhow!("LLVM verifier rejected the optimized module:\n{e}"))?;
     }
     // #12633: back-edge interrupt polls, placed on the final loops (see
     // `loop_interrupt` for why after the optimizer and not before it).
@@ -428,6 +384,14 @@ pub(super) fn optimize_and_emit(
         }
     }
     super::loop_alignment::apply(module, &target);
+    // Where LLVM runs its own: on the final loops, last before selection.
+    if scan_roots && !fast_compile && !crate::linker::keeps_base_rewrites(effective_target) {
+        super::loop_reduce::apply(module, &tm);
+    }
+    // Behind the last pass that computes an address.
+    if scan_roots && !crate::codegen::helpers::linear_memory_stack(effective_target) {
+        super::owner_words::apply(module);
+    }
     // Include small units as well as budget offenders, so before/after size
     // audits do not lose their subject when a fix brings it below the cap.
     if std::env::var_os("PERRY_CODEGEN_UNIT_TIMINGS").is_some() {
@@ -478,27 +442,71 @@ pub(super) fn optimize_and_emit(
             .map(copy_emission_bytes)
             .map_err(|e| anyhow!("{kind:?} emission failed:\n{}", e.to_string()))
     };
-    // A debug build writes the object and its compact map in one emission
-    // (`direct_object`); the chain table goes to the rewrite with it.
-    let direct = emit_asm && opt == '0' && super::direct_object::applies(effective_target);
-    let mut piece = if direct {
-        super::direct_object::emit(&tm, module, effective_target, &inline_chains)?
+    // A unit with inline chains writes its inline-frame section in the same
+    // emission (`inline_frames::emit`: LLVM's own entry, plus a handler on its
+    // printer). Where that section is not written (a Windows host or target,
+    // wasm) a body that can record a frame is not inlined at all
+    // (`closed_targets::inline_frames_target`): a stack trace loses nothing.
+    // `PERRY_INLINE_FRAMES_STDPIPE` (measurement arm): such a unit is emitted
+    // as every other unit, with no handler and no section; all else of its
+    // object must be the same (`scripts/inline_frames/cmpobj.py`).
+    let framed =
+        !inline_chains.is_empty() && super::inline_frames::section_applies(effective_target);
+    let piece = if framed && std::env::var_os(super::inline_frames::STDPIPE).is_none() {
+        super::inline_frames::emit(&tm, module, !emit_asm, &inline_chains)?
+    } else if super::inline_frames::own_entry_applies(effective_target) {
+        // The same emission without a section. It carries the pass that empties
+        // the dead words of a finished walk (`dead_words.cpp`).
+        super::inline_frames::emit_with(&tm, module, !emit_asm, None)?
     } else {
         emit(&tm, module)?
     };
-    // The chain table rides on the assembly to the compact-map rewrite
-    // (`gc_map::INLINE_CHAIN_LINE`), which removes it.
-    if !direct && !inline_chains.is_empty() {
-        if piece.last().is_some_and(|b| *b != b'\n') {
-            piece.push(b'\n');
-        }
-        piece.extend_from_slice(inline_chains.as_bytes());
+    if let Some(dir) = std::env::var_os(KEEP_UNIT_OBJECTS) {
+        keep_unit_object(std::path::Path::new(&dir), module, framed, &piece)?;
+    }
+    if let Some(frames) = carried_frames {
+        super::inline_frames::finish(module, frames);
     }
     let pieces = vec![piece];
     if let Some(stats) = stats {
         stats.emit_secs = emit_started.elapsed().as_secs_f64();
     }
     Ok(pieces)
+}
+
+/// `PERRY_KEEP_UNIT_OBJECTS=<dir>`: every emitted piece is also written there,
+/// as `<module name>.c.o` (a unit with inline chains) or `<module name>.n.o`,
+/// so that two compiles of one program can be compared unit by unit.
+const KEEP_UNIT_OBJECTS: &str = "PERRY_KEEP_UNIT_OBJECTS";
+
+fn keep_unit_object(
+    dir: &std::path::Path,
+    module: &inkwell::module::Module<'_>,
+    framed: bool,
+    piece: &[u8],
+) -> Result<()> {
+    use std::io::Write;
+    let unit: String = module
+        .get_name()
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let kind = if framed { 'c' } else { 'n' };
+    // Two pieces of one name: the later one gets the next free number.
+    for n in 0u32.. {
+        let path = dir.join(format!("{unit}.{n}.{kind}.o"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => return Ok(file.write_all(piece)?),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(anyhow!("{KEEP_UNIT_OBJECTS}: {}: {e}", path.display())),
+        }
+    }
+    unreachable!()
 }
 
 /// LLVM 23 rejects `default<Os>`/`default<Oz>`: size optimization is `O2`
@@ -654,414 +662,6 @@ entry:
         }
     }
 
-    fn relocation_results(ir: &str) -> std::collections::HashSet<&str> {
-        ir.lines()
-            .filter(|line| line.contains("@llvm.experimental.gc.relocate"))
-            .filter_map(|line| line.trim().split_once(" = ").map(|(result, _)| result))
-            .collect()
-    }
-
-    fn returned_gc_pointers(ir: &str) -> Vec<&str> {
-        ir.lines()
-            .filter_map(|line| {
-                line.trim()
-                    .strip_prefix("ret ptr addrspace(1) ")
-                    .and_then(|value| value.split_whitespace().next())
-            })
-            .collect()
-    }
-
-    fn asm_barrier_fixture(leaf_attr: &str) -> String {
-        format!(
-            "declare i64 @may_collect()\n\n\
-             define i64 @f(i64 %a) gc \"statepoint-example\" {{\n\
-             entry:\n\
-             \x20 %slot = alloca ptr addrspace(1)\n\
-             \x20 %p = inttoptr i64 %a to ptr addrspace(1)\n\
-             \x20 store ptr addrspace(1) %p, ptr %slot\n\
-             \x20 call void asm sideeffect \"\", \"\"(){leaf_attr}\n\
-             \x20 %t = call i64 @may_collect()\n\
-             \x20 %after = load ptr addrspace(1), ptr %slot\n\
-             \x20 %bits = ptrtoint ptr addrspace(1) %after to i64\n\
-             \x20 %r = add i64 %t, %bits\n\
-             \x20 ret i64 %r\n\
-             }}\n"
-        )
-    }
-
-    #[test]
-    fn gc_leaf_asm_barrier_survives_rs4gc_unwrapped() {
-        // The shipped emitters stamp the loop-preservation barrier
-        // `"gc-leaf-function"`; RS4GC must leave it as a plain inline-asm
-        // call while still statepointing the real call next to it.
-        let rewritten = statepoint_rewritten_ir(
-            &asm_barrier_fixture(" \"gc-leaf-function\""),
-            "arm64-apple-darwin",
-            "asm_barrier_leaf",
-        )
-        .expect("attributed barrier must survive the rewrite");
-        assert!(
-            rewritten.contains("call void asm sideeffect"),
-            "barrier must remain a plain inline-asm call:\n{rewritten}"
-        );
-        assert!(
-            !rewritten.contains("elementtype(void ()) asm"),
-            "barrier must not be statepoint-wrapped:\n{rewritten}"
-        );
-        assert!(
-            rewritten.contains("@llvm.experimental.gc.statepoint"),
-            "the genuine call must still be statepointed:\n{rewritten}"
-        );
-    }
-
-    #[test]
-    fn unattributed_asm_barrier_is_rejected_not_miscompiled() {
-        // Sabotage arm: without the attribute RS4GC wraps the asm into a
-        // gc.statepoint whose callee is inline asm — invalid IR. The
-        // pipeline must fail verification loudly (#8121's SIGBUS shape),
-        // proving the leaf test above can actually fail.
-        let result = statepoint_rewritten_ir(
-            &asm_barrier_fixture(""),
-            "arm64-apple-darwin",
-            "asm_barrier_broken",
-        );
-        assert!(
-            result.is_err(),
-            "an unattributed barrier must be rejected by the verifier"
-        );
-    }
-
-    #[test]
-    fn rewrite_budget_spellings() {
-        assert_eq!(
-            parse_rewrite_budget(None),
-            RewriteBudget::Error(DEFAULT_RS4GC_MAX_INSTRS)
-        );
-        assert_eq!(parse_rewrite_budget(Some("0")), RewriteBudget::Off);
-        assert_eq!(parse_rewrite_budget(Some("off")), RewriteBudget::Off);
-        assert_eq!(
-            parse_rewrite_budget(Some(" 250000 ")),
-            RewriteBudget::Error(250_000)
-        );
-        assert_eq!(
-            parse_rewrite_budget(Some("warn:4096")),
-            RewriteBudget::Warn(4096)
-        );
-        assert_eq!(parse_rewrite_budget(Some("warn:0")), RewriteBudget::Off);
-        // Unparsable values keep the default rather than silently disabling.
-        assert_eq!(
-            parse_rewrite_budget(Some("lots")),
-            RewriteBudget::Error(DEFAULT_RS4GC_MAX_INSTRS)
-        );
-    }
-
-    fn constant_fold_order_fixture(folded: bool) -> String {
-        let mut ir = String::from(
-            "declare i64 @may_collect()\n\ndefine i64 @f(i64 %d0, i64 %d1, i64 %d2, i64 %d3, i64 %d4, i64 %d5, i64 %d6, i64 %d7) gc \"statepoint-example\" {\nentry:\n",
-        );
-        for i in 0..8 {
-            ir.push_str(&format!("  %cslot{i} = alloca ptr addrspace(1)\n"));
-            if folded {
-                ir.push_str(&format!(
-                    "  store ptr addrspace(1) inttoptr (i64 9222246136947933185 to ptr addrspace(1)), ptr %cslot{i}\n"
-                ));
-            } else {
-                ir.push_str(&format!(
-                    "  %cb{i} = bitcast double 0x7FFC000000000001 to i64\n  %cp{i} = inttoptr i64 %cb{i} to ptr addrspace(1)\n  store ptr addrspace(1) %cp{i}, ptr %cslot{i}\n"
-                ));
-            }
-        }
-        for i in 0..8 {
-            ir.push_str(&format!(
-                "  %dslot{i} = alloca ptr addrspace(1)\n  %dp{i} = inttoptr i64 %d{i} to ptr addrspace(1)\n  store ptr addrspace(1) %dp{i}, ptr %dslot{i}\n"
-            ));
-        }
-        ir.push_str("  %sp = call i64 @may_collect()\n");
-        for i in 0..8 {
-            ir.push_str(&format!(
-                "  %after{i} = load ptr addrspace(1), ptr %dslot{i}\n  %bits{i} = ptrtoint ptr addrspace(1) %after{i} to i64\n"
-            ));
-        }
-        for i in 0..8 {
-            ir.push_str(&format!(
-                "  %cafter{i} = load ptr addrspace(1), ptr %cslot{i}\n  %cbits{i} = ptrtoint ptr addrspace(1) %cafter{i} to i64\n"
-            ));
-        }
-        ir.push_str("  %x1 = xor i64 %bits0, %bits1\n");
-        for i in 2..8 {
-            ir.push_str(&format!("  %x{i} = xor i64 %x{}, %bits{i}\n", i - 1));
-        }
-        ir.push_str("  %y0 = xor i64 %x7, %cbits0\n");
-        for i in 1..8 {
-            ir.push_str(&format!("  %y{i} = xor i64 %y{}, %cbits{i}\n", i - 1));
-        }
-        ir.push_str("  ret i64 %y7\n}\n");
-        ir
-    }
-
-    #[test]
-    fn rs4gc_canonicalizes_construction_time_folds_before_root_liveness() {
-        let _native = crate::codegen::helpers::NativeRootsPin::native();
-        let target = crate::codegen::default_target_triple();
-        let text_ir = constant_fold_order_fixture(false);
-        let folded_ir = constant_fold_order_fixture(true);
-
-        for (label, ir) in [("text", &text_ir), ("folded", &folded_ir)] {
-            let rewritten = statepoint_rewritten_ir(ir, &target, label)
-                .unwrap_or_else(|e| panic!("{label} fixture must run RS4GC: {e:#}"));
-            assert!(
-                !rewritten.contains("%cb0 = bitcast"),
-                "{label} fixture reached RS4GC before construction-time folds converged:\n{rewritten}"
-            );
-            let live_bundle = rewritten
-                .lines()
-                .find(|line| line.contains("\"gc-live\""))
-                .unwrap_or_else(|| panic!("{label} fixture lost every dynamic root:\n{rewritten}"));
-            assert!(
-                live_bundle.contains("%dp0"),
-                "{label} fixture lost every dynamic root:\n{rewritten}"
-            );
-            assert!(
-                rewritten.contains("gc.relocate"),
-                "{label} fixture did not relocate a dynamic root:\n{rewritten}"
-            );
-        }
-
-        let emit = |ir: &str, name: &str| {
-            let context = Context::create();
-            let module = parse_ir_text(&context, ir, name).expect("fixture parses");
-            optimize_and_emit_module(&module, &target, &["-O3".into(), "-S".into()], true)
-                .map(single_piece)
-                .expect("fixture emits assembly")
-        };
-        // Both arms must be emitted under the SAME module name. The name
-        // becomes the module id, and on ELF the assembler writes it into the
-        // object as a `.file` directive — so two differently-named arms differ
-        // by that one line no matter how perfectly the code itself converged.
-        // Mach-O records no such directive, which is why naming them apart only
-        // ever failed on Linux (#8087).
-        let text = emit(&text_ir, "constant_fold_order");
-        let folded = emit(&folded_ir, "constant_fold_order");
-        assert_eq!(
-            text, folded,
-            "construction-time constant folding must converge before RS4GC assigns root liveness"
-        );
-
-        const PRE_FIX_PASSES: &str = "function(mem2reg),rewrite-statepoints-for-gc";
-        let pre_fix_emit = |ir: &str, name: &str| {
-            let rewritten = statepoint_rewritten_ir_with_passes(
-                ir,
-                &target,
-                &format!("{name}_rewrite"),
-                PRE_FIX_PASSES,
-            )
-            .expect("pre-fix pipeline rewrites fixture");
-            let context = Context::create();
-            let module =
-                parse_ir_text(&context, &rewritten, name).expect("rewritten fixture parses");
-            let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
-            (
-                rewritten,
-                optimize_and_emit_module(&module, &target, &["-O3".into(), "-S".into()], false)
-                    .map(single_piece)
-                    .expect("rewritten fixture emits assembly"),
-            )
-        };
-        let (pre_fix_text_ir, pre_fix_text) = pre_fix_emit(&text_ir, "pre_fix_text");
-        let (_, pre_fix_folded) = pre_fix_emit(&folded_ir, "pre_fix_native");
-        assert!(
-            pre_fix_text_ir
-                .lines()
-                .find(|line| line.contains("\"gc-live\""))
-                .is_some_and(|line| line.contains("%cp0")),
-            "negative control must keep a constant-derived text root live across the safepoint:\n{pre_fix_text_ir}"
-        );
-        assert_ne!(
-            pre_fix_text, pre_fix_folded,
-            "fixture must fail byte equality under the pre-#8065 pass order"
-        );
-    }
-
-    #[test]
-    fn rs4gc_honors_alwaysinline_before_rewriting_calls() {
-        let target = crate::codegen::default_target_triple();
-        let ir = r#"
-declare ptr addrspace(1) @alloc()
-
-define internal ptr addrspace(1) @leaf(ptr addrspace(1) %p) alwaysinline gc "statepoint-example" {
-entry:
-  %unused = call ptr addrspace(1) @alloc()
-  ret ptr addrspace(1) %p
-}
-
-define ptr addrspace(1) @caller(ptr addrspace(1) %p) gc "statepoint-example" {
-entry:
-  %result = call ptr addrspace(1) @leaf(ptr addrspace(1) %p)
-  ret ptr addrspace(1) %result
-}
-"#;
-
-        const PRE_FIX_PASSES: &str = "function(mem2reg,sccp),rewrite-statepoints-for-gc";
-        let before =
-            statepoint_rewritten_ir_with_passes(ir, &target, "alwaysinline_before", PRE_FIX_PASSES)
-                .expect("negative control rewrites the fixture");
-        assert!(
-            before.lines().any(|line| {
-                line.contains("@llvm.experimental.gc.statepoint") && line.contains("@leaf")
-            }),
-            "negative control must leave the alwaysinline call as a statepoint:\n{before}"
-        );
-
-        let after = statepoint_rewritten_ir(ir, &target, "alwaysinline_after")
-            .expect("shipped pipeline rewrites the inlined fixture");
-        assert!(
-            !after.contains("@leaf"),
-            "alwaysinline callee and call must disappear before RS4GC:\n{after}"
-        );
-        let live_bundle = after
-            .lines()
-            .find(|line| line.contains("@llvm.experimental.gc.statepoint"))
-            .unwrap_or_else(|| panic!("inlined allocation must remain a statepoint:\n{after}"));
-        assert!(
-            live_bundle.contains("\"gc-live\"") && live_bundle.contains("%p"),
-            "caller root must stay live through the inlined allocation:\n{after}"
-        );
-        let relocation_results = relocation_results(&after);
-        let returned_pointers = returned_gc_pointers(&after);
-        assert_eq!(
-            returned_pointers.len(),
-            1,
-            "fixture must retain exactly one return edge after inlining:\n{after}"
-        );
-        assert!(
-            relocation_results.contains(returned_pointers[0]),
-            "caller must return the gc.relocate result, not the pre-statepoint root:\n{after}"
-        );
-    }
-
-    #[test]
-    fn rs4gc_rewrites_inlined_invoke_and_preserves_exception_edge() {
-        let target = crate::codegen::default_target_triple();
-        let ir = r#"
-declare ptr addrspace(1) @alloc()
-declare i32 @perry_eh_personality(...)
-
-define internal ptr addrspace(1) @leaf(ptr addrspace(1) %p) alwaysinline gc "statepoint-example" personality ptr @perry_eh_personality {
-entry:
-  %unused = invoke ptr addrspace(1) @alloc()
-      to label %ok unwind label %exception
-ok:
-  ret ptr addrspace(1) %p
-exception:
-  %landing = landingpad token cleanup
-  ret ptr addrspace(1) %p
-}
-
-define ptr addrspace(1) @caller(ptr addrspace(1) %p) gc "statepoint-example" personality ptr @perry_eh_personality {
-entry:
-  %result = call ptr addrspace(1) @leaf(ptr addrspace(1) %p)
-  ret ptr addrspace(1) %result
-}
-"#;
-
-        let after = statepoint_rewritten_ir(ir, &target, "alwaysinline_invoke")
-            .expect("shipped pipeline rewrites an invoke in an inlined callee");
-        assert!(
-            !after.contains("@leaf"),
-            "alwaysinline invoke callee must disappear before RS4GC:\n{after}"
-        );
-        assert!(
-            after.lines().any(|line| {
-                line.contains("invoke token") && line.contains("@llvm.experimental.gc.statepoint")
-            }),
-            "inlined invoke must become a statepoint while retaining its unwind edge:\n{after}"
-        );
-        assert!(
-            after.contains("landingpad token")
-                && after.lines().any(|line| line.trim() == "cleanup"),
-            "statepoint invoke must retain a verifier-valid exceptional pad:\n{after}"
-        );
-        let relocation_results = relocation_results(&after);
-        let returned_pointers = returned_gc_pointers(&after);
-        assert_eq!(
-            returned_pointers.len(),
-            1,
-            "inlined invoke fixture must retain one merged return edge:\n{after}"
-        );
-        assert_eq!(
-            relocation_results.len(),
-            2,
-            "normal and exceptional continuations must each relocate the root:\n{after}"
-        );
-        let return_phi = after
-            .lines()
-            .find(|line| {
-                line.trim().starts_with(returned_pointers[0])
-                    && line.contains(" = phi ptr addrspace(1) ")
-            })
-            .unwrap_or_else(|| {
-                panic!("invoke continuations must merge through the returned phi:\n{after}")
-            });
-        assert!(
-            relocation_results
-                .iter()
-                .all(|relocated| return_phi.contains(*relocated)),
-            "returned phi must merge both gc.relocate results, not the pre-statepoint root:\n{after}"
-        );
-    }
-
-    /// Layer-2 readiness (#7174): the in-process
-    /// pipeline can schedule `RewriteStatepointsForGC` at the pinned LLVM —
-    /// no `opt` subprocess, no version-skewed toolchain. This is the exact
-    /// mechanism #7108 measured as viable-but-blocked under text-plus-clang.
-    /// A statepoint lands at the may-GC call and the live GC pointer is
-    /// relocated across it — the property that makes the register-held-
-    /// pointer bug class unrepresentable.
-    #[test]
-    fn rs4gc_schedules_in_process() {
-        let context = Context::create();
-        let ir = r#"
-declare ptr addrspace(1) @alloc()
-
-define ptr addrspace(1) @f(ptr addrspace(1) %p) gc "statepoint-example" {
-entry:
-  %q = call ptr addrspace(1) @alloc()
-  ret ptr addrspace(1) %p
-}
-"#;
-        let module = parse_ir_text(&context, ir, "rs4gc_probe").expect("probe parses");
-        global_init(&[]);
-        let triple = TargetMachine::get_default_triple();
-        let target = Target::from_triple(&triple).expect("host target");
-        let tm = target
-            .create_target_machine(
-                &triple,
-                "",
-                "",
-                OptimizationLevel::None,
-                RelocMode::PIC,
-                CodeModel::Default,
-            )
-            .expect("target machine");
-        module
-            .run_passes(
-                "rewrite-statepoints-for-gc",
-                &tm,
-                PassBuilderOptions::create(),
-            )
-            .expect("RS4GC pipeline runs in-process");
-        let printed = module.print_to_string().to_string();
-        assert!(
-            printed.contains("gc.statepoint"),
-            "no statepoint emitted:\n{printed}"
-        );
-        assert!(
-            printed.contains("gc.relocate"),
-            "live GC pointer not relocated across the call:\n{printed}"
-        );
-        module.verify().expect("statepoint IR verifies");
-    }
-
     /// The initialized backend set must cover every triple the compile driver
     /// can produce. `initialize_all()` cost +86.9 MB of static link for ~18
     /// unreachable backends; this pins the replacement, so narrowing it
@@ -1209,5 +809,65 @@ entry:
             "assembly and object emission returned identical bytes — `-S` is \
              being ignored somewhere in the emission path"
         );
+    }
+
+    /// A unit that only carries another unit's body for inlining does not name
+    /// what that body uses. LLVM writes a symbol for a hidden declaration even
+    /// when nothing uses it, and without a relocation that symbol is not TLS, so
+    /// `ld -r` rejected the units of a split module with a Worker.
+    #[test]
+    fn a_dropped_inline_copy_leaves_no_symbol_behind() {
+        use object::{Object, ObjectSymbol};
+        const COPY: &str = r#"
+@slot = external hidden thread_local global i64
+@used_slot = external hidden thread_local global i64
+declare void @sink(ptr)
+define available_externally void @copied() {
+entry:
+  call void @sink(ptr @slot)
+  ret void
+}
+define void @caller() {
+entry:
+  call void @copied() noinline
+  call void @sink(ptr @used_slot)
+  ret void
+}
+"#;
+        // Unused from the start: whatever pass leaves it so.
+        const UNUSED: &str = r#"
+@slot = external hidden thread_local global i64
+@used_slot = external hidden thread_local global i64
+define ptr @caller() {
+entry:
+  ret ptr @used_slot
+}
+"#;
+        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+            for (what, ir) in [("copy", COPY), ("unused", UNUSED)] {
+                for level in ["-O0", "-O2"] {
+                    let context = inkwell::context::Context::create();
+                    let module = crate::inprocess::parse_ir_text(&context, ir, "inline_copy")
+                        .expect("the unit parses");
+                    let args = [level.to_string(), "-c".to_string()];
+                    let object = crate::inprocess::single_piece(
+                        crate::inprocess::optimize_and_emit_module(&module, target, &args, true)
+                            .expect("the unit emits"),
+                    );
+                    let file = object::File::parse(&*object).expect("an ELF object");
+                    let kind = |name: &str| {
+                        file.symbols()
+                            .find(|s| s.name() == Ok(name))
+                            .map(|s| s.kind())
+                    };
+                    assert_eq!(kind("slot"), None, "{target} {level} {what}");
+                    assert_eq!(
+                        kind("used_slot"),
+                        Some(object::SymbolKind::Tls),
+                        "{target} {level} {what}"
+                    );
+                }
+            }
+        }
     }
 }

@@ -1290,14 +1290,18 @@ pub extern "C" fn js_ws_message_count(handle: i64) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_ws_receive(handle: i64) -> *mut StringHeader {
     let id = handle as usize;
-    let mut g = WS_CONNECTIONS.lock().unwrap();
-    if let Some(c) = g.get_mut(&id)
-        && !c.messages.is_empty()
-    {
-        let msg = c.messages.remove(0);
-        return alloc_string(&payload_text(&msg)).as_raw();
+    match take_message(id) {
+        Some(msg) => alloc_string(&payload_text(&msg)).as_raw(),
+        None => std::ptr::null_mut(),
     }
-    std::ptr::null_mut()
+}
+
+/// The oldest message the connection holds. The lock ends here: the string made
+/// of it can collect, and the root scanner takes the same lock on this thread.
+fn take_message(id: usize) -> Option<WsPayload> {
+    let mut connections = WS_CONNECTIONS.lock().unwrap();
+    let messages = &mut connections.get_mut(&id)?.messages;
+    (!messages.is_empty()).then(|| messages.remove(0))
 }
 
 /// `js_ws_receive` / `js_ws_wait_for_message` are Perry-only string APIs that
@@ -1319,10 +1323,7 @@ pub extern "C" fn js_ws_wait_for_message(handle: i64, timeout_ms: f64) -> *mut S
     let timeout = std::time::Duration::from_millis(timeout_ms.max(0.0) as u64);
     let start = std::time::Instant::now();
     loop {
-        if let Some(c) = WS_CONNECTIONS.lock().unwrap().get_mut(&id)
-            && !c.messages.is_empty()
-        {
-            let msg = c.messages.remove(0);
+        if let Some(msg) = take_message(id) {
             return alloc_string(&payload_text(&msg)).as_raw();
         }
         if start.elapsed() >= timeout {

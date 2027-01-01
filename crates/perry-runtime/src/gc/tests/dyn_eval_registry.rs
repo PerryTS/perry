@@ -42,7 +42,10 @@ fn check() {
     js_shadow_slot_set(0, ptr_bits(live));
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::closure::ClosureHeader;
-    assert_ne!(moved as usize, live);
+    assert!(
+        crate::gc::kept_in_place(moved as usize, live),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     js_gc_collect();
     assert!(
         weak.upgrade().is_some(),

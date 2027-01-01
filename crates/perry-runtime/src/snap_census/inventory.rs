@@ -17,8 +17,9 @@
 //!   census started. `class` is `gc` (points into a cell born by the
 //!   program), `realm` (a cell born by the runtime), `image` (linker-owned
 //!   immutable data), `tls` (the TLS block), `static` (elsewhere in the
-//!   binary), `malloc` (a pointer-shaped value outside all of those) or
-//!   `scalar`. The rows carry addresses, not symbols;
+//!   binary), `heap` (inside the reservation of the page heap but in no cell:
+//!   a region, a page, a free cell), `malloc` (a pointer-shaped value outside
+//!   all of those) or `scalar`. The rows carry addresses, not symbols;
 //! - `#total ...` lines with the sums;
 //! - with `PERRY_SNAP_INVENTORY_LIVE=1`: a reachability mark from the roots
 //!   the collector's full trace reads (stack maps, module globals, runtime
@@ -186,7 +187,10 @@ fn class(v: u64, c: &Ctx) -> &'static str {
     if within(c.exe) {
         return "static";
     }
-    if a >= 0x10000 && a < (1 << 47) {
+    if within(crate::arena::snap_reservation_bounds()) {
+        return "heap";
+    }
+    if a >= 0x10000 && a < crate::value::addr_class::HEAP_ADDR_END as usize {
         return "malloc";
     }
     "scalar"
@@ -365,6 +369,8 @@ struct LiveCell {
 
 enum Target {
     Cell(usize),
+    /// In the page heap's reservation, but in no cell.
+    NoCell,
     Image,
     Handle,
     Untracked,
@@ -399,7 +405,11 @@ fn decode(bits: u64, cells: &[LiveCell], images: &[(usize, usize); 3]) -> Target
     if let Some(i) = find(cells, a) {
         return Target::Cell(i);
     }
-    if a >= 0x10000 && a < (1 << 47) {
+    let (lo, hi) = crate::arena::snap_reservation_bounds();
+    if a >= lo && a < hi {
+        return Target::NoCell;
+    }
+    if a >= 0x10000 && a < crate::value::addr_class::HEAP_ADDR_END as usize {
         return Target::Untracked;
     }
     Target::Other
@@ -478,6 +488,7 @@ fn live_report(
                             .or_insert(0) += 1;
                         "handle_id"
                     }
+                    Target::NoCell => "heap_no_cell",
                     Target::Untracked => "untracked_malloc",
                     Target::Null => "null",
                     Target::Other => "other",

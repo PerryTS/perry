@@ -82,7 +82,7 @@ What it does
    must appear in `scripts/check/baselines/gc_runtime_root_holders.json` with a `verdict` and a
    `why`. A holder with no entry fails; an entry that matches no holder fails
    (a stale exemption is how these gates rot — same rule as
-   `scripts/gc/gc_root_dominance_allowlist.json`).
+   `scripts/gc/gc_root_dominance_check.py`).
 
 The identity-pinned frontier
 ----------------------------
@@ -346,8 +346,16 @@ TABLE_REGISTER_CALL = re.compile(
 )
 
 
+# The registration API itself. Its functions pass their parameters on to each
+# other (`source`, `name`, `scanner`): read as scanners, those names certify
+# every function that is called the same.
+REGISTRATION_API = "crates/perry-runtime/src/gc/roots.rs"
+
+
 def register_calls(path: Path, root: Path, text: str):
     """Every scanner registration in `text` (comments stripped)."""
+    if repo_relative(path, root) == REGISTRATION_API:
+        return
     stripped = strip_comments(text)
     yield from REGISTER_CALL.finditer(stripped)
     if repo_relative(path, root) == RUNTIME_ROOT_TABLE:
@@ -1427,6 +1435,17 @@ pub fn gc_init() {
     ) + """
 }
 """,
+    # The registration API passes its parameter `source` on. A function of that
+    # name elsewhere is no scanner.
+    "crates/perry-runtime/src/gc/roots.rs": """
+pub fn gc_register_mutable_root_scanner_named(source: &'static str, scanner: S) {
+    gc_register_named_mutable_root_scanner(source, scanner);
+}
+""",
+    "crates/perry-runtime/src/named_source.rs": """
+static ONLY_IN_SOURCE: RefCell<Vec<*mut ObjectHeader>> = RefCell::new(Vec::new());
+pub fn source() { ONLY_IN_SOURCE.with(|held| held.len()); }
+""",
     # A registered forwarder that reaches its scanner only through a
     # link-time feature slot. The slot's `set` target is covered; a scanner
     # stored into a slot no registered function reads is not.
@@ -1668,6 +1687,12 @@ def self_test() -> int:
         if (rel, name) in by_key:
             failures.append(f"{rel}:{name} should NOT be a candidate ({why})")
 
+    expect(
+        "crates/perry-runtime/src/named_source.rs",
+        "ONLY_IN_SOURCE",
+        False,
+        "a parameter of the registration API is not a scanner",
+    )
     expect(
         "crates/perry-runtime/src/thing.rs",
         "COVERED_DIRECT",

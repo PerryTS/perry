@@ -15,7 +15,7 @@
 #   2. A listed file must not EXCEED its ceiling.
 #   3. A listed file that reaches ZERO must be DELETED from this list. An entry
 #      that matches nothing FAILS the build -- the same rule as
-#      gc_root_dominance_allowlist.json -- so the list can only shrink and
+#      gc_root_dominance_check.py -- so the list can only shrink and
 #      cleaning a module is permanent.
 #
 # Lower a ceiling whenever you convert a pair; never raise one. If a change
@@ -62,14 +62,14 @@
 # rule above covers 84% of the crate on day one.
 #
 # Format: <count> <path>
-4 crates/perry-runtime/src/array/flat_clone.rs
+2 crates/perry-runtime/src/array/flat_clone.rs
 4 crates/perry-runtime/src/array/header.rs
 7 crates/perry-runtime/src/array/indexing.rs
 2 crates/perry-runtime/src/array/iter_methods.rs
 29 crates/perry-runtime/src/array/iterator.rs
 10 crates/perry-runtime/src/array/push_pop.rs
 12 crates/perry-runtime/src/array/sort.rs
-8 crates/perry-runtime/src/async_hooks.rs
+6 crates/perry-runtime/src/async_hooks.rs
 1 crates/perry-runtime/src/async_hooks/context_snapshots.rs  # moved-from: crates/perry-runtime/src/async_hooks.rs
 5 crates/perry-runtime/src/atomics.rs
 1 crates/perry-runtime/src/builtins/globals.rs
@@ -85,9 +85,9 @@
 1 crates/perry-runtime/src/json/stringify_scalars.rs
 2 crates/perry-runtime/src/json/stringify_shape_template.rs
 17 crates/perry-runtime/src/json_tape.rs
-26 crates/perry-runtime/src/map.rs
+24 crates/perry-runtime/src/map.rs
 1 crates/perry-runtime/src/node_stream_dispatch.rs
-26 crates/perry-runtime/src/node_stream_pipeline.rs
+4 crates/perry-runtime/src/node_stream_pipeline.rs
 2 crates/perry-runtime/src/node_submodules/mod.rs
 3 crates/perry-runtime/src/object/alloc.rs
 2 crates/perry-runtime/src/object/array_object_ops.rs
@@ -105,14 +105,14 @@
 3 crates/perry-runtime/src/object/namespace_create.rs
 1 crates/perry-runtime/src/object/native_call_method/object_proto.rs
 7 crates/perry-runtime/src/object/native_call_method/string_methods.rs
-19 crates/perry-runtime/src/object/native_module/async_hooks_exports.rs
+18 crates/perry-runtime/src/object/native_module/async_hooks_exports.rs
 1 crates/perry-runtime/src/object/native_module/callable_exports.rs
 2 crates/perry-runtime/src/object/native_module/callable_exports/builtin_closure_metadata.rs  # moved-from: crates/perry-runtime/src/object/native_module/callable_exports.rs
 6 crates/perry-runtime/src/object/object_literal_ops.rs
 2 crates/perry-runtime/src/object/object_ops/descriptor_helpers.rs
-4 crates/perry-runtime/src/object/object_ops/from_entries.rs
+3 crates/perry-runtime/src/object/object_ops/from_entries.rs
 5 crates/perry-runtime/src/object/object_ops/keys_array.rs
-6 crates/perry-runtime/src/object/polymorphic_index.rs
+4 crates/perry-runtime/src/object/polymorphic_index.rs
 2 crates/perry-runtime/src/object/reflect_support.rs
 2 crates/perry-runtime/src/object/spill.rs
 2 crates/perry-runtime/src/object/typed_array_define.rs
@@ -130,15 +130,15 @@
 2 crates/perry-runtime/src/string/append.rs
 1 crates/perry-runtime/src/string/mod.rs
 6 crates/perry-runtime/src/string/split.rs
-20 crates/perry-runtime/src/thread.rs
+10 crates/perry-runtime/src/thread.rs
 2 crates/perry-runtime/src/timer.rs
 1 crates/perry-runtime/src/typed_feedback.rs
 1 crates/perry-runtime/src/typedarray/construct.rs
 4 crates/perry-runtime/src/url/node_compat.rs
 12 crates/perry-runtime/src/util_debuglog.rs
-19 crates/perry-runtime/src/util_parse_args.rs
-45 crates/perry-runtime/src/util_promisify.rs
+11 crates/perry-runtime/src/util_parse_args.rs
+37 crates/perry-runtime/src/util_promisify.rs
 10 crates/perry-runtime/src/v8.rs
-6 crates/perry-runtime/src/value/dynamic_arith.rs
+4 crates/perry-runtime/src/value/dynamic_arith.rs
 19 crates/perry-runtime/src/wasi.rs
-17 crates/perry-runtime/src/webassembly.rs
+15 crates/perry-runtime/src/webassembly.rs

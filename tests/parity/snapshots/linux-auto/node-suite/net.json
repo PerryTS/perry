@@ -15,28 +15,7 @@
       "reason": "",
       "status": "parity_fail"
     },
-    "node-suite/net/connection/backpressure": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/net/connection/ipv6-loopback": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
     "node-suite/net/exports/bound-socket": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/net/exports/descriptors-and-aliases": {
       "added": "2026-11-03",
       "category": "untriaged",
       "issue": null,
@@ -78,13 +57,6 @@
       "reason": "",
       "status": "parity_fail"
     },
-    "node-suite/net/socket-cork-destroy": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
     "node-suite/net/socket/destroy-and-reset": {
       "added": "2026-11-03",
       "category": "untriaged",
@@ -92,35 +64,7 @@
       "reason": "",
       "status": "parity_fail"
     },
-    "node-suite/net/validation/connect-missing-arguments": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/net/validation/connect-options": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
     "node-suite/net/validation/listen-options": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/net/validation/receiver-validation": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/net/validation/socket-constructor-options": {
       "added": "2026-11-03",
       "category": "untriaged",
       "issue": null,

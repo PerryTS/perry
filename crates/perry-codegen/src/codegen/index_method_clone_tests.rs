@@ -675,7 +675,7 @@ fn function_body(ir: &str, definition_contains: &str) -> String {
 
 #[test]
 fn proven_index_routes_to_live_clone_while_unproven_index_keeps_public_fallback() {
-    let _native = crate::codegen::helpers::NativeRootsPin::native();
+    let _native = crate::codegen::helpers::NativeRootsPin::scan();
     let ir = emit();
     let clone_symbol = "perry_method_index_method_clone_ts__Reader__read$idx_u31_12";
     // The clone's body takes the proved index raw (`index_entry`); its own
@@ -761,7 +761,7 @@ fn proven_index_routes_to_live_clone_while_unproven_index_keeps_public_fallback(
 
 #[test]
 fn receiver_shape_and_live_index_proofs_compose_without_losing_either_fallback() {
-    let _native = crate::codegen::helpers::NativeRootsPin::native();
+    let _native = crate::codegen::helpers::NativeRootsPin::scan();
     let ir = emit_shaped_reader();
     let public = "perry_method_shaped_index_method_clone_ts__ShapedReader__read";
     let pshape = crate::collectors::pshape_method_name(public);
@@ -805,7 +805,7 @@ fn receiver_shape_and_live_index_proofs_compose_without_losing_either_fallback()
 
 #[test]
 fn combined_receiver_and_u31_clone_fuses_property_array_push() {
-    let _native = crate::codegen::helpers::NativeRootsPin::native();
+    let _native = crate::codegen::helpers::NativeRootsPin::scan();
     let ir = emit_shaped_push();
     let public = "perry_method_shaped_push_method_clone_ts__PackedOwner__append";
     let pshape = crate::collectors::pshape_method_name(public);
@@ -846,7 +846,7 @@ fn combined_receiver_and_u31_clone_fuses_property_array_push() {
 #[test]
 fn u31_bitset_clone_uses_one_guarded_uint32_load_and_keeps_dynamic_miss() {
     const BIT_INDEX_ID: u32 = 62;
-    let _native = crate::codegen::helpers::NativeRootsPin::native();
+    let _native = crate::codegen::helpers::NativeRootsPin::scan();
     let class = bitset_class();
     assert_eq!(
         super::typed_abi::nonnegative_index_method_params(&class.methods[0]),
@@ -1139,7 +1139,7 @@ fn versioned_checked_reader_admission_canonicalizes_one_forwarding_edge() {
         canonicalize.contains(&format!(
             "or i64 {live_handle}, {}",
             crate::nanbox::POINTER_TAG_I64
-        )) && canonicalize.contains("store ptr addrspace(1)"),
+        )) && canonicalize.contains("store i64 %xnr.b"),
         "the uncaptured array local must be rewritten to the admitted live target so \
          iteration guards do not revisit an identity stub:\n{canonicalize}"
     );

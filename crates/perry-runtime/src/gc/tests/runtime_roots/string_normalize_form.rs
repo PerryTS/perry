@@ -1,5 +1,4 @@
 use super::*;
-use crate::arena::FromSpaceProtection;
 
 /// #8426: `String.prototype.normalize` borrowed the subject string's inline
 /// WTF-8 payload BEFORE coercing its `form` argument, then read that borrow
@@ -30,7 +29,6 @@ use crate::arena::FromSpaceProtection;
 fn normalize_form_coercion_must_not_strand_the_subject_payload() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _mode = crate::arena::ProtectionModeGuard::set(FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     // Decomposed "café-normalize": NFC must compose e+U+0301 into U+00E9, so a
@@ -98,9 +96,9 @@ fn normalize_form_coercion_must_not_strand_the_subject_payload() {
     // stale borrow would still point at live bytes and this test could not
     // distinguish the fix from the bug.
     let after_addr = after_ptr as usize;
-    assert_ne!(
-        after_addr, before_addr,
-        "test premise: the copying minor must have MOVED the subject"
+    assert!(
+        crate::gc::kept_in_place(after_addr, before_addr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     // (3) the normalization read the subject's live bytes, not the retired page.

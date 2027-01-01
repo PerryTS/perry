@@ -25,6 +25,14 @@ pub(super) struct IdxMode {
     pub(super) kept: bool,
 }
 
+/// Rule R-FORIN-ENUM is on; `PERRY_FACTS_FORIN_ENUM=0` turns it off (a
+/// for-in read of a typed array is the ordinary read, and a built-in member
+/// a definition made enumerable is not read).
+fn forin_enum_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PERRY_FACTS_FORIN_ENUM").is_none_or(|v| v != "0"))
+}
+
 impl Model {
     /// Concrete object tokens and function values
     /// use key ranges. A function value (program function, bound function,
@@ -110,13 +118,7 @@ impl Model {
         shape: KeyShapeId,
         IdxMode { enumerable, kept }: IdxMode,
     ) {
-        if enumerable
-            && t != TOP
-            && (self.enum_free(t)
-                || self.enum_obj(t)
-                || builtins::enum_free_instance(self, t)
-                || builtins::enum_free_buffer(self, t))
-        {
+        if enumerable && self.enum_own_covered(t) {
             let e = EnumFiled::Idx {
                 origin,
                 idx,
@@ -126,6 +128,12 @@ impl Model {
             };
             if self.enum_kept(t) {
                 self.enum_file(t, e);
+                // Rule REQLIT: the key of a run of one Number is an index.
+                let key = match self.key_nodes.get(&idx) {
+                    Some(&a) if self.num_run_key(idx).is_none() => Key::Named(a),
+                    _ => Key::Any(shape),
+                };
+                self.enum_elements(t, key, dst);
                 return self.enum_read_tok(origin, idx, t, dst, shape);
             }
             // E7DEL2: `o[k]` of the walk on an object a delete may have
@@ -762,7 +770,8 @@ impl Model {
                 self.enum_key_any(o, src, site);
                 // Index keys leave an array's enumeration open. Its own
                 // named fields and its prototype still supply concrete keys.
-                if !self.enum_obj(t) && !self.is_elem_array(t) {
+                // So do a typed array's.
+                if !self.enum_obj(t) && !self.is_elem_array(t) && !self.enum_typed_array(t) {
                     return;
                 }
             }
@@ -830,6 +839,108 @@ impl Model {
             && !self
                 .tmpl_of(t)
                 .is_some_and(|tm| matches!(self.tmpls[tm as usize].kind, TmplKind::Arr { .. }))
+    }
+
+    /// The for-in subjects whose enumerable own properties are what the
+    /// program wrote on them and, for a typed array, its elements: the
+    /// enumerable read of one (`enum_read_tok`) has no other member.
+    pub(super) fn enum_own_covered(&self, t: Tok) -> bool {
+        t != TOP
+            && (self.enum_free(t)
+                || self.enum_obj(t)
+                || builtins::enum_free_instance(self, t)
+                || builtins::enum_free_buffer(self, t)
+                || self.enum_typed_array(t))
+    }
+
+    /// R-FORIN-ENUM: a typed array under a for-in key. Its own String keys
+    /// are its indices and what the program added (ECMA-262 10.4.5.7
+    /// [[OwnPropertyKeys]]), and the built-in members of its chain are born
+    /// non-enumerable (clause 18), so the walk (14.7.5.9) names an element
+    /// or a key the program wrote or redefined. Not a host `Buffer`: the
+    /// members of Node's `Buffer.prototype` are enumerable.
+    pub(super) fn enum_typed_array(&self, t: Tok) -> bool {
+        forin_enum_on()
+            && t != TOP
+            && matches!(self.toks[t as usize], TokKind::Obj(tm, _)
+                if matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { what: "TypedArray", .. }))
+    }
+
+    /// The elements typed array `t` is born with are of its kind, where the
+    /// token keeps one (`Model::ta_elem`): Numbers, or BigInts for the two
+    /// BigInt kinds (ECMA-262 10.4.5.15 TypedArrayGetElement).
+    pub(crate) fn typed_array_birth_prim(&self, t: Tok) -> u16 {
+        match forin_enum_on() {
+            true => self.typed_array_elem_prim(t),
+            false => prim::NUM | prim::BIGINT,
+        }
+    }
+
+    /// The enumerable own properties a typed array is born with are its
+    /// elements (ECMA-262 10.4.5.1): a Number or BigInt under an index key.
+    pub(super) fn enum_elements(&mut self, t: Tok, key: Key, dst: NodeId) {
+        let index = match key {
+            Key::Any(_) => true,
+            Key::Named(a) => {
+                let s = self.atoms[a as usize].as_str();
+                !s.is_empty()
+                    && s.len() <= 10
+                    && s.bytes().all(|b| b.is_ascii_digit())
+                    && (s == "0" || !s.starts_with('0'))
+            }
+        };
+        if index && self.typed_array_elements(t) {
+            let p = self.typed_array_elem_prim(t);
+            self.add_prim(dst, p);
+        }
+    }
+
+    /// R-FORIN-ENUM: `key` (`None`: any key) of built-in object `t` may be
+    /// enumerable from now on. A definition without `value`, `get` and `set`
+    /// changes [[Enumerable]] alone (ECMA-262 10.1.6.3
+    /// ValidateAndApplyPropertyDescriptor), so a for-in whose walk reaches
+    /// `t` names the built-in member (14.7.5.9), and its read of that key is
+    /// the ordinary [[Get]] from `t` on.
+    pub(crate) fn enum_member_defined(&mut self, t: Tok, key: Option<Atom>) {
+        if !forin_enum_on() || self.enum_member_sabotage || !self.is_builtin_proto(t) {
+            return;
+        }
+        let ks = self.enum_member_keys.entry(t).or_default();
+        if ks.contains(&key) {
+            return;
+        }
+        ks.push(key);
+        for (of, k, dst) in self.enum_member_reads.get(&t).cloned().unwrap_or_default() {
+            self.enum_member_read(of, t, k, key, dst);
+        }
+    }
+
+    /// Enumerable read `key` of `of` reached built-in object `t`: it reads
+    /// the members a definition made enumerable there, now and later
+    /// (`enum_member_defined`).
+    fn enum_member_file(&mut self, of: Tok, t: Tok, key: Key, dst: NodeId) {
+        if !forin_enum_on() || !self.enum_member_seen.insert((of, t, key, dst)) {
+            return;
+        }
+        self.enum_member_reads
+            .entry(t)
+            .or_default()
+            .push((of, key, dst));
+        for k in self.enum_member_keys.get(&t).cloned().unwrap_or_default() {
+            self.enum_member_read(of, t, key, k, dst);
+        }
+    }
+
+    /// Enumerable read `key` of `of` at built-in object `t`, whose `member`
+    /// a definition may have made enumerable: OrdinaryGet with receiver `of`.
+    fn enum_member_read(&mut self, of: Tok, t: Tok, key: Key, member: Option<Atom>, dst: NodeId) {
+        let read = match (key, member) {
+            (Key::Named(a), Some(m)) if a != m => return,
+            (Key::Any(_), Some(m)) if self.enum_string_key(m) => Key::Named(m),
+            (Key::Any(_), Some(_)) => return,
+            _ => key,
+        };
+        self.load_from(of, t, read, dst);
     }
 
     /// ENUM3: does what `enum_key_watch(t)` collects hold a value now: was
@@ -1039,7 +1150,15 @@ impl Model {
     /// its fields, and on a built-in object what a store into ⊤ wrote there
     /// (under a named key that key, under any key every key such a store
     /// wrote, as for a computed read of the builtin chain, `any_written`).
+    /// A built-in member the program made enumerable on `t` joins here too
+    /// (R-FORIN-ENUM, `enum_member_defined`).
     pub(super) fn enum_fields(&mut self, of: Tok, t: Tok, key: Key, dst: NodeId) {
+        if self.is_builtin_proto(t) {
+            self.enum_member_file(of, t, key, dst);
+        }
+        if self.enum_keys_sabotage {
+            return;
+        }
         let f = match key {
             Key::Named(a) => self.field_r(t, a),
             Key::Any(_) => self.enum_key_fields(t),

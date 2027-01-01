@@ -667,11 +667,33 @@ pub(super) fn spread_after_ir() -> String {
 }
 
 /// One copy with the keys around the spread, looked up in the agent's table.
-/// The place of the spread owns a constant and no state.
+/// The place of the spread owns a constant and no state. Only an ELF
+/// executable names the class states of the page heap by their symbol.
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_spread_copies_with_the_keys_around_it_and_keeps_no_state() {
-    let ir = spread_ir("m", Expr::Integer(2));
+    for (target, states) in [
+        (
+            "x86_64-unknown-linux-gnu",
+            "@llvm.threadlocal.address.p0(ptr @PERRY_PHEAP_STATES)",
+        ),
+        ("x86_64-pc-windows-msvc", "call ptr @js_pheap_states()"),
+    ] {
+        spread_keeps_no_state(target, states);
+    }
+}
+
+#[cfg(not(feature = "native-frontend-host"))]
+fn spread_keeps_no_state(target: &str, states: &str) {
+    let mut module = Module::new("spread_around.ts");
+    module.init = vec![
+        let_any(X, "x", Expr::Undefined),
+        spread("m", Expr::Integer(2)),
+    ];
+    let mut options = super::class_field_barrier_tests::ir_opts();
+    options.target = Some(target.into());
+    let ir = compile_module(&module, options).expect("module compiles");
+    let ir = String::from_utf8(ir).expect("LLVM IR is UTF-8");
     assert_eq!(
         ir.matches("call i64 @perry_object_spread_copy(").count(),
         1,
@@ -679,6 +701,11 @@ fn a_spread_copies_with_the_keys_around_it_and_keeps_no_state() {
     );
     let fallback = block_body(&ir, "spread.runtime");
     assert!(fallback.contains("@js_object_spread_keys("), "{fallback}");
+    // The result is born in the page heap, as a literal is: the shared state
+    // never opens, and a copy that bumps it always ends in the runtime.
+    assert!(ir.contains(states), "{target}: {ir}");
+    assert!(!ir.contains("p0(ptr @PERRY_INLINE_ARENA_STATE)"), "{ir}");
+    assert!(!ir.contains("call ptr @js_inline_arena_state("), "{ir}");
     let foreign = block_body(&ir, "spread.foreign");
     assert!(!foreign.contains("call "), "{foreign}");
     assert!(!ir.contains("call i64 @js_object_alloc_plain("), "{ir}");

@@ -4,11 +4,12 @@
 //! fixture drives every guard-failure family against Node, both normally and
 //! while the copying collector relocates live objects.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
 #[path = "support/runtime_archive.rs"]
 mod runtime_archive;
 
@@ -18,8 +19,8 @@ const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GC_SCAVENGE_NURSERY_MB",
     "PERRY_GC_MOVING_SAFEPOINT",
     "PERRY_GC_MOVING_LOOP_POLLS",
-    "PERRY_GC_FORCE_EVACUATE",
-    "PERRY_GC_VERIFY_EVACUATION",
+    "PHEAP_STRESS",
+    "PHEAP_POISON",
     "PERRY_GC_DIAG",
     "PERRY_CONSERVATIVE_STACK_SCAN",
     "PERRY_WRITE_BARRIERS",
@@ -73,9 +74,7 @@ fn compile(dir: &Path, entry: &str, explain: bool) -> (PathBuf, Output) {
     remove_gc_env_overrides(&mut command);
     // Compile-time half of the precise-root moving-loop-poll route. Set after
     // the override scrub so it survives.
-    command
-        .env("PERRY_GC_MOVING_LOOP_POLLS", "1")
-        .envs(gc_verify::COMPILE_ENV);
+    command.env("PERRY_GC_MOVING_LOOP_POLLS", "1");
     let result = command.output().expect("run perry compile");
     assert_success("perry compile", &result);
     (output, result)
@@ -90,15 +89,14 @@ fn run(binary: &Path, dir: &Path, moving: bool) -> Output {
             .env("PERRY_GC_SCAVENGE", "1")
             .env("PERRY_GC_SCAVENGE_NURSERY_MB", "1")
             .env("PERRY_GC_MOVING_LOOP_POLLS", "1")
-            .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .envs(gc_verify::RUN_ENV)
+            .envs(gc_stress::ENV)
             .env("PERRY_GC_INCREMENTAL", "0")
             .env("PERRY_CONSERVATIVE_STACK_SCAN", "off");
     }
     let output = command.output().expect("run compiled fixture");
     assert_success("compiled fixture", &output);
     if moving {
-        gc_verify::assert_verified(&String::from_utf8_lossy(&output.stderr), "moving GC");
+        gc_stress::assert_ran(&String::from_utf8_lossy(&output.stderr), "moving GC");
     }
     output
 }
@@ -111,30 +109,6 @@ fn run_node(dir: &Path, entry: &str) -> Output {
         .expect("run Node semantic oracle");
     assert_success("Node semantic oracle", &output);
     output
-}
-
-fn copy_minor_relocated_objects(stderr: &str) -> u64 {
-    stderr
-        .lines()
-        .filter_map(|line| line.strip_prefix("[gc-copy-minor] ran "))
-        .map(|fields| {
-            let mut in_place = false;
-            let mut copied = 0;
-            let mut promoted = 0;
-            for field in fields.split_whitespace() {
-                let Some((key, value)) = field.split_once('=') else {
-                    continue;
-                };
-                match key {
-                    "in_place" => in_place = value == "true",
-                    "copied_objects" => copied = value.parse::<u64>().unwrap_or(0),
-                    "promoted_objects" => promoted = value.parse::<u64>().unwrap_or(0),
-                    _ => {}
-                }
-            }
-            if in_place { 0 } else { copied + promoted }
-        })
-        .sum()
 }
 
 fn function_body<'a>(ir: &'a str, marker: &str) -> &'a str {
@@ -214,8 +188,8 @@ fn proven_arguments_are_read_in_place_and_moving_gc_safe() {
     assert_eq!(moving.stdout, b"20000500000\n");
     let diagnostics = String::from_utf8_lossy(&moving.stderr);
     assert!(
-        copy_minor_relocated_objects(&diagnostics) > 0,
-        "forced-moving arm relocated no object:\n{diagnostics}"
+        gc_stress::collections(&diagnostics) > 0,
+        "the stress arm did not collect:\n{diagnostics}"
     );
 
     let compiler_stdout = String::from_utf8_lossy(&compile_output.stdout);

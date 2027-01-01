@@ -338,7 +338,7 @@ pub(crate) fn new_target_restore_after_throw(bits: u64) {
 /// An explicit Reflect.construct target must win, even if its class differs.
 /// A throw is covered by the bridge's landing-pad restore.
 pub(crate) struct SuperNewTargetScope<'scope> {
-    previous: crate::gc::RuntimeHandle<'scope>,
+    previous: crate::gc::NewTargetSave<'scope>,
 }
 
 impl<'scope> SuperNewTargetScope<'scope> {
@@ -546,7 +546,7 @@ pub extern "C" fn js_derived_super_bind_current(this: f64, class_id: u32, bound:
         false
     });
     if refused == Some(true) {
-        return crate::error::js_throw_reference_error_this_before_super();
+        return crate::error::js_throw_reference_error_super_called_twice();
     }
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }

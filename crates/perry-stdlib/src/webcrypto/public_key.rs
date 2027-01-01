@@ -129,6 +129,24 @@ pub(super) unsafe fn string_sequence(
     what: &str,
     mut each: impl FnMut(usize, String) -> Result<(), (String, &'static str)>,
 ) -> Result<(), (String, &'static str)> {
+    sequence(bits, what, |index, item| {
+        if perry_runtime::symbol::js_is_symbol(item) != 0 {
+            return Err((
+                format!("{what}[{index}] is a Symbol and cannot be converted to a string."),
+                "ERR_INVALID_ARG_TYPE",
+            ));
+        }
+        each(index, js_string(item.to_bits()))
+    })
+}
+
+/// A WebIDL `sequence` of the value messages call `what`: `each` converts an
+/// element before the next one is requested.
+pub(super) unsafe fn sequence(
+    bits: u64,
+    what: &str,
+    mut each: impl FnMut(usize, f64) -> Result<(), (String, &'static str)>,
+) -> Result<(), (String, &'static str)> {
     let value = f64::from_bits(bits);
     let iterator = if JSValue::from_bits(bits).is_pointer() {
         perry_runtime::symbol::iterator_of(value)
@@ -141,7 +159,6 @@ pub(super) unsafe fn string_sequence(
             "ERR_INVALID_ARG_TYPE",
         ));
     };
-    // Each element is converted before the next is requested, as WebIDL does.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(iterator);
     let next = scope.root_nanbox_f64(perry_runtime::array::js_iterator_next_method(
@@ -158,13 +175,7 @@ pub(super) unsafe fn string_sequence(
         {
             break;
         }
-        if perry_runtime::symbol::js_is_symbol(item) != 0 {
-            return Err((
-                format!("{what}[{index}] is a Symbol and cannot be converted to a string."),
-                "ERR_INVALID_ARG_TYPE",
-            ));
-        }
-        each(index, js_string(item.to_bits()))?;
+        each(index, item)?;
         index += 1;
     }
     Ok(())

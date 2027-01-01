@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=3 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 // GC witness for a scalar-replaced `new`. A non-escaping `new Pair(a, b)`
 // keeps no object: its fields become frame slots and the constructor is
 // inlined. The arguments are evaluated first, then the class value is read for

@@ -1,3 +1,4 @@
+// parity-gc: stress
 // #8179: every value `dispatch_uint8_buffer_method` carried across a user
 // callback lived in a bare Rust local —
 //
@@ -13,24 +14,9 @@
 //     non-movable but IS swept, and an arrow at a frameless call site is
 //     reachable only through that raw parameter).
 //
-// The callbacks below allocate inside a LOOP on purpose. A back-edge poll is
-// the only safepoint reachable from inside user JS (`js_gc_loop_safepoint`),
-// so an allocation-free callback gives the seeded GC schedule nothing to fire
-// on and the whole file passes vacuously. Run it as
-//
-//   PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_SEED=7 \
-//   PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_VERIFY_EVACUATION=1 \
-//   PERRY_GC_DIAG=1 ./out
-//
-// (`PERRY_GC_SCHEDULE_SEED` implies forced evacuation, so survivors actually
-// MOVE.) Two things must be true before a green run means anything: a
-// `[gc-fromspace-protect] … retired_set=#N` line must appear, and the
-// instrument's own exit verdict must report `copying_minors` and
-// `moved_objects` above zero — a run with zero copying minors protects
-// nothing. Pre-fix this file dies on the FIRST scheduled collection
-// (`[gc-schedule] FAILURE (signal 10) … safepoints=1`); post-fix the same seed
-// reports `safepoints=5306 copying_minors=5306 moved_objects=25760` and
-// exits 0.
+// The callbacks below allocate on purpose: a stress run collects at births, so
+// an allocation-free callback would let the whole file pass vacuously. A run
+// whose `[poison]` line counts no collection protects nothing.
 //
 // BOTH dispatch entries are exercised. A statically typed receiver reaches
 // `dispatch_uint8_buffer_method` through `dispatch_buffer_method`'s catch-all,

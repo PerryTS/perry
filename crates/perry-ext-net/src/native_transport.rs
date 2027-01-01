@@ -540,6 +540,14 @@ pub fn has_ref(owner: f64) -> bool {
 pub fn destroy(owner: f64) {
     socket::destroy(owner, p::undefined());
 }
+/// Drop what the peer sent, before a close whose last bytes it has to get.
+pub fn discard_unread(owner: f64) {
+    unsafe {
+        if let Ok(window) = transport_window(owner) {
+            tl::link_discard_unread(&mut (*window.payload).core, window.link);
+        }
+    }
+}
 /// `socket.destroy(error)`.
 pub fn destroy_with(owner: f64, error: f64) {
     socket::destroy(owner, error);
@@ -778,11 +786,68 @@ pub fn take_inactivity(owner: f64) -> bool {
             return false;
         };
         let fields = &mut (*window.payload).ext;
-        let moving = queued > 0 && queued != fields.stuck_bytes;
-        fields.stuck_bytes = queued;
-        fields.active_at = moving.then(std::time::Instant::now);
-        !moving
+        end_silence(&mut fields.active_at, &mut fields.stuck_bytes, queued)
     }
+}
+
+/// A timeout set before another protocol took the socket's timer goes on.
+pub fn keep_timeout(owner: f64) {
+    unsafe {
+        if let Ok(window) = transport_window(owner)
+            && (*window.payload).ext.timeout_ms != 0
+        {
+            note_inactivity_timeout(&mut *window.payload, window.link);
+        }
+    }
+}
+
+/// The timeout of a protocol above a socket, apart from the socket's own.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Inactivity {
+    ms: u64,
+    active_at: Option<std::time::Instant>,
+    stuck_bytes: usize,
+}
+
+impl Inactivity {
+    /// None for `0`.
+    pub fn new(ms: u64) -> Self {
+        let active_at = (ms != 0).then(std::time::Instant::now);
+        Self {
+            ms,
+            active_at,
+            stuck_bytes: 0,
+        }
+    }
+    pub fn touch(&mut self) {
+        if self.ms != 0 {
+            self.active_at = Some(std::time::Instant::now());
+        }
+    }
+    /// As [`inactivity_due`].
+    pub fn due(&self) -> Option<std::time::Instant> {
+        self.active_at?
+            .checked_add(std::time::Duration::from_millis(self.ms))
+    }
+    /// As [`take_inactivity`].
+    pub fn take(&mut self, queued: usize) -> bool {
+        self.due()
+            .is_some_and(|due| due <= std::time::Instant::now())
+            && end_silence(&mut self.active_at, &mut self.stuck_bytes, queued)
+    }
+}
+
+/// Whether a timeout that is due ends the silence: `false` while the peer still
+/// takes a write in parts, which starts it again.
+fn end_silence(
+    active_at: &mut Option<std::time::Instant>,
+    stuck_bytes: &mut usize,
+    queued: usize,
+) -> bool {
+    let moving = queued > 0 && queued != *stuck_bytes;
+    *stuck_bytes = queued;
+    *active_at = moving.then(std::time::Instant::now);
+    !moving
 }
 
 /// Start the program's own `setTimeout` again, as activity does.

@@ -8,6 +8,7 @@
 use super::*;
 
 unsafe extern "C" {
+    fn js_array_is_array(value: f64) -> f64;
     fn js_math_imul(a: f64, b: f64) -> f64;
 }
 
@@ -435,11 +436,21 @@ pub extern "C" fn js_node_http_res_write_continue(handle: i64) {
 /// precede. `callback` runs once it is written. HTTP/2 answers whether it was
 /// sent, and never throws for a sent head.
 pub(crate) fn write_interim(handle: i64, status: u16, callback: i64) -> bool {
+    write_information(handle, status, &[], callback)
+}
+
+/// [`write_interim`] with header fields, already checked.
+pub(crate) fn write_information(
+    handle: i64,
+    status: u16,
+    fields: &[(String, String)],
+    callback: i64,
+) -> bool {
     if response_state(handle).is_some_and(|sr| sr.http2_compat) {
         let route = response_state(handle).and_then(|sr| sr.turnloop);
         return route.is_some_and(|(conn, seq)| {
             let conn = conn.root(response_socket(handle));
-            crate::server::turnloop_route::send_informational(&conn, seq, status, &[])
+            crate::server::turnloop_route::send_informational(&conn, seq, status, fields)
         });
     }
     if response_headers_sent(handle) {
@@ -454,13 +465,15 @@ pub(crate) fn write_interim(handle: i64, status: u16, callback: i64) -> bool {
     let mut notify = || handle_to_pointer_f64(callback.get());
     let notify = (callback.get() != 0).then_some(&mut notify as &mut dyn FnMut() -> f64);
     if let Some((conn, seq)) = response_state(handle).and_then(|sr| sr.turnloop) {
+        let mut head = format!("HTTP/1.1 {status} {}\r\n", super::status_text(status));
+        for (name, value) in fields {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        head.push_str("\r\n");
         crate::server::turnloop_route::send_interim(
             &conn.root(response_socket(handle)),
             seq,
-            match status {
-                100 => b"HTTP/1.1 100 Continue\r\n\r\n",
-                _ => b"HTTP/1.1 102 Processing\r\n\r\n",
-            },
+            &crate::latin1::encode(head),
             notify,
         );
     }
@@ -471,4 +484,72 @@ pub(crate) fn write_interim(handle: i64, status: u16, callback: i64) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_write_processing(handle: i64) {
     write_interim(handle, 102, 0);
+}
+
+/// `res.writeInformation(status[, headers[, callback]])`: any 1xx head but 101.
+pub(crate) fn write_information_checked(handle: i64, args: &[f64]) -> bool {
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let arg = |index: usize| args.get(index).copied().unwrap_or(undefined);
+    let scope = perry_ffi::TransientRootScope::enter();
+    let response = scope.root_addr(handle);
+    let headers = scope.root_nanbox(arg(1));
+    let callback = scope.root_addr(crate::server::http2_server::closure_arg(Some(arg(2))));
+    if response_headers_sent(response.get()) {
+        throw_headers_sent(response.get(), "write");
+    }
+    let status = JsValue::from_bits(arg(0).to_bits());
+    if !status.is_number() {
+        server_stream::throw_invalid_type("statusCode", "of type number", arg(0));
+    }
+    let status = status.to_number();
+    if status.fract() != 0.0 {
+        crate::agent::throw_out_of_range("statusCode", "an integer", status);
+    }
+    if !(100.0..=199.0).contains(&status) {
+        crate::agent::throw_out_of_range("statusCode", ">= 100 && <= 199", status);
+    }
+    if status == 101.0 {
+        throw_invalid_status(status);
+    }
+    let mut fields = Vec::new();
+    let mut add = |name: f64, value: f64| {
+        let value = scope.root_nanbox(value);
+        let name = header_values::string(name);
+        header_values::validate(0, &name, value.get());
+        fields.push((name, header_values::string(value.get())));
+    };
+    let given = JsValue::from_bits(headers.get().to_bits());
+    if given.is_undefined() || given.is_null() {
+    } else if unsafe { js_array_is_array(headers.get()) }.to_bits() == TAG_TRUE {
+        let at = |index| header_values::array_get(headers.get(), index);
+        let count = header_values::array_len(headers.get());
+        let pairs = count > 0 && unsafe { js_array_is_array(at(0)) }.to_bits() == TAG_TRUE;
+        if !pairs && count % 2 != 0 {
+            header_values::throw_invalid_argument(
+                "The argument 'headers' is invalid.",
+                headers.get(),
+            );
+        }
+        for index in 0..if pairs { count } else { count / 2 } {
+            if pairs {
+                let pair = scope.root_nanbox(at(index));
+                let name = scope.root_nanbox(header_values::array_get(pair.get(), 0));
+                add(name.get(), header_values::array_get(pair.get(), 1));
+            } else {
+                add(at(2 * index), at(2 * index + 1));
+            }
+        }
+    } else if !given.is_pointer() {
+        server_stream::throw_invalid_type("headers", "of type object", headers.get());
+    } else {
+        let names = scope.root_nanbox(header_values::names(headers.get()));
+        for index in 0..header_values::array_len(names.get()) {
+            let name = scope.root_nanbox(header_values::array_get(names.get(), index));
+            let text = header_values::string(name.get());
+            let value =
+                unsafe { js_get_property(headers.get(), text.as_ptr() as i64, text.len() as i64) };
+            add(name.get(), value);
+        }
+    }
+    write_information(response.get(), status as u16, &fields, callback.get())
 }

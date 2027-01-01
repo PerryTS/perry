@@ -51,10 +51,12 @@ fn holey_numeric_array_keeps_holes_fact_across_layout_operations() {
         assert_eq!(*slots.add(2), 42.5f64.to_bits());
     }
     js_shadow_slot_set(0, ptr_bits(arr as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(trace.copying_nursery.copied_objects > 0);
+    collect_minor_trace(GcTriggerKind::Direct);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::array::ArrayHeader;
-    assert_ne!(moved, arr);
+    assert!(
+        crate::gc::kept_in_place(moved, arr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     unsafe {
         assert_ne!(
             (*header_from_user_ptr(moved.cast()))._reserved & GC_ARRAY_RAW_F64_HOLES,

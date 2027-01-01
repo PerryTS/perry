@@ -51,18 +51,6 @@ fn run_cycle_until_phase(state: &mut GcCycleState, target: GcCyclePhase) {
     panic!("GC cycle did not reach {target:?} within step limit");
 }
 
-/// Push the freshly-allocated holders/targets out of the block-persistence
-/// window (the 5 most recent general blocks are conservatively force-marked),
-/// so a weak-only target really is white when finalization decides.
-fn age_out_of_block_persist_window() {
-    let aged_from = crate::arena::general_block_count();
-    while crate::arena::general_block_count().saturating_sub(aged_from) < 7 {
-        for _ in 0..64 {
-            let _ = crate::arena::arena_alloc_gc(4096, 8, GC_TYPE_STRING);
-        }
-    }
-}
-
 /// An old ordinary object. The weak targets, keys and values here are old:
 /// the young space is outside the budgeted full (R-YOUNG-OUT), so a young one
 /// would read live and never be the white subject these tests need.
@@ -89,10 +77,6 @@ fn alloc_remark_witness() -> usize {
     // Old: the young space is outside the budgeted full (R-YOUNG-OUT), so a
     // young witness would read marked whether or not the remark ran.
     let (witness, _) = unsafe { alloc_old_test_object(1) };
-    unsafe {
-        let header = header_from_user_ptr(witness as *const u8);
-        crate::gc::mark_state::clear_marked(header);
-    }
     witness as usize
 }
 
@@ -174,7 +158,6 @@ fn weak_read_after_final_remark_survives_full_budgeted_cycle() {
     seed_weak_refs(HOLDERS);
     promote_young_space_for_tests();
     let witness = alloc_remark_witness();
-    age_out_of_block_persist_window();
 
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::ArenaBytes));
     state.set_progress_kind(GcProgressKind::NormalIncremental);
@@ -261,7 +244,6 @@ fn weak_map_read_after_remark(key_only: bool) {
     }
     promote_young_space_for_tests();
     let witness = alloc_remark_witness();
-    age_out_of_block_persist_window();
 
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::ArenaBytes));
     state.set_progress_kind(GcProgressKind::NormalIncremental);
@@ -282,15 +264,11 @@ fn weak_map_read_after_remark(key_only: bool) {
                 crate::value::TAG_TRUE
             );
             // Inspect without a read barrier: only the key was recovered.
-            let pairs = crate::weakref::weak_collection_entries(
+            crate::weakref::test_support::raw_entry_value(
                 (map_value.to_bits() & POINTER_MASK) as *const crate::ObjectHeader,
-            );
-            pairs
-                .into_iter()
-                .find(|(k, _)| k.to_bits() == key_bits)
-                .unwrap()
-                .1
-                .to_bits()
+                key_bits,
+            )
+            .unwrap()
         } else {
             crate::weakref::js_weakmap_get(map_value, f64::from_bits(key_bits)).to_bits()
         };
@@ -366,16 +344,17 @@ fn weak_map_growth_after_remark_does_not_shade_copied_weak_keys() {
     }
     promote_young_space_for_tests();
     let witness = alloc_remark_witness();
-    age_out_of_block_persist_window();
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::ArenaBytes));
     state.set_progress_kind(GcProgressKind::NormalIncremental);
     park_inside_weak_processing(&mut state, ENTRIES, witness, ENTRIES + 1);
     let map = f64::from_bits(js_shadow_slot_get(ENTRIES));
     let object = (map.to_bits() & POINTER_MASK) as *const crate::ObjectHeader;
     let before = unsafe { crate::weakref::storage::owned_storage(object) };
-    let white = crate::weakref::weak_collection_entries(object)
+    // Looked at without the read barrier: `weak_collection_entries` hands the
+    // keys to the program and shades them while a mark is open.
+    let white = crate::weakref::test_support::raw_entry_keys(object)
         .into_iter()
-        .map(|(key, _)| (key.to_bits() & POINTER_MASK) as usize)
+        .map(|key| (key & POINTER_MASK) as usize)
         .find(|&key| unsafe {
             crate::gc::mark_state::flags(header_from_user_ptr(key as *const u8)) & GC_FLAG_MARKED
                 == 0
@@ -386,7 +365,8 @@ fn weak_map_growth_after_remark_does_not_shade_copied_weak_keys() {
     crate::weakref::js_weakmap_set(map, f64::from_bits(js_shadow_slot_get(ENTRIES + 2)), 17.0);
     assert_ne!(
         unsafe { crate::weakref::storage::owned_storage(object) },
-        before
+        before,
+        "premise: the map took a new table"
     );
     assert_eq!(
         unsafe { crate::gc::mark_state::flags(header_from_user_ptr(white as *const u8)) }
@@ -474,7 +454,6 @@ fn late_weakmap_key_read_revives_a_previously_skipped_weakref_holder() {
     );
     let value = value_addr as *mut crate::ObjectHeader;
     let witness = alloc_remark_witness();
-    age_out_of_block_persist_window();
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::ArenaBytes));
     state.set_progress_kind(GcProgressKind::NormalIncremental);
     run_cycle_until_phase(&mut state, GcCyclePhase::AtomicFinalize);

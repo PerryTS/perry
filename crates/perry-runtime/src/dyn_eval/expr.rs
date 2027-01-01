@@ -8,7 +8,8 @@ use perry_parser::{Spanned, swc_ecma_ast as ast};
 
 use super::bridge::{self, throw_unsupported};
 use super::interp::{
-    Ctx, arrow_expr, bind_array, bind_object, function_expr, method_closure, text_range,
+    Ctx, arrow_expr, bind_array, bind_object, function_expr, method_closure, name_function,
+    text_range,
 };
 use super::target::{self, Target};
 use super::{class, env, iterate, root_get, root_push, roots_len, roots_truncate};
@@ -77,6 +78,12 @@ pub(super) fn eval_named(ctx: &Ctx, expr: &ast::Expr, name: &str, env_idx: usize
     match expr {
         ast::Expr::Class(c) if c.ident.is_none() => {
             class::eval_class(ctx, &c.class, None, name, env_idx)
+        }
+        ast::Expr::Paren(p) => eval_named(ctx, &p.expr, name, env_idx),
+        ast::Expr::Arrow(_) | ast::Expr::Fn(ast::FnExpr { ident: None, .. })
+            if !name.is_empty() =>
+        {
+            name_function(eval_expr(ctx, expr, env_idx), name)
         }
         _ => eval_expr(ctx, expr, env_idx),
     }
@@ -310,7 +317,12 @@ fn eval_object_lit(ctx: &Ctx, o: &ast::ObjectLit, env_idx: usize) -> f64 {
                     }
                     key => {
                         let key_idx = root_push(property_key(ctx, key, env_idx));
-                        let value = eval_expr(ctx, &kv.value, env_idx);
+                        let value = match kv.value.as_ref() {
+                            ast::Expr::Lit(_) | ast::Expr::Ident(_) => {
+                                eval_expr(ctx, &kv.value, env_idx)
+                            }
+                            value => eval_named(ctx, value, &key_name(root_get(key_idx)), env_idx),
+                        };
                         put_own(obj_idx, key_idx, value, has_accessor);
                     }
                 },
@@ -636,8 +648,9 @@ fn eval_assign(ctx: &Ctx, a: &ast::AssignExpr, env_idx: usize) -> f64 {
         }
     };
     let target = target::of_simple(ctx, simple, env_idx);
-    let name = match target {
-        Target::Name(name) => name,
+    // A parenthesized name gives none.
+    let name = match (&target, simple) {
+        (Target::Name(name), ast::SimpleAssignTarget::Ident(_)) => *name,
         _ => "",
     };
     let value = match a.op.to_update() {
@@ -674,7 +687,11 @@ fn eval_assign(ctx: &Ctx, a: &ast::AssignExpr, env_idx: usize) -> f64 {
 
 // ── calls ──────────────────────────────────────────────────────────────────
 
-pub(super) fn eval_args(ctx: &Ctx, args: &[ast::ExprOrSpread], env_idx: usize) -> Vec<f64> {
+pub(super) fn eval_args(
+    ctx: &Ctx,
+    args: &[ast::ExprOrSpread],
+    env_idx: usize,
+) -> crate::gc::HeldValues {
     // Evaluate every argument into rooted slots, then snapshot right before
     // the call (no allocation between the snapshot reads and the dispatch).
     let mut idxs = Vec::with_capacity(args.len());

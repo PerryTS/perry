@@ -459,15 +459,16 @@ pub(crate) unsafe fn write_file_path_or_fd(
             validate::throw_invalid_path_arg("path", path_value.get_nanbox_f64())
         });
         match open_file_for_write(&path, options.get_nanbox_f64(), default_flag) {
-            Ok(opened) => file = Some((opened, path)),
+            Ok(opened) => file = Some(opened),
             Err(err) => return Err(build_fs_error_value(&err, "open", &path)),
         }
     }
     let mut write = |bytes: &[u8]| match (&mut file, fd) {
-        (Some((file, path)), _) => file
+        // Node writes to the descriptor: the error names no path.
+        (Some(file), _) => file
             .write_all(bytes)
             .map_err(crate::fs::fd_entry::wrong_direction)
-            .map_err(|err| build_fs_error_value(&err, "write", path)),
+            .map_err(|err| fs_error_no_path(&err, "write").value()),
         (None, fd) => write_fd_chunk_result(fd.unwrap_or(-1), bytes).map_err(|error| error.value()),
     };
     if sync_byte_length_reads {
@@ -478,8 +479,8 @@ pub(crate) unsafe fn write_file_path_or_fd(
         write(&write_file_chunk_bytes(data.get_nanbox_f64(), encoding)?)?;
     }
     match (&file, fd) {
-        (Some((file, path)), _) if flush => {
-            sync_file(file, false).map_err(|err| build_fs_error_value(&err, "fsync", path))
+        (Some(file), _) if flush => {
+            sync_file(file, false).map_err(|err| fs_error_no_path(&err, "fsync").value())
         }
         (None, Some(fd)) if flush && sync_byte_length_reads => {
             fsync_result(fd).map_err(|error| error.value())

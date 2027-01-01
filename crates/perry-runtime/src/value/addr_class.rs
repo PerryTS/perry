@@ -135,6 +135,17 @@ pub fn is_stream_id_band(id: usize) -> bool {
 const _: () = assert!(UI_STATE_ID_BAND_END == STREAM_ID_BAND_START);
 const _: () = assert!(HANDLE_BAND_MAX == STREAM_ID_BAND_END);
 
+/// The first address no allocation of this target can have: 48 address bits on
+/// Linux and Android AArch64, 47 elsewhere.
+pub(crate) const HEAP_ADDR_END: u64 = if cfg!(all(
+    target_arch = "aarch64",
+    any(target_os = "android", target_os = "linux")
+)) {
+    0x1_0000_0000_0000
+} else {
+    0x8000_0000_0000
+};
+
 /// Check if a pointer is a valid heap object (safe to dereference GcHeader).
 /// Values below `HANDLE_BAND_MAX` (2 MiB) are likely INTERNAL_WORD_TAG extracts, small handles,
 /// or null. The upper bound filters out NaN-box tag bits that leaked through.
@@ -211,17 +222,7 @@ pub fn is_valid_obj_ptr(ptr: *const u8) -> bool {
         target_os = "wasi",
     )))]
     const HEAP_MIN: u64 = 0x200_0000_0000;
-    #[cfg(all(
-        target_arch = "aarch64",
-        any(target_os = "android", target_os = "linux")
-    ))]
-    const HEAP_MAX: u64 = 0x1_0000_0000_0000;
-    #[cfg(not(all(
-        target_arch = "aarch64",
-        any(target_os = "android", target_os = "linux")
-    )))]
-    const HEAP_MAX: u64 = 0x8000_0000_0000;
-    (HEAP_MIN..HEAP_MAX).contains(&addr)
+    (HEAP_MIN..HEAP_ADDR_END).contains(&addr)
 }
 
 /// True when `addr` is outside every id band ([`is_handle_band`]: the handle band
@@ -479,12 +480,18 @@ pub(crate) unsafe fn try_read_tracked_arena_header_of_type(
     }
     let header_addr = addr.checked_sub(GC_HEADER_SIZE)?;
     let (_, base, bitmap) = crate::arena::classify_heap_space_in_range(addr)?;
-    if !crate::arena::arena_header_is_object_start(header_addr, base, bitmap) {
+    if header_addr < base || header_addr % std::mem::align_of::<GcHeader>() != 0 {
         return None;
     }
     let header = std::ptr::NonNull::new(header_addr as *mut GcHeader)?;
     let h = header.as_ref();
-    (h.obj_type == kind && h.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0).then_some(header)
+    // The range proof makes these bytes readable. Another kind is the common
+    // answer (a property read asks for a Map and a Set), and only a match needs
+    // the proof that a cell starts here.
+    (h.obj_type == kind
+        && h.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+        && crate::arena::arena_header_is_object_start(header_addr, base, bitmap))
+    .then_some(header)
 }
 
 // Test-only count of tracked-resolver probes, so a fast path can pin that
@@ -710,7 +717,7 @@ unsafe fn tracked_gc_header_admitting(
     TRACKED_HEADER_PROBES.with(|probes| probes.set(probes.get() + 1));
     let Some((header_addr, storage)) = classify_tracked_gc_header_with(
         addr,
-        |candidate| crate::arena::classify_heap_space_in_range(candidate).map(|(_, base, _)| base),
+        crate::arena::classify_cell_base,
         crate::gc::gc_malloc_header_is_tracked,
     ) else {
         // Outside every allocator: an immutable image string, or a cell of the
@@ -1120,10 +1127,10 @@ pub(crate) unsafe fn try_read_string_header<'a>(
     // boundary. Image admission already checks its complete section extent;
     // malloc admission is exact and its size is allocator-authored.
     let arena_base = if gc.as_ref().gc_flags & crate::gc::GC_FLAG_ARENA != 0 {
-        let (_, base, _) = crate::arena::classify_heap_space_in_range(ptr as usize)?;
+        let base = crate::arena::classify_cell_base(ptr as usize)?;
         let last =
             (ptr as usize).checked_add(std::mem::size_of::<crate::string::StringHeader>() - 1)?;
-        if crate::arena::classify_heap_space_in_range(last).map(|(_, base, _)| base) != Some(base) {
+        if crate::arena::classify_cell_base(last) != Some(base) {
             return None;
         }
         Some(base)
@@ -1140,7 +1147,7 @@ pub(crate) unsafe fn try_read_string_header<'a>(
             .checked_add(std::mem::size_of::<crate::string::StringHeader>())?
             .checked_add(string.capacity as usize)?
             .checked_sub(1)?;
-        if crate::arena::classify_heap_space_in_range(last).map(|(_, base, _)| base) != Some(base) {
+        if crate::arena::classify_cell_base(last) != Some(base) {
             return None;
         }
     }

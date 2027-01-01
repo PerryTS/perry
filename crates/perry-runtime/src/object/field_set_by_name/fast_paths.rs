@@ -114,6 +114,8 @@ unsafe fn existing_own_data_overwrite(
         // slot exists for e.g. `pathname`, but its setter must also rebuild
         // `href`/`origin`; do not mistake that slot for ordinary data.
         || ((*obj).class_id == 0 && crate::object::url_layout::is_url_object_shape(obj))
+        // The slot mirrors a host record that this store must reach.
+        || crate::object::named_setter::object_takes_store(obj)
     {
         return false;
     }
@@ -868,7 +870,8 @@ fn object_set_field_by_name_transition_fast_impl_value<const CHAIN_PROVEN: bool>
         )?;
         // A native-module namespace is declined at the edge below
         // (`runtime_receiver_declines_key_add`), before any write.
-        if !object_kind.is_ordinary_layout() {
+        if !object_kind.is_ordinary_layout() || crate::object::named_setter::object_takes_store(obj)
+        {
             return None;
         }
         let key_gc =
@@ -996,7 +999,7 @@ fn object_set_field_by_name_transition_fast_impl_value<const CHAIN_PROVEN: bool>
         if !cached_install {
             // A remint is not covered by the non-collecting cached stamp.
             // Decline without changing the receiver; the rooted miss owns it.
-            roots?;
+            roots.as_ref()?;
             set_object_keys(obj, next_keys);
         }
 
@@ -1224,7 +1227,7 @@ mod tests {
         const CID: u32 = 0x0C12_3274;
         unsafe {
             crate::object::js_register_class_name(CID, b"DeferredFields".as_ptr(), 14);
-            let keys: Vec<_> = (0..crate::object::INLINE_SLOT_FLOOR + 2)
+            let keys: crate::gc::RootedSlice = (0..crate::object::INLINE_SLOT_FLOOR + 2)
                 .map(|i| {
                     let name = format!("deferred_pointer_{i}");
                     let raw = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);

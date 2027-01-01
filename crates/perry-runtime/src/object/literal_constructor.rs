@@ -22,10 +22,11 @@ pub extern "C" fn js_literal_shape_initialize(
         crate::value::JSValue::from_bits(unsafe { *keys_slot })
             .as_pointer::<crate::array::ArrayHeader>(),
     );
-    let values: Vec<_> = unsafe { std::slice::from_raw_parts(values, count as usize) }
-        .iter()
-        .map(|value| scope.root_nanbox_f64(*value))
-        .collect();
+    let values: crate::gc::RootedSlice<'_> =
+        unsafe { std::slice::from_raw_parts(values, count as usize) }
+            .iter()
+            .map(|value| scope.root_nanbox_f64(*value))
+            .collect();
     for (i, value) in values.iter().enumerate() {
         // Inspect the rooted key array without letting its raw pointer escape.
         // The returned value stays owned by that array until js_put_value_set
@@ -60,7 +61,6 @@ mod tests {
     fn literal_constructor_roots_later_values_across_a_collecting_setter() {
         let _guard = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         let _verification = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         // The isolation guard removes production's root registry. The keys
@@ -104,15 +104,18 @@ mod tests {
         // must transfer all values to handles before the first setter runs.
         let values = [1.0, crate::value::js_nanbox_string(string as i64), 42.0];
         let before = receiver.with_const_ptr::<crate::ObjectHeader, _>(|ptr| ptr as usize);
-        let cycles = crate::gc::copying_minor_cycles();
+        let cycles = crate::gc::collections_run();
         let (_, after) = receiver.across_const::<crate::ObjectHeader, _>(|| {
             let boxed =
                 receiver.with_mut_ptr::<u8, _>(|ptr| crate::value::js_nanbox_pointer(ptr as i64));
             js_literal_shape_initialize(boxed, &keys, values.as_ptr(), 3);
         });
-        assert!(crate::gc::copying_minor_cycles() > cycles);
+        assert!(crate::gc::collections_run() > cycles);
         assert_eq!(keys & crate::value::TAG_MASK, crate::value::POINTER_TAG);
-        assert_ne!(after as usize, before);
+        assert!(
+            crate::gc::kept_in_place(after as usize, before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         let key = crate::js_string_from_bytes(b"text".as_ptr(), 4);
         let actual =
             receiver.with_const_ptr(|ptr| crate::object::js_object_get_field_by_name(ptr, key));

@@ -270,6 +270,8 @@ pub(crate) unsafe fn sort_lanes(
 /// Sort indices into the rooted source instead of moving GC values during
 /// comparisons. The source is private to this sort, so callbacks can move its
 /// objects but cannot mutate its slots. No copied heap value survives a call.
+/// Part of the sort that calls it, which is what the check of the byte-cell births names.
+#[inline(always)]
 unsafe fn with_sorted_indices<R>(
     data: &RootedArrayElems<'_>,
     n: usize,
@@ -550,9 +552,12 @@ unsafe fn sort_spec_set(
                     value_handle.get_nanbox_f64(),
                 );
             } else {
-                crate::collection_iter::throw_type_error(&format!(
-                    "Cannot set property {index} which has only a getter"
-                ));
+                arr_handle.with_mut_ptr::<ArrayHeader, _>(|array| {
+                    crate::error::throw_getter_only(
+                        crate::value::js_nanbox_pointer(array as i64),
+                        &index.to_string(),
+                    )
+                });
             }
             return;
         }

@@ -141,7 +141,7 @@ pub(crate) unsafe fn closure_shape_key_added(
         );
         // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
         (*c).shape_id = target;
-        super::shapes::log_stamped_shape_keys(target.0);
+        super::shapes::note_closure_stamped(c);
         return;
     }
     crate::closure::shape::refresh_closure_shape(c as usize);

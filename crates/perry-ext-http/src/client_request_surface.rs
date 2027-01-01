@@ -9,6 +9,26 @@ pub(super) struct ClientRequestSurfaceState {
     /// The request-target where it is not the path of `url`
     /// ([`crate::request_target::Target::written`]).
     pub(super) written_target: Option<String>,
+    pub(super) parser: ParserOptions,
+}
+
+/// The options that a request only shows as properties, `None` for `undefined`.
+#[derive(Default)]
+pub(super) struct ParserOptions {
+    max_header_size: Option<f64>,
+    insecure: Option<bool>,
+    join_duplicates: Option<bool>,
+}
+
+impl ParserOptions {
+    pub(super) fn new(options: &serde_json::Value) -> Self {
+        let flag = |name: &str| options.get(name).and_then(|value| value.as_bool());
+        Self {
+            max_header_size: options.get("maxHeaderSize").and_then(|size| size.as_f64()),
+            insecure: flag("insecureHTTPParser"),
+            join_duplicates: flag("joinDuplicateHeaders"),
+        }
+    }
 }
 
 unsafe extern "C" {
@@ -725,28 +745,29 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
     }
     Some(match property {
         "method" => {
-            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| string_value(&req.method))
-                .unwrap_or_else(undefined_value)
+            // This text and the ones below are copied out: a collection scans
+            // the payload, so no string is made while it is borrowed.
+            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.method.clone())
+                .map_or_else(undefined_value, |text| string_value(&text))
         }
         "agent" => crate::request_agent::property(handle)?,
         "protocol" => with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
             url::Url::parse(&req.url)
-                .map(|u| string_value(&format!("{}:", u.scheme())))
-                .unwrap_or_else(|_| string_value(""))
+                .map(|u| format!("{}:", u.scheme()))
+                .unwrap_or_default()
         })
-        .unwrap_or_else(undefined_value),
+        .map_or_else(undefined_value, |text| string_value(&text)),
         "host" => with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            let host = url::Url::parse(&req.url)
+            url::Url::parse(&req.url)
                 .ok()
                 .and_then(|u| crate::request_target::bare_host(&u).map(String::from))
-                .unwrap_or_default();
-            string_value(&host)
+                .unwrap_or_default()
         })
-        .unwrap_or_else(undefined_value),
+        .map_or_else(undefined_value, |text| string_value(&text)),
         "path" => with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            string_value(&crate::request_target::path(req))
+            crate::request_target::path(req)
         })
-        .unwrap_or_else(undefined_value),
+        .map_or_else(undefined_value, |text| string_value(&text)),
         "aborted" => js_http_client_request_aborted(handle),
         "destroyed" => js_http_client_request_destroyed(handle),
         "closed" => state_bool(handle, "closed"),
@@ -754,6 +775,12 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "writable" => bool_value(true),
         "finished" => js_http_client_request_finished(handle),
         "reusedSocket" => js_http_client_request_reused_socket(handle),
+        "maxHeaderSize" => with_state_mut(handle, |state| state.parser.max_header_size)
+            .unwrap_or_else(undefined_value),
+        "insecureHTTPParser" => with_state_mut(handle, |state| state.parser.insecure)
+            .map_or_else(undefined_value, bool_value),
+        "joinDuplicateHeaders" => with_state_mut(handle, |state| state.parser.join_duplicates)
+            .map_or_else(undefined_value, bool_value),
         "maxHeadersCount" => js_http_client_request_max_headers_count(handle),
         "writableEnded" => js_http_client_request_writable_ended(handle),
         "writableFinished" => js_http_client_request_writable_finished(handle),

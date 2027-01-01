@@ -860,11 +860,28 @@ pub(crate) mod resource_state {
     pub unsafe fn finalize(state: *mut ResourceState, notify: bool) {
         FINALIZE.get().map_or((), |f| unsafe { f(state, notify) })
     }
+    /// `finalize(state, false)` for the thread-exit walk of the heap. It reads
+    /// the slot as it stands (`Hook::peek`): the unit-test fallback of
+    /// `Hook::get` would run a whole runtime install inside a thread-local
+    /// destructor, where the root-scanner list may already be destroyed.
+    #[inline]
+    pub unsafe fn finalize_at_thread_exit(state: *mut ResourceState) {
+        if let Some(f) = FINALIZE.peek() {
+            unsafe { f(state, false) }
+        }
+    }
 
     static GET: Hook<fn(u64) -> Option<*mut ResourceState>> = Hook::empty();
     #[inline]
     pub fn get(id: u64) -> Option<*mut ResourceState> {
         GET.get().and_then(|f| f(id))
+    }
+    /// Does `id` name a state cell? Asked by the walk of a promise's slots, which a birth
+    /// reaches through a slice of the marker: a direct call, where [`get`] makes one the table
+    /// of runtime effects cannot follow. Without the installer there is no such cell.
+    #[inline]
+    pub fn is_state(id: u64) -> bool {
+        GET.get().is_some() && crate::async_hooks::resource_state::get(id).is_some()
     }
 
     static SCAN_TOKEN: Hook<fn(&mut u64, &mut crate::gc::RuntimeRootVisitor<'_>)> = Hook::empty();

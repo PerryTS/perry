@@ -180,10 +180,7 @@ pub fn is_closure_ptr(ptr: usize) -> bool {
     if !ptr.is_multiple_of(std::mem::align_of::<ClosureHeader>()) {
         return false;
     }
-    let in_arena = !matches!(
-        crate::arena::classify_heap_generation(ptr),
-        crate::arena::HeapGeneration::Unknown
-    );
+    let in_arena = crate::arena::classify_cell_base(ptr).is_some();
     let tracked_header = if in_arena {
         None
     } else {
@@ -835,9 +832,7 @@ pub(crate) fn closure_set_via_function_prototype_descriptor(
 fn set_via_own_descriptor(ptr: usize, prop: &str, value: f64, receiver: f64) -> Option<bool> {
     if let Some(acc) = crate::object::get_accessor_descriptor(ptr, prop) {
         if acc.set == 0 {
-            crate::collection_iter::throw_type_error(&format!(
-                "Cannot set property {prop} of #<Function> which has only a getter"
-            ));
+            crate::error::throw_getter_only(receiver, prop);
         }
         unsafe { crate::object::invoke_accessor_setter(acc.set, receiver, value) };
         return Some(true);

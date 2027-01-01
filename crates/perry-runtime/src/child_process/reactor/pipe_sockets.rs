@@ -13,7 +13,7 @@ use super::*;
 /// so a socket is read from its root at each use.
 #[cfg(unix)]
 pub(in crate::child_process) struct CpPipeSockets<'scope> {
-    stdio: Vec<crate::gc::RuntimeHandle<'scope>>,
+    stdio: crate::gc::RootedSlice<'scope>,
     pub readable: Vec<usize>,
 }
 
@@ -38,7 +38,7 @@ pub(in crate::child_process) fn cp_attach_pipe_sockets<'scope>(
 ) -> CpPipeSockets<'scope> {
     let cp = scope.root_nanbox_f64(cp);
     let count = kinds.len().max(3);
-    let slots: Vec<_> = (0..count)
+    let slots: crate::gc::RootedSlice<'_> = (0..count)
         .map(|_| scope.root_nanbox_f64(TAG_NULL_F64))
         .collect();
     for (fd, parent) in parents {
@@ -74,16 +74,81 @@ pub(in crate::child_process) fn cp_attach_pipe_sockets<'scope>(
     }
 }
 
+/// Publish `stdin`/`stdout`/`stderr`/`stdio` on the ChildProcess. A pipe above
+/// stderr shows an ended stream until [`cp_attach_extra_sockets`] replaces it,
+/// which a failed spawn never does. The fork channel's slot reads `null`.
+#[cfg(not(unix))]
+pub(in crate::child_process) fn cp_publish_stdio(
+    cp: &crate::gc::RuntimeHandle<'_>,
+    kinds: &[CpStdio],
+    objects: [&crate::gc::RuntimeHandle<'_>; 3],
+    ipc_fd: Option<usize>,
+) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stdio = scope.root_nanbox_f64(cp_box_ptr(
+        crate::array::js_array_alloc(kinds.len() as u32) as *const u8
+    ));
+    for (fd, kind) in kinds.iter().enumerate() {
+        let value = match objects.get(fd) {
+            _ if *kind != CpStdio::Pipe || Some(fd) == ipc_fd => TAG_NULL_F64,
+            Some(object) => object.get_nanbox_f64(),
+            None => super::super::builder::cp_build_readable(),
+        };
+        let array = cp_array_ptr(stdio.get_nanbox_f64()).expect("stdio array");
+        let grown = crate::array::js_array_push_f64(array, value);
+        stdio.set_nanbox_f64(cp_box_ptr(grown as *const u8));
+        if let Some(key) = [&b"stdin"[..], b"stdout", b"stderr"].get(fd) {
+            let value = crate::array::js_array_get_f64(grown, fd as u32);
+            cp_set_field(cp.get_nanbox_f64(), key, value);
+        }
+    }
+    cp_set_field(cp.get_nanbox_f64(), b"stdio", stdio.get_nanbox_f64());
+}
+
+/// Put a socket that owns the parent's end in `stdio` for each pipe above
+/// stderr, and return their slots.
+#[cfg(windows)]
+pub(in crate::child_process) fn cp_attach_extra_sockets(
+    cp: &crate::gc::RuntimeHandle<'_>,
+    parents: Vec<(usize, std::fs::File)>,
+) -> Vec<usize> {
+    let mut slots = Vec::with_capacity(parents.len());
+    for (fd, parent) in parents {
+        let socket = super::super::builder::cp_pipe_socket(true, parent);
+        let stdio = cp_array_ptr(cp_get_field(cp.get_nanbox_f64(), b"stdio"));
+        crate::array::js_array_set_f64(stdio.expect("stdio array"), fd as u32, socket);
+        slots.push(fd);
+    }
+    slots
+}
+
+#[cfg(windows)]
+pub(in crate::child_process) fn cp_watch_extra_closes(
+    handle: u64,
+    cp: &crate::gc::RuntimeHandle<'_>,
+    slots: &[usize],
+) {
+    for &fd in slots {
+        cp_watch_pipe_close(handle, || cp_stdio_stream(cp.get_nanbox_f64(), fd));
+    }
+}
+
+/// `socket` is read after the listener is made, which may collect.
+#[cfg(any(unix, windows))]
+fn cp_watch_pipe_close(handle: u64, socket: impl Fn() -> f64) {
+    let listener = js_closure_alloc(
+        crate::fn_info!(cp_pipe_socket_closed, 0; with_declared(0)),
+        1,
+    );
+    crate::closure::closure_set_capture_word(listener, 0, handle as i64);
+    cp_listen(socket(), "close", cp_box_ptr(listener as *const u8));
+}
+
 /// Count each readable pipe socket's `'close'` toward the ChildProcess's.
 #[cfg(unix)]
 pub(in crate::child_process) fn cp_watch_pipe_closes(handle: u64, sockets: &CpPipeSockets<'_>) {
     for &fd in &sockets.readable {
-        let listener = js_closure_alloc(
-            crate::fn_info!(cp_pipe_socket_closed, 0; with_declared(0)),
-            1,
-        );
-        crate::closure::closure_set_capture_word(listener, 0, handle as i64);
-        cp_listen(sockets.slot(fd), "close", cp_box_ptr(listener as *const u8));
+        cp_watch_pipe_close(handle, || sockets.slot(fd));
     }
 }
 
@@ -113,7 +178,7 @@ pub(in crate::child_process) fn cp_watch_exec_output(handle: u64, sockets: &CpPi
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn cp_listen(socket: f64, event: &str, listener: f64) {
     // The event name allocates: the socket and the listener are rooted across it.
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -124,7 +189,7 @@ fn cp_listen(socket: f64, event: &str, listener: f64) {
     cp_call_socket(socket.get_nanbox_f64(), "on", &args);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn cp_call_socket(socket: f64, method: &str, args: &[f64]) {
     // SAFETY: `socket` is a live net.Socket and `method` one of its methods.
     unsafe {
@@ -138,7 +203,7 @@ fn cp_call_socket(socket: f64, method: &str, args: &[f64]) {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 extern "C" fn cp_pipe_socket_closed(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -199,6 +264,8 @@ pub(in crate::child_process) fn cp_count_close(handle: u64) {
             (lc.cp_bits, lc.closes_got)
         });
     if let Some((cp_bits, got)) = counted {
+        // The field key allocates and the terminal step runs the program.
+        let _held = finish.as_ref().map(CpCloseItem::held);
         cp_set_field(f64::from_bits(cp_bits), b"_closesGot", got as f64);
         match finish {
             Some(item) => cp_finish_close(item),

@@ -33,7 +33,7 @@ fn test_trace_array_marks_child() {
         f64::from_bits(STRING_TAG | (child as u64 & POINTER_MASK)),
     );
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     let parent_bits = POINTER_TAG | (parent as u64 & POINTER_MASK);
     assert!(
         try_mark_value(parent_bits, &valid_ptrs),
@@ -65,8 +65,8 @@ fn test_layout_mask_pointer_free_array_scans_zero_slots() {
     }
     assert_eq!(crate::array::js_array_mark_numeric_f64_layout(arr), 1);
 
-    let valid_ptrs = build_valid_pointer_set();
-    let mut worklist = Vec::new();
+    let valid_ptrs = ValidPointerSet::new();
+    let mut worklist = TraceList::new();
     test_reset_trace_slot_reads();
     unsafe {
         trace_array(arr as *mut u8, &valid_ptrs, &mut worklist);
@@ -110,7 +110,7 @@ fn test_layout_scan_trace_json_counts_pointer_free_slots() {
     }
     assert_eq!(crate::array::js_array_mark_numeric_f64_layout(arr), 1);
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     assert!(try_mark_value(
         POINTER_TAG | (arr as u64 & POINTER_MASK),
         &valid_ptrs
@@ -171,7 +171,7 @@ fn test_layout_scan_trace_json_counts_pointer_slot_bytes() {
     crate::array::js_array_set_f64(arr, 2, 2.0);
     crate::array::js_array_set_f64(arr, 3, 3.0);
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     assert!(try_mark_value(
         POINTER_TAG | (arr as u64 & POINTER_MASK),
         &valid_ptrs
@@ -190,24 +190,6 @@ fn test_layout_scan_trace_json_counts_pointer_slot_bytes() {
 }
 
 #[test]
-fn test_pointer_free_target_gate_emits_trace() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-
-    let arr = crate::array::js_array_alloc_with_length(64);
-    for i in 0..64 {
-        crate::array::js_array_set_f64(arr, i, (i + 1) as f64);
-    }
-    js_shadow_slot_set(0, ptr_bits(arr as usize));
-
-    let _ = gc_collect_minor();
-    let after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-
-    assert_ne!(after, arr as usize);
-    assert!(crate::arena::pointer_in_nursery(after));
-}
-
-#[test]
 fn test_raw_numeric_array_layout_transfers_on_copying_minor_and_skips_payload() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -223,8 +205,11 @@ fn test_raw_numeric_array_layout_transfers_on_copying_minor_and_skips_payload() 
     let after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let header = unsafe { header_from_user_ptr(after as *const u8) };
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(after, arr as usize);
+    assert_young_collection(&trace);
+    assert!(
+        crate::gc::kept_in_place(after, arr as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(after));
     unsafe {
         assert_ne!((*header)._reserved & GC_ARRAY_RAW_F64_LAYOUT, 0);
@@ -267,8 +252,8 @@ fn test_layout_mask_small_mixed_array_scans_exact_pointer_slot() {
 
     assert_eq!(test_layout_pointer_slot_count(arr as usize, 4), None);
 
-    let valid_ptrs = build_valid_pointer_set();
-    let mut worklist = Vec::new();
+    let valid_ptrs = ValidPointerSet::new();
+    let mut worklist = TraceList::new();
     test_reset_trace_slot_reads();
     unsafe {
         trace_array(arr as *mut u8, &valid_ptrs, &mut worklist);
@@ -334,8 +319,8 @@ fn test_pointer_store_restores_side_mask_from_stale_pointer_free() {
     }
     assert_eq!(test_layout_pointer_slot_count(arr as usize, 4), None);
 
-    let valid_ptrs = build_valid_pointer_set();
-    let mut worklist = Vec::new();
+    let valid_ptrs = ValidPointerSet::new();
+    let mut worklist = TraceList::new();
     unsafe {
         trace_array(arr as *mut u8, &valid_ptrs, &mut worklist);
         assert_ne!(
@@ -378,8 +363,8 @@ fn test_layout_mask_heap_conversion_keeps_sparse_words_zeroed() {
 
     assert_eq!(test_layout_pointer_slot_count(arr as usize, 66), None);
 
-    let valid_ptrs = build_valid_pointer_set();
-    let mut worklist = Vec::new();
+    let valid_ptrs = ValidPointerSet::new();
+    let mut worklist = TraceList::new();
     test_reset_trace_slot_reads();
     unsafe {
         trace_array(arr as *mut u8, &valid_ptrs, &mut worklist);
@@ -420,8 +405,8 @@ fn test_layout_mask_object_and_closure_slots() {
     }
     unsafe { restamp_with_rep(obj, f64_lanes((0..8).filter(|&slot| slot != 1))) };
     assert_eq!(test_heap_child_slot_count(obj as *mut u8), 1);
-    let valid_ptrs = build_valid_pointer_set();
-    let mut worklist = Vec::new();
+    let valid_ptrs = ValidPointerSet::new();
+    let mut worklist = TraceList::new();
     test_reset_trace_slot_reads();
     unsafe {
         trace_object(obj as *mut u8, &valid_ptrs, &mut worklist);
@@ -445,8 +430,8 @@ fn test_layout_mask_object_and_closure_slots() {
     crate::closure::js_closure_set_capture_f64(closure, 2, 30.0);
 
     assert_eq!(test_layout_pointer_slot_count(closure as usize, 8), None);
-    let valid_ptrs = build_valid_pointer_set();
-    let mut worklist = Vec::new();
+    let valid_ptrs = ValidPointerSet::new();
+    let mut worklist = TraceList::new();
     test_reset_trace_slot_reads();
     unsafe {
         trace_closure(closure as *mut u8, &valid_ptrs, &mut worklist);

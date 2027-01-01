@@ -201,13 +201,10 @@ fn verify_bare_address_root_word(addr: usize, source: &str) {
 #[inline(never)]
 fn invalid_precise_root(addr: usize, why: &str) -> Option<*mut GcHeader> {
     if precise_root_verification() {
-        #[cfg(target_os = "linux")]
         let region = crate::arena::region_classify(addr).map(|r| {
             let this_thread = r.thread == crate::tls_hot::thread_identity();
             (r.kind, r.space, this_thread, r.base, r.end)
         });
-        #[cfg(not(target_os = "linux"))]
-        let region: Option<()> = None;
         panic!(
             "invalid precise root header: {addr:#x} ({why}); region (kind, space, this thread, base, end): {region:?}"
         );
@@ -252,13 +249,7 @@ pub(super) fn admit_precise_root_addr(addr: usize) -> Option<*mut GcHeader> {
         crate::stack_guard::runs_on_published_stack(),
         "precise-root admission off the stack its thread published"
     );
-    #[cfg(not(test))]
-    let frame = outside && crate::stack_guard::on_live_native_stack(addr);
-    #[cfg(test)]
-    let frame = outside
-        && crate::stack_guard::on_live_native_stack(addr)
-        && !frame_root_sabotage::admitting_frames();
-    if frame {
+    if outside && crate::stack_guard::on_live_native_stack(addr) {
         return None;
     }
     unsafe {
@@ -355,7 +346,7 @@ fn observe_handle_root(bits: u64, valid_ptrs: &ValidPointerSet) {
 /// Shade an admitted header. A root write never re-shades a forwarding alias.
 #[inline]
 pub(super) unsafe fn mark_admitted_root_header(header: *mut GcHeader, root_write: bool) -> bool {
-    let flags = crate::gc::mark_state::flags(header);
+    let flags = crate::gc::mark_state::meet(header);
     if root_write && flags & GC_FLAG_FORWARDED != 0 {
         return false;
     }
@@ -391,33 +382,103 @@ fn decode_tagged_root_word(bits: u64) -> Option<RootWord> {
     }
 }
 
-/// Sabotage switch for the frame-closure admission test: a root in this
-/// thread's live stack is admitted as before the frame test existed. Test
-/// builds only.
-#[cfg(test)]
-pub(crate) mod frame_root_sabotage {
-    use std::cell::Cell;
-
-    thread_local! {
-        static ADMIT_FRAMES: Cell<bool> = const { Cell::new(false) };
+/// The authoritative arena lookup for an address-shaped raw word — the arm of
+/// [`decode_heap_addr`] that a subnormal double reaches. Cold and out of line:
+/// it is the only part of the decode that is more than a few compares.
+#[cold]
+#[inline(never)]
+pub(in crate::gc) fn decode_raw_pointer_candidate(addr: usize) -> usize {
+    if matches!(
+        crate::arena::classify_heap_generation(addr),
+        crate::arena::HeapGeneration::Unknown
+    ) {
+        0
+    } else {
+        addr
     }
+}
 
-    #[inline]
-    pub(crate) fn admitting_frames() -> bool {
-        ADMIT_FRAMES.with(Cell::get)
+/// The raw-word remembering consumer: decode_heap_addr accepts a raw word
+/// only in a registered arena generation, then remembered_child_needs_tracking
+/// asks the same generation again. Their conjunction is Nursery. Unknown
+/// remains rejected even for an exact malloc hit; tagged words use the wider
+/// arena-first nursery-or-malloc predicate instead.
+#[cold]
+#[inline(never)]
+pub(in crate::gc) fn raw_child_needs_tracking(addr: usize) -> bool {
+    matches!(
+        crate::arena::classify_heap_generation(addr),
+        crate::arena::HeapGeneration::Nursery
+    )
+}
+
+pub(super) unsafe fn plausible_gc_header(header: *mut GcHeader, arena: bool) -> bool {
+    if header.is_null() {
+        return false;
     }
-
-    pub(crate) struct Guard(bool);
-
-    impl Guard {
-        pub(crate) fn arm() -> Self {
-            Self(ADMIT_FRAMES.with(|s| s.replace(true)))
+    let obj_type = (*header).obj_type;
+    let info = match gc_type_info(obj_type) {
+        Some(info) => info,
+        None => return false,
+    };
+    // A multiple-of-eight malloc-only type tag (currently NativePodView = 16)
+    // can appear in aligned payload bytes too. It can never be a legitimate
+    // arena header, so reject it before descriptor dispatch rather than
+    // expanding the exact-start set beyond the one arena-resident risky type.
+    if arena && matches!(info.allocation_policy, GcAllocationPolicy::Malloc) {
+        return false;
+    }
+    let size = (*header).size as usize;
+    if size < GC_HEADER_SIZE || size as u64 > (1u64 << 34) {
+        return false;
+    }
+    // Fixed-layout types have a known, constant total allocation size
+    // (header + payload). A fabricated header — produced when
+    // `classify_arena` reads an interior arena pointer's preceding bytes
+    // as a `GcHeader` — supplies a `size` of ~1024 (the top 32 bits of an
+    // arena address near 0x400_0000_0000), which can never equal the real
+    // total. This rejects the fabricated-Map corruption path at its
+    // source: the only descriptor arm that derives a slot base from a
+    // payload word is `GcRewriteDescriptorKind::Map` (`(*map).entries`),
+    // and GC_TYPE_MAP (8) is the only valid type ID that is a multiple of
+    // 8, so it is the only one an 8-aligned interior pointer can
+    // fabricate.
+    //
+    // The invariant "GcHeader.size == fixed_total" holds for every
+    // arena-allocated Map/Set because:
+    //   * The nursery bump-allocator sets `size = total` (allocators.rs).
+    //   * The old-gen allocator uses exact-match free-list reuse and
+    //     also sets `size = total`.
+    //   * The nursery free-list reuse path is inert —
+    //     `hot_arena_free_list` is never populated — so the branch that
+    //     would retain a stale larger `size` is dead code. That path is
+    //     also fixed to set `size = total` for safety.
+    if let Some(fixed_total) = fixed_layout_total_size(info) {
+        if size != fixed_total {
+            return false;
         }
     }
+    let is_arena = (*header).gc_flags & GC_FLAG_ARENA != 0;
+    is_arena == arena
+}
 
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            ADMIT_FRAMES.with(|s| s.set(self.0));
-        }
+/// Total allocation size (GcHeader + payload) for types whose payload
+/// layout is fixed regardless of content. `None` for variable-size types
+/// (arrays, objects, strings, closures, …) whose `size` field reflects
+/// runtime content and cannot be checked against a constant.
+///
+/// Used by `plausible_gc_header` to reject fabricated headers: an
+/// interior arena pointer read as a `GcHeader` yields a `size` of
+/// ~1024 (the top 32 bits of the address), which never matches the
+/// fixed total.
+fn fixed_layout_total_size(info: &GcTypeInfo) -> Option<usize> {
+    match info.type_id {
+        crate::gc::GC_TYPE_MAP => Some(
+            (GC_HEADER_SIZE + std::mem::size_of::<crate::map::MapHeader>()).next_multiple_of(8),
+        ),
+        crate::gc::GC_TYPE_SET => Some(
+            (GC_HEADER_SIZE + std::mem::size_of::<crate::set::SetHeader>()).next_multiple_of(8),
+        ),
+        _ => None,
     }
 }

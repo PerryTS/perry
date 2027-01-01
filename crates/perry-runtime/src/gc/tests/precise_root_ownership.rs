@@ -106,25 +106,18 @@ fn foreign_precise_visitors_do_not_mark_or_pin_parent_callbacks() {
         let worker_agent = crate::agent::enter_worker_agent();
         assert_ne!(worker_agent, parent_agent);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let valid = build_valid_pointer_set();
-        // Linux has a process-wide region descriptor that proves another
-        // live heap owns the callback. Other platforms have only this
-        // thread's page map, so a foreign arena cell must fail closed through
-        // the same loud rejection as an unowned malloc cell.
-        let ownership = crate::arena::classify_region_ownership(arena_callback);
-        let silently_dropped: &[usize] = if cfg!(target_os = "linux") {
-            assert_eq!(ownership, crate::arena::RegionOwnership::OtherHeap);
-            &[arena_callback]
-        } else {
-            assert_eq!(ownership, crate::arena::RegionOwnership::Outside);
-            reject_through_every_entry(arena_callback, "arena header outside this heap's regions");
-            &[]
-        };
+        let valid = ValidPointerSet::new();
+        // The page heap's region descriptors are process-wide on every
+        // target: they prove that another live heap owns the callback.
+        assert_eq!(
+            crate::arena::classify_region_ownership(arena_callback),
+            crate::arena::RegionOwnership::OtherHeap
+        );
         // No O(1) descriptor names a malloc allocation's agent. Verification
         // proves it is not this heap's and fails loudly, before any write.
         reject_through_every_entry(malloc_callback, "not this heap's allocation");
         let mut outcomes = Vec::new();
-        for &callback in silently_dropped {
+        for callback in [arena_callback] {
             assert!(!valid.contains(&callback));
             let direct_marked = mark_precise_root(PreciseRoot::GcPointer(callback), &valid);
             let mut visitor = RuntimeRootVisitor::for_mark(&valid);
@@ -144,7 +137,7 @@ fn foreign_precise_visitors_do_not_mark_or_pin_parent_callbacks() {
     .join()
     .unwrap();
 
-    assert_eq!(outcomes.len(), usize::from(cfg!(target_os = "linux")));
+    assert_eq!(outcomes.len(), 1);
     for (callback, outcome) in [arena_callback].into_iter().zip(outcomes) {
         assert_eq!(outcome, (false, ptr_bits(callback), callback, None, false));
     }
@@ -171,7 +164,7 @@ fn local_births_after_census_are_still_precise_roots() {
     let _guard = GcTestIsolationGuard::new();
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let snapshot = build_valid_pointer_set();
+    let snapshot = ValidPointerSet::new();
     let arena = young_leaf();
     let malloc = unsafe { malloc_string(b"born after the census") };
     for addr in [arena, malloc] {
@@ -219,7 +212,7 @@ fn release_admission_reads_no_malloc_state() {
         // proof from the lazy state of a thread that never validates.
         deactivate_malloc_registry_for_tests();
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let snapshot = build_valid_pointer_set();
+        let snapshot = ValidPointerSet::new();
         // Many live malloc residents: a search over them would be the cost.
         let residents: Vec<usize> = (0..4096)
             .map(|i| unsafe { malloc_string(format!("resident {i}").as_bytes()) })

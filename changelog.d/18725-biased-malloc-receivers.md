@@ -1,0 +1,1 @@
+- A promise with async hooks on, a native handle, a large string or a large closure stays alive when compiled code holds it only in the adjusted form it uses for property reads.

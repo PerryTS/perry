@@ -641,16 +641,26 @@ pub(crate) unsafe extern "C-unwind" fn js_native_call_method_apply_by_id_text(
     args_array_handle: i64,
     callee_text: *const std::ffi::c_char,
 ) -> f64 {
+    const LOOKED_UP: i64 = crate::codegen_abi::METHOD_SITE_LOOKED_UP as i64;
+    let looked_up = method_id & LOOKED_UP != 0;
+    let method_id = method_id & !LOOKED_UP;
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     let Some(name_ref) = crate::string::perry_string_ref_from_dispatch_id(method_id, &mut scratch)
     else {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     };
-    native_call_method_apply(
+    let args = spread_arguments(args_array_handle);
+    if looked_up
+        && let Some(result) =
+            super::method_call::call_replaced_method(object, method_id, &args, callee_text)
+    {
+        return result;
+    }
+    native_call_method_with(
         object,
         name_ref.ptr as *const i8,
         name_ref.len,
-        args_array_handle,
+        &args,
         callee_text,
     )
 }
@@ -686,15 +696,30 @@ unsafe fn native_call_method_apply(
     args_array_handle: i64,
     callee_text: *const std::ffi::c_char,
 ) -> f64 {
+    let args = spread_arguments(args_array_handle);
+    native_call_method_with(object, method_name_ptr, method_name_len, &args, callee_text)
+}
+
+unsafe fn spread_arguments(args_array_handle: i64) -> crate::gc::HeldValues {
     let arr = args_array_handle as *const crate::array::ArrayHeader;
     let len = if arr.is_null() {
         0
     } else {
         crate::array::js_array_length(arr) as usize
     };
-    let buf: Vec<f64> = (0..len)
+    // The array may die once it is read: the copy holds the arguments.
+    (0..len)
         .map(|i| crate::array::js_array_get_f64(arr, i as u32))
-        .collect();
+        .collect()
+}
+
+unsafe fn native_call_method_with(
+    object: f64,
+    method_name_ptr: *const i8,
+    method_name_len: usize,
+    buf: &[f64],
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     let (args_ptr, args_len) = if buf.is_empty() {
         (std::ptr::null::<f64>(), 0_usize)
     } else {

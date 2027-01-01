@@ -118,9 +118,7 @@ pub(super) unsafe fn closure_set_field_by_name(
     }
     if let Some(accessor) = super::get_accessor_descriptor(obj as usize, name_str) {
         if accessor.set == 0 {
-            crate::collection_iter::throw_type_error(&format!(
-                "Cannot set property {name_str} of #<Function> which has only a getter"
-            ));
+            crate::error::throw_getter_only(crate::value::js_nanbox_pointer(obj as i64), name_str);
         }
         super::invoke_accessor_setter(
             accessor.set,

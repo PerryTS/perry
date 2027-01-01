@@ -25,6 +25,17 @@ pub(crate) fn ebadf_os_error() -> std::io::Error {
     }
 }
 
+/// An OS "invalid argument" error: on Windows `libc::EINVAL` (22) is
+/// `ERROR_BAD_COMMAND`, which libuv translates to `EIO`.
+pub(crate) fn einval_os_error() -> std::io::Error {
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+    std::io::Error::from_raw_os_error(if cfg!(windows) {
+        ERROR_INVALID_PARAMETER
+    } else {
+        libc::EINVAL
+    })
+}
+
 /// A failed file read (`readFile`, a read stream): the OS error plus the
 /// syscall Node reports it under. Node opens before it reads, so a missing file
 /// fails the `open` and names the path, while a directory opens fine and fails
@@ -95,6 +106,8 @@ pub(crate) unsafe fn fs_callback_read_error(path_value: f64, syscall: &'static s
     let path = decode_path_value(path_value)?;
     match fs::metadata(&path) {
         Ok(_) => None,
+        #[cfg(windows)]
+        Err(err) if super::stats::is_null_device_path(&path, &err) => None,
         Err(err) => Some(build_fs_error_value(&err, syscall, &path)),
     }
 }
@@ -107,6 +120,8 @@ pub(crate) unsafe fn fs_callback_lstat_error(
     let path = decode_path_value(path_value)?;
     match fs::symlink_metadata(&path) {
         Ok(_) => None,
+        #[cfg(windows)]
+        Err(err) if super::stats::is_null_device_path(&path, &err) => None,
         Err(err) => Some(build_fs_error_value(&err, syscall, &path)),
     }
 }

@@ -18,6 +18,18 @@ unsafe fn object(prefix: &str, keys: u32) -> f64 {
     crate::value::js_nanbox_pointer(object as i64)
 }
 
+/// The nursery budget outside the spread.
+const BUDGET: usize = 64 << 20;
+
+/// Spend the nursery budget and the open run of every size class: the next
+/// birth, of any size, leaves its run and meets the collection that is owed.
+fn spend_nursery() {
+    crate::pheap::set_young_budget(0);
+    for size in (8..crate::pheap::MAX_SMALL_BYTES).step_by(8) {
+        while !crate::arena::arena_alloc_gc_no_collect(size, 8, GC_TYPE_STRING).is_null() {}
+    }
+}
+
 unsafe fn receiver(value: f64) -> *mut crate::object::ObjectHeader {
     crate::value::js_nanbox_get_pointer(value) as *mut _
 }
@@ -30,11 +42,10 @@ fn a_full_trace_owed_inside_a_spread_keeps_the_layout_of_the_result() {
     let scope = RuntimeHandleScope::new();
     unsafe {
         let prefix = scope.root_nanbox_f64(object("owed_before_", 1));
-        // The key list and the result do not fit in what is left of the block.
         let source = scope.root_nanbox_f64(object("owed_source_", 60));
         // A minted layout, one that is there already, and a taken step.
         for round in 0..3 {
-            prime_current_block_near_full();
+            spend_nursery();
             GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
             let collections = gc_collection_count();
             let made = crate::object::js_object_spread_fresh(
@@ -46,6 +57,7 @@ fn a_full_trace_owed_inside_a_spread_keeps_the_layout_of_the_result() {
                 gc_collection_count() > collections,
                 "SUBJECT-LIVE CHECK: the owed collection ran in round {round}"
             );
+            crate::pheap::set_young_budget(BUDGET);
             let made = scope.root_nanbox_f64(made);
             let layout = shapes::object_shape_stamp(receiver(made.get_nanbox_f64()));
             assert!(

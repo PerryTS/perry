@@ -89,7 +89,7 @@ pub(crate) use iterator_brand::{has_materialized_iterator_brand, mark_materializ
 #[cfg(test)]
 mod callback_element_tests;
 #[cfg(test)]
-mod growth_in_place_tests;
+mod growth_tests;
 mod join;
 pub(crate) mod join_receivers;
 mod jsvalue_api;
@@ -382,8 +382,6 @@ pub use self::jsvalue_api::{
     js_array_push_jsvalue, js_array_remove_value, js_array_set, js_array_set_jsvalue,
     js_array_set_jsvalue_extend,
 };
-#[cfg(test)]
-pub(crate) use self::push_pop::GrowInPlaceTestGuard;
 pub(crate) use self::push_pop::array_set_length_reflect;
 pub(crate) use self::push_pop::push_guard;
 pub(crate) use self::push_pop::reserve_capacity;

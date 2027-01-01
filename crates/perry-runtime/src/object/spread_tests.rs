@@ -1008,7 +1008,10 @@ fn a_collection_drops_the_steps_from_dead_prefixes() {
     crate::gc::initialize_runtime_fixture();
     let scope = crate::gc::RuntimeHandleScope::new();
     unsafe {
-        let source = scope.root_nanbox_f64(object(&[("last_a", 1.0), ("last_b", 2.0)]));
+        let mut held = crate::gc::RootedSlice::new();
+        let source = scope
+            .root_nanbox_f64(object(&[("last_a", 1.0), ("last_b", 2.0)]))
+            .held(&mut held);
         let word = shapes::object_shape_stamp(receiver(source.get_nanbox_f64()));
         let steps = || {
             let all = shapes::prefixed_spread_steps();

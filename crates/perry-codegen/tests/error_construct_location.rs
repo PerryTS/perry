@@ -4,11 +4,12 @@
 //! an error's `.stack` line from the innermost JS frame's return address
 //! through the DWARF line table, so the construct call has to carry the
 //! construct's own line, not the line of the nearest earlier marked
-//! expression (node prints the `new` line).
+//! expression (node prints the `new` line). A Windows program walks no native
+//! frames: there the line is stored before the construct call.
 //!
-//! Asserted on the emitted LLVM IR: the last line marker before each
-//! construct call names that construct's line; without `--debug-symbols` no
-//! marker is emitted (the default build is unchanged).
+//! Asserted on the emitted LLVM IR: the last line marker, or store, before
+//! each construct call names that construct's line; without `--debug-symbols`
+//! neither is emitted (the default build is unchanged).
 
 use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::{Expr, Module, ModuleInitKind, Stmt};
@@ -54,8 +55,12 @@ fn module() -> Module {
     m
 }
 
-fn opts(debug: bool) -> CompileOptions {
+const FRAMES_WALKED: &str = "x86_64-unknown-linux-gnu";
+const NO_FRAMES: &str = "x86_64-pc-windows-msvc";
+
+fn opts(debug: bool, target: &str) -> CompileOptions {
     CompileOptions {
+        target: Some(target.to_string()),
         emit_ir_only: true,
         is_entry_module: true,
         output_type: "executable".to_string(),
@@ -65,8 +70,8 @@ fn opts(debug: bool) -> CompileOptions {
     }
 }
 
-fn ir(debug: bool) -> String {
-    String::from_utf8(compile_module(&module(), opts(debug)).unwrap()).expect("IR is UTF-8")
+fn ir(debug: bool, target: &str) -> String {
+    String::from_utf8(compile_module(&module(), opts(debug, target)).unwrap()).expect("IR is UTF-8")
 }
 
 /// The line of the last `; perrydbg` marker before byte `at` of `ir`.
@@ -80,9 +85,18 @@ fn marked_line_before(ir: &str, at: usize) -> Option<u32> {
         .ok()
 }
 
+/// The line the last call-site store before byte `at` of `ir` stores.
+fn stored_line_before(ir: &str, at: usize) -> Option<u32> {
+    let head = &ir[..at];
+    let store = &head[head.rfind("call void @js_set_call_location(")?..];
+    let args = store.split(')').next()?;
+    args.rsplit("i32 ").next()?.parse().ok()
+}
+
 #[test]
 fn each_error_construct_carries_its_own_line() {
-    let ir = ir(true);
+    let (walked, stored) = (ir(true, FRAMES_WALKED), ir(true, NO_FRAMES));
+    assert!(!walked.contains("call void @js_set_call_location("));
     let calls = [
         ("call i64 @js_error_new_from_value(", 2),
         ("call i64 @js_error_new(", 3),
@@ -93,23 +107,31 @@ fn each_error_construct_carries_its_own_line() {
         ("call i64 @js_aggregateerror_new_full(", 8),
     ];
     for (call, want) in calls {
-        let at = ir
-            .find(call)
-            .unwrap_or_else(|| panic!("expected `{call}` in IR:\n{ir}"));
-        assert_eq!(
-            marked_line_before(&ir, at),
-            Some(want),
-            "`{call}` must follow the line-{want} marker:\n{ir}"
-        );
+        type LineBefore = fn(&str, usize) -> Option<u32>;
+        for (ir, line_before) in [
+            (&walked, marked_line_before as LineBefore),
+            (&stored, stored_line_before),
+        ] {
+            let at = ir
+                .find(call)
+                .unwrap_or_else(|| panic!("expected `{call}` in IR:\n{ir}"));
+            assert_eq!(
+                line_before(ir, at),
+                Some(want),
+                "`{call}` must follow line {want}:\n{ir}"
+            );
+        }
     }
 }
 
 #[test]
 fn no_marker_without_debug_symbols() {
-    let ir = ir(false);
-    assert!(ir.contains("call i64 @js_error_new_from_value("), "{ir}");
-    assert!(
-        !ir.contains("; perrydbg "),
-        "no line marker in a default build:\n{ir}"
-    );
+    for target in [FRAMES_WALKED, NO_FRAMES] {
+        let ir = ir(false, target);
+        assert!(ir.contains("call i64 @js_error_new_from_value("), "{ir}");
+        assert!(
+            !ir.contains("; perrydbg ") && !ir.contains("call void @js_set_call_location("),
+            "no line in a default build:\n{ir}"
+        );
+    }
 }

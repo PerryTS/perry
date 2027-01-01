@@ -383,6 +383,40 @@ fn global_match_keeps_the_trailing_and_interior_empty_matches() {
     assert_eq!(global_match_list("a+", "g", "aXa"), vec!["a", "a"]);
 }
 
+/// The searches without exec results find what the exec loop finds.
+#[test]
+fn global_match_finds_the_same_without_exec_results() {
+    use crate::regex::perex_replace_direct::{DisableDirectReplaceForTest, direct_replaces};
+    let subjects = ["", "aab 12 a\u{1D306}b", "yyyy-MM-dd ''é日本", "b\nab"];
+    for pattern in [
+        "a",
+        "a*",
+        "(\\w)\\1*|.",
+        "(?:)",
+        "^.",
+        "(?=b)",
+        "\\d+",
+        "zz",
+        "é|日",
+    ] {
+        for flags in ["g", "gi", "gm", "gu", "gy", "gs"] {
+            for subject in subjects {
+                let before = direct_replaces();
+                let direct = global_match_list(pattern, flags, subject);
+                assert_eq!(
+                    direct_replaces(),
+                    before + 1,
+                    "/{pattern}/{flags} is direct"
+                );
+                let _ordinary = DisableDirectReplaceForTest::new();
+                let ordinary = global_match_list(pattern, flags, subject);
+                assert_eq!(direct_replaces(), before + 1, "the exec loop ran");
+                assert_eq!(direct, ordinary, "/{pattern}/{flags} in {subject:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn global_match_keeps_empty_matches_with_lookarounds() {
     // A possibly-empty pattern the linear engine cannot compile.

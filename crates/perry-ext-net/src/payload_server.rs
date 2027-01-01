@@ -684,7 +684,10 @@ pub(crate) fn address_json(owner: f64) -> String {
 }
 
 pub(crate) fn address(owner: f64) -> f64 {
-    let server = link(owner);
+    // As in Node, an object that is no server is not listening.
+    let Ok(server) = p::server_link(owner) else {
+        return f64::from_bits(JsValue::NULL.bits());
+    };
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
     let address = unsafe {

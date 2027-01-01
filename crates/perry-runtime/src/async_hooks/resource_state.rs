@@ -221,6 +221,16 @@ pub(super) fn acquire_native_lease(id: u64, resource: f64) {
 pub(super) fn forget(id: u64) {
     unsafe {
         if let Some(state) = get(id) {
+            // The state outlives this, and the program may have put what it held into a cell
+            // the marker of a cycle is done with: the marker is owed each of them.
+            if !crate::pheap::cmark::sabotaged2(crate::pheap::cmark::S2_FORGETSILENT) {
+                crate::gc::satb_pre_store(std::ptr::addr_of!((*state).resource).cast());
+                crate::gc::satb_pre_store(std::ptr::addr_of!((*state).lease_resource).cast());
+                crate::async_context::for_each_snapshot_store_slot(
+                    &mut (*state).context,
+                    &mut |slot| crate::gc::satb_pre_store(slot.cast()),
+                );
+            }
             drop(std::mem::take(&mut (*state).context));
             (*state).resource = TAG_UNDEFINED_F64;
             (*state).lease_resource = TAG_UNDEFINED_F64;
@@ -274,4 +284,12 @@ pub(crate) unsafe fn finalize(state: *mut ResourceState, notify: bool) {
     (*state).resource = TAG_UNDEFINED_F64;
     (*state).lease_resource = TAG_UNDEFINED_F64;
     (*state).serial = 0;
+}
+
+/// Unit tests: the word of the state cell `id` that holds one field and padding.
+#[cfg(test)]
+pub(crate) fn padding_word_in_tests(id: u64) -> *mut u64 {
+    let word = id as usize + std::mem::offset_of!(ResourceState, native_lease);
+    assert!(word % 8 == 0, "the field is the low byte of its word");
+    word as *mut u64
 }

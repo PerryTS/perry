@@ -1,6 +1,6 @@
 //! Process-wide diagnostic and reporting knobs a compile sets before anything
 //! is collected: verification, source remapping, debug symbols, function
-//! order, traces and the optimization and statepoint reports.
+//! order, traces and the optimization report.
 
 use super::*;
 
@@ -11,7 +11,6 @@ pub(super) struct SessionKnobs {
     pub(super) _unit_objects: Option<perry_codegen::debug_units::RetainUnitObjects>,
     pub(super) trace_hir: bool,
     pub(super) opt_report_format: Option<OptReportFormat>,
-    pub(super) statepoint_report_format: Option<StatepointReportFormat>,
 }
 
 pub(super) fn configure(
@@ -49,6 +48,10 @@ pub(super) fn configure(
     // It changes no emitted byte, so it is not a cache key; it forces the
     // uncached path instead.
     if perry_codegen::life_census_enabled() {
+        unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
+    }
+    // `PERRY_OWNER_CHECK` writes its report from codegen in the same way.
+    if std::env::var_os("PERRY_OWNER_CHECK").is_some() {
         unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
     }
     if perry_codegen::fallback_diag::enabled() {
@@ -218,50 +221,11 @@ pub(super) fn configure(
         unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
     }
 
-    // Native-stack GC root-pressure report. Like `--opt-report`, this is
-    // observational and must be enabled before rayon starts module codegen.
-    // Cache reuse is disabled because cached objects bypass the lowering that
-    // records each function.
-    //
-    // `PERRY_STATEPOINT_REPORT` is written here and read by the rayon module
-    // workers; it is NOT a user-facing knob. The flag is the single entry point: an env
-    // spelling would be a GC env knob with no CI arm (CLAUDE.md's kill policy).
-    let statepoint_report_format = args.compiler.statepoint_report;
-    // Written unconditionally — set when the flag is present, REMOVED when it is
-    // not. Two reasons, both found in review of #7322:
-    //
-    // 1. `perry dev` reuses the process, so leaving a previous build's value in
-    //    place made the flag sticky: one `--statepoint-report` run turned it on
-    //    for every later compile in that process.
-    // 2. `statepoint_report::enabled()` reads this variable, so a value inherited
-    //    from the user's environment would switch reporting on without the flag —
-    //    i.e. the env spelling would still be a knob, which is exactly what the
-    //    kill-policy deletion was supposed to end. Clearing it makes the flag the
-    //    only entry point in fact and not merely by convention.
-    match statepoint_report_format {
-        Some(fmt) => {
-            unsafe {
-                std::env::set_var(
-                    "PERRY_STATEPOINT_REPORT",
-                    match fmt {
-                        StatepointReportFormat::Json => "json",
-                        StatepointReportFormat::Text => "text",
-                    },
-                )
-            };
-            unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
-            // `perry dev` reuses the process; discard records from its previous
-            // build before starting this one.
-            let _ = perry_codegen::statepoint_report::take_records();
-        }
-        None => unsafe { std::env::remove_var("PERRY_STATEPOINT_REPORT") },
-    }
     Ok(SessionKnobs {
         typed_feedback,
         _source_remap,
         _unit_objects,
         trace_hir,
         opt_report_format: args.compiler.opt_report,
-        statepoint_report_format,
     })
 }

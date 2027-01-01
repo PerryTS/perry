@@ -1091,7 +1091,8 @@ pub extern "C" fn js_arraylike_reduceRight(recv: f64, cb: f64, has_init: i32, in
 pub extern "C" fn js_arraylike_indexOf(recv: f64, value: f64, from: f64, has_from: i32) -> f64 {
     // `from`'s conversion and every indexed read can run code that collects.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let args = scope.root_args(&[value, from]);
+    let args_buf = [value, from];
+    let args = scope.root_args(&args_buf);
     let recv = scope.root_nanbox_f64(to_object(recv));
     let len = al_length(recv.get_nanbox_f64());
     if len == 0 {
@@ -1131,7 +1132,8 @@ pub extern "C" fn js_arraylike_indexOf(recv: f64, value: f64, from: f64, has_fro
 pub extern "C" fn js_arraylike_lastIndexOf(recv: f64, value: f64, from: f64, has_from: i32) -> f64 {
     // `from`'s conversion and every indexed read can run code that collects.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let args = scope.root_args(&[value, from]);
+    let args_buf = [value, from];
+    let args = scope.root_args(&args_buf);
     let recv = scope.root_nanbox_f64(to_object(recv));
     let len = al_length(recv.get_nanbox_f64());
     if len == 0 {
@@ -1165,7 +1167,8 @@ pub extern "C" fn js_arraylike_lastIndexOf(recv: f64, value: f64, from: f64, has
 pub extern "C" fn js_arraylike_includes(recv: f64, value: f64, from: f64, has_from: i32) -> f64 {
     // `from`'s conversion and every indexed read can run code that collects.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let args = scope.root_args(&[value, from]);
+    let args_buf = [value, from];
+    let args = scope.root_args(&args_buf);
     let recv = scope.root_nanbox_f64(to_object(recv));
     let len = al_length(recv.get_nanbox_f64());
     if len == 0 {
@@ -1230,7 +1233,7 @@ pub extern "C" fn js_arraylike_join(recv: f64, sep: f64) -> f64 {
     let sep = scope.root_nanbox_f64(sep);
     let recv = scope.root_nanbox_f64(to_object(recv));
     let len = al_length(recv.get_nanbox_f64());
-    let joined = super::join::join_array_like(recv, len, sep.get_nanbox_f64(), |index| {
+    let joined = super::join::join_array_like(&recv, len, sep.get_nanbox_f64(), |index| {
         al_get(recv.get_nanbox_f64(), index)
     });
     f64::from_bits(JSValue::string_ptr(joined).bits())

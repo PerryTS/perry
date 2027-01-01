@@ -54,7 +54,9 @@ async function tcpEcho(): Promise<void> {
 
 async function unixEcho(): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "perry-p1-"));
-  const socketPath = path.join(dir, "echo.sock");
+  const socketPath = process.platform === "win32"
+    ? `\\\\.\\pipe\\perry-p1-${process.pid}`
+    : path.join(dir, "echo.sock");
 
   const server = net.createServer((socket) => {
     socket.on("data", (chunk) => {

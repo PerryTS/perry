@@ -16,6 +16,16 @@ pub const LAYOUT: usize = 24;
 pub const FACTS: usize = 32;
 pub const AFTER: usize = 40;
 pub const MAP: usize = 48;
+pub const BIRTH: usize = 56;
+
+/// The word at [`BIRTH`] for a result of `total` bytes (header included): the
+/// offset of its size class's bump state in `PERRY_PHEAP_STATES`, and above it
+/// the bytes of one cell, which the birth adds to the cursor.
+pub const fn birth(total: usize) -> u64 {
+    let class = crate::pheap_classes::class_of(total);
+    (class as usize * crate::pheap_classes::STATE_BYTES) as u64
+        | (crate::pheap_classes::cell_bytes(class) as u64) << 32
+}
 
 /// Shifts of the bytes in the word at [`FACTS`], whose lowest is the count.
 pub const BASE: u32 = 8;
@@ -47,4 +57,22 @@ pub const PREFIX_SPACING: u32 = 3;
 /// The part of [`row`] that the literal decides.
 pub const fn literal_row(counts: u64) -> usize {
     (counts.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 52) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::pheap_classes::{CLASS_WORDS, STATE_BYTES};
+
+    #[test]
+    fn a_birth_word_names_the_state_that_hands_out_its_cells() {
+        // The widest result the emitted copy makes has 62 slots.
+        for slots in 0..=62 {
+            let total = 24 + slots * 8;
+            let word = super::birth(total);
+            let (state, cell) = (word as u32 as usize, (word >> 32) as usize);
+            assert_eq!(state % STATE_BYTES, 0);
+            assert_eq!(CLASS_WORDS[state / STATE_BYTES] as usize * 8, cell);
+            assert!(cell >= total, "{total}");
+        }
+    }
 }

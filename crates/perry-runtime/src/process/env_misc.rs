@@ -116,7 +116,7 @@ pub extern "C" fn js_process_exit(code: f64) {
     // join a thread that only ends with the process.
     super::finalization::run_process_finalization_exit_callbacks();
     crate::node_submodules::flush_trace_events_output();
-    crate::gc::js_gc_release_current_thread_collection_side_allocations();
+    crate::gc::release_collection_side_allocations();
     terminate_without_atexit(exit_code)
 }
 
@@ -278,7 +278,7 @@ fn terminate_without_atexit(exit_code: i32) -> ! {
 /// skips them.
 pub(crate) fn exit_without_exit_listeners(code: i32) -> ! {
     crate::fs::perform_parked_at_exit();
-    crate::gc::js_gc_release_current_thread_collection_side_allocations();
+    crate::gc::release_collection_side_allocations();
     terminate_without_atexit(code)
 }
 
@@ -294,7 +294,7 @@ pub(crate) fn exit_after_current_thread_collection_teardown(code: i32) -> ! {
     // already ran the sequence pays nothing.
     let code = run_fatal_exit_sequence(code);
     crate::fs::perform_parked_at_exit();
-    crate::gc::js_gc_release_current_thread_collection_side_allocations();
+    crate::gc::release_collection_side_allocations();
     terminate_without_atexit(code)
 }
 
@@ -734,6 +734,8 @@ extern "C" fn process_warning_callback(
     if !hint.is_empty() {
         let _ = writeln!(stderr, "{hint}");
     }
+    // The listeners can write to stderr themselves.
+    drop(stderr);
 
     crate::os_hook_slots::emit_process_event("warning", &[warning_handle.get_nanbox_f64()]);
     f64::from_bits(crate::value::TAG_UNDEFINED)
@@ -1202,8 +1204,9 @@ pub extern "C" fn js_setenv(name_ptr: *const StringHeader, value: f64) {
             ));
             with_env_cache_mutation(|| {
                 key.with_const_ptr(|key| {
+                    // A definition: no inherited setter runs, as in node.
                     rooted_value.with_const_ptr::<StringHeader, _>(|value| {
-                        crate::object::js_object_set_field_by_name(
+                        crate::object::object_ops::define_property_force_store_value(
                             crate::value::js_nanbox_get_pointer(object.get_nanbox_f64())
                                 as *mut crate::ObjectHeader,
                             key,
@@ -1419,25 +1422,8 @@ unsafe fn env_name_from_header(name_ptr: *const StringHeader) -> Option<String> 
         .map(str::to_owned)
 }
 
-struct EnvCacheMutationGuard<'a> {
-    active: &'a std::cell::Cell<bool>,
-    previous: bool,
-}
-
-impl Drop for EnvCacheMutationGuard<'_> {
-    fn drop(&mut self) {
-        self.active.set(self.previous);
-    }
-}
-
 fn with_env_cache_mutation<R>(f: impl FnOnce() -> R) -> R {
-    ENV_CACHE_MUTATION.with(|active| {
-        let _guard = EnvCacheMutationGuard {
-            active,
-            previous: active.replace(true),
-        };
-        f()
-    })
+    ENV_CACHE_MUTATION.with(|active| crate::exception::with_flag_set(active, f))
 }
 
 fn env_cache_mutation_active() -> bool {
@@ -1596,6 +1582,12 @@ pub(crate) fn process_env_set_field(
     true
 }
 
+/// Does a store on `addr` belong to [`process_env_set_field`]? `false` for the
+/// mirror's own writes.
+pub(crate) fn process_env_takes_store(addr: usize) -> bool {
+    is_process_env_ptr(addr) && !env_cache_mutation_active()
+}
+
 /// Intercept a generic property delete on an aliased `process.env` object.
 pub(crate) fn process_env_delete_field(
     obj: *mut crate::ObjectHeader,
@@ -1723,16 +1715,14 @@ fn refresh_process_env_object(value: f64) -> f64 {
                     as *mut crate::ObjectHeader;
                 if reorder {
                     crate::object::js_object_delete_field(obj, key);
-                    // The mirror owns native data fields. Re-appending one
-                    // must not invoke an inherited JavaScript setter.
-                    crate::object::object_ops::define_property_force_store_value(
-                        obj,
-                        key,
-                        val.get_nanbox_f64(),
-                    );
-                } else {
-                    crate::object::js_object_set_field_by_name(obj, key, val.get_nanbox_f64());
                 }
+                // The mirror owns native data fields. Writing one must not
+                // invoke an inherited JavaScript setter.
+                crate::object::object_ops::define_property_force_store_value(
+                    obj,
+                    key,
+                    val.get_nanbox_f64(),
+                );
             });
         }
     });

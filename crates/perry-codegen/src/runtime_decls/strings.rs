@@ -1223,6 +1223,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         VOID,
         &[],
     );
+    module.declare_function("js_gc_native_entry", VOID, &[]);
     module.declare_function("js_process_remove_listener", DOUBLE, &[I64, I64]);
     module.declare_function("js_process_off", DOUBLE, &[I64, I64]);
     module.declare_function("js_process_remove_all_listeners", DOUBLE, &[I64]);
@@ -1440,7 +1441,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_create_family_contract_check", VOID, &[PTR, DOUBLE]);
     module.declare_function("js_shape_run_static_seed", VOID, &[]);
     // Inline bump-allocator state accessor + slow path. Ordinary allocation
-    // kernels cache `js_inline_arena_state` at function entry. Self-recursive
+    // kernels keep `js_pheap_states` for the activation. Self-recursive
     // allocators resolve it in a public wrapper and forward it as a hidden body
     // parameter. Both forms then read/write the bump-pointer state via fixed
     // GEPs (data=0, offset=8, size=16). When the bump check fails, codegen calls
@@ -1460,6 +1461,10 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
             "initialexec",
         );
         module.declare_function("js_inline_arena_slow_alloc", PTR, &[PTR, I64, I64]);
+        // The page heap's class states and their refill entry.
+        module.add_external_tls_global("PERRY_PHEAP_STATES", "[62 x [8 x i64]]", "initialexec");
+        module.declare_function("js_pheap_refill", VOID, &[PTR]);
+        module.declare_function("js_pheap_states", PTR, &[]);
     }
     module.declare_function("js_object_delete_field", I32, &[I64, I64]);
     // Primitive-safe `delete` wrappers: take the RAW NaN-boxed receiver (DOUBLE)
@@ -1988,6 +1993,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         &[DOUBLE, DOUBLE],
     );
     module.declare_function("js_throw_reference_error_this_before_super", DOUBLE, &[]);
+    module.declare_function("js_throw_reference_error_super_called_twice", DOUBLE, &[]);
     module.declare_function("js_throw_reference_error_super_delete", DOUBLE, &[]);
     module.declare_function(
         "js_throw_reference_error_unresolved_assignment",

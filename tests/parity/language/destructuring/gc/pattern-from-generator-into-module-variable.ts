@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=41 PERRY_GC_SCHEDULE_ALLOC_KB=0
+// parity-gc: stress
 // The generator is live across the suspended step only through the pattern's
 // own iterator record, the one GC root of `next()`.
 let target: any;

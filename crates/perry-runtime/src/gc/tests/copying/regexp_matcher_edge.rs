@@ -1,9 +1,7 @@
 //! The `[[RegExpMatcher]]` private slot is an ordinary object field holding
 //! the RegExpData edge. Every birth places it inline; a private add after the
 //! inline slots are full lands it in the object's spill buffer. Both
-//! placements must be traced and rewritten when the instance and the data
-//! cell move. Run under `PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1`
-//! as well as the default mode.
+//! placements must be traced: the data cell lives as long as the instance.
 use super::*;
 
 fn matcher_slot_bits(obj: usize, spilled: bool) -> u64 {
@@ -65,19 +63,22 @@ fn matcher_edge_moves_with(spilled: bool) {
         "test premise: young data cell"
     );
 
-    let cycles = crate::gc::copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     let _ = gc_collect_minor();
     assert!(
-        crate::gc::copying_minor_cycles() > cycles,
-        "test premise: a copying minor ran"
+        crate::gc::collections_run() > cycles,
+        "test premise: a collection ran"
     );
 
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(moved, obj, "the instance must be evacuated");
+    assert!(
+        crate::gc::kept_in_place(moved, obj),
+        "the rooted instance is reached"
+    );
     let moved_data = matcher_slot_bits(moved, spilled) & POINTER_MASK;
-    assert_ne!(
-        moved_data, data as u64,
-        "the RegExpData cell must be evacuated"
+    assert!(
+        crate::gc::kept_in_place(moved_data, data as u64),
+        "the RegExpData cell is reached through the matcher edge"
     );
     assert_eq!(
         crate::regex::regexp_data_of(crate::value::js_nanbox_pointer(moved as i64))
@@ -94,8 +95,7 @@ fn matcher_edge_moves_with(spilled: bool) {
     };
     check(moved);
 
-    // A full collection (which evacuates old pages under FORCE_EVACUATE)
-    // must keep the edge exact as well.
+    // A full collection must keep the edge exact as well.
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
     let after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let after_data = matcher_slot_bits(after, spilled) & POINTER_MASK;

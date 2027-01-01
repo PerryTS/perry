@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::gc::{RuntimeHandle, RuntimeHandleScope};
+use crate::gc::RuntimeHandleScope;
 pub(crate) mod job_domain;
 pub use job_domain::JobDomainToken;
 
@@ -77,22 +77,6 @@ pub(crate) fn alloc_snapshot_holder_in<const OLD: bool>(
     cell
 }
 
-/// Move hook: the copy owns the native vector now; the abandoned original is
-/// left empty so no later sweep or exit walk releases it a second time. The
-/// forwarding word covers payload bytes 0..8 only (the reserved receiver word).
-pub(crate) unsafe fn snapshot_holder_moved_for_gc(old_user: usize, new_user: usize) {
-    if old_user == new_user {
-        return;
-    }
-    let old = old_user as *mut AsyncSnapshotHolder;
-    // GC_STORE_AUDIT(POINTER_FREE): Move hook replaces abandoned old.snapshot with AsyncContextSnapshot::default (empty Vec), removing ownership/edges after copy. It introduces no managed pointer; note_owned_store_copied records the new owner.
-    std::ptr::write(
-        std::ptr::addr_of_mut!((*old).snapshot),
-        AsyncContextSnapshot::default(),
-    );
-    crate::arena::note_owned_store_copied(new_user);
-}
-
 /// Sweep and thread exit share an idempotent release: swept headers can still
 /// be encountered in the arena's existing exit walk before their reuse.
 pub(crate) unsafe fn finalize_snapshot_holder(cell: *mut AsyncSnapshotHolder) {
@@ -133,6 +117,10 @@ struct AsyncLocalStorageTokenInner {
 #[derive(Clone)]
 pub struct AsyncLocalStoragePayload {
     token: Arc<AsyncLocalStorageTokenInner>,
+}
+/// One `Arc` of an atomic counter: the drop is a reference count.
+impl crate::native_payload::Payload for AsyncLocalStoragePayload {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Leaf;
 }
 
 impl Default for AsyncLocalStoragePayload {
@@ -655,7 +643,7 @@ pub fn restore_store(token: i64, stores: Option<(u64, Vec<f64>)>) {
 /// The child-slot contract shared by root snapshots and owner-held snapshots.
 pub(crate) fn for_each_snapshot_store_slot(
     snapshot: &mut AsyncContextSnapshot,
-    visit: &mut dyn FnMut(*mut f64),
+    visit: &mut impl FnMut(*mut f64),
 ) {
     for entry in &mut snapshot.entries {
         for store in &mut entry.stores {
@@ -714,7 +702,7 @@ pub fn scan_active_context_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor
 }
 
 pub struct AsyncContextSnapshotRoots<'scope> {
-    stores: Vec<RuntimeHandle<'scope>>,
+    stores: crate::gc::RootedSlice<'scope>,
 }
 
 pub fn root_snapshot<'scope>(

@@ -23,6 +23,9 @@
 //! which is what the caller's reset already stored; a sticky non-global
 //! search writes its end or 0 once. No intermediate value is observable.
 //! A template replacement runs no user code at all, so it arms no trap.
+//!
+//! A global `@@match` is admitted by the same test (`perex_match_search`): its
+//! list keeps only the text of each match.
 use super::perex_api::Reuse;
 use super::perex_match_search::advance;
 use super::perex_memory::StorageError;
@@ -46,9 +49,15 @@ crate::perry_thread_local! {
     static UNMATCHED_EXITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The direct loops run so far, of `@@replace` and of a global `@@match`.
 #[cfg(test)]
 pub(crate) fn direct_replaces() -> usize {
     DIRECT_REPLACES.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+pub(super) fn note_direct_match() {
+    DIRECT_REPLACES.with(|n| n.set(n.get() + 1));
 }
 
 /// Replacements answered by the leading-unit exit (`perex_replace::unmatched`).
@@ -87,7 +96,7 @@ impl Drop for DisableDirectReplaceForTest {
     }
 }
 
-/// Whether this replacement may skip exec result objects and `lastIndex`
+/// Whether this replacement or global match may skip exec result objects and `lastIndex`
 /// traffic. Non-observable: the builtin RegExp fact proves the brand, `exec`
 /// and an own data `lastIndex` slot; the name count is the program's.
 pub(super) fn admissible(receiver: &RuntimeHandle<'_>, reuse: &Reuse<'_, '_>) -> bool {

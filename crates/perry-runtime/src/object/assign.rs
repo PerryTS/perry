@@ -1216,8 +1216,9 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
     // A native handle's own properties live in its property bag, and a
     // `defineProperty` getter or an attribute can sit on any of them: the
     // descriptor-driven copy reads them all. A handle nothing was stored on
-    // lists no own key and copies nothing (`{...new Blob([])}` is `{}`).
-    if source.is_handle() {
+    // lists no own key and copies nothing (`{...new Blob([])}` is `{}`). The
+    // exports of a deferred namespace are not in its slots either.
+    if source.is_handle() || super::deferred_namespace::is_deferred(source_f64) {
         let scope = crate::gc::RuntimeHandleScope::new();
         let tgt_h = scope.root_raw_mut_ptr(target);
         object_assign_enumerated_source(define, target, target_is_array, source_f64);
@@ -1450,6 +1451,8 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
                     crate::array::array_named_property_get_by_name(arr, &name).map(|v| (name, v))
                 })
                 .collect();
+        // A setter of the target can delete or replace a source property.
+        let _expandos = crate::gc::PinnedValues::new(expandos.iter().map(|entry| entry.1));
         for i in 0..n {
             // Re-derive from the handle: `js_string_from_bytes` and the write
             // funnel both allocate, so the previous iteration may have moved the

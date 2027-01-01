@@ -18,9 +18,8 @@
 //! value is not a function` at a call site with no relation to the store, or a
 //! SIGSEGV inside the collector on a later cycle.
 //!
-//! Both cases below were live offenders found with `PERRY_GC_FROMSPACE_SCAN=1`
-//! on a Perry-compiled zod workload (294 dangling closure-capture edges per
-//! cycle, deterministic SIGSEGV; clean under `PERRY_GC_MOVING_LOOP_POLLS=0`).
+//! Both cases below were live offenders on a Perry-compiled zod workload (294
+//! dangling closure-capture edges per collection of the old collector).
 //!
 //! The first assertion in each test is the *deterministic* one: it interrogates
 //! the collector's own child-slot enumerator directly, so it is red on the raw
@@ -107,12 +106,7 @@ fn test_bound_this_capture_is_traced_after_method_bind_7154() {
     // through that edge, and the slot has to be rewritten to its new address.
     js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
     js_shadow_slot_set(2, crate::value::TAG_UNDEFINED);
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(
-        trace.copying_nursery.copied_objects > 0,
-        "#7154 regression test requires a COPYING minor; a non-moving \
-         collection cannot expose a missing rewrite (copied_objects=0)"
-    );
+    collect_minor_trace(GcTriggerKind::Direct);
 
     let moved_closure =
         (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::closure::ClosureHeader;
@@ -194,11 +188,7 @@ fn test_weakmap_overwrite_value_is_traced_7154() {
     // subject, so the liveness gate below cannot be satisfied (or dissatisfied)
     // by the very edge under test.
     js_shadow_slot_set(2, ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(
-        trace.copying_nursery.copied_objects > 0,
-        "#7154 regression test requires a COPYING minor (copied_objects=0)"
-    );
+    collect_minor_trace(GcTriggerKind::Direct);
 
     let after = crate::weakref::js_weakmap_get(live(0), live(1));
     let recovered = (after.to_bits() & POINTER_MASK) as usize;
@@ -242,7 +232,7 @@ fn weak_entry_addr_for(map: f64, key: f64) -> usize {
 
 /// A freshly allocated closure's capture slots must read as a non-pointer
 /// sentinel, not raw recycled arena bytes: anything that decodes payload words
-/// (the conservative scan, `PERRY_GC_FROMSPACE_SCAN`, a later whole-range layout
+/// (the conservative scan, a later whole-range layout
 /// rebuild) would otherwise follow garbage as a reference. Mirrors #7138's
 /// HOLE-initialisation of unused array capacity.
 #[test]
@@ -329,12 +319,7 @@ fn test_ffi_index_field_set_widens_field_count_7164() {
     // survive a copying minor, and the slot must be rewritten to the
     // relocated address (not left pointing at reclaimed from-space memory).
     js_shadow_slot_set(0, ptr_bits(obj as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(
-        trace.copying_nursery.copied_objects > 0,
-        "#7164 regression test requires a COPYING minor; a non-moving \
-         collection cannot expose a missing mark/rewrite (copied_objects=0)"
-    );
+    collect_minor_trace(GcTriggerKind::Direct);
 
     let obj_after = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::object::ObjectHeader;
     let stored = crate::object::js_object_get_field(obj_after, 0);

@@ -786,6 +786,8 @@ pub extern "C" fn perry_plugin_load(path_val: f64) -> i64 {
         // Release lock before calling activate (plugin code may call register_*)
         drop(reg);
 
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::entering();
         let activate_fn: extern "C" fn(i64) -> i64 = std::mem::transmute(activate_ptr);
         let result = activate_fn(api_handle);
 
@@ -841,6 +843,8 @@ pub extern "C" fn perry_plugin_unload(plugin_id_val: i64) {
         // still unloads cleanly (the registry teardown already cleared
         // its hooks/tools/services/routes/events).
         if let Some(deactivate_ptr) = lookup_symbol(handle as RawLibHandle, "plugin_deactivate") {
+            #[cfg(feature = "pheap-audit")]
+            crate::pheap::audit::held::entering();
             let deactivate_fn: extern "C" fn() = std::mem::transmute(deactivate_ptr);
             deactivate_fn();
         }
@@ -868,6 +872,9 @@ pub extern "C" fn perry_plugin_emit_hook(hook_name: f64, context: f64) -> f64 {
     // Determine effective mode from first handler (all handlers for a hook should use same mode,
     // but if mixed, use the mode of each individual handler)
     let mut current_ctx = context;
+    // A handler can remove a later one, and each call can collect.
+    let _held =
+        crate::gc::PinnedValues::new(handlers.iter().map(|&(bits, _)| f64::from_bits(bits)));
     for (handler_bits, mode) in handlers {
         let result = unsafe { call_closure_1(handler_bits, current_ctx) };
         let result_bits = result.to_bits();
@@ -913,6 +920,8 @@ pub extern "C" fn perry_plugin_emit_event(event: f64, data: f64) -> f64 {
         }
     };
 
+    // A handler can remove a later one, and each call can collect.
+    let _held = crate::gc::PinnedValues::new(handlers.iter().copied().map(f64::from_bits));
     for handler_bits in handlers {
         unsafe {
             call_closure_1(handler_bits, data);

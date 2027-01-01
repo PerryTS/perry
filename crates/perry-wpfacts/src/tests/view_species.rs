@@ -110,3 +110,36 @@ fn species_subclass_receives_a_buffer() {
     let ctor = "class C extends Uint8Array { constructor(b: any, o: any, l: any) { super(b, o, l); FILL; } }";
     assert_eq!(element_of_the_argument(ctor), ElemRep::Boxed);
 }
+
+/// Rule R-TA-SOURCE-ONCE: a call that may construct any of several
+/// typed-array kinds reads its source once. The control
+/// (`PERRY_FACTS_SABOTAGE=tasource`) reads it once per kind: more work, the
+/// same verdicts.
+#[test]
+fn the_kinds_one_call_constructs_share_the_reads_of_the_source() {
+    let src = "class S { n = 1; *[Symbol.iterator]() { yield this.n; } }
+        class V { n = 1; valueOf(): number { return this.n; } }
+        const kinds: any[] = [Int8Array, Uint8Array, Int16Array, Uint16Array, Int32Array,
+            Uint32Array, Float32Array, Float64Array];
+        const make = (i: number, s: any) => new kinds[i](s);
+        for (let i = 0; i < 8; i++) console.log(make(i, new S())[0], make(i, [new V()])[0]);";
+    let ast = perry_parser::parse_typescript(src, "s.ts").expect("parses");
+    let hir = perry_hir::lower_module(&ast, "s", "s.ts").expect("lowers");
+    let run = |sabotage: Option<&str>| {
+        let cfg = FactsConfig {
+            sabotage: sabotage.map(str::to_string),
+            ..cfg()
+        };
+        let facts: ProgramFacts = compute(&[("s.ts".to_string(), &hir)], &cfg);
+        assert!(!facts.stats.aborted);
+        let s = &facts.stats;
+        let sites: Vec<bool> = (facts.sites.iter())
+            .map(|s| !matches!(s.verdict, crate::Verdict::No(_)))
+            .collect();
+        (s.work, sites)
+    };
+    let (once, each) = (run(None), run(Some("tasource")));
+    eprintln!("work {} {}", once.0, each.0);
+    assert!(once.0 < each.0, "{} {}", once.0, each.0);
+    assert_eq!(once.1, each.1);
+}

@@ -162,7 +162,6 @@ fn perex_constructor_owns_original_wtf8_and_only_a_perex_program() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let pattern = text(&scope, b"\xed\xa0\x80");
@@ -323,7 +322,6 @@ fn perex_constructor_coercion_reacquires_original_pattern_before_successful_comp
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let pattern = text(&scope, b"\xed\xa0\x80");
@@ -347,8 +345,11 @@ fn perex_constructor_coercion_reacquires_original_pattern_before_successful_comp
         boxed::<crate::object::ObjectHeader>(&flags),
     );
     let re = scope.root_raw_mut_ptr(re);
-    pattern.with_const_ptr(|p: *const StringHeader| assert_ne!(p as usize, before));
-    let (p, f, perex) = re.with_const_ptr(crate::regex::test_original_strings_and_program);
+    pattern.with_const_ptr(|p: *const StringHeader| assert!(
+ crate::gc::kept_in_place(p as usize, before),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+));
+    let (p, f, perex) = re.with_const_ptr(|p| crate::regex::test_original_strings_and_program(p));
     pattern.with_const_ptr(|pattern| assert_eq!(p, pattern));
     assert_eq!(bytes(f), b"g");
     assert!(perex);
@@ -363,7 +364,6 @@ fn perex_constructor_flags_coercion_can_collect_and_throw_without_source_copy() 
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let pattern = text(&scope, b"pattern");
@@ -393,7 +393,10 @@ fn perex_constructor_flags_coercion_can_collect_and_throw_without_source_copy() 
         812.0
     );
     pattern.with_const_ptr(|p: *const StringHeader| {
-        assert_ne!(p as usize, before);
+        assert!(
+ crate::gc::kept_in_place(p as usize, before),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
         assert_eq!(bytes(p), b"pattern");
     });
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);

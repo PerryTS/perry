@@ -11,7 +11,6 @@ fn late_origin_frames_keep_context_and_errors_after_callback_scope_unwinds() {
 fn check_batch(observed: bool) {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     crate::async_hooks::reset_for_tests();
     let scope = RuntimeHandleScope::new();
@@ -147,15 +146,13 @@ fn check_batch(observed: bool) {
     );
     assert_eq!(batch.for_promise(1, undefined()).token(), token_before);
     assert_eq!(first.error.get_nanbox_f64(), 42.0);
-    assert_ne!(
-        first.snapshot.get_nanbox_f64().to_bits(),
-        snapshot_before,
-        "snapshot must actually move"
+    assert!(
+        crate::gc::testing::kept(first.snapshot.get_nanbox_f64().to_bits(), snapshot_before),
+        "snapshot must be reached in place"
     );
-    assert_ne!(
-        first.owner.get_nanbox_f64().to_bits(),
-        owner_before,
-        "frame owner must actually move"
+    assert!(
+        crate::gc::testing::kept(first.owner.get_nanbox_f64().to_bits(), owner_before),
+        "frame owner must be reached in place"
     );
     for weak in [weak_first, weak_second] {
         assert!(

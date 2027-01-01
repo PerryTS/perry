@@ -1,36 +1,36 @@
 {
   "crates/perry-runtime/src/buffer/backing.rs::LIVE_BACKINGS": {
-    "claim": "Native backing ownership crosses worker threads; every exact-count reader re-execs in an isolated process, including the detach/pin witness. Re-audited 2026-11-15 against f639f62213 (#13836) and e03e52175e: test_support.rs no longer re-execs the test binary; isolated_process_guard/isolated_test now assert (current_test_name) that the test already owns its process, which the workspace's panic-abort-tests gives every libtest case (.cargo/config.toml). Every exact-count reader still takes that guard, so the witness is still alone in its process. Readers checked: backing.rs tests, buffer/store_tests.rs, buffer/adopted_backing_tests.rs and gc/tests/buffer_bytes.rs (the detach/pin witness) each open with isolated_process_guard. Re-audited 2026-12-02 against 136952baf2/e03e52175e..405195eb01: backing.rs (ed17835044) adds the native-host-objects Backing::external, whose test-only fetch_add is matched by a fetch_sub on its release path; adopted_backing_tests.rs (4b60ca404d, ed17835044) only widens a size assert by the host release words; test_support.rs changes only by 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). The exact-count readers are still the same four files, each under isolated_process_guard. Re-audited 2026-12-09 against ed17835044..175bc0186d: backing.rs gains the native-host-wasm externally_accounted flag, accounted_capacity() and with_external_accounting(), and narrows alignment to u8; none touches LIVE_BACKINGS' fetch_add/fetch_sub sites, and every exact-count reader still takes isolated_process_guard. Re-audited 2026-12-29 against #18828: test_support.rs changed only for the tests on Windows; the asserted static and its readers are unchanged. Re-audited 2026-12-31 against #19161: test_support.rs only leaves loaded_objects_test_lock out on Windows, where no test takes it; the asserted static and its readers are unchanged.",
+    "claim": "Native backing ownership crosses worker threads; every exact-count reader re-execs in an isolated process, including the detach/pin witness. Re-audited 2026-11-15 against f639f62213 (#13836) and e03e52175e: test_support.rs no longer re-execs the test binary; isolated_process_guard/isolated_test now assert (current_test_name) that the test already owns its process, which the workspace's panic-abort-tests gives every libtest case (.cargo/config.toml). Every exact-count reader still takes that guard, so the witness is still alone in its process. Readers checked: backing.rs tests, buffer/store_tests.rs, buffer/adopted_backing_tests.rs and gc/tests/buffer_bytes.rs (the detach/pin witness) each open with isolated_process_guard. Re-audited 2026-12-02 against 136952baf2/e03e52175e..405195eb01: backing.rs (ed17835044) adds the native-host-objects Backing::external, whose test-only fetch_add is matched by a fetch_sub on its release path; adopted_backing_tests.rs (4b60ca404d, ed17835044) only widens a size assert by the host release words; test_support.rs changes only by 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). The exact-count readers are still the same four files, each under isolated_process_guard. Re-audited 2026-12-09 against ed17835044..175bc0186d: backing.rs gains the native-host-wasm externally_accounted flag, accounted_capacity() and with_external_accounting(), and narrows alignment to u8; none touches LIVE_BACKINGS' fetch_add/fetch_sub sites, and every exact-count reader still takes isolated_process_guard. Re-audited 2026-12-29 against #18828: test_support.rs changed only for the tests on Windows; the asserted static and its readers are unchanged. Re-audited for the page heap: store_tests.rs gains a test that a byte-store birth serves an owed collection; it reads the collection count, never the backing count. Re-audited for the page heap: the tests ask for a forced stack scan; every exact-count reader still opens with isolated_process_guard. Re-audited 2027-01-01: test_support.rs leaves loaded_objects_test_lock out on Windows, where no test takes it; the asserted static and its readers are unchanged.",
     "source_sha256": {
-      "crates/perry-runtime/src/buffer/backing.rs": "6fd187f7259bcf1eea15638db10947c81b18b66d0b1e07e40c20521c75459802",
-      "crates/perry-runtime/src/buffer/adopted_backing_tests.rs": "ae38a71c81d2ee111058558ac7ab7eddfa08f923b9dfd4cb88a4420e2873545d",
-      "crates/perry-runtime/src/buffer/store_tests.rs": "548d4059e85823d102e0015c6c1a982666a2b76bc1faa387bb759b41feb3f079",
-      "crates/perry-runtime/src/gc/tests/buffer_bytes.rs": "33e947ff23c8e0dacc66da94100e8bae94040bd0b4c9fa643978f66f88194e45",
-      "crates/perry-runtime/src/test_support.rs": "ca54265fb65222f41f3966483314b58e6681233dcdeefa771efdf99f00ee5835"
+      "crates/perry-runtime/src/buffer/backing.rs": "8e402636f80501fea3d8f0fed46aab31162e8f25463562a36ad2ed5a1d4f6b21",
+      "crates/perry-runtime/src/buffer/adopted_backing_tests.rs": "fcce268d1147205e8e1aaede100ffa4766e34ea9fad27e9480f47c1444e3d4f4",
+      "crates/perry-runtime/src/buffer/store_tests.rs": "10d016b4ac252fb17dcb08323643f56a72306e6313585f47d64cd8ca57bc4330",
+      "crates/perry-runtime/src/gc/tests/buffer_bytes.rs": "02cb71cceeb8a9ce58b08d1b1e4e0fc13b637a3b8b5ef1cfe98474e3f1e18d7e",
+      "crates/perry-runtime/src/test_support.rs": "b8a239bc24a1436eab2445f115b2c28a3dc0e3e1148fab3c9ed60662eb9aa2b3"
     }
   },
   "crates/perry-runtime/src/loop_interrupt.rs::PERRY_LOOP_INTERRUPT_ARMED": {
-    "claim": "Exported compiled-poll ABI counts cross-worker requests; its exact before/after witness runs in an isolated child process. Re-audited 2026-11-03 (RELPREP) against #13866: the diff adds exit_current_worker and two child-thread tests; the ARMED counter and its isolated-child witness are untouched. Re-audited 2026-11-15 against f639f62213 (#13836) and e03e52175e: test_support.rs no longer re-execs the test binary; isolated_process_guard/isolated_test now assert (current_test_name) that the test already owns its process, which the workspace's panic-abort-tests gives every libtest case (.cargo/config.toml). Every exact-count reader still takes that guard, so the witness is still alone in its process. loop_interrupt.rs changed only in a test (js_throw -> test_throw, 8a909d2d97); the ARMED counter and its before/after witness are untouched. Re-audited 2026-12-02 against 8a909d2d97/e03e52175e..405195eb01: loop_interrupt.rs and test_support.rs change only by 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2026-12-29 against #18828: test_support.rs changed only for the tests on Windows; the asserted static and its readers are unchanged. Re-audited 2026-12-31 against #19161: test_support.rs only leaves loaded_objects_test_lock out on Windows, where no test takes it; the asserted static and its readers are unchanged.",
+    "claim": "Exported compiled-poll ABI counts cross-worker requests; its exact before/after witness runs in an isolated child process. Re-audited 2026-11-03 (RELPREP) against #13866: the diff adds exit_current_worker and two child-thread tests; the ARMED counter and its isolated-child witness are untouched. Re-audited 2026-11-15 against f639f62213 (#13836) and e03e52175e: test_support.rs no longer re-execs the test binary; isolated_process_guard/isolated_test now assert (current_test_name) that the test already owns its process, which the workspace's panic-abort-tests gives every libtest case (.cargo/config.toml). Every exact-count reader still takes that guard, so the witness is still alone in its process. loop_interrupt.rs changed only in a test (js_throw -> test_throw, 8a909d2d97); the ARMED counter and its before/after witness are untouched. Re-audited 2026-12-02 against 8a909d2d97/e03e52175e..405195eb01: loop_interrupt.rs and test_support.rs change only by 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2026-12-29 against #18828: test_support.rs changed only for the tests on Windows; the asserted static and its readers are unchanged. Re-audited 2026-12-31 against #19161: test_support.rs only leaves loaded_objects_test_lock out on Windows, where no test takes it; the asserted static and its readers are unchanged. Re-audited 2027-01-01: test_support.rs leaves loaded_objects_test_lock out on Windows, where no test takes it; the asserted static and its readers are unchanged.",
     "source_sha256": {
       "crates/perry-runtime/src/loop_interrupt.rs": "0696c930bf725497c03a7934376c60e9d761af8e4f5699be17278d1064f995da",
-      "crates/perry-runtime/src/test_support.rs": "ca54265fb65222f41f3966483314b58e6681233dcdeefa771efdf99f00ee5835"
+      "crates/perry-runtime/src/test_support.rs": "b8a239bc24a1436eab2445f115b2c28a3dc0e3e1148fab3c9ed60662eb9aa2b3"
     }
   },
   "crates/perry-runtime/src/object/function_family_birth_tests.rs::LAYOUT": {
-    "claim": "Release re-audit 2026-10-28: descriptor layout_id, keys, index and prototype metadata are immutable image facts. load_layout_id reads the template word; descriptor shape identity is allocated atomically and per-agent shape installation does not mutate these fields. Birth and store paths use the agent shape table. The tests assert semantic layout/shape behavior without resetting a shared identity. Re-audited 2026-11-02 (RELPREP) against the source diffs since b1c9a11af9: the layout_desc split (registration/diagnostics/store), the A1 header accessors and the keys_view/ObjectKeys changes add no descriptor writer. The only runtime writes to a PerryLayoutDesc remain the once-only compare_exchange(0, id) installs of shape_id and of the prototype family serial; key-list registration writes a freshly allocated list, and the diagnostics/store counters are separate statics. A test's static LAYOUT therefore carries only image facts plus an idempotent identity, and no test resets it. Re-audited 2026-11-03 (RPX) against the diffs since ab8fc9070: runtime layouts are now their own emitted symbols (runtime_layouts::NAME::desc()) with no section position, so they request no id and draw one at their first install; that install is the same once-only compare_exchange(0, id) on the descriptor word (registration.rs register_bound, layout_desc.rs allocate), and the wasm inventory enumeration is deleted. cold_sort and optimize(size) edits touch ordering of diagnostics and codegen only. No new descriptor writer. Re-audited 2026-11-03 (RELPREP) against #13817: the only change to layout_desc.rs is a test-only `use atoms::image_atoms` becoming pub(crate); no descriptor writer is added. Re-audited 2026-11-15 against the diffs since f134e5b860 (39359ae502, 3ead4bc1d8, 5d13b3e5a8, 19331b9bbe): store.rs gains fill_in_order and an attrs field on FamilyAdd::Late, layout_desc.rs gains family_define_own in prepare_hole_define and a class_id copy into a prototype image object; these write object slots, an object's class_id and its GC header flags, never a PerryLayoutDesc. No new descriptor writer. Re-audited 2026-11-16 against b0b6a2a6e0 (#14782): store.rs gains family_own_data_slot, a read-only descriptor-index probe (desc_own_key plus an attrs read), and layout_desc.rs only re-exports it. No new descriptor writer. Re-audited 2026-11-16 against 954fbcfc35: the diff adds snap_image_static_row_names_word, a read-only query of registered runtime layout words and lazy image rows; no descriptor writer is added. Re-audited 2026-11-25 against the diffs since 954fbcfc35 (f8450e5d3d, 4481a6e5df, 7379c11b1d, 6698b83eda, c2d5d40434, cec47b8457, 7d137e8c70, df4642e36f): layout_desc.rs gains alloc_arguments_layout (a birth through layout_word_for_birth), is_unchanged_birth_layout and the image-replay snap_image_replay_birth, which only loads the shape id cell and family serial around a birth through the existing install; its test helper writes a leaked copy of URL_COMPONENTS, never a shared descriptor. registration.rs admits the arguments kinds in declared_kind and reads row bits; diagnostics.rs gates its counters behind one flag test; store.rs rereads a family object's slots through its key list and wraps overflow stores in with_mut_ptr. These write object slots and overflow entries, never a PerryLayoutDesc. No new descriptor writer. function_family_birth_tests.rs gains family_symbol_add_declines_under_a_read_only_inherited_symbol, which passes addr_of!(LAYOUT) to try_symbol_store as a read-only descriptor and resets no identity. Re-audited 2026-11-26 against f61a8fb402: layout_desc.rs only adds a chain_glue::establish call on the freshly built prototype image object, which writes that object's owned-state slot and a native ChainNode, never a PerryLayoutDesc. No new descriptor writer. Re-audited 2026-11-27 against f907c4b5d3: store.rs only makes later_late_key_present skip private key-list entries (a read of keys_entry through key_attrs::entry_is_private), never a PerryLayoutDesc write. No new descriptor writer. Re-audited 2026-12-02 against the pins..405195eb01: layout_desc.rs changes only by 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)) and cfg gates on image-only helpers (884839c8a5); registration.rs makes register_lazy_row cfg(test) (884839c8a5); store.rs (c62e74da25, f7fb856cc1) makes later_late_key_present order by OrdinaryOwnPropertyKeys category, reads of key words only. No new PerryLayoutDesc writer. Re-audited 2026-12-09 against 884839c8a5/c62e74da25..37a0759f0e: layout_desc.rs gains layout_birth_facts (a const function of the descriptor, written to the GC header), a direct arena allocation in alloc_arguments_layout and a SATB pre-store on the object meta; registration.rs adds the read-only layout_word_if_installed and runtime_layout_installed; store.rs family_add gains the out-of-order fill_last, which moves an object to a sibling shape and writes its shape word and slots. None writes a PerryLayoutDesc; the only descriptor writers remain the once-only compare_exchange(0, id) installs. Re-audited 2026-12-29 against #18828: layout_desc.rs changed only for the tests on Windows; the asserted static and its readers are unchanged. Re-audited 2026-12-31 against 161ab5ff03, f95ad6fc27 and 83fab770c6: argument lists became the structs LayoutFacts, DeclaredFacts, DeclaredRow and RecordFacts, and two map keys got names. store.rs gains slot_fill_out_of_order and orders its test of later keys differently; both only read key words. No new PerryLayoutDesc writer. 85971d0bd0 only names the slots of _events by constants. Re-audited 2026-12-31 against #19161: layout_desc.rs only narrows the cfg of the atom_bounds import; no new PerryLayoutDesc writer.",
+    "claim": "Release re-audit 2026-10-28: descriptor layout_id, keys, index and prototype metadata are immutable image facts. load_layout_id reads the template word; descriptor shape identity is allocated atomically and per-agent shape installation does not mutate these fields. Birth and store paths use the agent shape table. The tests assert semantic layout/shape behavior without resetting a shared identity. Re-audited 2026-11-02 (RELPREP) against the source diffs since b1c9a11af9: the layout_desc split (registration/diagnostics/store), the A1 header accessors and the keys_view/ObjectKeys changes add no descriptor writer. The only runtime writes to a PerryLayoutDesc remain the once-only compare_exchange(0, id) installs of shape_id and of the prototype family serial; key-list registration writes a freshly allocated list, and the diagnostics/store counters are separate statics. A test's static LAYOUT therefore carries only image facts plus an idempotent identity, and no test resets it. Re-audited 2026-11-03 (RPX) against the diffs since ab8fc9070: runtime layouts are now their own emitted symbols (runtime_layouts::NAME::desc()) with no section position, so they request no id and draw one at their first install; that install is the same once-only compare_exchange(0, id) on the descriptor word (registration.rs register_bound, layout_desc.rs allocate), and the wasm inventory enumeration is deleted. cold_sort and optimize(size) edits touch ordering of diagnostics and codegen only. No new descriptor writer. Re-audited 2026-11-03 (RELPREP) against #13817: the only change to layout_desc.rs is a test-only `use atoms::image_atoms` becoming pub(crate); no descriptor writer is added. Re-audited 2026-11-15 against the diffs since f134e5b860 (39359ae502, 3ead4bc1d8, 5d13b3e5a8, 19331b9bbe): store.rs gains fill_in_order and an attrs field on FamilyAdd::Late, layout_desc.rs gains family_define_own in prepare_hole_define and a class_id copy into a prototype image object; these write object slots, an object's class_id and its GC header flags, never a PerryLayoutDesc. No new descriptor writer. Re-audited 2026-11-16 against b0b6a2a6e0 (#14782): store.rs gains family_own_data_slot, a read-only descriptor-index probe (desc_own_key plus an attrs read), and layout_desc.rs only re-exports it. No new descriptor writer. Re-audited 2026-11-16 against 954fbcfc35: the diff adds snap_image_static_row_names_word, a read-only query of registered runtime layout words and lazy image rows; no descriptor writer is added. Re-audited 2026-11-25 against the diffs since 954fbcfc35 (f8450e5d3d, 4481a6e5df, 7379c11b1d, 6698b83eda, c2d5d40434, cec47b8457, 7d137e8c70, df4642e36f): layout_desc.rs gains alloc_arguments_layout (a birth through layout_word_for_birth), is_unchanged_birth_layout and the image-replay snap_image_replay_birth, which only loads the shape id cell and family serial around a birth through the existing install; its test helper writes a leaked copy of URL_COMPONENTS, never a shared descriptor. registration.rs admits the arguments kinds in declared_kind and reads row bits; diagnostics.rs gates its counters behind one flag test; store.rs rereads a family object's slots through its key list and wraps overflow stores in with_mut_ptr. These write object slots and overflow entries, never a PerryLayoutDesc. No new descriptor writer. function_family_birth_tests.rs gains family_symbol_add_declines_under_a_read_only_inherited_symbol, which passes addr_of!(LAYOUT) to try_symbol_store as a read-only descriptor and resets no identity. Re-audited 2026-11-26 against f61a8fb402: layout_desc.rs only adds a chain_glue::establish call on the freshly built prototype image object, which writes that object's owned-state slot and a native ChainNode, never a PerryLayoutDesc. No new descriptor writer. Re-audited 2026-11-27 against f907c4b5d3: store.rs only makes later_late_key_present skip private key-list entries (a read of keys_entry through key_attrs::entry_is_private), never a PerryLayoutDesc write. No new descriptor writer. Re-audited 2026-12-02 against the pins..405195eb01: layout_desc.rs changes only by 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)) and cfg gates on image-only helpers (884839c8a5); registration.rs makes register_lazy_row cfg(test) (884839c8a5); store.rs (c62e74da25, f7fb856cc1) makes later_late_key_present order by OrdinaryOwnPropertyKeys category, reads of key words only. No new PerryLayoutDesc writer. Re-audited 2026-12-09 against 884839c8a5/c62e74da25..37a0759f0e: layout_desc.rs gains layout_birth_facts (a const function of the descriptor, written to the GC header), a direct arena allocation in alloc_arguments_layout and a SATB pre-store on the object meta; registration.rs adds the read-only layout_word_if_installed and runtime_layout_installed; store.rs family_add gains the out-of-order fill_last, which moves an object to a sibling shape and writes its shape word and slots. None writes a PerryLayoutDesc; the only descriptor writers remain the once-only compare_exchange(0, id) installs. Re-audited 2026-12-29 against #18828: layout_desc.rs changed only for the tests on Windows; the asserted static and its readers are unchanged. Re-audited for the page heap: family_store_admits is visible to the object module; no descriptor writer is added. Re-audited 2027-01-01: an import is limited to the wasm self-test and a module of pure functions over atom records is added; no descriptor writer is added.",
     "source_sha256": {
       "crates/perry-runtime/src/object/function_family_birth_tests.rs": "a9d1a02d33c2dd5b922e5ca0c936d596cf13cb399cfe2a40f74887c5f185a1d0",
-      "crates/perry-runtime/src/object/layout_desc.rs": "e19860107f8069b06962e66d78d9c01885b10500a3580d79d2d9c4a96df5a2ac",
+      "crates/perry-runtime/src/object/layout_desc.rs": "fa03da8e66c7aca85ac7a8763f4c21ba1ef22ad1d2da451437694e7498b19949",
       "crates/perry-runtime/src/object/layout_desc/registration.rs": "55b1ca4c6fdbfaaa727c8dfc462f5190baa9c950f2e0d0b83838b4504bf9b86b",
       "crates/perry-runtime/src/object/layout_desc/diagnostics.rs": "0ba977890bf9e24ded87a1d3d348d5e16834c360dc649f2aab3398497a25c66a",
       "crates/perry-runtime/src/object/layout_desc/store.rs": "5aa7e2b47de5fa00627d43383623f9da4de72d43b4252126e2ee11112729aa07"
     }
   },
   "crates/perry-runtime/src/object/own_override.rs::PERRY_OWN_NAMED_PROP_INSTALLED": {
-    "claim": "Exported monotonic ABI latch is intentionally process-wide; the fixture forcing it runs in an isolated child process. Rechecked the current interned_key_abi_tests fixture: isolated_process_guard still re-execs the assertion in a fresh process; prototype modifications only set the monotonic flag. Re-pinned 2026-11-03 (RPX): the only change to own_override.rs since the previous pin is an #[optimize(size)] attribute on a cold helper; the latch is still only set, never reset. Re-audited 2026-11-15 against f639f62213 (#13836) and e03e52175e: test_support.rs no longer re-execs the test binary; isolated_process_guard/isolated_test now assert (current_test_name) that the test already owns its process, which the workspace's panic-abort-tests gives every libtest case (.cargo/config.toml). Every exact-count reader still takes that guard, so the witness is still alone in its process. own_override.rs (f933fcff0d #13956 and later) adds more sites that store(1); nothing in the workspace stores 0, swaps or decrements the latch, and the new builtin_proto_entries_tests reader only asserts it is non-zero, which a sibling test cannot undo. Re-audited 2026-12-02 against 05a954ca5f/e03e52175e..405195eb01: own_override.rs and test_support.rs change only by 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2026-12-10 against 6a178083e1..0589e2dd27 (#16305): own_override.rs changes only by threading a callee_text parameter through own_user_method_value, resolve_own_user_method and call_own_user_method (the not-a-function TypeError prints the site's callee text) and one `None` argument at the push call. The latch is untouched: its three sites still only load it or store(1) (own_override.rs lines 92, 200, 893), and the only other readers in the workspace (builtin_proto_entries.rs, builtin_proto_entries_tests.rs and the codegen guard's monotonic load) never write it. test_support.rs is unchanged. Re-audited 2026-12-29 against #18828: test_support.rs changed only for the tests on Windows; the asserted static and its readers are unchanged. Re-audited 2026-12-31 against #19161: test_support.rs only leaves loaded_objects_test_lock out on Windows, where no test takes it; the asserted static and its readers are unchanged.",
+    "claim": "Exported monotonic ABI latch is intentionally process-wide; the fixture forcing it runs in an isolated child process. Rechecked the current interned_key_abi_tests fixture: isolated_process_guard still re-execs the assertion in a fresh process; prototype modifications only set the monotonic flag. Re-pinned 2026-11-03 (RPX): the only change to own_override.rs since the previous pin is an #[optimize(size)] attribute on a cold helper; the latch is still only set, never reset. Re-audited 2026-11-15 against f639f62213 (#13836) and e03e52175e: test_support.rs no longer re-execs the test binary; isolated_process_guard/isolated_test now assert (current_test_name) that the test already owns its process, which the workspace's panic-abort-tests gives every libtest case (.cargo/config.toml). Every exact-count reader still takes that guard, so the witness is still alone in its process. own_override.rs (f933fcff0d #13956 and later) adds more sites that store(1); nothing in the workspace stores 0, swaps or decrements the latch, and the new builtin_proto_entries_tests reader only asserts it is non-zero, which a sibling test cannot undo. Re-audited 2026-12-02 against 05a954ca5f/e03e52175e..405195eb01: own_override.rs and test_support.rs change only by 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2026-12-10 against 6a178083e1..0589e2dd27 (#16305): own_override.rs changes only by threading a callee_text parameter through own_user_method_value, resolve_own_user_method and call_own_user_method (the not-a-function TypeError prints the site's callee text) and one `None` argument at the push call. The latch is untouched: its three sites still only load it or store(1) (own_override.rs lines 92, 200, 893), and the only other readers in the workspace (builtin_proto_entries.rs, builtin_proto_entries_tests.rs and the codegen guard's monotonic load) never write it. test_support.rs is unchanged. Re-audited 2026-12-29 against #18828: test_support.rs changed only for the tests on Windows; the asserted static and its readers are unchanged. Re-audited 2026-12-31 against #19161: test_support.rs only leaves loaded_objects_test_lock out on Windows, where no test takes it; the asserted static and its readers are unchanged. Re-audited 2027-01-01: test_support.rs leaves loaded_objects_test_lock out on Windows, where no test takes it; the asserted static and its readers are unchanged. Re-audited 2027-01-01: the change to own_override.rs adds cells_may_hold_names, a reader of the latch; it is still only set, never reset.",
     "source_sha256": {
-      "crates/perry-runtime/src/object/own_override.rs": "c797a9e197d38f51c84cd09d3a8e86467e263e575dfc2d3df97c8cfe5323e000",
-      "crates/perry-runtime/src/test_support.rs": "ca54265fb65222f41f3966483314b58e6681233dcdeefa771efdf99f00ee5835"
+      "crates/perry-runtime/src/object/own_override.rs": "ce9d0b4530edbf1914733f17b296d9f875ff4651279ff45126eeefc1d1dc9fd6",
+      "crates/perry-runtime/src/test_support.rs": "b8a239bc24a1436eab2445f115b2c28a3dc0e3e1148fab3c9ed60662eb9aa2b3"
     }
   },
   "crates/perry-runtime/src/tls_os_pool/tests.rs::DROPS": {
@@ -59,7 +59,7 @@
     }
   },
   "crates/perry-runtime/src/gc/roots/stack_maps_frame_walk.rs::ON": {
-    "claim": "Immutable OnceLock diagnostic flag: walk_trace_enabled initializes it once from PERRY_GC_STACKMAP_TRACE and only reads it afterwards; nothing resets it and no test asserts a value that a sibling test can change. The frame-walk test sabotage (SKIP_ONE_CFI_STEP) is thread-local.",
+    "claim": "Immutable OnceLock diagnostic flag: walk_trace_enabled initializes it once from PERRY_GC_STACKMAP_TRACE and only reads it afterwards; nothing resets it and no test asserts a value that a sibling test can change. The frame-walk test sabotage (SKIP_ONE_CFI_STEP) is thread-local. Re-audited for the page heap: a diagnostic frame visitor is added; ON is untouched.",
     "source_sha256": {
       "crates/perry-runtime/src/gc/roots/stack_maps_frame_walk.rs": "c0127e3dc0772a4ab0913f2915c284bbab16f64283e90a3af6ef896faedcd422"
     }
@@ -71,21 +71,21 @@
     }
   },
   "crates/perry-runtime/src/object/layout_desc/literal_birth.rs::END": {
-    "claim": "Windows-only linker-section end marker (static mut in .perrylit$z): never written at run time, only its address is taken. No test asserts on it: the assert hits are unrelated constants named END (native_stack.rs, certificate PEM text). Re-audited 2026-12-02 against aca74ef57e..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)) (dfd02f1943 reformatted one cfg_attr); END is still only address-taken.",
+    "claim": "Windows-only linker-section end marker (static mut in .perrylit$z): never written at run time, only its address is taken. No test asserts on it: the assert hits are unrelated constants named END (native_stack.rs, certificate PEM text). Re-audited 2026-12-02 against aca74ef57e..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)) (dfd02f1943 reformatted one cfg_attr); END is still only address-taken. Re-audited 2027-01-01: image_descriptors, a reader for the wasm self-test, is added; END is still only address-taken.",
     "source_sha256": {
-      "crates/perry-runtime/src/object/layout_desc/literal_birth.rs": "5cd41987c26807a0d09c37beb3a38944cd2ef12e8f2d6453d5e0359deb014595"
+      "crates/perry-runtime/src/object/layout_desc/literal_birth.rs": "4aa3ad4998362863625a6bb3db041b5d2ec9373abc2f9dd50ea490b45c5202c6"
     }
   },
   "crates/perry-runtime/src/arena/alloc_life.rs::ON": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This private allocation-census switch (alloc_life.rs has no test module) is asserted by no test; the hits are the words \"ON\" inside assertion messages in error_stack_frames.rs and probe_dispatch_tests.rs. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff routes the header read through addr_class::try_read_gc_header; ON and SHAPE_SHARED are untouched and still asserted by no test.",
     "source_sha256": {
-      "crates/perry-runtime/src/arena/alloc_life.rs": "ada9d50fd63efa138ecfae67f85083d2de953ff19113a702c73164f268024255"
+      "crates/perry-runtime/src/arena/alloc_life.rs": "18ae9752e0d6678af372088e8bc7fa0ac0a1f24ed0a029376d327d3a4be8f6ac"
     }
   },
   "crates/perry-runtime/src/arena/alloc_life.rs::SHAPE_SHARED": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This private census counter (alloc_life.rs has no test module) is asserted by no test; the hit is the text \"SHAPE_SHARED\" in an assertion message of canonical_keys_tests.rs, which tests GC_FLAG_SHAPE_SHARED on a header. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff routes the header read through addr_class::try_read_gc_header; ON and SHAPE_SHARED are untouched and still asserted by no test.",
     "source_sha256": {
-      "crates/perry-runtime/src/arena/alloc_life.rs": "ada9d50fd63efa138ecfae67f85083d2de953ff19113a702c73164f268024255"
+      "crates/perry-runtime/src/arena/alloc_life.rs": "18ae9752e0d6678af372088e8bc7fa0ac0a1f24ed0a029376d327d3a4be8f6ac"
     }
   },
   "crates/perry-runtime/src/external_family.rs::INFO": {
@@ -95,9 +95,9 @@
     }
   },
   "crates/perry-runtime/src/gc/idle_reclaim.rs::COMPLETIONS": {
-    "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This private reducer counter is asserted by no test; the hits read the thread_local Cell named COMPLETIONS of fs/stream/write_file_input/deferred/relocation_tests.rs. Re-audited 2026-12-09 against 777244c494..9869880e02: work_capped returns the time left in the window and a PARK_OWED_STARTS counter with a park-owed start path is added; COMPLETIONS is untouched, still a private reducer counter no test asserts.",
+    "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This private reducer counter is asserted by no test; the hits read the thread_local Cell named COMPLETIONS of fs/stream/write_file_input/deferred/relocation_tests.rs. Re-audited 2026-12-09 against 777244c494..9869880e02: work_capped returns the time left in the window and a PARK_OWED_STARTS counter with a park-owed start path is added; COMPLETIONS is untouched, still a private reducer counter no test asserts. Re-audited for the page heap: the idle compaction call is gone and a full-only path calls the same note functions; still asserted by no test. Re-audited 2027-01-01: park_hook first gives back memory owed to the system (pay_give_back) and may return there; the static is untouched and its verdict is as before.",
     "source_sha256": {
-      "crates/perry-runtime/src/gc/idle_reclaim.rs": "b78b01da0effa4ac7dddc4eb3ca4be583cd0ecb821ca71313ad48d8d3f6622e0"
+      "crates/perry-runtime/src/gc/idle_reclaim.rs": "918f333c0281a01e4ed088abe7a534c9eada07bb069771d118419c9c1e743ad6"
     }
   },
   "crates/perry-runtime/src/turnloop_net/census.rs::COMPLETIONS": {
@@ -112,40 +112,34 @@
       "crates/perry-runtime/src/wpfacts_check/family.rs": "faf38c9b57d4c7387f6715c8470eac6fcb4007e49f22e22da267d6b74d489240"
     }
   },
-  "crates/perry-runtime/src/wpfacts_check/life.rs::SABOTAGE": {
-    "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. Both SABOTAGE statics are fn-local OnceLock<bool> negative-control switches (minor_decides, engine_metadata), initialized once from PERRY_FACTS_SABOTAGE and never asserted; the hit is the word \"SABOTAGE\" in an assertion message of gc/large_extent_selection_tests.rs. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff routes two flag reads through addr_class::try_read_gc_header; SABOTAGE, DIED_IN_CALL and UNBORN are untouched. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2026-12-09 against 6a178083e1..fd38774512: the only change is a header flag read routed through gc::mark_state::is_marked_or_pinned; SABOTAGE is untouched.",
-    "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life.rs": "cfc889ea360967b67d6aaa620b72d2b3eaba494dc657f9dba12cd7db9627ea8d"
-    }
-  },
   "crates/perry-runtime/src/wpfacts_check/life_measure.rs::K": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. A fn-local OnceLock<bool> env switch (life_measure.rs has no test module); the hits are local constants named K in object/canonical_keys_tests.rs and gc/tests/young_log_tests.rs. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff counts a headerless POINTER_TAG payload in the local stats instead of reading a header; the K and R switches are untouched. Re-audited 2026-11-25 against 1fd72aecda: the only change is a u64 cast in perry_life_depth; K is untouched. Re-audited 2026-12-02 against 1fd72aecda..405195eb01: dfd02f1943 renames a sample field gen to r#gen, plus 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)); K is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life_measure.rs": "e2cca55cb76bcb47198734afdc184111184821b2e4a93e2db58f30346be96435"
+      "crates/perry-runtime/src/wpfacts_check/life_measure.rs": "d76a590422591fd9dd67cd5758d19308eb106e09c22ebfc8fc34c46cf977e450"
     }
   },
   "crates/perry-runtime/src/wpfacts_check/life_measure.rs::R": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. A fn-local OnceLock<bool> env switch in rate_one (life_measure.rs has no test module); the hits are the letter R in assertion messages of object/class_birth_rep_tests.rs and object/region_numeric_read_tests.rs. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff counts a headerless POINTER_TAG payload in the local stats instead of reading a header; the K and R switches are untouched. Re-audited 2026-11-25 against 1fd72aecda: the only change is a u64 cast in perry_life_depth; R is untouched. Re-audited 2026-12-02 against 1fd72aecda..405195eb01: dfd02f1943 renames a sample field gen to r#gen, plus 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)); R is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life_measure.rs": "e2cca55cb76bcb47198734afdc184111184821b2e4a93e2db58f30346be96435"
+      "crates/perry-runtime/src/wpfacts_check/life_measure.rs": "d76a590422591fd9dd67cd5758d19308eb106e09c22ebfc8fc34c46cf977e450"
     }
   },
   "crates/perry-runtime/src/wpfacts_check/life_regions.rs::F": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. A fn-local OnceLock<bool> env switch in shift_fixed (life_regions.rs has no test module); the hits are the class name F in assertion messages and a local constant F in object/canonical_keys_tests.rs.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "5a3d9632e4a608d1d2c7d23d0ed45241e3c733fff792e01936f59a1ce8676b6f"
+      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "4b358b18abf8fbb2db9c744961d42647d1adea0d893f0cbf01597270aca1ca0b"
     }
   },
   "crates/perry-runtime/src/wpfacts_check/life_regions.rs::ON": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. A private 0/1/2 env-read cache (life_regions.rs has no test module), asserted by no test; the hits are the word \"ON\" inside assertion messages in error_stack_frames.rs and probe_dispatch_tests.rs.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "5a3d9632e4a608d1d2c7d23d0ed45241e3c733fff792e01936f59a1ce8676b6f"
+      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "4b358b18abf8fbb2db9c744961d42647d1adea0d893f0cbf01597270aca1ca0b"
     }
   },
   "crates/perry-runtime/src/wpfacts_check/life_regions.rs::R": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. Two fn-local OnceLock<bool> env switches named R (life_regions.rs has no test module); the hits are the letter R in assertion messages of object/class_birth_rep_tests.rs and object/region_numeric_read_tests.rs.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "5a3d9632e4a608d1d2c7d23d0ed45241e3c733fff792e01936f59a1ce8676b6f"
+      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "4b358b18abf8fbb2db9c744961d42647d1adea0d893f0cbf01597270aca1ca0b"
     }
   },
   "crates/perry-runtime/src/object/deferred_namespace_tests.rs::TARGET": {
@@ -177,7 +171,7 @@
   "crates/perry-runtime/src/thread/error_cause_clone_tests.rs::CAUSE_GETS": {
     "claim": "Reviewed 2026-11-15: private to error_cause_clone_tests.rs, incremented only by its cause_getter; the asserting test stores 0 to it before the clone it checks. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own (test_support.rs, current_test_name): no sibling test shares the process.",
     "source_sha256": {
-      "crates/perry-runtime/src/thread/error_cause_clone_tests.rs": "b3441611f7c42b395601fc92be157e78f4109a0111399677477d4048900b66ea"
+      "crates/perry-runtime/src/thread/error_cause_clone_tests.rs": "407b8b5e9ef1a1001ad96e74391fe6c8a6dab2d8c03454a08e3a7931be887223"
     }
   },
   "crates/perry-runtime/src/thread/error_stack_clone_tests.rs::GETS": {
@@ -186,16 +180,34 @@
       "crates/perry-runtime/src/thread/error_stack_clone_tests.rs": "5931f0d4bdd9171cbc3015f862c9a75175c810218986cd0b21206958c594ef22"
     }
   },
-  "crates/perry-runtime/src/wpfacts_check/life.rs::DIED_IN_CALL": {
-    "claim": "Reviewed 2026-11-15: a check-build total whose one assertion (life.rs tests) is a delta from a `before` read in the same test. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own (test_support.rs, current_test_name): no sibling test shares the process. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff routes two flag reads through addr_class::try_read_gc_header; SABOTAGE, DIED_IN_CALL and UNBORN are untouched. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2026-12-09 against 6a178083e1..fd38774512: the only change is a header flag read routed through gc::mark_state::is_marked_or_pinned; DIED_IN_CALL is untouched.",
+  "crates/perry-runtime/src/wpfacts_check/life.rs::BETS_FAILED": {
+    "claim": "Reviewed 2026-12-30: a check-build total that only grows. Its one assertion (life.rs tests, a_bet_is_reported_once_and_the_program_goes_on) is `>= before + 2` with `before` read in the same test, so a sibling's increment cannot break it. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own (test_support.rs, current_test_name): no sibling test shares the process. Re-audited 2027-01-01: only three tests of a claim proven wrong changed (the name of a global root, one more root); no total is written or asserted in a new place.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life.rs": "cfc889ea360967b67d6aaa620b72d2b3eaba494dc657f9dba12cd7db9627ea8d"
+      "crates/perry-runtime/src/wpfacts_check/life.rs": "4cf2a7bb3eb660c4b5b983fcec97a6967c73a552b2d187232eae64b7fa8ffe33"
+    }
+  },
+  "crates/perry-runtime/src/wpfacts_check/life.rs::OPEN": {
+    "claim": "Reviewed 2026-12-30: a lexical name collision, not a reader. This check-build total is read by the exit summary alone and asserted by no test; the hits read the string refcount constant OPEN in string/growing_tests.rs. Re-audited 2027-01-01: only three tests of a claim proven wrong changed (the name of a global root, one more root); no total is written or asserted in a new place.",
+    "source_sha256": {
+      "crates/perry-runtime/src/wpfacts_check/life.rs": "4cf2a7bb3eb660c4b5b983fcec97a6967c73a552b2d187232eae64b7fa8ffe33"
+    }
+  },
+  "crates/perry-runtime/src/wpfacts_check/life.rs::STACK_ONLY": {
+    "claim": "Reviewed 2026-12-30: a check-build total that only grows. Its one assertion (life.rs tests, a_stack_word_is_no_violation_and_leaves_the_claim_open) is `> before` with `before` read in the same test, so a sibling's increment cannot break it. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own (test_support.rs, current_test_name): no sibling test shares the process. Re-audited 2027-01-01: only three tests of a claim proven wrong changed (the name of a global root, one more root); no total is written or asserted in a new place.",
+    "source_sha256": {
+      "crates/perry-runtime/src/wpfacts_check/life.rs": "4cf2a7bb3eb660c4b5b983fcec97a6967c73a552b2d187232eae64b7fa8ffe33"
+    }
+  },
+  "crates/perry-runtime/src/wpfacts_check/life.rs::DIED_IN_CALL": {
+    "claim": "Reviewed 2026-11-15: a check-build total whose one assertion (life.rs tests) is a delta from a `before` read in the same test. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own (test_support.rs, current_test_name): no sibling test shares the process. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff routes two flag reads through addr_class::try_read_gc_header; SABOTAGE, DIED_IN_CALL and UNBORN are untouched. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2026-12-09 against 6a178083e1..fd38774512: the only change is a header flag read routed through gc::mark_state::is_marked_or_pinned; DIED_IN_CALL is untouched. Re-audited 2027-01-01: only three tests of a claim proven wrong changed (the name of a global root, one more root); no total is written or asserted in a new place.",
+    "source_sha256": {
+      "crates/perry-runtime/src/wpfacts_check/life.rs": "4cf2a7bb3eb660c4b5b983fcec97a6967c73a552b2d187232eae64b7fa8ffe33"
     }
   },
   "crates/perry-runtime/src/wpfacts_check/life.rs::UNBORN": {
-    "claim": "Reviewed 2026-11-15: a check-build total whose one assertion (life.rs tests) is a delta from a `before` read in the same test. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own (test_support.rs, current_test_name): no sibling test shares the process. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff routes two flag reads through addr_class::try_read_gc_header; SABOTAGE, DIED_IN_CALL and UNBORN are untouched. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2026-12-09 against 6a178083e1..fd38774512: the only change is a header flag read routed through gc::mark_state::is_marked_or_pinned; UNBORN is untouched.",
+    "claim": "Reviewed 2026-11-15: a check-build total whose one assertion (life.rs tests) is a delta from a `before` read in the same test. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own (test_support.rs, current_test_name): no sibling test shares the process. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff routes two flag reads through addr_class::try_read_gc_header; SABOTAGE, DIED_IN_CALL and UNBORN are untouched. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2026-12-09 against 6a178083e1..fd38774512: the only change is a header flag read routed through gc::mark_state::is_marked_or_pinned; UNBORN is untouched. Re-audited 2027-01-01: only three tests of a claim proven wrong changed (the name of a global root, one more root); no total is written or asserted in a new place.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life.rs": "cfc889ea360967b67d6aaa620b72d2b3eaba494dc657f9dba12cd7db9627ea8d"
+      "crates/perry-runtime/src/wpfacts_check/life.rs": "4cf2a7bb3eb660c4b5b983fcec97a6967c73a552b2d187232eae64b7fa8ffe33"
     }
   },
   "crates/perry-runtime/src/arkts_callbacks.rs::CALLBACKS": {
@@ -213,19 +225,19 @@
   "crates/perry-runtime/src/tui/input.rs::CAPTURED": {
     "claim": "Reviewed 2026-11-16 (c6bf6e91f1, #14547): private to input.rs tests, pushed only by their capture_bytes callback, and cleared immediately before each assertion; both asserting tests hold event_pump::tests::serial() through reset(). Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own: no sibling test shares the process. Re-audited 2026-11-16 against f2bf060c58 (#14552): reset() is pub(super) for the new input/reader_tests.rs, whose tests hold serial() through it and touch neither CAPTURED nor INPUT_BYTES_MODE. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
     "source_sha256": {
-      "crates/perry-runtime/src/tui/input.rs": "be0bdf16bdbcd6ae9eb22282eb6ee2fed9a028d94411d38a78e4f4b2510f61ab"
+      "crates/perry-runtime/src/tui/input.rs": "ea9d08e7636c58391fb0d641c53ea84a8c1101ed13e622a195e2dc5f6b006d4f"
     }
   },
   "crates/perry-runtime/src/tui/input.rs::INPUT_BYTES_MODE": {
     "claim": "Reviewed 2026-11-16 (c6bf6e91f1, #14547): a private input-mode flag written only by js_perry_tui_use_input/_bytes (called from no other module) and by the test reset(), which every input.rs test calls first and which holds event_pump::tests::serial(); the one asserting test sets it and reads it back under that lock. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own: no sibling test shares the process. Re-audited 2026-11-16 against f2bf060c58 (#14552): reset() is pub(super) for the new input/reader_tests.rs, whose tests hold serial() through it and touch neither CAPTURED nor INPUT_BYTES_MODE. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
     "source_sha256": {
-      "crates/perry-runtime/src/tui/input.rs": "be0bdf16bdbcd6ae9eb22282eb6ee2fed9a028d94411d38a78e4f4b2510f61ab"
+      "crates/perry-runtime/src/tui/input.rs": "ea9d08e7636c58391fb0d641c53ea84a8c1101ed13e622a195e2dc5f6b006d4f"
     }
   },
   "crates/perry-runtime/src/tui/input.rs::READER": {
     "claim": "Reviewed 2026-11-16 (f2bf060c58, #14552): the Unix stdin reader slot, written only by enable_raw_mode/disable_raw_mode. Its one asserting test, input/reader_tests.rs enable_restarts_after_eof, runs inside test_isolation::in_own_process and holds event_pump::tests::serial() through reset(), and ends by disabling raw mode, which takes the reader back to None. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own: no sibling test shares the process. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
     "source_sha256": {
-      "crates/perry-runtime/src/tui/input.rs": "be0bdf16bdbcd6ae9eb22282eb6ee2fed9a028d94411d38a78e4f4b2510f61ab",
+      "crates/perry-runtime/src/tui/input.rs": "ea9d08e7636c58391fb0d641c53ea84a8c1101ed13e622a195e2dc5f6b006d4f",
       "crates/perry-runtime/src/tui/input/reader_tests.rs": "02aa01655324b8bdea0915825f0399d88642a8e7529ee762fb093695b256c1f5"
     }
   },
@@ -242,15 +254,15 @@
     }
   },
   "crates/perry-runtime/src/gc/idle_reclaim.rs::EPOCH": {
-    "claim": "Reviewed 2026-12-02: a lexical name collision, not a reader. This EPOCH is a fn-local OnceLock<Instant> clock origin, set once and only read; the asserted EPOCH is the thread_local! Cell<u64> in gc/external.rs (c9a964acf6), a different static. Re-audited 2026-12-09 against 777244c494..9869880e02: work_capped returns the time left in the window and a PARK_OWED_STARTS counter with a park-owed start path is added; EPOCH is untouched, still the fn-local OnceLock<Instant> clock origin.",
+    "claim": "Reviewed 2026-12-02: a lexical name collision, not a reader. This EPOCH is a fn-local OnceLock<Instant> clock origin, set once and only read; the asserted EPOCH is the thread_local! Cell<u64> in gc/external.rs (c9a964acf6), a different static. Re-audited 2026-12-09 against 777244c494..9869880e02: work_capped returns the time left in the window and a PARK_OWED_STARTS counter with a park-owed start path is added; EPOCH is untouched, still the fn-local OnceLock<Instant> clock origin. Re-audited for the page heap: the idle compaction call is gone and a full-only path is added; EPOCH is untouched. Re-audited 2027-01-01: park_hook first gives back memory owed to the system (pay_give_back) and may return there; the static is untouched and its verdict is as before.",
     "source_sha256": {
-      "crates/perry-runtime/src/gc/idle_reclaim.rs": "b78b01da0effa4ac7dddc4eb3ca4be583cd0ecb821ca71313ad48d8d3f6622e0"
+      "crates/perry-runtime/src/gc/idle_reclaim.rs": "918f333c0281a01e4ed088abe7a534c9eada07bb069771d118419c9c1e743ad6"
     }
   },
   "crates/perry-runtime/src/gc/instruments.rs::EPOCH": {
     "claim": "Reviewed 2026-12-02: a lexical name collision, not a reader. This EPOCH is a fn-local OnceLock<Instant> clock origin, set once and only read; the asserted EPOCH is the thread_local! Cell<u64> in gc/external.rs (c9a964acf6), a different static. Re-audited 2026-12-09 against 884839c8a5..3d1660ffd7: new max-duration counters (DRAIN_STEP_MAX_US, START_MINOR_MAX_US, SNAPSHOT_MAX_US) and a wider note_budgeted_step_duration signature; the fn-local EPOCH OnceLock<Instant> is untouched, and the asserted EPOCH is still the thread_local Cell in gc/external.rs. Re-audited 2026-12-29 at 8d79e9d380 (#18826): the change adds a cfg(perry_gc_instruments) attribute elsewhere in the file; the fn-local EPOCH is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/gc/instruments.rs": "77767d54ebc93db263afb3c2ad3d1c7a1cb669bdfc36f80fb2138a01e3022df3"
+      "crates/perry-runtime/src/gc/instruments.rs": "7bdfb1b8cd44b43e919baa05be17c02230ad5dd57989e697ffe6f00a70ddd71e"
     }
   },
   "crates/perry-runtime/src/source_read_log.rs::LOG": {
@@ -293,7 +305,7 @@
     "claim": "A lexical name collision, not a reader. This SEEN is the agent_state test module's Mutex<Vec<String>>, read through take_seen() and polled by signal_once_ready(), never named by an assert. The asserted SEEN is the per_test_global! AtomicU64 inside ffi_retire_hooks_share_the_existing_once_per_agent_cleanup_list in agent.rs, a different item. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process. Re-audited 2026-12-29 against #18828: tests.rs changed only for the tests on Windows; the asserted static and its readers are unchanged.",
     "source_sha256": {
       "crates/perry-runtime/src/agent_state/tests.rs": "3b4e7a058a0d07f6e1d2db34870b1679eb68881f3faf04c7c9dfd41605a3d781",
-      "crates/perry-runtime/src/agent.rs": "1490e3d2a8f37f48cf00bbf1d4aa0a00c32256c065e592be9305b7cff80d7c1b"
+      "crates/perry-runtime/src/agent.rs": "c16baa3e7fa18ffebcc91929f749d6262487c0f3db0f1ebcb45d92d952fa554e"
     }
   },
   "crates/perry-runtime/src/buffer/wasm_memory.rs::RELEASES": {
@@ -306,7 +318,7 @@
   "crates/perry-runtime/src/object/runtime_layouts/hole_tests.rs::CLASS_HOLEY": {
     "claim": "A static mut PerryLayoutDesc in the perry_layouts image section, born from in this file and its child module define_fill_last_tests. The one assertion naming it reads (*CLASS_HOLEY).layout_id, an image fact fixed by the initializer and never written, and compares it with the born object's parent_class_id. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process. Re-audited 2026-12-31 against 161ab5ff03, f95ad6fc27, ba250f7a18 and f68b5dfb3e: the file gains the helpers hole_layouts and permuted_object and a test of the fields of an HTTP head, which use HOLEY, HOLEY_PERMUTED and LITERAL_FAMILY. A static of one test there got its own name. CLASS_HOLEY and its readers are unchanged.",
     "source_sha256": {
-      "crates/perry-runtime/src/object/runtime_layouts/hole_tests.rs": "e90365e3774634f65b4606049ec9c00d1f994e1e00ac0121a7e75bbe9237db2e",
+      "crates/perry-runtime/src/object/runtime_layouts/hole_tests.rs": "13837510f355bbd5f841a3a2d8fc911aa174b6b04489c23bc1afacf0db151c96",
       "crates/perry-runtime/src/object/runtime_layouts/define_fill_last_tests.rs": "a49faa906bf01b209947848019a571d0ef2b9d9960b543822e6ce5513ac82c18"
     }
   },
@@ -327,7 +339,7 @@
   "crates/perry-runtime/src/contracts.rs::CLAIMS": {
     "claim": "The contract inventory is initialized once. No test asserts on this private table.",
     "source_sha256": {
-      "crates/perry-runtime/src/contracts.rs": "8665f65a1cb3667678041199ecb3ca78662b4c169148863b3b3b518517625ff2"
+      "crates/perry-runtime/src/contracts.rs": "010552fe965c45fc9e264ef3896557adea8bfec0bf53beefd2486983c4c327b9"
     }
   },
   "crates/perry-runtime/src/cteval_gate.rs::DECLARED": {
@@ -348,10 +360,54 @@
       "crates/perry-runtime/src/tls_os_pool/tests.rs": "23e78cdd1453ab873e61c783a0f62b35340cbc052d093d7fd2608111a5083928"
     }
   },
-  "crates/perry-runtime/src/wpfacts_check/life.rs::EXACT": {
-    "claim": "The lifetime reporter reads this private aggregate at exit. No assertion reads totals::EXACT.",
+  "crates/perry-runtime/src/pheap/mod.rs::OFF": {
+    "claim": "A lexical name collision, not a reader: a fn-local OnceLock of the PHEAP_NO_YOUNG switch; the hits are the word OFF in assertion messages. Re-audited for the page heap: OFF is still the fn-local switch. Re-audited 2027-01-01: the debugging switches got a compile-time door; OFF is still the fn-local PHEAP_NO_YOUNG switch. PHEAP_STRESS=everyentry added fields of the heap and functions, no other OFF.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life.rs": "cfc889ea360967b67d6aaa620b72d2b3eaba494dc657f9dba12cd7db9627ea8d"
+      "crates/perry-runtime/src/pheap/mod.rs": "39ec112e35594d1cfd59aafc49fbf76e684358d5e24613ad04fff08f17bac7a2"
+    }
+  },
+  "crates/perry-runtime/src/gc/tests/scan_service.rs::DROPS": {
+    "claim": "Each test that uses DROPS declares its own fn-local static, so no other test can write the counter it asserts on. The hits in other files read their own statics of that name. Re-audited for the page heap: tests added; each declares its own fn-local DROPS and passes it to its release helper. Re-audited 2027-01-01: one test that uses no DROPS calls gc_init first; every DROPS is still fn-local.",
+    "source_sha256": {
+      "crates/perry-runtime/src/gc/tests/scan_service.rs": "099dd7cc26cd049ffc06546c84142e6578ef053b6b02e80e3ec98c2e16867007"
+    }
+  },
+  "crates/perry-runtime/src/pheap/audit.rs::FIRST": {
+    "claim": "A lexical name collision, not a reader: the head of the audit allocator's block list, in builds with the feature pheap-audit only. No assertion reads it; the hits are other items and strings of that name.",
+    "source_sha256": {
+      "crates/perry-runtime/src/pheap/audit.rs": "332ddf1d934f416e8f012322e7e5104c340a6fb5f5abd2b6bf4ebb92f2aa45d5"
+    }
+  },
+  "crates/perry-runtime/src/pheap/audit.rs::IMAGE": {
+    "claim": "A lexical name collision, not a reader: the load address of the program image, for report lines, in builds with the feature pheap-audit only. No assertion reads it; the hits are other items and strings of that name.",
+    "source_sha256": {
+      "crates/perry-runtime/src/pheap/audit.rs": "332ddf1d934f416e8f012322e7e5104c340a6fb5f5abd2b6bf4ebb92f2aa45d5"
+    }
+  },
+  "crates/perry-runtime/src/pheap/audit.rs::STATE": {
+    "claim": "A lexical name collision, not a reader: the address of the audit's own mapping, in builds with the feature pheap-audit only. No assertion reads it; the hits are other items and strings of that name.",
+    "source_sha256": {
+      "crates/perry-runtime/src/pheap/audit.rs": "332ddf1d934f416e8f012322e7e5104c340a6fb5f5abd2b6bf4ebb92f2aa45d5"
+    }
+  },
+  "crates/perry-runtime/src/gc/give_back.rs::ENTRIES": {
+    "claim": "Reviewed 2027-01-01: the number of regions owed to the system. Its one exact assertion is in the probe case `refused` of give_back_tests.rs, and every probe case runs in a child process of its own (in_a_process) that runs no other test.",
+    "source_sha256": {
+      "crates/perry-runtime/src/gc/give_back.rs": "b8f2c0223a2988c04a1201fdd65998bc57f77fcca3b24e2ed8db40245dd9c7b2",
+      "crates/perry-runtime/src/gc/give_back_tests.rs": "0fc6ff730a30ca713f3f035270ab35091f901259ce558531e893f7702e4e005f"
+    }
+  },
+  "crates/perry-runtime/src/gc/helper.rs::STATE": {
+    "claim": "Reviewed 2027-01-01: a lexical name collision, not a reader. This private state of the helper thread is read through helper::running(), which the tests assert only inside the child processes of give_back_tests.rs; the hits are field indices and thread-locals named STATE elsewhere.",
+    "source_sha256": {
+      "crates/perry-runtime/src/gc/helper.rs": "19b11fb1a400c538a42633d7eac9dd3f6d790e86aea75858cab27edad0607a8e",
+      "crates/perry-runtime/src/gc/give_back_tests.rs": "0fc6ff730a30ca713f3f035270ab35091f901259ce558531e893f7702e4e005f"
+    }
+  },
+  "crates/perry-runtime/src/pheap/audit_held.rs::ENTRIES": {
+    "claim": "Reviewed 2027-01-01: a lexical name collision, not a reader. This private counter of the audit build is printed in its closing line and asserted by no test; the hit is the ENTRIES of gc/give_back.rs.",
+    "source_sha256": {
+      "crates/perry-runtime/src/pheap/audit_held.rs": "a3410e5f74cdf60415470b78f526d179814fa86ebecb4531f404c01411c52c67"
     }
   }
 }

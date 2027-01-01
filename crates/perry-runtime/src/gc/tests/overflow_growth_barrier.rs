@@ -85,7 +85,7 @@ unsafe fn grow_during_mark(promote_first: bool, grow: unsafe fn(usize, &mut Vec<
     fill_to_capacity(&mut texts);
     let before = overflow::table(owner());
     {
-        let valid = build_valid_pointer_set();
+        let valid = ValidPointerSet::new();
         let _barrier = IncrementalMarkBarrierTestGuard::new(&valid);
         grow(texts.len(), &mut texts);
         assert_ne!(overflow::table(owner()), before, "the table grew");
@@ -160,7 +160,7 @@ fn a_delete_during_a_mark_logs_the_dropped_key_and_value() {
         let t = overflow::table(owner());
         assert!(overflow::find(t, k).is_some(), "the entry is overflow-only");
         {
-            let valid = build_valid_pointer_set();
+            let valid = ValidPointerSet::new();
             let _barrier = IncrementalMarkBarrierTestGuard::new(&valid);
             assert_eq!(overflow::delete_present_key_bits(owner(), k), Some(true));
             let logged = crate::gc::barrier::satb::satb_logged_for_tests();

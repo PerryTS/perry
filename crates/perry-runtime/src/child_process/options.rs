@@ -244,11 +244,19 @@ fn cp_stdio_kind(value: f64, fd_index: usize) -> CpStdio {
     }
 }
 
+/// The indices of the stdio array that are slots: Node skips the empty elements,
+/// so the entry after one takes its number.
+pub(super) fn cp_stdio_entries(arr: *const crate::array::ArrayHeader) -> Vec<u32> {
+    (0..crate::array::js_array_length(arr))
+        // SAFETY: `arr` is the live array the length was read from.
+        .filter(|&i| unsafe { crate::array::array_has_own_index(arr, i) })
+        .collect()
+}
+
 /// The number of stdio slots the options ask for, at least three.
 pub(crate) fn cp_stdio_slots(opts_val: f64) -> usize {
-    cp_array_ptr(cp_get_field(opts_val, b"stdio")).map_or(3, |arr| {
-        (crate::array::js_array_length(arr) as usize).max(3)
-    })
+    cp_array_ptr(cp_get_field(opts_val, b"stdio"))
+        .map_or(3, |arr| cp_stdio_entries(arr).len().max(3))
 }
 
 /// Read the deterministic live-stdio subset: `pipe` (default), `ignore`,
@@ -262,12 +270,12 @@ pub(crate) fn cp_read_stdio(opts_val: f64, fds: usize) -> Vec<CpStdio> {
 
     let stdio = cp_get_field(opts_val, b"stdio");
     if let Some(arr) = cp_array_ptr(stdio) {
-        let n = crate::array::js_array_length(arr).min(fds as u32);
+        let entries = cp_stdio_entries(arr);
         let scope = crate::gc::RuntimeHandleScope::new();
         let arr = scope.root_raw_const_ptr(arr);
-        for i in 0..n {
+        for (fd, (slot, i)) in out.iter_mut().zip(entries).enumerate() {
             let entry = arr.with_const_ptr(|arr| crate::array::js_array_get_f64(arr, i));
-            out[i as usize] = cp_stdio_kind(entry, i as usize);
+            *slot = cp_stdio_kind(entry, fd);
         }
         return out;
     }
@@ -281,14 +289,6 @@ pub(crate) fn cp_read_stdio(opts_val: f64, fds: usize) -> Vec<CpStdio> {
         return out;
     }
     out
-}
-
-#[cfg(not(unix))]
-pub(crate) fn cp_stdio_js_value(kind: CpStdio, pipe_obj: f64) -> f64 {
-    match kind {
-        CpStdio::Pipe => pipe_obj,
-        CpStdio::Ignore | CpStdio::Inherit | CpStdio::Fd(_) => TAG_NULL_F64,
-    }
 }
 
 /// The parent end of a child's stdio pipe slot.
@@ -354,7 +354,7 @@ pub(crate) fn cp_apply_live_stdio(
                         .map_or_else(Stdio::null, Stdio::from)
                 }
                 CpStdio::Inherit => Stdio::inherit(),
-                CpStdio::Fd(source) => cp_stdio_from_fd(source),
+                CpStdio::Fd(source) => cp_stdio_from_fd(source)?,
             };
             match fd {
                 0 => command.stdin(child_stdio),
@@ -369,18 +369,20 @@ pub(crate) fn cp_apply_live_stdio(
     #[cfg(not(unix))]
     {
         // `inherit` in an embedded agent is the agent's descriptor.
-        let to_stdio = |kind: CpStdio, fd: i32| match kind {
-            CpStdio::Pipe => Stdio::piped(),
-            CpStdio::Ignore => Stdio::null(),
-            CpStdio::Inherit if crate::agent_state::active() => {
-                crate::agent_state::stdio::clone_fd(fd).map_or_else(Stdio::null, Stdio::from)
-            }
-            CpStdio::Inherit => Stdio::inherit(),
-            CpStdio::Fd(fd) => cp_stdio_from_fd(fd),
+        let to_stdio = |kind: CpStdio, fd: i32| -> std::io::Result<Stdio> {
+            Ok(match kind {
+                CpStdio::Pipe => Stdio::piped(),
+                CpStdio::Ignore => Stdio::null(),
+                CpStdio::Inherit if crate::agent_state::active() => {
+                    crate::agent_state::stdio::clone_fd(fd).map_or_else(Stdio::null, Stdio::from)
+                }
+                CpStdio::Inherit => Stdio::inherit(),
+                CpStdio::Fd(fd) => return cp_stdio_from_fd(fd),
+            })
         };
-        command.stdin(to_stdio(slot(0), 0));
-        command.stdout(to_stdio(slot(1), 1));
-        command.stderr(to_stdio(slot(2), 2));
+        command.stdin(to_stdio(slot(0), 0)?);
+        command.stdout(to_stdio(slot(1), 1)?);
+        command.stderr(to_stdio(slot(2), 2)?);
     }
 
     #[cfg(not(unix))]
@@ -500,14 +502,19 @@ fn cp_clone_fd(fd: i32) -> std::io::Result<std::os::fd::OwnedFd> {
     }
 }
 
+/// Only a missing standard stream of this process is not an error.
 #[cfg(unix)]
-pub(crate) fn cp_stdio_from_fd(fd: i32) -> Stdio {
-    cp_clone_fd(fd).map_or_else(|_| Stdio::null(), Stdio::from)
+pub(crate) fn cp_stdio_from_fd(fd: i32) -> std::io::Result<Stdio> {
+    match cp_clone_fd(fd) {
+        Err(_) if fd < 3 => Ok(Stdio::null()),
+        source => source.map(Stdio::from),
+    }
 }
 
+/// Windows refuses a closed descriptor at the launch (`windows_fork::check_sources`).
 #[cfg(not(unix))]
-pub(crate) fn cp_stdio_from_fd(fd: i32) -> Stdio {
-    crate::fs::try_clone_registered_fd(fd).map_or_else(Stdio::null, Stdio::from)
+pub(crate) fn cp_stdio_from_fd(fd: i32) -> std::io::Result<Stdio> {
+    Ok(crate::fs::try_clone_registered_fd(fd).map_or_else(Stdio::null, Stdio::from))
 }
 
 /// Default shell for `{ shell: true }` (`shell: "<path>"` overrides it).
@@ -770,9 +777,7 @@ mod posix_spawn_tests {
     /// End-to-end: the resolved (absolute-path, no-`pre_exec`) command spawns via
     /// std's `posix_spawn` path and captures output correctly. This is exactly
     /// the shape that deadlocked in dyld when std took the `fork`+`exec` fallback
-    /// on macOS. (Full GC-stress N/N verification uses the compiled repro under
-    /// `PERRY_GC_FORCE_EVACUATE=1`; a raw unit test cannot drive Perry's
-    /// thread-local GC without runtime init.)
+    /// on macOS.
     #[test]
     fn resolved_command_runs_and_captures_output() {
         let mut cmd = cp_command_for_program("sh", cp_undefined());

@@ -10,15 +10,14 @@
 //!   address.
 //!
 //! The program churns 20k allocations, runs an explicit gc(), and is
-//! executed with PERRY_GC_FORCE_EVACUATE=1 + PERRY_GC_VERIFY_EVACUATION=1 so
-//! every marked non-pinned nursery object is stress-copied and any stale
-//! slot panics loudly instead of reading garbage.
+//! executed under GC stress (`support/gc_stress.rs`): what a side table alone
+//! holds and no scanner names is freed and poisoned at the next birth.
+
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 use std::path::PathBuf;
 use std::process::Command;
-
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
 
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
@@ -36,7 +35,6 @@ fn compile_and_run_forced_evacuation(dir: &std::path::Path, source: &str) -> Str
         .arg("-o")
         .arg(&output)
         .arg("--no-cache")
-        .envs(gc_verify::COMPILE_ENV)
         .output()
         .expect("run perry compile");
     assert!(
@@ -48,8 +46,7 @@ fn compile_and_run_forced_evacuation(dir: &std::path::Path, source: &str) -> Str
 
     let run = Command::new(&output)
         .current_dir(dir)
-        .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .envs(gc_verify::RUN_ENV)
+        .envs(gc_stress::ENV)
         .output()
         .expect("run compiled binary");
     assert!(
@@ -59,7 +56,7 @@ fn compile_and_run_forced_evacuation(dir: &std::path::Path, source: &str) -> Str
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
     );
-    gc_verify::assert_verified(&String::from_utf8_lossy(&run.stderr), "forced evacuation");
+    gc_stress::assert_ran(&String::from_utf8_lossy(&run.stderr), "forced evacuation");
     String::from_utf8_lossy(&run.stdout).into_owned()
 }
 

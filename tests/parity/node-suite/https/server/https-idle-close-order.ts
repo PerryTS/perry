@@ -6,7 +6,7 @@ import * as tls from "node:tls";
 const key = readFileSync("tests/parity/node-suite/tls/fixtures/localhost-key.pem");
 const cert = readFileSync("tests/parity/node-suite/tls/fixtures/localhost-cert.pem");
 const server = https.createServer({ key, cert }, (req, res) => res.end("ok"));
-const path = "https-close-" + process.pid + ".sock";
+const path = (process.platform === "win32" ? "\\\\.\\pipe\\" : "") + "https-close-" + process.pid + ".sock";
 server.on("close", () => console.log("close"));
 server.listen(path, () => {
   const socket = net.connect(path, () => {

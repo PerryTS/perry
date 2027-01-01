@@ -44,6 +44,11 @@ pub struct CipherState {
     /// carries the characters a chunk leaves incomplete into the next one.
     decoder: Option<StringDecoderHandle>,
 }
+/// Key material and buffers of its own.
+impl perry_runtime::native_payload::Payload for CipherState {
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Leaf;
+}
 
 impl CipherState {
     fn misses_tag(&self) -> bool {

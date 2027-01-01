@@ -45,17 +45,6 @@ pub(crate) enum Ty {
     Other,
 }
 
-impl Ty {
-    /// The type of a word a JSValue slot holds, as LLVM spells it.
-    pub(crate) fn word(self) -> Option<&'static str> {
-        match self {
-            Ty::I64 => Some("i64"),
-            Ty::Double => Some("double"),
-            Ty::Root | Ty::Other => None,
-        }
-    }
-}
-
 /// A call or invoke site. Offsets count from the start of the line.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Site {
@@ -117,14 +106,6 @@ pub(crate) enum Op {
     Add {
         lhs: Name,
         rhs: i64,
-    },
-    /// The root box (`precise_roots::root_box`) of `bits`.
-    RootBox {
-        bits: Name,
-    },
-    /// The root reload launder of `root`.
-    Launder {
-        root: Name,
     },
     /// The directive `call void @js_shadow_slot_bind(i32 slot, ptr P)`.
     ShadowBind {
@@ -329,15 +310,6 @@ impl Body {
 
     pub(crate) fn mentions(&self, line: &Line) -> &[Mention] {
         &self.mentions[line.mentions.start as usize..line.mentions.end as usize]
-    }
-
-    /// The branch targets on `line`: its `label %name` operands.
-    pub(crate) fn targets<'b>(&'b self, line: &'b Line) -> impl Iterator<Item = Name> + 'b {
-        let text = self.text(line).as_bytes();
-        self.mentions(line)
-            .iter()
-            .filter(move |m| text[..m.at as usize].ends_with(b"label "))
-            .map(|m| m.name)
     }
 
     /// Replace lines in one walk: `edit` gets each line and either keeps it
@@ -651,33 +623,9 @@ impl Parser<'_> {
                 }
             }
             Some(b'p') if rest.starts_with("phi ") => Op::Phi,
-            Some(b'c' | b't' | b'm' | b'n' | b'i') => self.root_edge(rest).unwrap_or_else(|| {
-                // Not a box or a launder: an ordinary call, or no call.
-                self.call(at)
-            }),
+            Some(b'c' | b't' | b'm' | b'n' | b'i') => self.call(at),
             _ => Op::Other,
         }
-    }
-
-    /// The two identities the root lowering itself writes.
-    fn root_edge(&self, rest: &str) -> Option<Op> {
-        use super::precise_roots::{ROOT_BOX, ROOT_RELOAD_LAUNDER};
-        let len = self.text.len();
-        if let Some(operand) = rest.strip_prefix(ROOT_BOX) {
-            let bits = operand
-                .strip_prefix("(i64 ")?
-                .strip_suffix(") nounwind \"gc-leaf-function\"")?;
-            let from = len - operand.len() + "(i64 ".len();
-            let bits = self.local(from, from + bits.len())?;
-            return Some(Op::RootBox { bits });
-        }
-        let operand = rest.strip_prefix(ROOT_RELOAD_LAUNDER)?;
-        let root = operand
-            .strip_prefix("(ptr addrspace(1) ")?
-            .strip_suffix(") \"gc-leaf-function\"")?;
-        let from = len - operand.len() + "(ptr addrspace(1) ".len();
-        let root = self.local(from, from + root.len())?;
-        Some(Op::Launder { root })
     }
 
     /// `T V, ptr P` at `at`.

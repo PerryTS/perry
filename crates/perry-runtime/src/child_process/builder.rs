@@ -97,11 +97,10 @@ pub(crate) fn cp_install_dispose(cp: f64) {
 
 /// A pipe slot's parent end as a `net.Socket` that owns it, as Node's
 /// `createSocket(pipe, readable)`: `readable` is false for stdin (slot 0).
-/// The descriptor is consumed. Throws when the program links no net provider,
+/// The descriptor is consumed; on Windows it travels as one of the fs registry. Throws when the program links no net provider,
 /// since the pipe has no other representation.
-#[cfg(unix)]
-pub(crate) fn cp_pipe_socket(readable: bool, pipe: std::os::fd::OwnedFd) -> f64 {
-    use std::os::fd::IntoRawFd;
+#[cfg(any(unix, windows))]
+pub(crate) fn cp_pipe_socket(readable: bool, pipe: super::options::CpParentPipe) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options =
         scope.root_nanbox_f64(cp_box_ptr(crate::object::js_object_alloc(0, 1) as *const u8));
@@ -114,14 +113,22 @@ pub(crate) fn cp_pipe_socket(readable: bool, pipe: std::os::fd::OwnedFd) -> f64 
             TAG_FALSE_F64
         },
     );
-    let fd = pipe.into_raw_fd();
+    #[cfg(unix)]
+    let fd = std::os::fd::IntoRawFd::into_raw_fd(pipe);
+    #[cfg(windows)]
+    let fd = crate::fs::register_file(pipe);
     let args = [options.get_nanbox_f64(), fd as f64];
     cp_install_net_provider();
     match unsafe { crate::object::net_provider_call("Socket.adoptPipe", &args) } {
         Some(socket) => socket,
         None => {
             // SAFETY: the provider never saw `fd`; it is still ours to close.
-            unsafe { libc::close(fd) };
+            #[cfg(unix)]
+            unsafe {
+                libc::close(fd)
+            };
+            #[cfg(windows)]
+            drop(crate::fs::take_registered_fd(fd));
             crate::fs::validate::throw_type_error_with_code(
                 "child_process stdio pipes need node:net, which this program does not link",
                 "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
@@ -133,13 +140,13 @@ pub(crate) fn cp_pipe_socket(readable: bool, pipe: std::os::fd::OwnedFd) -> f64 
 /// perry-ext-net's install hook, for a program that links it. perry-stdlib's
 /// `external-net-pump` install fills it, so the wrapper is referenced only by
 /// programs routed to it.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 static NET_PROVIDER_INSTALL: crate::feature_hooks::Hook<unsafe extern "C" fn()> =
     crate::feature_hooks::Hook::empty();
 
 /// Name the hook [`cp_install_net_provider`] runs at the first pipe socket.
 pub fn set_net_provider_install(_hook: unsafe extern "C" fn()) {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     NET_PROVIDER_INSTALL.set(_hook);
 }
 
@@ -149,7 +156,7 @@ pub fn set_net_provider_install(_hook: unsafe extern "C" fn()) {
 /// once: the dispatcher it registers is the "installed" state. A program
 /// without perry-ext-net names no hook and [`cp_pipe_socket`] reports the
 /// missing provider.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn cp_install_net_provider() {
     if !crate::value::JS_NATIVE_NET_DISPATCH
         .load(std::sync::atomic::Ordering::SeqCst)
