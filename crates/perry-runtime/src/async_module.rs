@@ -653,10 +653,26 @@ unsafe fn settled(m: *mut AsyncModule) -> bool {
     status == EVALUATED || status == FAILED
 }
 
+/// Evaluates the entry module of a worker. Called again on the same thread it
+/// is `worker.reload()`: the module evaluates once more, and those it imports
+/// stay evaluated.
+///
 /// # Safety
 /// `addr` is the compiled entry module's record.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_async_module_entry(addr: i64) {
+    let entry = addr as *mut AsyncModule;
+    if (*entry).status == EVALUATED {
+        (*entry).status = NEW;
+        (*entry).dfs = 0;
+        (*entry).ancestor = 0;
+        (*entry).async_order = 0;
+        (*entry).cycle_root = ptr::null_mut();
+        // Their wait ended with the evaluation before.
+        (*entry).parents = ptr::null_mut();
+        store_root(ptr::addr_of_mut!((*entry).capability), UNDEFINED);
+        store_root(ptr::addr_of_mut!((*entry).body_promise), UNDEFINED);
+    }
     let m = evaluate_entry(addr, false);
     if (*m).status == FAILED {
         crate::exception::throw_open((*m).error);

@@ -27,6 +27,11 @@ pub(super) fn contains(value: f64) -> bool {
     })
 }
 
+/// Arrays nested deeper throw the `RangeError` of a full stack. Each level
+/// searches the whole list, and the stack alone stops at 65 000 levels where it
+/// has 64 MB, after seconds. Node stops before 5 000.
+const MAX_DEPTH: usize = 16 * 1024;
+
 /// A receiver entered by the frame that joins it.
 pub(super) struct Joining(usize);
 
@@ -37,7 +42,15 @@ impl Joining {
     /// `#[inline(always)]`: the frame mark is the owner's.
     #[inline(always)]
     pub(super) fn enter(value: f64) -> Self {
+        Self::check_depth();
         Self::push(crate::exception::frame_mark(), value)
+    }
+
+    #[inline(never)]
+    fn check_depth() {
+        if JOIN_RECEIVERS.with(|receivers| receivers.borrow().len()) >= MAX_DEPTH {
+            crate::stack_guard::js_stack_overflow();
+        }
     }
 
     #[inline(never)]

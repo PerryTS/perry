@@ -11,10 +11,12 @@ fn perry_bin() -> PathBuf {
 }
 
 fn workspace_root() -> PathBuf {
+    // Not canonicalized: on Windows that gives a `\\?\` path, which `cl.exe` cannot open.
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("canonicalize workspace root")
+        .ancestors()
+        .nth(2)
+        .expect("workspace root")
+        .to_path_buf()
 }
 
 /// Dedicated target dir for this suite's runtime and wasm host archives
