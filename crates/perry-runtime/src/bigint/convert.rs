@@ -153,6 +153,15 @@ pub extern "C" fn js_bigint_from_f64(value: f64) -> *mut BigIntHeader {
 pub extern "C" fn js_bigint_from_string(data: *const u8, len: u32) -> *mut BigIntHeader {
     unsafe {
         let bytes = std::slice::from_raw_parts(data, len as usize);
+        // Plain decimal in i64 range (`i64::from_str` rejects whitespace,
+        // prefixes and overflow, which take the general parser): same
+        // canonical limbs as the general path, without the bignum detour.
+        if let Some(value) = std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|s| s.parse::<i64>().ok())
+        {
+            return bigint_alloc_i128(value.into());
+        }
         // A lone surrogate is stored as WTF-8, which is not a `str`.
         match std::str::from_utf8(bytes)
             .map_err(|_| ())
