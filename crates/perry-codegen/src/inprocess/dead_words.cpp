@@ -654,15 +654,20 @@ public:
         return;
       for (int64_t word : words) {
         auto [made, at] = zero.store(anchor, word - frame.getObjectOffset(anchor), 8);
-        // The frame is laid out: what is left of the store's frame index.
-        Register base;
-        const int64_t offset =
-            TFI.getFrameIndexReference(MF, anchor, base).getFixed() + word -
-            frame.getObjectOffset(anchor);
-        if (!MF.getTarget().getTargetTriple().isX86() && (offset < -256 || offset > 255))
-          made->eraseFromParent();
-        else
+        // The frame is laid out: what is left of the store's frame index. Every
+        // register is assigned by now, so on AArch64 a word the store does not
+        // reach from the base register stays as it is:
+        // `eliminateFrameIndex` would name a new register for its address.
+        if (MF.getTarget().getTargetTriple().isX86()) {
           TRI.eliminateFrameIndex(made, 0, at);
+          continue;
+        }
+        Register base;
+        const int64_t offset = TFI.getFrameIndexReference(MF, anchor, base).getFixed();
+        if (TRI.isFrameOffsetLegal(made, base, offset))
+          TRI.resolveFrameIndex(*made, base, offset);
+        else
+          made->eraseFromParent();
       }
       written = true;
     };
