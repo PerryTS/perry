@@ -1386,12 +1386,17 @@ fn gc_budgeted_poll(
 
     // "Nothing due" is the allocation point's question too, and is answered
     // the same way (#10698): from the watermark the last evaluation published,
-    // while none of its inputs has changed (an active cycle retires it). Asked
-    // before the guard, whose entry checkpoint samples the arena: a runtime
-    // poll (each regex capture copy, the microtask pump) paid that sample and
-    // the whole ladder, ~800 instructions, to learn nothing was due. A
-    // reentrant step still reports the skip below.
-    if !GC_BUDGETED_STEP_ACTIVE.with(Cell::get) && super::trigger_watermark::nothing_due() {
+    // while none of its inputs has changed (an active cycle retires it). Asked,
+    // as the ladder is, before the guard, whose entry checkpoint samples the
+    // arena: a poll that finds nothing due (each regex capture copy, the
+    // microtask pump) needs no sample but the one the ladder asks for.
+    if GC_BUDGETED_STEP_ACTIVE.with(Cell::get) {
+        super::instruments::note_budgeted_step_skip(
+            super::instruments::BudgetedStepSkip::Reentrant,
+        );
+        return BudgetedPoll::Stepped(gc_budgeted_skipped_result());
+    }
+    if super::trigger_watermark::nothing_due() {
         #[cfg(test)]
         super::trigger_watermark::verify_nothing_due();
         super::instruments::note_budgeted_step_skip(
@@ -1400,17 +1405,9 @@ fn gc_budgeted_poll(
         return BudgetedPoll::NothingDue;
     }
 
-    let Some(_guard) = BudgetedGcStepGuard::enter() else {
-        super::instruments::note_budgeted_step_skip(
-            super::instruments::BudgetedStepSkip::Reentrant,
-        );
-        return BudgetedPoll::Stepped(gc_budgeted_skipped_result());
-    };
-
     // The common host poll: no cycle, nothing due. Everything past this point
     // (starting and stepping a cycle) lives out of line, so that poll does not
-    // pay the multi-kilobyte frame the cycle machinery needs. `_guard` stays
-    // held across the call, exactly as when the code was inline.
+    // pay the multi-kilobyte frame the cycle machinery needs.
     let due = if gc_budgeted_cycle_active() {
         None
     } else {
@@ -1434,8 +1431,9 @@ fn gc_budgeted_poll(
         Some(due)
     };
     let opens = due.is_some();
+    let guard = BudgetedGcStepGuard::enter();
     let report = gc_budgeted_start_or_step(due, work_units, start_progress_kind, automatic);
-    drop(_guard);
+    drop(guard);
     // R-LIMIT-ASKED (a): a full this step opened asks its limit at the open.
     if opens && ask_open_full_limit(LimitAsk::Open) {
         return BudgetedPoll::Stepped(gc_budgeted_status_result());

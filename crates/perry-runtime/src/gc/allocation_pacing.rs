@@ -56,6 +56,26 @@ struct Lead {
     allocated: usize,
 }
 
+impl Debt {
+    /// The large-birth debt at which a burst arm may ask for a full.
+    fn burst_band(&self) -> usize {
+        LARGE_BAND_FLOOR
+            .max(self.live_after_full)
+            .saturating_mul(1 << self.burst_backoff)
+    }
+
+    /// The debt of the burst that total allocation owes. Nursery churn alone is paid
+    /// cheaply by minors, so it takes large births too.
+    fn burst_allocated_owed(&self) -> bool {
+        self.allocated >= self.burst_band() && self.large >= 4 * MIB
+    }
+
+    /// Has a burst arm its debt?
+    fn burst_owed(&self) -> bool {
+        self.burst_allocated_owed() || self.burst >= self.burst_band()
+    }
+}
+
 #[derive(Default)]
 struct Account(Cell<Debt>);
 
@@ -151,29 +171,30 @@ fn due_arm(
     burst_boundary: bool,
     lead: Lead,
 ) -> Option<(&'static str, usize)> {
-    // Off a boundary the arms read `published` alone.
-    if burst_boundary || sample_would_publish() {
+    // The arms read `published`, and at a boundary whether a burst is owed.
+    if sample_would_publish() || (burst_boundary && sample_would_owe_a_burst()) {
         sample_arena();
     } else if crate::pheap::verifying() {
-        let published = || ACCOUNT.with(|account| account.0.get().published);
-        let before = published();
+        let debt = || ACCOUNT.with(|account| account.0.get());
+        let before = debt().published;
         sample_arena();
         assert!(
-            published() == before,
+            debt().published == before,
             "pheap verify: (h) a sample that was left out would have published debt"
+        );
+        assert!(
+            !burst_boundary || !debt().burst_owed(),
+            "pheap verify: (h) a sample that was left out would have owed a burst"
         );
     }
     ACCOUNT.with(|account| {
         let mut debt = account.0.get();
         debt.allocated = debt.allocated.saturating_add(lead.allocated);
         debt.published = debt.published.saturating_add(lead.allocated);
-        let large_band = LARGE_BAND_FLOOR.max(debt.live_after_full);
+        let burst_band = debt.burst_band();
         let scale = 1usize << debt.backoff;
-        let burst_scale = 1usize << debt.burst_backoff;
         let pacing_owed = debt.published >= (128 * MIB).saturating_mul(scale);
-        let burst_owed = burst_boundary
-            && (debt.allocated >= large_band.saturating_mul(burst_scale)
-                || debt.burst >= large_band.saturating_mul(burst_scale));
+        let burst_owed = burst_boundary && debt.burst_owed();
         if !pacing_owed && !burst_owed {
             return None;
         }
@@ -208,20 +229,20 @@ fn due_arm(
         let burst_threshold = debt
             .live_after_full
             .saturating_sub(debt.burst_unpaid_at_full)
-            .saturating_add(large_band.saturating_mul(burst_scale));
+            .saturating_add(burst_band);
         if mature < burst_threshold {
             return None;
         }
-        if debt.allocated >= large_band.saturating_mul(burst_scale)
-            // Nursery churn alone is paid cheaply by minors. Shared
-            // pressure selects heaps that also grew substantial backing.
-            && debt.large >= 4 * MIB
-            && PROCESS_DEBT.load(Ordering::Relaxed).saturating_add(lead.allocated)
-                >= PROCESS_BYTES * burst_scale
+        // Shared pressure selects heaps that also grew substantial backing.
+        if debt.burst_allocated_owed()
+            && PROCESS_DEBT
+                .load(Ordering::Relaxed)
+                .saturating_add(lead.allocated)
+                >= (PROCESS_BYTES << debt.burst_backoff)
         {
             return Some(("burst-allocated", headroom(burst_threshold)));
         }
-        if debt.burst >= large_band.saturating_mul(burst_scale) {
+        if debt.burst >= burst_band {
             return Some(("burst-large", headroom(burst_threshold)));
         }
         None
@@ -530,14 +551,29 @@ pub(super) fn checkpoint() {
 /// the question that finds a batch of them charges them all.
 #[inline]
 fn sample_would_publish() -> bool {
-    let handed_out = if crate::pheap::sabotage_unsampled() {
-        0
-    } else {
-        crate::pheap::handed_out_bytes()
-    };
     let debt = ACCOUNT.with(|account| account.0.get());
     let owed = debt.allocated.saturating_sub(debt.published);
-    owed.saturating_add(handed_out.saturating_sub(debt.seen_arena)) >= PUBLISH_BYTES
+    owed.saturating_add(unsampled_at_most(&debt)) >= PUBLISH_BYTES
+}
+
+/// The same bound for the burst arms: could [`sample_arena`] now bring one of them
+/// to its debt? The large births are known exactly.
+#[inline]
+fn sample_would_owe_a_burst() -> bool {
+    let mut debt = ACCOUNT.with(|account| account.0.get());
+    let large = crate::pheap::born_large_bytes().saturating_sub(debt.seen_large);
+    debt.allocated = debt.allocated.saturating_add(unsampled_at_most(&debt));
+    debt.large = debt.large.saturating_add(large);
+    debt.burst = debt.burst.saturating_add(large);
+    debt.burst_owed()
+}
+
+/// The births no sample has charged yet, the open runs whole.
+fn unsampled_at_most(debt: &Debt) -> usize {
+    if crate::pheap::sabotage_unsampled() {
+        return 0;
+    }
+    crate::pheap::handed_out_bytes().saturating_sub(debt.seen_arena)
 }
 
 fn sample_arena() {
@@ -568,7 +604,6 @@ pub(crate) struct BurstBoundaryGuard(bool);
 
 impl BurstBoundaryGuard {
     pub(crate) fn enter() -> Self {
-        checkpoint();
         Self(BURST_BOUNDARY.with(|boundary| boundary.replace(true)))
     }
     /// Whether this thread is inside the outermost pump checkpoint.

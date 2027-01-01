@@ -1380,6 +1380,12 @@ pub(crate) fn handed_out_bytes() -> usize {
     heap().born
 }
 
+/// The share of large objects in [`born_bytes`]; one load.
+#[inline]
+pub(crate) fn born_large_bytes() -> usize {
+    heap().born_large
+}
+
 /// Unit tests of the pacer: the verifier on this thread, and its sabotage.
 #[cfg(test)]
 pub(crate) fn test_verify_pacing(unsampled: bool) {
