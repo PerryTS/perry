@@ -1495,12 +1495,14 @@ pub(crate) fn given_flag(options_value: f64) -> Option<f64> {
     given(b"flag").or_else(|| given(b"flags"))
 }
 
-/// Throws, as node's `stringToFlags`, for a flag `open` does not know.
+/// Throws, as node's `stringToFlags`, for a flag that is neither one of its
+/// strings nor an integer.
 pub(crate) fn require_open_flag(flag: f64) {
-    if js_string_value(flag).is_some_and(|text| !is_open_flag(&text)) {
-        crate::validators::throw_invalid_arg_value_inspected("flags", "is invalid", flag);
+    if crate::value::JSValue::from_bits(flag.to_bits()).is_number() {
+        crate::validators::validate_int32(flag, "flags", i32::MIN, i32::MAX);
+    } else if !js_string_value(flag).is_some_and(|text| is_open_flag(&text)) {
+        crate::validators::throw_invalid_arg_value_inspected("flags", "is invalid", flag)
     }
-    checked_flag(flag, "r");
 }
 
 /// The strings node's `stringToFlags` knows.
