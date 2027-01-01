@@ -44,13 +44,17 @@ wasm_export_call_shim!(js_wasm_export_call_0);
 two_operand_value_entry!(
     /// An attributed multiline invocation.
     js_path_basename_ext_value => super::js_path_basename_ext, f64, KEEP);
+counted_entry! {
+    js_string_concat_parts_2 = 2,
+}
 pub extern "C-unwind" fn js_literal_unwind() {}
 fn body() {
     assert_eq!(js_decoy, 0);
 }
 ''')
         expected = {"js_string_replace_regex_fn", "js_string_replace_all_regex_fn",
-                    "js_wasm_export_call_0", "js_path_basename_ext_value"}
+                    "js_wasm_export_call_0", "js_path_basename_ext_value",
+                    "js_string_concat_parts_2"}
         assert macro_generated_symbols((tmp,)) == expected
         assert runtime_symbols((tmp,)) == expected | {"js_literal_unwind"}
         # Removing a macro call removes its symbol; a hard-coded set of names

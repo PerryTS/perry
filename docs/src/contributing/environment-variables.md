@@ -391,6 +391,7 @@ row: the test that reads one says what it does.
 | `PERRY_INLINE_FRAMES_STATS` | `1` | Prints the size of the tables for inlined stack frames. |
 | `PERRY_LAYOUT_REPORT` | `1`, `2` (off) | Prints how the object layouts were chosen. |
 | `PERRY_OUTLINE_ENTRY_REPORT` | `1` | Prints how the top-level code of a module was split. |
+| `PERRY_OWNER_CHECK` | file | Writes each address that is still needed after a collection while nothing names its object. |
 | `PERRY_DEFINITE_INIT_TRACE` | `1` | Prints which variables are always set before they are read. |
 | `PERRY_TYPED_LOCALS_TRACE` | `1` | Prints which variables are always strings or numbers. |
 | `PERRY_STORE_ARM_DIAG` | `1` | Prints how each array write is compiled. |
@@ -433,6 +434,7 @@ row: the test that reads one says what it does.
 | `PERRY_DEFINITE_INIT_SABOTAGE` | names of checks, separated by commas | Skips checks of the types of variables that get their value once, to prove that a test finds it. |
 | `PERRY_FAMILY_SLOT_SABOTAGE` | `1` | Describes a layout wrongly, to prove that `PERRY_PROBE_VERIFY` finds it. |
 | `PERRY_INT_CMP_SABOTAGE` | `unsigned`, `bounds` | Compiles integer comparisons wrongly, to prove that a test finds it. |
+| `PERRY_OWNER_SABOTAGE` | `off` | Does not keep the object of an address named, to prove that `PERRY_OWNER_CHECK` finds it. |
 | `PERRY_RECEIVER_COLD_ARM_SABOTAGE` | name of a step, such as `handle` | Leaves a stale address after a rare branch, to prove that a test finds it. |
 | `PERRY_TA_HOLD_SABOTAGE` | `1` | Does not refresh a kept address after a call, to prove that a test finds it. |
 | `PERRY_TA_RESOLVE_SABOTAGE` | rule name | Breaks one rule of `PERRY_TA_RESOLVE`, to prove that a test finds it. |
