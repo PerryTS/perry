@@ -326,8 +326,8 @@ fn adopt_fd_option(owner: f64, options: f64) {
 /// runtime created for a pipe slot becomes a socket that owns it, as Node's
 /// `createSocket(handle, readable)` wraps the pipe handle. `options` carries
 /// `readable` (false for stdin). The descriptor is consumed on every outcome:
-/// it is the runtime's own, never a program fd number, so the `fd` option's
-/// fs-registry lookup does not apply.
+/// it is the runtime's own, never a program fd number. On unix it is a system
+/// descriptor, on Windows an entry of the fs registry.
 pub(crate) fn adopt_pipe(options: f64, descriptor: f64) -> f64 {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(initialize_socket(
@@ -336,17 +336,26 @@ pub(crate) fn adopt_pipe(options: f64, descriptor: f64) -> f64 {
         u64::MAX,
         None,
     ));
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
-        use std::os::fd::FromRawFd;
         // SAFETY: the runtime transfers an open descriptor it owns.
-        let pipe = unsafe { std::os::fd::OwnedFd::from_raw_fd(descriptor as i32) };
+        #[cfg(unix)]
+        let pipe = unsafe {
+            <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(descriptor as i32)
+        };
         let socket = link(owner.get());
         // SAFETY: The retained link belongs to this agent; projection checks family/open
         // lifecycle, and core access ends before allocation or JS.
         let result = unsafe {
             match p::socket_core(socket) {
+                #[cfg(unix)]
                 Ok(core) => Some(tl::link_adopt_stream(&mut *core, socket, pipe)),
+                #[cfg(windows)]
+                Ok(core) => Some(tl::link_adopt_descriptor(
+                    &mut *core,
+                    socket,
+                    descriptor as i32,
+                )),
                 Err(_) => None,
             }
         };
@@ -362,7 +371,7 @@ pub(crate) fn adopt_pipe(options: f64, descriptor: f64) -> f64 {
             None => {}
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = descriptor;
         let failure = error(

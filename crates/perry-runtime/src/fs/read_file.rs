@@ -18,7 +18,7 @@ fn with_source<T>(
                     .ok_or_else(|| FsReadFailure::read(ebadf_os_error()))?
                 {
                     FdEntry::Owned(file) => file,
-                    #[cfg(unix)]
+                    #[cfg(any(unix, windows))]
                     FdEntry::Adopted(file) => &mut **file,
                     FdEntry::Embedded(cursor) => {
                         let mut rest = Vec::new();
