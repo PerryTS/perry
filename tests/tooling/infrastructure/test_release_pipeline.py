@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -30,10 +31,10 @@ def llvm_step(name):
     return next(s['run'] for s in LLVM_STEPS if s['name'].startswith(name))
 
 
-def shell(script, *args, cwd=ROOT, env=None):
+def shell(script, *args, cwd=ROOT, env=None, timeout=10):
     return subprocess.run(['bash', '-euo', 'pipefail', '-c', script, 'test', *args],
                           cwd=cwd, env={**os.environ, **(env or {})},
-                          capture_output=True, text=True, timeout=10)
+                          capture_output=True, text=True, timeout=timeout)
 
 
 class ReleasePipeline(unittest.TestCase):
@@ -121,6 +122,7 @@ where.exe() { :; }
         check = './scripts/release/check_stdlib_runtime_build.sh '
         for job, name, calls in [
                 ('build', 'Build iOS cross-compile libraries', ['"target/$triple/prod"']),
+                ('build', 'Package the Apple cross bundles', ['"target/${{ matrix.target }}/prod"']),
                 ('build', 'Write GC effects sidecars', ['"$android"', '"$android" libperry_ui_android.a']),
                 ('build-cross', 'Build runtime + stdlib + UI',
                  ['"target/${{ matrix.target }}/prod"',
@@ -128,6 +130,74 @@ where.exe() { :; }
             with self.subTest(job=job, name=name):
                 self.assertEqual([line.split(check)[1].removesuffix(' ;;')
                                   for line in step(job, name).splitlines() if check in line], calls)
+
+    def test_one_macos_arm64_job_makes_every_apple_bundle(self):
+        # GitHub cancels a job that gets no macOS arm64 machine, and each such
+        # job is one more that a release can lose.
+        rows = [(job, row) for job in ('build', 'build-cross')
+                for row in JOBS[job]['strategy']['matrix']['include']]
+        arm64 = [name for name, job in JOBS.items() if job.get('runs-on') == 'macos-15']
+        arm64 += [(job, row['target']) for job, row in rows if row['os'] == 'macos-15']
+        self.assertEqual(arm64, [('build', 'aarch64-apple-darwin')])
+
+        bundles = []
+        for job, row in rows:
+            for s in JOBS[job]['steps']:
+                name = s.get('with', {}).get('name', '')
+                if not name.startswith('perry-cross-') or 'upload-artifact' not in s['uses']:
+                    continue
+                if {"runner.os == 'macOS'": not row['os'].startswith('macos'),
+                        "matrix.target == 'aarch64-apple-darwin'": row['target'] != 'aarch64-apple-darwin',
+                        None: False}[s.get('if')]:
+                    continue
+                bundles.append(name.replace('${{ matrix.target }}', row['target']))
+        self.assertEqual(sorted(bundles), ['perry-cross-' + target for target in (
+            'aarch64-apple-darwin', 'aarch64-apple-ios', 'aarch64-apple-ios-sim',
+            'aarch64-linux-android', 'aarch64-pc-windows-msvc', 'x86_64-apple-darwin',
+            'x86_64-linux-android', 'x86_64-pc-windows-msvc')])
+
+    def test_cross_bundle_holds_every_archive_or_fails(self):
+        script = (ROOT / 'scripts/release/stage_cross_bundle.sh').as_posix()
+        package = step('build', 'Package the Apple cross bundles')
+        package = package.replace('./scripts/release/stage_cross_bundle.sh', f'bash "{script}"')
+        package = package.replace('./scripts/release/check_stdlib_runtime_build.sh', 'echo CHECKED')
+        package = package.replace('${{ matrix.target }}', 'aarch64-apple-darwin')
+        triples = {'aarch64-apple-darwin': 'libperry_ui_macos.a', 'aarch64-apple-ios': 'libperry_ui_ios.a',
+                   'aarch64-apple-ios-sim': 'libperry_ui_ios.a'}
+        common = ['libperry_runtime.a', 'libperry_stdlib.a', 'libperry_runtime.a.gc-effects']
+        for lost in [None, *((t, lib) for t, ui in triples.items() for lib in [*common, ui])]:
+            with self.subTest(lost=lost), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'Cargo.toml').write_text('[workspace.package]\nversion = "1.2.3"\n')
+                for triple, ui in triples.items():
+                    libs = root / 'target' / triple / 'prod'
+                    libs.mkdir(parents=True)
+                    for lib in [*common, ui]:
+                        if lost != (triple, lib):
+                            (libs / lib).write_text(f'{triple} {lib}')
+                result = shell(package, cwd=root, env={'SOURCE_REVISION': SHA}, timeout=60)
+                if lost:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f'target/{lost[0]}/prod/{lost[1]} is missing', result.stdout)
+                    self.assertFalse((root / f'perry-cross-{lost[0]}.tar.gz').exists())
+                    continue
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('CHECKED target/aarch64-apple-darwin/prod', result.stdout)
+                for triple, ui in triples.items():
+                    archive = root / f'perry-cross-{triple}.tar.gz'
+                    self.assertEqual(Path(f'{archive}.sha256').read_text().replace('*', '').split(),
+                                     [hashlib.sha256(archive.read_bytes()).hexdigest(), archive.name])
+                    with tarfile.open(archive) as tar:
+                        if os.name != 'nt':
+                            self.assertEqual(tar.getmember('.').mode, 0o755)
+                        files = {Path(m.name).name: tar.extractfile(m).read() for m in tar if m.isfile()}
+                    manifest = json.loads(files.pop('manifest.json'))
+                    self.assertEqual(manifest, {
+                        'schema_version': 1, 'perry_version': '1.2.3', 'source_revision': SHA,
+                        'target_triple': triple,
+                        'files': [{'path': lib, 'sha256': hashlib.sha256(files[lib]).hexdigest(),
+                                   'size': len(files[lib])} for lib in [*common, ui]]})
+                    self.assertEqual(files, {lib: f'{triple} {lib}'.encode() for lib in [*common, ui]})
 
     def test_stdlib_runtime_check_refuses_a_runtime_without_a_function(self):
         runtime = '0 T _js_gc_init\n0 T _js_regexp_literal\n0 T _rust_private\n'

@@ -155,6 +155,8 @@ APT or winget. `npm run publish:nightly` makes one from your branch, which must 
 ### Nightly jobs without a runner
 
 GitHub cancels a job that gets no machine in about 15 minutes, and that fails the nightly.
+macOS arm64 machines are the scarce ones, so one job alone asks for one: the `aarch64-apple-darwin`
+leg of `build`, which also packages the macOS arm64 and iOS cross bundles.
 `release-retry.yml` then repeats the failed jobs, up to three attempts, if this was the only reason.
 It does nothing when a job failed for another reason, a person cancelled the run, a newer nightly
 exists, or a job that publishes already ran. It never repeats a stable release. To see what it would
