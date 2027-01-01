@@ -1,0 +1,1 @@
+Large functions that walk arrays compile faster again: the machine pass that empties the dead words of a finished walk reads each instruction once, and not in every round of its data flow. One function-heavy program went from 310 to 93 billion instructions to compile. The machine code is the same.
