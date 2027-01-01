@@ -38,7 +38,7 @@ fn compile(dir: &Path, tmp: &Path, trace: bool) {
         .arg(dir.join("main.o"))
         .arg("--no-link")
         .arg("--no-cache")
-        .env("TMPDIR", tmp)
+        .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, tmp)))
         .env("PERRY_NO_AUTO_OPTIMIZE", "1")
         .env_remove("PERRY_LLVM_KEEP_IR")
         .env_remove("PERRY_NATIVE_REPS")

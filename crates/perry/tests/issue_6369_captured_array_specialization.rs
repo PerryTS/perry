@@ -117,7 +117,8 @@ fn compile(salt: &str, keep_ir: bool) -> (tempfile::TempDir, PathBuf, String) {
         .arg("-o")
         .arg(&output);
     if keep_ir {
-        cmd.env("PERRY_LLVM_KEEP_IR", "1");
+        cmd.env("PERRY_LLVM_KEEP_IR", "1")
+            .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, dir.path())));
     }
     let compile = cmd.output().expect("run perry compile");
     assert!(

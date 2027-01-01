@@ -30,6 +30,8 @@ fn compile_failing_units(units: &str) -> String {
         .env("PERRY_CODEGEN_UNITS", units)
         // Every LLVM unit fails.
         .env("PERRY_CODEGEN_UNIT_SABOTAGE", "fail")
+        // The first failure keeps its LLVM files.
+        .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, dir.path())))
         .output()
         .unwrap();
     assert!(!output.status.success(), "no unit compiles");
