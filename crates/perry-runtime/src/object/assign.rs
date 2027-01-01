@@ -61,7 +61,7 @@ pub(super) unsafe fn object_assign_set_string_key(
     // decoding below: a primitive/array/proxy source is enumerated correctly,
     // and a nullish source is skipped per spec instead of throwing.
     if !target_is_array && crate::process::is_process_env_ptr(target as usize) {
-        crate::process::js_setenv(key_ptr, value_f64);
+        crate::process::set_environment(key_ptr, value_f64);
         return;
     }
     if !define {

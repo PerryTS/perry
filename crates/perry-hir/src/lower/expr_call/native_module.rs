@@ -458,7 +458,12 @@ pub(in crate::lower) fn written_module_namespace_member(
     {
         return None;
     }
-    Some(Expr::Call {
+    Some(esm_export_cell(module, name))
+}
+
+/// The value of an export of a builtin module as an ES import sees it.
+pub(in crate::lower) fn esm_export_cell(module: &str, name: &str) -> Expr {
+    Expr::Call {
         callee: Box::new(Expr::ExternFuncRef {
             name: "js_native_module_named_esm_export_value".to_string(),
             param_types: vec![Type::String, Type::String],
@@ -472,7 +477,7 @@ pub(in crate::lower) fn written_module_namespace_member(
         byte_offset: 0,
         byte_end: 0,
         callee_text: None,
-    })
+    }
 }
 
 /// The module and member path of a namespace value the native arms treat as a

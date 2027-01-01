@@ -87,7 +87,9 @@ mod module_static;
 pub(crate) use module_static::math_intrinsic;
 mod name_fold;
 mod native_module;
-pub(super) use native_module::{written_module_namespace_member, written_node_member_callee};
+pub(super) use native_module::{
+    esm_export_cell, written_module_namespace_member, written_node_member_callee,
+};
 mod native_module_spread_tests;
 
 /// Does this call pass any argument with `...`?

@@ -618,6 +618,9 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                 "stdin" => return Ok(Expr::ProcessStdin),
                 "stdout" => return Ok(Expr::ProcessStdout),
                 "stderr" => return Ok(Expr::ProcessStderr),
+                "env" if ctx.native_namespace_imports.contains(obj_name) => {
+                    return Ok(super::expr_call::esm_export_cell("process", "env"));
+                }
                 "env" => return Ok(Expr::ProcessEnv),
                 // #1349: process.execArgv is the array of runtime CLI
                 // flags the interpreter was started with (`["--inspect",
