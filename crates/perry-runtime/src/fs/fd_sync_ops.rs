@@ -362,7 +362,13 @@ pub(crate) fn fstat_stats_value(fd: i32, bigint: bool) -> Result<f64, crate::err
                     )
                 })
             }
-            Err(_) => Err(crate::fs::validate::ebadf_error("fstat")),
+            Err(_) => {
+                #[cfg(windows)]
+                if super::fd_ops::is_null_device(file) {
+                    return Ok(crate::fs::stats::null_device_stats(bigint));
+                }
+                Err(crate::fs::validate::ebadf_error("fstat"))
+            }
         }
     })
 }

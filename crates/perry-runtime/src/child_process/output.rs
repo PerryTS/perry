@@ -162,6 +162,12 @@ pub(crate) fn cp_io_error_code(e: &std::io::Error) -> &'static str {
     crate::io_error::io_error_code(e)
 }
 
+/// Why an embedding host refused a spawn; an error of the system has only its code.
+pub(crate) fn cp_refusal_reason(e: &std::io::Error) -> Option<String> {
+    (e.kind() == std::io::ErrorKind::Unsupported && e.raw_os_error().is_none())
+        .then(|| e.to_string())
+}
+
 /// Node's `errno` for a failure `code`: the number libuv gives that code
 /// (negative), from the same table that names the code.
 pub(crate) fn cp_errno_number(_code: &str) -> f64 {
@@ -277,8 +283,9 @@ pub(crate) fn cp_make_launch_error(
 
 /// Node's `ChildProcess.spawn` throws a failure that is not about the program:
 /// a descriptor of `stdio` that is not open, a batch file without a shell.
-pub(crate) fn cp_throw_refused_launch(code: &str) {
-    if !matches!(code, "EBADF" | "EINVAL") {
+pub(crate) fn cp_throw_refused_launch(error: &std::io::Error) {
+    let code = cp_io_error_code(error);
+    if !matches!(code, "EBADF" | "EINVAL" | "ENOTSUP") || cp_refusal_reason(error).is_some() {
         return;
     }
     let error = cp_make_error(
@@ -411,7 +418,14 @@ pub(crate) fn cp_exec_callback_error(run: &CpRun, killed: bool, exceeded: &str, 
 
 /// The error Node throws from a failed execSync/execFileSync — carries
 /// `status`/`signal`/`pid`/`output`/`stdout`/`stderr`/`cmd`. #1938.
-pub(crate) fn cp_sync_error(run: &CpRun, cmd: &str, stdout: f64, stderr: f64, output: f64) -> f64 {
+/// `cmd` is the command with its arguments, `file` the program that ran.
+pub(crate) fn cp_sync_error(
+    run: &CpRun,
+    (cmd, file): (&str, &str),
+    stdout: f64,
+    stderr: f64,
+    output: f64,
+) -> f64 {
     use CpErrField::{Str, Value};
     // The error allocates and may collect: the outputs are rooted from entry;
     // the signal and code strings are made by the error builder at their stores.
@@ -431,16 +445,14 @@ pub(crate) fn cp_sync_error(run: &CpRun, cmd: &str, stdout: f64, stderr: f64, ou
         None => TAG_NULL_F64,
     };
     let output = scope.root_nanbox_f64(output);
-    if let Some(run_error) = run.run_error {
-        let code = run_error.code();
-        let syscall = format!("spawnSync {cmd}");
-        let message = format!("{syscall} {code}");
+    if let Some((code, syscall, message)) = run.error_text(file) {
         let err = cp_make_error(
             &message,
             &[
                 ("code", Str(code)),
                 ("errno", Value(cp_errno_number(code))),
                 ("syscall", Str(&syscall)),
+                ("path", Str(file)),
                 ("status", Value(status)),
                 ("signal", signal),
                 ("output", Value(output.get_nanbox_f64())),
@@ -454,13 +466,10 @@ pub(crate) fn cp_sync_error(run: &CpRun, cmd: &str, stdout: f64, stderr: f64, ou
     // Node's execSync/execFileSync error enumerates exactly
     // status/signal/output/pid/stdout/stderr (no `cmd` own prop — that is on the
     // async exec callback error). The command is still surfaced in `message`.
-    let message = match &run.spawn_error {
-        Some((code, _)) => format!("Command failed: {cmd} {code}"),
-        None => format!("Command failed: {cmd}"),
-    };
+    let message = format!("Command failed: {cmd}");
     // Field order matches Node's insertion order (status, signal, output, pid,
     // stdout, stderr) so `Object.keys(err)` is byte-identical.
-    let mut fields = vec![
+    let fields = [
         ("status", Value(status)),
         ("signal", signal),
         ("output", Value(output.get_nanbox_f64())),
@@ -468,9 +477,6 @@ pub(crate) fn cp_sync_error(run: &CpRun, cmd: &str, stdout: f64, stderr: f64, ou
         ("stdout", Value(stdout.get_nanbox_f64())),
         ("stderr", Value(stderr.get_nanbox_f64())),
     ];
-    if let Some((code, _)) = &run.spawn_error {
-        fields.push(("code", Str(code)));
-    }
     cp_make_error(&message, &fields)
 }
 

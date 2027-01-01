@@ -14,7 +14,7 @@ use crate::value::JSValue;
 
 use super::{
     CP_SIGTERM, CpExit, CpStdio, cp_decode_status, cp_get_field, cp_io_error_code, cp_object_ptr,
-    cp_read_kill_signal, cp_read_stdio, cp_stdio_slots, cp_value_to_bytes,
+    cp_read_kill_signal, cp_read_stdio, cp_refusal_reason, cp_stdio_slots, cp_value_to_bytes,
 };
 
 const CP_DEFAULT_MAX_BUFFER: usize = 1024 * 1024;
@@ -233,8 +233,9 @@ pub(crate) struct CpRun {
     pub(super) code: Option<i32>,
     pub(super) signal: Option<i32>,
     pub(super) pid: Option<u32>,
-    /// `Some((code, message))` when the child could not be spawned at all.
-    pub(super) spawn_error: Option<(&'static str, String)>,
+    /// `Some((code, reason))` when the child could not be spawned at all. Only a
+    /// spawn an embedding host refused has a reason beside its code.
+    pub(super) spawn_error: Option<(&'static str, Option<String>)>,
     /// `Some` for deterministic buffered execution failures after spawn.
     pub(super) run_error: Option<CpRunError>,
 }
@@ -242,6 +243,22 @@ pub(crate) struct CpRun {
 impl CpRun {
     pub(super) fn success(&self) -> bool {
         self.spawn_error.is_none() && self.run_error.is_none() && self.code == Some(0)
+    }
+
+    /// The code, the syscall and the message of the `error` Node makes for a run of
+    /// `file` that did not start or that we ended.
+    pub(super) fn error_text(&self, file: &str) -> Option<(&'static str, String, String)> {
+        let (code, reason) = match (&self.spawn_error, self.run_error) {
+            (Some((code, reason)), _) => (*code, reason.as_deref()),
+            (None, Some(run_error)) => (run_error.code(), None),
+            (None, None) => return None,
+        };
+        let syscall = format!("spawnSync {file}");
+        let message = match reason {
+            Some(reason) => format!("{syscall} {code}: {reason}"),
+            None => format!("{syscall} {code}"),
+        };
+        Some((code, syscall, message))
     }
 }
 
@@ -382,7 +399,7 @@ pub(super) fn cp_run_to_completion(mut command: Command, options: &CpRunOptions)
                     code: None,
                     signal: None,
                     pid: Some(pid),
-                    spawn_error: Some((cp_io_error_code(&e), e.to_string())),
+                    spawn_error: Some((cp_io_error_code(&e), cp_refusal_reason(&e))),
                     run_error: None,
                 },
             }
@@ -396,7 +413,7 @@ pub(super) fn cp_run_to_completion(mut command: Command, options: &CpRunOptions)
             code: None,
             signal: None,
             pid: None,
-            spawn_error: Some((cp_io_error_code(&e), e.to_string())),
+            spawn_error: Some((cp_io_error_code(&e), cp_refusal_reason(&e))),
             run_error: None,
         },
     }

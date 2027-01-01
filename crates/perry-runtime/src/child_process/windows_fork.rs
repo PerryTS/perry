@@ -19,8 +19,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_INVALID_HANDLE, ERROR_IO_PENDING,
-    ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, HANDLE_FLAG_INHERIT,
-    INVALID_HANDLE_VALUE, SetHandleInformation,
+    ERROR_NOT_SUPPORTED, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE,
+    HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -241,11 +241,9 @@ impl Slots {
 
 fn open_slots(stdio: &[CpStdio], ipc_fd: Option<usize>) -> io::Result<Slots> {
     let count = stdio.len().max(ipc_fd.map_or(3, |fd| fd + 1)).max(3);
+    // The limit and the error of libuv.
     if count > u8::MAX as usize {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Windows child stdio supports at most 255 descriptors",
-        ));
+        return Err(io::Error::from_raw_os_error(ERROR_NOT_SUPPORTED as i32));
     }
     let mut slots = Slots {
         children: Vec::with_capacity(count),

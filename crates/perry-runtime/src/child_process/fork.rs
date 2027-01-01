@@ -270,7 +270,7 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
     if let Err((error, pipes)) = launch {
         // Spawn failure: emit a deferred `error`, leave `connected` false.
         let code = cp_io_error_code(&error);
-        super::cp_throw_refused_launch(code);
+        super::cp_throw_refused_launch(&error);
         let syscall = format!("spawn {exec_path}");
         let err = cp_make_launch_error(
             &format!("{syscall} {code}"),

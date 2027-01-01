@@ -171,11 +171,21 @@ fn ensure_stats_date_accessors_registered() {
 }
 
 /// What the metadata of Windows does not have: only an open handle tells it.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FileLinks {
     pub(crate) nlink: f64,
     dev: u64,
     ino: u64,
+    rdev: u64,
+    blksize: u64,
+    blocks: u64,
+}
+
+/// What `fs.watchFile` compares: like libuv, not the blocks.
+impl PartialEq for FileLinks {
+    fn eq(&self, other: &Self) -> bool {
+        (self.nlink, self.dev, self.ino) == (other.nlink, other.dev, other.ino)
+    }
 }
 
 impl FileLinks {
@@ -183,7 +193,53 @@ impl FileLinks {
         nlink: 1.0,
         dev: 0,
         ino: 0,
+        rdev: 0,
+        blksize: 0,
+        blocks: 0,
     };
+    /// A file of Windows; libuv gives every one this block size.
+    #[cfg(windows)]
+    const WINDOWS: Self = Self {
+        blksize: 4096,
+        ..Self::ONE
+    };
+}
+
+#[cfg(windows)]
+pub(super) const FILE_DEVICE_NULL: u32 = 0x15;
+
+/// The `Stats` libuv makes for the null device.
+#[cfg(windows)]
+pub(crate) fn null_device_stats(bigint: bool) -> f64 {
+    let links = FileLinks {
+        rdev: u64::from(FILE_DEVICE_NULL) << 16,
+        ..FileLinks::WINDOWS
+    };
+    let fields = StatFields {
+        is_file: false,
+        is_dir: false,
+        is_symlink: false,
+        size: 0,
+        mode: 0o020666,
+        uid: 0.0,
+        gid: 0.0,
+        links,
+        atime_ms: 0.0,
+        mtime_ms: 0.0,
+        ctime_ms: 0.0,
+        birthtime_ms: 0.0,
+    };
+    unsafe { build_stats_object(fields, bigint, None) }
+}
+
+/// Does `path`, whose metadata failed with `err`, name the null device?
+#[cfg(windows)]
+pub(super) fn is_null_device_path(path: &str, err: &std::io::Error) -> bool {
+    use windows_sys::Win32::Foundation::ERROR_INVALID_FUNCTION;
+    // Only a device gives this error: no other path is opened again.
+    err.raw_os_error() == Some(ERROR_INVALID_FUNCTION as i32)
+        && fs::File::open(crate::agent_state::os_path_str(path))
+            .is_ok_and(|file| super::fd_ops::is_null_device(&file))
 }
 
 /// The fields a stat reports.
@@ -220,9 +276,18 @@ pub(crate) unsafe fn build_stats_object(
     bigint: bool,
     meta_extra: Option<&fs::Metadata>,
 ) -> f64 {
-    let (dev, rdev, blksize, ino, blocks) = metadata_node_extra_fields(meta_extra, links);
+    let FileLinks {
+        dev,
+        rdev,
+        blksize,
+        ino,
+        blocks,
+        ..
+    } = links;
     let (is_block_device, is_character_device, is_fifo, is_socket) =
         metadata_special_file_predicates(meta_extra);
+    // The null device is the only device that gets here on Windows.
+    let is_character_device = is_character_device || cfg!(windows) && rdev != 0;
     // Real nanosecond timestamps when we have a Metadata in hand; otherwise
     // fall back to the millisecond × 1e6 approximation below.
     let times_ns = meta_extra.map(metadata_times_ns);
@@ -409,17 +474,31 @@ pub(crate) fn file_links(file: &fs::File, meta: &fs::Metadata) -> FileLinks {
     {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Storage::FileSystem::{
-            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+            BY_HANDLE_FILE_INFORMATION, FILE_STANDARD_INFO, FileStandardInfo,
+            GetFileInformationByHandle, GetFileInformationByHandleEx,
         };
         let _ = meta;
+        let mut standard = FILE_STANDARD_INFO::default();
+        // SAFETY: the handle is open for the whole call and `standard` is writable for its size.
+        let known = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileStandardInfo,
+                (&raw mut standard).cast(),
+                std::mem::size_of::<FILE_STANDARD_INFO>() as u32,
+            )
+        } != 0;
+        let allocated = if known { standard.AllocationSize } else { 0 };
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
         // SAFETY: the handle is open for the whole call and `info` is writable.
         match unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } {
-            0 => FileLinks::ONE,
+            0 => FileLinks::WINDOWS,
             _ => FileLinks {
                 nlink: f64::from(info.nNumberOfLinks),
                 dev: u64::from(info.dwVolumeSerialNumber),
                 ino: u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
+                blocks: allocated as u64 / 512,
+                ..FileLinks::WINDOWS
             },
         }
     }
@@ -437,8 +516,16 @@ fn metadata_links(meta: &fs::Metadata) -> FileLinks {
         nlink: meta.nlink() as f64,
         dev: meta.dev(),
         ino: meta.ino(),
+        rdev: meta.rdev(),
+        blksize: meta.blksize(),
+        blocks: meta.blocks(),
     };
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        FileLinks::WINDOWS
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = meta;
         FileLinks::ONE
@@ -483,25 +570,6 @@ pub(crate) fn metadata_and_links(
     };
     let links = metadata_links(&meta);
     Ok((meta, links))
-}
-
-/// `dev`, `rdev`, `blksize`, `ino` and `blocks`.
-fn metadata_node_extra_fields(
-    meta: Option<&fs::Metadata>,
-    links: FileLinks,
-) -> (u64, u64, u64, u64, u64) {
-    #[cfg(unix)]
-    if let Some(meta) = meta {
-        return (
-            links.dev,
-            meta.rdev(),
-            meta.blksize(),
-            links.ino,
-            meta.blocks(),
-        );
-    }
-    let _ = meta;
-    (links.dev, 0, 0, links.ino, 0)
 }
 
 fn metadata_special_file_predicates(meta: Option<&fs::Metadata>) -> (bool, bool, bool, bool) {
@@ -659,6 +727,10 @@ pub extern "C" fn js_fs_stat_sync_options(path_value: f64, options_value: f64) -
                 )
             }
             Err(err) => {
+                #[cfg(windows)]
+                if is_null_device_path(&path_str, &err) {
+                    return null_device_stats(bigint);
+                }
                 if stat_missing_returns_undefined(options_value, &err) {
                     return f64::from_bits(crate::value::TAG_UNDEFINED);
                 }
@@ -739,6 +811,10 @@ pub extern "C" fn js_fs_lstat_sync_options(path_value: f64, options_value: f64) 
                 )
             }
             Err(err) => {
+                #[cfg(windows)]
+                if is_null_device_path(&path_str, &err) {
+                    return null_device_stats(bigint);
+                }
                 if stat_missing_returns_undefined(options_value, &err) {
                     return f64::from_bits(crate::value::TAG_UNDEFINED);
                 }

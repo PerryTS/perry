@@ -244,11 +244,19 @@ fn cp_stdio_kind(value: f64, fd_index: usize) -> CpStdio {
     }
 }
 
+/// The indices of the stdio array that are slots: Node skips the empty elements,
+/// so the entry after one takes its number.
+fn cp_stdio_entries(arr: *const crate::array::ArrayHeader) -> Vec<u32> {
+    (0..crate::array::js_array_length(arr))
+        // SAFETY: `arr` is the live array the length was read from.
+        .filter(|&i| unsafe { crate::array::array_has_own_index(arr, i) })
+        .collect()
+}
+
 /// The number of stdio slots the options ask for, at least three.
 pub(crate) fn cp_stdio_slots(opts_val: f64) -> usize {
-    cp_array_ptr(cp_get_field(opts_val, b"stdio")).map_or(3, |arr| {
-        (crate::array::js_array_length(arr) as usize).max(3)
-    })
+    cp_array_ptr(cp_get_field(opts_val, b"stdio"))
+        .map_or(3, |arr| cp_stdio_entries(arr).len().max(3))
 }
 
 /// Read the deterministic live-stdio subset: `pipe` (default), `ignore`,
@@ -262,12 +270,12 @@ pub(crate) fn cp_read_stdio(opts_val: f64, fds: usize) -> Vec<CpStdio> {
 
     let stdio = cp_get_field(opts_val, b"stdio");
     if let Some(arr) = cp_array_ptr(stdio) {
-        let n = crate::array::js_array_length(arr).min(fds as u32);
+        let entries = cp_stdio_entries(arr);
         let scope = crate::gc::RuntimeHandleScope::new();
         let arr = scope.root_raw_const_ptr(arr);
-        for i in 0..n {
+        for (fd, (slot, i)) in out.iter_mut().zip(entries).enumerate() {
             let entry = arr.with_const_ptr(|arr| crate::array::js_array_get_f64(arr, i));
-            out[i as usize] = cp_stdio_kind(entry, i as usize);
+            *slot = cp_stdio_kind(entry, fd);
         }
         return out;
     }

@@ -1,6 +1,6 @@
 // A pipe in slot 3 or later of a synchronous call is read into `output`, and
 // counts for `maxBuffer`.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +28,32 @@ try {
   console.log("execFileSync", error.status, error.output.length, String(error.output[3]));
 }
 const bad = spawnSync("node", ["-e", "0"], { stdio: ["ignore", "pipe", "pipe", 987_654] });
-console.log("closed descriptor", bad.status, (bad.error as any)?.code, (bad.error as any)?.errno < 0);
+const told = (error: any) => [error?.code, error?.errno, error?.syscall, error?.path, error?.message].join(" | ");
+console.log("closed descriptor", bad.status, told(bad.error));
+console.log("maxBuffer error", told(full.error));
+try {
+  execFileSync("node", ["-e", "0"], { stdio: ["ignore", "pipe", "pipe", 987_654] });
+} catch (error) {
+  console.log("execFileSync closed descriptor", told(error));
+}
+
+// An empty element of the array is no slot.
+const gaps: any[] = ["ignore", "pipe", "pipe", "pipe"];
+gaps[5] = "pipe";
+console.log("gaps", spawnSync("node", ["-e", "0"], { stdio: gaps }).output.length);
+
+// Windows has room for 255 descriptors.
+if (process.platform === "win32") {
+  for (const count of [255, 256]) {
+    const many: any[] = Array.from({ length: count }, () => "ignore");
+    const run = spawnSync("node", ["-e", "0"], { stdio: many });
+    console.log(count, "slots", run.status, run.output?.length, told(run.error));
+    try {
+      spawn("node", ["-e", "0"], { stdio: many }).on("exit", (code) => console.log(count, "slots exit", code));
+    } catch (error) {
+      console.log(count, "slots throw", told(error));
+    }
+  }
+}
 closeSync(five);
 rmSync(dir, { recursive: true, force: true });
