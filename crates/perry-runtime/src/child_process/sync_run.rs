@@ -4,22 +4,21 @@ use std::io::{Read, Write};
 #[cfg(not(windows))]
 use std::process::Child;
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Sender};
-use std::thread::JoinHandle;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::value::JSValue;
 
 use super::{
     CP_SIGTERM, CpExit, CpStdio, cp_decode_status, cp_get_field, cp_io_error_code, cp_object_ptr,
-    cp_read_kill_signal, cp_read_stdio, cp_stdio_slots, cp_value_to_bytes,
+    cp_read_kill_signal, cp_read_stdio, cp_refusal_reason, cp_stdio_slots, cp_value_to_bytes,
 };
 
 const CP_DEFAULT_MAX_BUFFER: usize = 1024 * 1024;
 
 /// Options that affect buffered sync execution after the `Command` is built.
 pub(crate) struct CpRunOptions {
-    input: Option<Vec<u8>>,
+    input: Option<Arc<Vec<u8>>>,
     timeout: Option<Duration>,
     kill_signal: i32,
     pub(super) max_buffer: usize,
@@ -126,7 +125,7 @@ pub(super) fn cp_read_run_options(opts_val: f64) -> CpRunOptions {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts_val);
     if let Some(input) = cp_read_input_bytes(cp_get_field(opts_val, b"input")) {
-        options.input = Some(input);
+        options.input = Some(Arc::new(input));
     }
 
     cp_read_timing_and_buffer_options(opts.get_nanbox_f64(), &mut options);
@@ -226,11 +225,14 @@ pub(crate) struct CpRun {
     pub(super) stderr: Vec<u8>,
     pub(super) stdout_piped: bool,
     pub(super) stderr_piped: bool,
+    /// What was read from each slot above stderr; `None` for one without a pipe.
+    pub(super) extra: Vec<Option<Vec<u8>>>,
     pub(super) code: Option<i32>,
     pub(super) signal: Option<i32>,
     pub(super) pid: Option<u32>,
-    /// `Some((code, message))` when the child could not be spawned at all.
-    pub(super) spawn_error: Option<(&'static str, String)>,
+    /// `Some((code, reason))` when the child could not be spawned at all. Only a
+    /// spawn an embedding host refused has a reason beside its code.
+    pub(super) spawn_error: Option<(&'static str, Option<String>)>,
     /// `Some` for deterministic buffered execution failures after spawn.
     pub(super) run_error: Option<CpRunError>,
 }
@@ -238,6 +240,22 @@ pub(crate) struct CpRun {
 impl CpRun {
     pub(super) fn success(&self) -> bool {
         self.spawn_error.is_none() && self.run_error.is_none() && self.code == Some(0)
+    }
+
+    /// The code, the syscall and the message of the `error` Node makes for a run of
+    /// `file` that did not start or that we ended.
+    pub(super) fn error_text(&self, file: &str) -> Option<(&'static str, String, String)> {
+        let (code, reason) = match (&self.spawn_error, self.run_error) {
+            (Some((code, reason)), _) => (*code, reason.as_deref()),
+            (None, Some(run_error)) => (run_error.code(), None),
+            (None, None) => return None,
+        };
+        let syscall = format!("spawnSync {file}");
+        let message = match reason {
+            Some(reason) => format!("{syscall} {code}: {reason}"),
+            None => format!("{syscall} {code}"),
+        };
+        Some((code, syscall, message))
     }
 }
 
@@ -248,94 +266,104 @@ pub(super) fn cp_run_to_completion(mut command: Command, options: &CpRunOptions)
     let stdin_piped = matches!(options.stdio[0], CpStdio::Pipe) && options.input.is_some();
     let stdout_piped = matches!(options.stdio[1], CpStdio::Pipe);
     let stderr_piped = matches!(options.stdio[2], CpStdio::Pipe);
-    command.stdin(match options.stdio[0] {
-        CpStdio::Pipe if options.input.is_some() => Stdio::piped(),
-        CpStdio::Pipe | CpStdio::Ignore => Stdio::null(),
-        CpStdio::Inherit => Stdio::inherit(),
-        CpStdio::Fd(fd) => super::cp_stdio_from_fd(fd),
-    });
-    command.stdout(match options.stdio[1] {
-        CpStdio::Pipe => Stdio::piped(),
-        CpStdio::Ignore => Stdio::null(),
-        CpStdio::Inherit => Stdio::inherit(),
-        CpStdio::Fd(fd) => super::cp_stdio_from_fd(fd),
-    });
-    command.stderr(match options.stdio[2] {
-        CpStdio::Pipe => Stdio::piped(),
-        CpStdio::Ignore => Stdio::null(),
-        CpStdio::Inherit => Stdio::inherit(),
-        CpStdio::Fd(fd) => super::cp_stdio_from_fd(fd),
-    });
-    #[cfg(unix)]
-    let extra = {
-        // shortcut: the child gets no descriptor for a pipe slot; connect it
-        // when `output` has more than three slots.
-        let unread = |kind: &CpStdio| match kind {
-            CpStdio::Pipe => CpStdio::Ignore,
-            kind => *kind,
+    let mut standard = Ok(());
+    for fd in 0..3 {
+        let stdio = match options.stdio[fd] {
+            CpStdio::Pipe if fd > 0 || stdin_piped => Stdio::piped(),
+            CpStdio::Pipe | CpStdio::Ignore => Stdio::null(),
+            CpStdio::Inherit => Stdio::inherit(),
+            CpStdio::Fd(source) => super::cp_stdio_from_fd(source).unwrap_or_else(|error| {
+                standard = Err(error);
+                Stdio::null()
+            }),
         };
-        let stdio: Vec<_> = options.stdio.iter().map(unread).collect();
-        super::options::cp_apply_extra_stdio(&mut command, &stdio).map(drop)
-    };
+        match fd {
+            0 => command.stdin(stdio),
+            1 => command.stdout(stdio),
+            _ => command.stderr(stdio),
+        };
+    }
+    #[cfg(unix)]
+    let extra =
+        standard.and_then(|()| super::options::cp_apply_extra_stdio(&mut command, &options.stdio));
     #[cfg(not(any(unix, windows)))]
-    let extra = Ok(());
+    let extra = standard.map(|()| Vec::<(usize, super::options::CpParentPipe)>::new());
     #[cfg(not(windows))]
-    let launch = extra
-        .and_then(|()| {
-            let program = command.get_program().to_string_lossy();
-            crate::agent_state::spawn::refuse_unclaimed_self(&program)
-        })
-        .and_then(|()| super::default_signals::spawn(&mut command));
+    let launch = extra.and_then(|extra| {
+        let program = command.get_program().to_string_lossy();
+        crate::agent_state::spawn::refuse_unclaimed_self(&program)?;
+        let child = super::default_signals::spawn(&mut command)?;
+        Ok((child, extra))
+    });
     #[cfg(windows)]
     let launch = {
-        let mut stdio = options.stdio[..3].to_vec();
+        let mut stdio = options.stdio.clone();
         if !stdin_piped && matches!(stdio[0], CpStdio::Pipe) {
             stdio[0] = CpStdio::Ignore;
         }
-        super::windows_child::spawn(
-            &mut command,
-            &stdio,
-            options.argv0.as_deref(),
-            options.clear_environment,
-            options.detached,
-        )
+        standard
+            .and_then(|()| {
+                super::windows_child::spawn(
+                    &mut command,
+                    &stdio,
+                    options.argv0.as_deref(),
+                    options.clear_environment,
+                    options.detached,
+                )
+            })
+            .map(|mut child| {
+                let extra = std::mem::take(&mut child.extra);
+                (child, extra)
+            })
     };
+    // It holds the child's ends of the extra pipes, which would never end.
+    drop(command);
     match launch {
-        Ok(mut child) => {
+        Ok((mut child, extra)) => {
             let pid = child.id();
-            let (limit_tx, limit_rx) = mpsc::channel();
-            let stdout_reader =
-                cp_read_piped_output(child.stdout.take(), options, pid, limit_tx.clone());
-            let stderr_reader = cp_read_piped_output(child.stderr.take(), options, pid, limit_tx);
-            if stdin_piped
-                && let (Some(input), Some(mut stdin)) = (&options.input, child.stdin.take())
-            {
-                let _ = stdin.write_all(input);
+            let stdin = child.stdin.take();
+            let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+            let run = Arc::new(SyncRun::new(child, options));
+            // Before the pipes that can end the call: the child may fill one first.
+            if let (Some(input), Some(mut stdin)) = (&options.input, stdin) {
+                let input = input.clone();
+                run.spawn_pipe_thread(move |_| {
+                    let _ = stdin.write_all(&input);
+                });
             }
-            drop(child.stdin.take());
+            if let Some(stdout) = stdout {
+                run.read_pipe(1, stdout);
+            }
+            if let Some(stderr) = stderr {
+                run.read_pipe(2, stderr);
+            }
+            for (slot, pipe) in extra {
+                run.read_pipe(slot, std::fs::File::from(pipe));
+            }
 
-            let mut run_error = None;
-            match cp_wait_for_buffered_child(&mut child, options, &limit_rx, &mut run_error) {
-                Ok(status) => {
-                    let stdout = cp_join_piped_output(stdout_reader);
-                    let stderr = cp_join_piped_output(stderr_reader);
+            match run.wait(options.timeout) {
+                Ok((status, mut ended)) => {
+                    let mut outputs = std::mem::take(&mut ended.outputs).into_iter().skip(1);
+                    let stdout = outputs.next().unwrap_or_default();
+                    let stderr = outputs.next().unwrap_or_default();
+                    let extra = (options.stdio[3..].iter().zip(outputs))
+                        .map(|(kind, output)| (*kind == CpStdio::Pipe).then_some(output))
+                        .collect();
+                    let run_error = ended.run_error;
                     let CpExit { code, signal } = cp_decode_status(&status);
-                    if run_error.is_none()
-                        && options.max_buffer > 0
-                        && ((stdout_piped && stdout.len() > options.max_buffer)
-                            || (stderr_piped && stderr.len() > options.max_buffer))
-                    {
-                        run_error = Some(CpRunError::MaxBuffer);
-                    }
-                    let (code, signal) = match run_error {
-                        Some(CpRunError::Timeout) => (None, Some(options.kill_signal)),
-                        _ => (code, signal),
+                    // Windows has no signals: the child this process ended left
+                    // with a plain exit code.
+                    let (code, signal) = if cfg!(windows) && ended.terminated {
+                        (None, Some(options.kill_signal))
+                    } else {
+                        (code, signal)
                     };
                     CpRun {
                         stdout,
                         stderr,
                         stdout_piped,
                         stderr_piped,
+                        extra,
                         code,
                         signal,
                         pid: Some(pid),
@@ -348,10 +376,11 @@ pub(super) fn cp_run_to_completion(mut command: Command, options: &CpRunOptions)
                     stderr: Vec::new(),
                     stdout_piped,
                     stderr_piped,
+                    extra: Vec::new(),
                     code: None,
                     signal: None,
                     pid: Some(pid),
-                    spawn_error: Some((cp_io_error_code(&e), e.to_string())),
+                    spawn_error: Some((cp_io_error_code(&e), cp_refusal_reason(&e))),
                     run_error: None,
                 },
             }
@@ -361,101 +390,183 @@ pub(super) fn cp_run_to_completion(mut command: Command, options: &CpRunOptions)
             stderr: Vec::new(),
             stdout_piped,
             stderr_piped,
+            extra: Vec::new(),
             code: None,
             signal: None,
             pid: None,
-            spawn_error: Some((cp_io_error_code(&e), e.to_string())),
+            spawn_error: Some((cp_io_error_code(&e), cp_refusal_reason(&e))),
             run_error: None,
         },
     }
 }
 
-fn cp_read_piped_output<R: Read + Send + 'static>(
-    reader: Option<R>,
-    options: &CpRunOptions,
-    _pid: u32,
-    limit_tx: Sender<()>,
-) -> Option<JoinHandle<Vec<u8>>> {
-    let max_buffer = options.max_buffer;
-    #[cfg(unix)]
-    let kill_signal = options.kill_signal;
-    reader.map(|mut reader| {
-        std::thread::spawn(move || {
-            let mut output = Vec::new();
-            let mut chunk = [0_u8; 8192];
-            let mut reported_limit = false;
-            loop {
-                match reader.read(&mut chunk) {
-                    Ok(0) | Err(_) => break,
-                    Ok(read) => {
-                        output.extend_from_slice(&chunk[..read]);
-                        if !reported_limit && max_buffer > 0 && output.len() > max_buffer {
-                            // Signal at the read that crosses the limit. Going
-                            // through the parent's polling loop here leaves a
-                            // fast child enough time to exit before the signal.
-                            #[cfg(unix)]
-                            unsafe {
-                                let _ = libc::kill(_pid as i32, kill_signal);
-                            }
-                            let _ = limit_tx.send(());
-                            reported_limit = true;
-                        }
-                    }
-                }
-            }
-            output
-        })
-    })
+/// A running synchronous call, shared with the threads of its pipes.
+struct SyncRun {
+    state: Mutex<SyncState>,
+    /// A pipe thread is done, or the call ended.
+    changed: Condvar,
+    max_buffer: usize,
+    kill_signal: i32,
 }
 
-fn cp_join_piped_output(reader: Option<JoinHandle<Vec<u8>>>) -> Vec<u8> {
-    reader
-        .and_then(|reader| reader.join().ok())
-        .unwrap_or_default()
+struct SyncState {
+    child: Child,
+    /// `Some` once the child is reaped: its id is then free for another process.
+    /// The lock is held to reap and to signal, so a signal never goes to that one.
+    status: Option<ExitStatus>,
+    /// Why this process ended the call. Node then closes the pipes, since a
+    /// process the child started may hold them open, so nothing more is read
+    /// or waited for but the exit of the child.
+    run_error: Option<CpRunError>,
+    /// The child was running when the call ended, and was told to end.
+    terminated: bool,
+    /// What was read from each slot.
+    outputs: Vec<Vec<u8>>,
+    /// Of all slots: Node compares the sum with `maxBuffer`.
+    output_len: usize,
+    open_pipes: usize,
 }
 
-fn cp_wait_for_buffered_child(
-    child: &mut Child,
-    options: &CpRunOptions,
-    limit_rx: &mpsc::Receiver<()>,
-    run_error: &mut Option<CpRunError>,
-) -> std::io::Result<ExitStatus> {
-    let deadline = options.timeout.map(|timeout| Instant::now() + timeout);
-    loop {
-        if run_error.is_none() && limit_rx.try_recv().is_ok() {
-            *run_error = Some(CpRunError::MaxBuffer);
-            // A short child can exit between filling the pipe and this
-            // notification. Preserve that real exit status, as Node does,
-            // and terminate only a child that is still running.
-            if let Some(status) = child.try_wait()? {
-                return Ok(status);
-            }
-            cp_terminate_child(child, options.kill_signal);
+impl SyncState {
+    /// End the call. The first reason stays.
+    fn end(&mut self, error: CpRunError, kill_signal: i32) {
+        if self.run_error.is_some() {
+            return;
         }
-
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(status),
-            Ok(None) => {
-                if run_error.is_none()
-                    && deadline.is_some_and(|deadline| Instant::now() >= deadline)
-                {
-                    *run_error = Some(CpRunError::Timeout);
-                    cp_terminate_child(child, options.kill_signal);
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            Err(error) => return Err(error),
+        self.run_error = Some(error);
+        if self.status.is_none() {
+            self.terminated = cp_terminate_child(&mut self.child, kill_signal);
         }
     }
 }
 
-fn cp_terminate_child(child: &mut Child, _kill_signal: i32) {
+impl SyncRun {
+    fn new(child: Child, options: &CpRunOptions) -> Self {
+        Self {
+            state: Mutex::new(SyncState {
+                child,
+                status: None,
+                run_error: None,
+                terminated: false,
+                outputs: vec![Vec::new(); options.stdio.len()],
+                output_len: 0,
+                open_pipes: 0,
+            }),
+            changed: Condvar::new(),
+            max_buffer: options.max_buffer,
+            kill_signal: options.kill_signal,
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, SyncState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Run `work`, which owns one of the pipes, on a thread the call waits for.
+    fn spawn_pipe_thread(self: &Arc<Self>, work: impl FnOnce(&Self) + Send + 'static) {
+        self.lock().open_pipes += 1;
+        let run = self.clone();
+        std::thread::spawn(move || {
+            work(&run);
+            run.lock().open_pipes -= 1;
+            run.changed.notify_all();
+        });
+    }
+
+    fn read_pipe(self: &Arc<Self>, slot: usize, mut pipe: impl Read + Send + 'static) {
+        self.spawn_pipe_thread(move |run| {
+            let mut chunk = [0_u8; 8192];
+            while let Ok(read @ 1..) = pipe.read(&mut chunk) {
+                let mut state = run.lock();
+                if state.run_error.is_some() {
+                    break;
+                }
+                state.outputs[slot].extend_from_slice(&chunk[..read]);
+                state.output_len += read;
+                if run.max_buffer > 0 && state.output_len > run.max_buffer {
+                    // Here and not in the waiting thread, whose polling leaves a
+                    // fast child enough time to exit first.
+                    state.end(CpRunError::MaxBuffer, run.kill_signal);
+                    break;
+                }
+            }
+        });
+    }
+
+    /// Wait for the child to exit and its pipes to end, or for the call to be ended.
+    fn wait(
+        &self,
+        timeout: Option<Duration>,
+    ) -> std::io::Result<(ExitStatus, MutexGuard<'_, SyncState>)> {
+        let deadline = timeout.map(|timeout| Instant::now() + timeout);
+        let mut state = self.lock();
+        loop {
+            if state.status.is_none() {
+                state.status = state.child.try_wait()?;
+            }
+            if let Some(status) = state.status
+                && (state.run_error.is_some() || state.open_pipes == 0)
+            {
+                return Ok((status, state));
+            }
+            let left = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+            if state.run_error.is_none() && left == Some(Duration::ZERO) {
+                state.end(CpRunError::Timeout, self.kill_signal);
+                continue;
+            }
+            // Only the exit has to be polled; `changed` tells the rest.
+            let pause = match state.status {
+                None => Duration::from_millis(1),
+                Some(_) => left.unwrap_or(Duration::from_secs(3600)),
+            };
+            state = self
+                .changed
+                .wait_timeout(state, pause)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+}
+
+/// Whether the running `child` was told to end.
+fn cp_terminate_child(child: &mut Child, _kill_signal: i32) -> bool {
     #[cfg(unix)]
+    // SAFETY: a plain signal to a child that is not reaped yet.
     unsafe {
-        let _ = libc::kill(child.id() as i32, _kill_signal);
+        libc::kill(child.id() as i32, _kill_signal) == 0
     }
     #[cfg(not(unix))]
     {
-        let _ = child.kill();
+        child.kill().is_ok()
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// A process left behind crosses `maxBuffer` after the child was reaped: the
+    /// call ends, with no signal to an id that may be another process by then.
+    #[test]
+    fn a_reaped_child_is_not_signalled() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "(sleep 0.5; printf 0123456789; sleep 5) & exit 5"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let options = CpRunOptions {
+            max_buffer: 4,
+            ..Default::default()
+        };
+        let run = Arc::new(SyncRun::new(child, &options));
+        run.read_pipe(1, stdout);
+        let begun = Instant::now();
+        let (status, state) = run.wait(None).unwrap();
+        assert!(begun.elapsed() < Duration::from_secs(4));
+        assert_eq!(status.code(), Some(5));
+        assert!(state.run_error == Some(CpRunError::MaxBuffer));
+        assert!(!state.terminated);
+        assert_eq!(state.outputs[1], b"0123456789");
     }
 }

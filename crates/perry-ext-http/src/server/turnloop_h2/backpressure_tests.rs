@@ -50,6 +50,7 @@ fn connection(id: i64) -> H2Conn {
         peer_settings: None,
         pending_controls: Vec::new(),
         budget: Default::default(),
+        acks: Default::default(),
         broken: None,
         file_reads: Default::default(),
     }

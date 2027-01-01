@@ -119,8 +119,9 @@ fn class_getter_at_a_method_site_follows_the_moved_receiver() {
 fn spawn_options_getters_follow_the_moved_bag() {
     run_fixture(
         include_str!("../../../tests/parity/node-suite/child_process/gc/spawn-options-getter.ts"),
-        // node tests/parity/node-suite/child_process/gc/spawn-options-getter.ts
-        "9\n",
+        // node tests/parity/node-suite/child_process/gc/spawn-options-getter.ts;
+        // on Windows, without a `/tmp`, nothing starts and `stdout` is undefined.
+        if cfg!(windows) { "27\n" } else { "9\n" },
     );
 }
 

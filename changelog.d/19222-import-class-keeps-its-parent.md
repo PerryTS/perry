@@ -1,0 +1,1 @@
+A class of a module that the program loads with `import()` keeps its parent. A class below `EventEmitter`, a stream, a server, a socket, a typed array or the result of a function call lost the parent's methods, inside the module too.

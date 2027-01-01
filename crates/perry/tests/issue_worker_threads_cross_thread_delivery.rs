@@ -53,7 +53,10 @@ fn compile_and_run(dir: &Path, main_src: &str) -> String {
         String::from_utf8_lossy(&compile.stderr)
     );
 
-    let run = Command::new(&output).output().expect("run compiled binary");
+    let run = Command::new(&output)
+        .current_dir(dir)
+        .output()
+        .expect("run compiled binary");
     assert!(
         run.status.success(),
         "compiled binary failed\nstatus: {:?}\nstdout:\n{}\nstderr:\n{}",

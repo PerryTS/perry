@@ -36,6 +36,30 @@ const SIBLING: &str = r#"module.exports = {
 };
 "#;
 
+/// The path as a program sees it, without the `\\?\` of `canonicalize` on Windows.
+fn real_path(path: &Path) -> PathBuf {
+    let path = path.canonicalize().expect("canonical path");
+    PathBuf::from(path.to_str().unwrap().trim_start_matches(r"\\?\"))
+}
+
+fn program_of(entry: &Path) -> PathBuf {
+    entry.with_file_name(format!("main_bin{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// A file URL without a drive names no path on Windows, in Node too: a program
+/// with such a root gives `createRequire` its path there.
+fn write_rooted_project(tmp: &Path) -> (PathBuf, PathBuf) {
+    let (project, entry) = write_project(tmp);
+    if cfg!(windows) {
+        let main = MAIN.replace(
+            "createRequire(import.meta.url)",
+            "createRequire(__filename)",
+        );
+        std::fs::write(&entry, main).expect("write main");
+    }
+    (project, entry)
+}
+
 /// Lay out `<tmp>/project/src/{main.ts,lib/sibling.cjs}` and return the
 /// canonical project root plus the entry path.
 fn write_project(tmp: &Path) -> (PathBuf, PathBuf) {
@@ -43,13 +67,13 @@ fn write_project(tmp: &Path) -> (PathBuf, PathBuf) {
     std::fs::create_dir_all(project.join("src/lib")).expect("create project dirs");
     std::fs::write(project.join("src/main.ts"), MAIN).expect("write main");
     std::fs::write(project.join("src/lib/sibling.cjs"), SIBLING).expect("write sibling");
-    let project = project.canonicalize().expect("canonicalize project");
-    let entry = project.join("src/main.ts");
+    let project = real_path(&project);
+    let entry = project.join("src").join("main.ts");
     (project, entry)
 }
 
 fn compile_and_run(entry: &Path, extra: &[&str], env: &[(&str, &str)]) -> String {
-    let output = entry.with_file_name("main_bin");
+    let output = program_of(entry);
     let mut cmd = Command::new(perry_bin());
     cmd.current_dir(entry.parent().unwrap())
         .arg("compile")
@@ -79,28 +103,31 @@ fn compile_and_run(entry: &Path, extra: &[&str], env: &[(&str, &str)]) -> String
 }
 
 fn expected(base: &str) -> String {
-    let url = base.replace(' ', "%20");
+    let sep = if base.contains('\\') { '\\' } else { '/' };
+    let url = base.replace('\\', "/").replace(' ', "%20");
+    let url = format!("/{url}").replacen("//", "/", 1);
+    let url = url.trim_end_matches('/');
     format!(
-        "dirname={base}/src\n\
-         filename={base}/src/main.ts\n\
+        "dirname={base}{sep}src\n\
+         filename={base}{sep}src{sep}main.ts\n\
          meta.url=file://{url}/src/main.ts\n\
-         meta.dirname={base}/src\n\
-         meta.filename={base}/src/main.ts\n\
+         meta.dirname={base}{sep}src\n\
+         meta.filename={base}{sep}src{sep}main.ts\n\
          sibling.answer=42\n\
-         sibling.dirname={base}/src/lib\n\
-         sibling.filename={base}/src/lib/sibling.cjs\n"
+         sibling.dirname={base}{sep}src{sep}lib\n\
+         sibling.filename={base}{sep}src{sep}lib{sep}sibling.cjs\n"
     )
 }
 
 #[test]
 fn source_root_rebases_baked_paths_onto_slash() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let (project, entry) = write_project(tmp.path());
+    let (project, entry) = write_rooted_project(tmp.path());
     let stdout = compile_and_run(&entry, &["--source-root", project.to_str().unwrap()], &[]);
     assert_eq!(stdout, expected(""));
     // The entry path, module registrations and worker/dynamic-require keys
     // are baked into the binary too, not only the values the program prints.
-    let binary = std::fs::read(entry.with_file_name("main_bin")).expect("read compiled binary");
+    let binary = std::fs::read(program_of(&entry)).expect("read compiled binary");
     let needle = project.to_str().unwrap().as_bytes();
     assert!(
         !binary.windows(needle.len()).any(|w| w == needle),
@@ -112,7 +139,7 @@ fn source_root_rebases_baked_paths_onto_slash() {
 #[test]
 fn source_root_target_replaces_the_root() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let (project, entry) = write_project(tmp.path());
+    let (project, entry) = write_rooted_project(tmp.path());
     let stdout = compile_and_run(
         &entry,
         &[
@@ -151,7 +178,7 @@ fn entry_target_follows_the_image_at_run_time() {
         ],
         &[],
     );
-    let binary = entry.with_file_name("main_bin");
+    let binary = program_of(&entry);
     let bytes = std::fs::read(&binary).expect("read compiled binary");
     let needle = project.to_str().unwrap().as_bytes();
     assert!(
@@ -163,7 +190,7 @@ fn entry_target_follows_the_image_at_run_time() {
     for install in ["installed/one", "moved elsewhere/two"] {
         let dir = tmp.path().join(install);
         std::fs::create_dir_all(&dir).expect("create install dir");
-        let installed = dir.join("main_bin");
+        let installed = dir.join(binary.file_name().unwrap());
         // The build directory (and the binary in it) is gone: install the bytes read above.
         std::fs::write(&installed, &bytes).expect("install binary");
         #[cfg(unix)]
@@ -181,7 +208,7 @@ fn entry_target_follows_the_image_at_run_time() {
             String::from_utf8_lossy(&run.stdout),
             String::from_utf8_lossy(&run.stderr)
         );
-        let base = dir.canonicalize().expect("canonical install dir");
+        let base = real_path(&dir);
         assert_eq!(
             String::from_utf8_lossy(&run.stdout),
             expected(base.to_str().unwrap())
@@ -231,8 +258,7 @@ fn entry_target_has_the_paths_of_the_platform() {
     );
     let dir = tmp.path().join("moved here");
     std::fs::create_dir_all(&dir).expect("create install dir");
-    let dir = dir.canonicalize().expect("canonical install dir");
-    let dir = PathBuf::from(dir.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let dir = real_path(&dir);
     let installed = dir.join("app.exe");
     std::fs::rename(&binary, &installed).expect("move the program");
     std::fs::remove_dir_all(&project).expect("remove the build directory");

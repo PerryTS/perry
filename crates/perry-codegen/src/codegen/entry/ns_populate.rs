@@ -30,9 +30,34 @@ pub(super) fn standalone(hir: &HirModule, cross_module: &CrossModuleCtx) -> bool
 /// top-level-await program settles `import()` through the async record, after
 /// the evaluation.
 pub(super) fn before_evaluation(cross_module: &CrossModuleCtx) -> bool {
-    cross_module.is_import_call_target
-        && !cross_module.program_has_tla
-        && !cross_module.namespace_adopts_cjs_exports
+    built_ahead(
+        cross_module.is_import_call_target,
+        cross_module.program_has_tla,
+        cross_module.namespace_adopts_cjs_exports,
+    )
+}
+
+fn built_ahead(import_call_target: bool, program_has_tla: bool, adopts_cjs_exports: bool) -> bool {
+    import_call_target && !program_has_tla && !adopts_cjs_exports
+}
+
+/// Makes the classes of a namespace built ahead of the evaluation live
+/// entries. A class function takes its parent when it is made, and here the
+/// `extends` clause has not run and a native parent is not installed, so
+/// making it for the namespace would leave the class without its parent.
+pub(crate) fn defer_classes(opts: &mut crate::CompileOptions) {
+    if !built_ahead(
+        opts.is_import_call_target,
+        opts.program_has_tla,
+        opts.namespace_adopts_cjs_exports,
+    ) {
+        return;
+    }
+    for entry in &mut opts.namespace_entries {
+        if let crate::NamespaceEntryKind::LocalClass { class_id } = entry.kind {
+            entry.kind = crate::NamespaceEntryKind::LiveClass { class_id };
+        }
+    }
 }
 
 /// The function that builds the namespace once, when the module has one. A

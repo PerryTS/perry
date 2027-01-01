@@ -236,6 +236,9 @@ fn a_region_entry_reads_the_header_as_an_access_does() {
 
 /// A helper that loops over a typed array is part of its caller
 /// (R-INLINE-LOOP), also as an operand behind number arithmetic.
+// A compiler on Windows cannot name the frame of a copied helper (LLVM-C.dll has
+// no way to write the inline chains), so each helper stays a function there.
+#[cfg(not(windows))]
 #[test]
 fn a_loop_helper_is_part_of_its_caller() {
     let helper = "@perry_fn_pages_ts__lower";
@@ -290,6 +293,7 @@ console.log(rounds(u, Number(process.argv[2] ?? 9)), lookup(u, 1, Number(process
 /// An operand that can do something, or that the helper could change, runs
 /// before the helper; a helper that calls, or leaves from inside its loop,
 /// keeps its own frame.
+#[cfg(not(windows))] // See `a_loop_helper_is_part_of_its_caller`.
 #[test]
 fn a_loop_helper_stays_where_order_or_exits_need_it() {
     let source = r#"

@@ -1367,6 +1367,10 @@ fn serialize_namespace_entry_kind(kind: &perry_codegen::NamespaceEntryKind, out:
             out.push_str("local_class:");
             out.push_str(&class_id.to_string());
         }
+        perry_codegen::NamespaceEntryKind::LiveClass { class_id } => {
+            out.push_str("live_class:");
+            out.push_str(&class_id.to_string());
+        }
         perry_codegen::NamespaceEntryKind::ForeignVar {
             source_prefix,
             source_local,
