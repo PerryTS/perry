@@ -28,7 +28,7 @@ const times = (count: number, bytes: Buffer) => Buffer.concat(Array(count).fill(
 const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 const describe = (error: any) => `${error.name} ${error.code} ${error.errno} ${error.message}`;
 
-async function run(name: string, abuse: (socket: net.Socket) => Promise<void>, reads = true) {
+async function run(name: string, drive: (socket: net.Socket) => Promise<void>, reads = true, counts = reads) {
   const told: string[] = [];
   const server = http2.createServer((_, response) => response.end("answer"));
   const closed = new Promise<void>((done) => {
@@ -66,15 +66,15 @@ async function run(name: string, abuse: (socket: net.Socket) => Promise<void>, r
   socket.on("error", () => {});
   const gone = new Promise<void>((done) => socket.on("close", () => done()));
   socket.write(Buffer.concat([Buffer.from("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"), settings, frame(4, 1, 0)]));
-  while (acks.settings === 0) await wait(5);
+  while (acks.settings === 0 && !socket.destroyed) await wait(5);
   acks.settings = 0;
   if (!reads) socket.pause();
-  await abuse(socket);
+  await drive(socket);
   if (!socket.destroyed) socket.write(request);
   for (let i = 0; i < 1000 && !answered && !socket.destroyed; i++) await wait(5);
   if (answered) socket.destroy();
   await Promise.all([gone, closed]);
-  if (reads) console.log(name, "answered", answered, "acks", acks.ping, acks.settings, "goaway", goaway.join());
+  if (counts) console.log(name, "answered", answered, "acks", acks.ping, acks.settings, "goaway", goaway.join());
   else console.log(name, "answered", answered);
   for (const line of told) console.log(" ", line);
   await new Promise<void>((done) => server.close(() => done()));
@@ -90,6 +90,8 @@ await run("1000 settings", send(times(1000, settings)));
 await run("1001 settings", send(times(1001, settings)));
 await run("500 pings, 500 settings", send(Buffer.concat([times(500, ping), times(500, settings)])));
 await run("500 pings, 501 settings", send(Buffer.concat([times(500, ping), times(501, settings)])));
+// A frame that is wrong gets no acknowledgement. Perry still sends those before it.
+await run("1000 settings, a PING of no bytes", send(Buffer.concat([times(1000, settings), frame(6, 0, 0)])), true, false);
 await run("window updates", send(times(5000, windowUpdate)));
 await run("priorities", send(times(5000, priority)));
 await run("unknown frames", send(times(5000, unknown)));

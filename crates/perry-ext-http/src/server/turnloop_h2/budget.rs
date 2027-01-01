@@ -120,7 +120,8 @@ impl WaitingAcks {
         self.0 <= Self::MOST
     }
 
-    /// The socket took the write before them, so they are a write now.
+    /// The socket took the write before them. The transport has one write under
+    /// way and sends all that waits as the next, so they are a write now.
     pub(crate) fn sent(&mut self) {
         self.0 = 0;
     }

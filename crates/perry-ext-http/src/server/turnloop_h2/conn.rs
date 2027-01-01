@@ -1032,19 +1032,7 @@ fn pump(id: impl Into<Target>) {
             if prescan(conn) == Prescan::Consumed {
                 continue;
             }
-            let next = peek_frame(conn);
-            let kind = next.map(|frame| frame.0);
-            if asks_for_ack(next) && !conn.acks.add() {
-                // As in Node, what waits is dropped, and the GOAWAY is all that
-                // the peer still gets.
-                if let Some(core) = conn.core.as_mut() {
-                    let _ = core.consume_output(core.output().len());
-                }
-                super::control::write_goaway(conn, stream::INTERNAL_ERROR, 0, &[]);
-                conn.broken = Some((stream::INTERNAL_ERROR, FLOODED, ""));
-                fatal = Some((FLOODED, ""));
-                break;
-            }
+            let kind = peek_frame(conn).map(|frame| frame.0);
             let (consumed, event) = {
                 let H2Conn { core, input, .. } = &mut *conn;
                 let Some(core) = core.as_mut() else {
@@ -1084,7 +1072,14 @@ fn pump(id: impl Into<Target>) {
             }
             let progressed = consumed > 0 || event.is_some();
             if let Some(event) = event {
-                if matches!(kind, Some(1 | 9)) && exceeds_told_limit(conn, &event) {
+                if is_acknowledged(&event) && !conn.acks.add() {
+                    // As in Node, what waits is dropped, and the GOAWAY is all
+                    // that the peer still gets.
+                    if let Some(core) = conn.core.as_mut() {
+                        let _ = core.consume_output(core.output().len());
+                    }
+                    conn.broken = Some((stream::INTERNAL_ERROR, FLOODED, ""));
+                } else if matches!(kind, Some(1 | 9)) && exceeds_told_limit(conn, &event) {
                     take_back(conn, RST_STREAM_LEN);
                     conn.broken = Some((
                         1,
@@ -1143,9 +1138,9 @@ const RST_STREAM_LEN: usize = 13;
 /// Node's name for a session with too many [`WaitingAcks`].
 pub(crate) const FLOODED: &str = "FLOODED";
 
-/// Whether the next frame is a PING or a SETTINGS that the core acknowledges.
-fn asks_for_ack(frame: Option<(u8, u8, u32, usize)>) -> bool {
-    matches!(frame, Some((4 | 6, flags, _, _)) if flags & 1 == 0)
+/// Whether the core answered with an acknowledgement.
+fn is_acknowledged(event: &Owned) -> bool {
+    matches!(event, Owned::Settings | Owned::Ping { ack: false, .. })
 }
 
 /// Whether the core refused a stream above the limit that the program set and
@@ -1995,26 +1990,28 @@ mod prescan_tests {
         assert_eq!(c.input.len(), 9, "the third ack is the core's");
     }
 
-    /// Only what the core answers with an acknowledgement counts for
-    /// [`WaitingAcks`].
+    /// Only a frame that the core answers with an acknowledgement counts for
+    /// [`WaitingAcks`], and one it refuses does not.
     #[test]
-    fn pings_and_settings_ask_for_an_acknowledgement() {
-        for (kind, flags, len, asks) in [
-            (6, 0, 8, true),
-            (4, 0, 0, true),
-            (6, 1, 8, false),
-            (4, 1, 0, false),
-            (3, 0, 4, false),
-            (7, 0, 8, false),
-            (8, 0, 4, false),
-        ] {
+    fn what_the_core_acknowledges_counts() {
+        for (kind, len, counts) in [(6, 8, 1), (4, 0, 1), (6, 0, 0), (4, 5, 0), (8, 4, 0)] {
             let mut c = conn(0, true);
-            c.input = frame(kind, flags, 0, &[0; 8][..len]);
-            assert_eq!(
-                asks_for_ack(peek_frame(&c)),
-                asks,
-                "type {kind}, flags {flags}"
-            );
+            assert!(start_core(&mut c));
+            let mut input = http2::PREFACE.to_vec();
+            input.extend(frame(4, 0, 0, &[]));
+            input.extend(frame(kind, 0, 0, &[1; 8][..len]));
+            let core = c.core.as_mut().expect("started");
+            let mut acknowledged = 0;
+            while let Ok(step) = core.receive(&input) {
+                let used = step.consumed;
+                let event = step.event.map(own_event);
+                acknowledged += usize::from(event.as_ref().is_some_and(is_acknowledged));
+                if used == 0 && event.is_none() {
+                    break;
+                }
+                input.drain(..used);
+            }
+            assert_eq!(acknowledged, 1 + counts, "type {kind}, {len} bytes");
         }
     }
 

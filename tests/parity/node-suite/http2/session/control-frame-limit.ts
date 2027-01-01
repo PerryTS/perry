@@ -14,7 +14,7 @@ const settings = frame(4, 0);
 const times = (count: number, bytes: Buffer) => Buffer.concat(Array(count).fill(bytes));
 const describe = (error: any) => `${error.name} ${error.code} ${error.errno} ${error.message}`;
 
-async function run(name: string, abuse: (socket: net.Socket) => void, reads: boolean) {
+async function run(name: string, drive: (socket: net.Socket) => void, reads: boolean) {
   const server = net.createServer((socket) => {
     socket.on("error", () => {});
     socket.setNoDelay(true);
@@ -25,7 +25,7 @@ async function run(name: string, abuse: (socket: net.Socket) => void, reads: boo
       begun = true;
       if (!reads) socket.pause();
       // The client has acknowledged the first SETTINGS by then.
-      setTimeout(() => abuse(socket), 50);
+      setTimeout(() => drive(socket), 50);
     });
   });
   await new Promise<void>((listening) => server.listen(0, "127.0.0.1", () => listening()));
