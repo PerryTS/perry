@@ -904,7 +904,7 @@ fn the_repaired_head_is_written_back_to_the_binding() {
     assert!(
         repair.lines().any(|l| {
             let l = l.trim();
-            l.starts_with("%rs4gc.b") && l.contains(&format!("bitcast double {refreshed} to i64"))
+            l.starts_with("%xnr.b") && l.contains(&format!("bitcast double {refreshed} to i64"))
         }),
         "the value stored back must be the refreshed head {refreshed}; emitted:\n{repair}"
     );

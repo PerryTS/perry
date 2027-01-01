@@ -79,6 +79,16 @@ impl ArenaObjectCursorBuilder {
     }
 
     pub(crate) fn step(&mut self, remaining: &mut usize) -> Option<ArenaObjectCursor> {
+        if !super::BLOCKS {
+            return Some(ArenaObjectCursor {
+                blocks: ArenaObjectCursorBlocks::BlockIndex(Vec::new()),
+                current_block: None,
+                block_pos: 0,
+                offset: 0,
+                finished: true,
+                skip_blocks: Vec::new(),
+            });
+        }
         if *remaining == 0 {
             return None;
         }
@@ -237,6 +247,9 @@ impl ArenaObjectCursor {
     }
 
     pub(crate) fn next_budgeted(&mut self, remaining: &mut usize) -> Option<(*mut u8, usize)> {
+        if !crate::arena::BLOCKS {
+            return None;
+        }
         use crate::gc::GcHeader;
 
         while self.ensure_current_block() {
@@ -274,10 +287,6 @@ impl ArenaObjectCursor {
         }
 
         None
-    }
-
-    pub(crate) fn is_finished(&self) -> bool {
-        self.finished
     }
 
     /// Hand out the next whole block as `(global block index, data, offset,
@@ -372,6 +381,9 @@ impl ArenaObjectCursor {
 /// full's sweep never walked it, so no bit set in it during the cycle was
 /// consumed, and a stale one would read "already traced" to the next full.
 pub(crate) fn clear_cycle_tams(young_out: bool) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     #[cfg(test)]
     let young_out = young_out && !YOUNG_CLEAN_END_SABOTAGED.with(std::cell::Cell::get);
     let clear = |arena: &Arena, young: bool| {
@@ -401,6 +413,9 @@ pub(crate) fn clear_cycle_tams(young_out: bool) {
 /// `clear_cycle_tams`. Young blocks hold their TAMS for R-YOUNG-OUT and are
 /// not old bytes.
 pub(crate) fn old_bytes_above_tams() -> usize {
+    if !crate::arena::BLOCKS {
+        return 0;
+    }
     sync_inline_arena_state();
     let mut born = 0usize;
     let mut walk = |arena: &Arena| {
@@ -461,6 +476,9 @@ fn block_is_young(block: &ArenaBlock) -> bool {
 /// and the full neither marks, traces nor sweeps it. Old blocks and the
 /// longlived arena stay inside the full. One word per young block.
 pub(crate) fn young_out_of_cycle() {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     sync_inline_arena_state();
     let out = |arena: &Arena| {
         for block in &arena.blocks {
@@ -472,42 +490,6 @@ pub(crate) fn young_out_of_cycle() {
     ARENA.with(|arena| unsafe { out(&*arena.get()) });
     SURVIVOR_ARENA_0.with(|arena| unsafe { out(&*arena.get()) });
     SURVIVOR_ARENA_1.with(|arena| unsafe { out(&*arena.get()) });
-}
-
-/// R-MINOR-IN-CYCLE (TRIGFULL1): a minor runs inside the open budgeted full.
-/// Every young block drops the TAMS `young_out_of_cycle` gave it and every
-/// mark bit (a birth below TAMS: a young-large extent, a survivor copy born
-/// while the full marked), so the minor judges young objects by its own marks.
-/// Returns the young blocks' bases: the minor may turn some of them old
-/// ([`young_turned_old_live`]).
-pub(crate) fn young_into_minor() -> Vec<usize> {
-    sync_inline_arena_state();
-    let mut bases = Vec::new();
-    let mut lift = |arena: &Arena| {
-        for block in &arena.blocks {
-            if !block.data.is_null() && block_is_young(block) {
-                unsafe { super::MarkBits::of(block.data as usize).clear_young_cycle() };
-                bases.push(block.data as usize);
-            }
-        }
-    };
-    ARENA.with(|arena| unsafe { lift(&*arena.get()) });
-    SURVIVOR_ARENA_0.with(|arena| unsafe { lift(&*arena.get()) });
-    SURVIVOR_ARENA_1.with(|arena| unsafe { lift(&*arena.get()) });
-    bases
-}
-
-/// R-ENTER-OLD-LIVE (TRIGFULL1): a block that was young when the minor began
-/// and is old now (an Eden block promoted in place, a young-large extent
-/// retagged old) is born after the open full's snapshot as a whole: TAMS at
-/// its start, one word, no per-object work. Blocks the minor released are not
-/// touched (their pages no longer classify as old).
-pub(crate) fn young_turned_old_live(young_bases: &[usize]) {
-    for &base in young_bases {
-        if super::classify_heap_generation(base) == HeapGeneration::Old {
-            unsafe { super::MarkBits::of(base).young_out(base) };
-        }
-    }
 }
 
 /// The arena extents allocated after `snapshots` were taken (a sweep's block
@@ -528,6 +510,9 @@ pub(crate) fn for_each_header_born_after(
     live: &[bool],
     mut visit: impl FnMut(*mut crate::gc::GcHeader),
 ) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     sync_inline_arena_state();
     let snapshotted: std::collections::HashMap<usize, (usize, bool)> = snapshots
         .iter()
@@ -576,6 +561,9 @@ pub(crate) fn for_each_header_born_after(
 }
 
 pub(crate) fn arena_block_snapshots() -> Vec<ArenaBlockSnapshot> {
+    if !crate::arena::BLOCKS {
+        return Vec::new();
+    }
     sync_inline_arena_state();
 
     let mut snapshots = Vec::with_capacity(arena_block_count());
@@ -603,7 +591,8 @@ pub(crate) fn arena_block_snapshots() -> Vec<ArenaBlockSnapshot> {
 ///   gc-trigger hot path.
 #[inline]
 pub fn arena_total_bytes() -> usize {
-    ARENA_TOTAL_BYTES.with(|t| t.get())
+    // Plus the page heap's mapped bytes.
+    ARENA_TOTAL_BYTES.with(|t| t.get()) + crate::pheap::committed_bytes()
 }
 
 /// Get allocation high-water bytes (sum of `block.offset` across blocks).
@@ -614,7 +603,12 @@ pub fn arena_total_bytes() -> usize {
 /// [`arena_live_allocated_bytes`](super::arena_live_allocated_bytes).
 pub fn arena_in_use_bytes() -> usize {
     sync_inline_arena_state();
-    let mut used: usize = 0;
+    // The page heap's bytes: old cells, survivors, and what the allocation
+    // states were handed since the last collection.
+    let mut used: usize = crate::pheap::occupied_bytes();
+    if !super::BLOCKS {
+        return used;
+    }
     ARENA.with(|arena| {
         let arena = unsafe { &*arena.get() };
         for block in &arena.blocks {
@@ -652,6 +646,7 @@ pub fn arena_in_use_bytes() -> usize {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ArenaRegionTelemetry {
     pub(crate) in_use_bytes: usize,
+    #[cfg(any(test, perry_diagnostics))]
     pub(crate) reserved_bytes: usize,
     pub(crate) block_count: usize,
 }
@@ -707,6 +702,7 @@ impl ArenaResetStats {
 fn arena_region_telemetry(arena: &Arena) -> ArenaRegionTelemetry {
     ArenaRegionTelemetry {
         in_use_bytes: arena.blocks.iter().map(|b| b.offset).sum(),
+        #[cfg(any(test, perry_diagnostics))]
         reserved_bytes: arena.blocks.iter().map(|b| b.size).sum(),
         block_count: arena.blocks.iter().filter(|b| !b.data.is_null()).count(),
     }
@@ -734,28 +730,28 @@ pub(crate) fn arena_telemetry_snapshot() -> ArenaTelemetrySnapshot {
         let arena = unsafe { &*arena.get() };
         arena_region_telemetry(arena)
     });
+    // The page heap's cells, by age: new cells in the arena row, survivors in
+    // the first survivor row, old cells in the old row. A region holds every
+    // age, so the mapped bytes and regions are in the totals only.
+    let paged = |mut row: ArenaRegionTelemetry, bytes: usize| {
+        row.in_use_bytes += bytes;
+        row
+    };
+    let blocks = arena.block_count
+        + survivor0.block_count
+        + survivor1.block_count
+        + longlived.block_count
+        + old.block_count;
     ArenaTelemetrySnapshot {
-        arena,
-        survivor0,
+        arena: paged(arena, crate::pheap::young_bytes_since_gc()),
+        survivor0: paged(survivor0, crate::pheap::survivor_bytes()),
         survivor1,
         longlived,
-        old,
-        total_in_use_bytes: arena.in_use_bytes
-            + survivor0.in_use_bytes
-            + survivor1.in_use_bytes
-            + longlived.in_use_bytes
-            + old.in_use_bytes,
+        old: paged(old, crate::pheap::old_bytes()),
+        total_in_use_bytes: arena_in_use_bytes(),
         total_live_allocated_bytes: arena_live_allocated_bytes(),
-        total_reserved_bytes: arena.reserved_bytes
-            + survivor0.reserved_bytes
-            + survivor1.reserved_bytes
-            + longlived.reserved_bytes
-            + old.reserved_bytes,
-        total_block_count: arena.block_count
-            + survivor0.block_count
-            + survivor1.block_count
-            + longlived.block_count
-            + old.block_count,
+        total_reserved_bytes: arena_total_bytes(),
+        total_block_count: blocks + crate::pheap::committed_bytes() / crate::pheap::REGION,
     }
 }
 
@@ -774,6 +770,9 @@ pub(crate) fn arena_telemetry_snapshot() -> ArenaTelemetrySnapshot {
 /// ECS bench); the saved sort work over 1.6 M user pointers is on the
 /// order of N · log K cache-line-sized comparisons.
 pub fn arena_walk_objects_addr_sorted(mut callback: impl FnMut(*mut u8)) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     use crate::gc::GcHeader;
 
     sync_inline_arena_state();
@@ -824,6 +823,20 @@ pub fn arena_walk_objects_addr_sorted(mut callback: impl FnMut(*mut u8)) {
 /// Objects are discovered by their `size` field (hop from one to the next).
 pub fn arena_walk_objects(mut callback: impl FnMut(*mut u8)) {
     use crate::gc::GcHeader;
+
+    // Every allocated page-heap cell with a written
+    // header of a walkable kind (the old blocks below are empty).
+    crate::pheap::for_each_cell(&mut |cell| unsafe {
+        let header = cell.header as *const GcHeader;
+        if *(cell.header as *const u64) != 0
+            && crate::gc::gc_type_is_arena_walkable((*header).obj_type)
+        {
+            callback(cell.header);
+        }
+    });
+    if !super::BLOCKS {
+        return;
+    }
 
     // Sync inline state's offset back to the underlying block first,
     // so the walk sees objects that the inline allocator has emitted
@@ -890,59 +903,6 @@ pub fn arena_walk_objects(mut callback: impl FnMut(*mut u8)) {
     });
 }
 
-/// Count the objects the young generation currently holds — Eden plus the
-/// ACTIVE survivor semispace, i.e. the copying collector's from-space — and
-/// their total bytes, by hopping headers exactly as [`arena_walk_objects`]
-/// does. Live and dead alike: this is an ALLOCATION census, not a liveness
-/// one.
-///
-/// #8122: feeds `gc::tenuring::maybe_seed_object_census_from_allocation`,
-/// the one-time seed of the nursery cap's object denomination BEFORE the
-/// first copying minor has produced a survivor census. It reads only header
-/// `size`/`obj_type` words and stops at the first implausible header the way
-/// the general walk does, so it is safe at the block-allocation trigger point
-/// where it runs (every prior allocation is complete there; the current one
-/// has not been carved yet).
-pub(crate) fn young_allocation_census() -> (usize, usize) {
-    use crate::gc::GcHeader;
-
-    sync_inline_arena_state();
-    let mut bytes = 0usize;
-    let mut objects = 0usize;
-    let mut census_region = |blocks: &[ArenaBlock]| {
-        for block in blocks {
-            if block.extent_kind == super::region::Kind::LargeObject {
-                continue;
-            }
-            let mut offset = 0usize;
-            while offset < block.offset {
-                let aligned = (offset + 7) & !7;
-                if aligned >= block.offset {
-                    break;
-                }
-                let header = unsafe { block.data.add(aligned) } as *const GcHeader;
-                let (total_size, obj_type) =
-                    unsafe { ((*header).size as usize, (*header).obj_type) };
-                if total_size == 0 || total_size > block.size {
-                    break;
-                }
-                if crate::gc::gc_type_is_arena_walkable(obj_type) {
-                    bytes += total_size;
-                    objects += 1;
-                }
-                offset = aligned + total_size;
-            }
-        }
-    };
-    ARENA.with(|arena| {
-        let arena = unsafe { &*arena.get() };
-        census_region(&arena.blocks);
-    });
-    let active = ACTIVE_SURVIVOR.with(|active| active.get());
-    with_survivor_arena(active, |arena| census_region(&arena.blocks));
-    (bytes, objects)
-}
-
 /// Every header of the snapshot's root region (GCCONC slice 3, R-YOUNG-ROOT):
 /// the young space (the main arena's blocks and the active survivor space)
 /// and the longlived arena, parsed as the allocator laid them out. The flag
@@ -951,6 +911,9 @@ pub(crate) fn young_allocation_census() -> (usize, usize) {
 pub(crate) fn for_each_young_region_header(
     mut callback: impl FnMut(*mut crate::gc::GcHeader, bool),
 ) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     sync_inline_arena_state();
     let callback = &mut callback;
     ARENA.with(|arena| {
@@ -973,72 +936,23 @@ pub(crate) fn for_each_young_region_header(
     });
 }
 
-/// Bytes of objects flagged `GC_FLAG_TENURED` (and not forwarded) that still
-/// sit in nursery blocks: the evacuation policy's stage-1 input for a
-/// synchronous minor that may move (`evacuation_policy_initial_decision`).
-/// Walks the nursery's blocks only, parsed as the allocator laid them out.
-pub(crate) fn nursery_tenured_bytes() -> usize {
-    use crate::gc::{GC_FLAG_FORWARDED, GC_FLAG_TENURED, GcHeader};
-
-    sync_inline_arena_state();
-    let mut bytes = 0usize;
-    let mut walk = |blocks: &[ArenaBlock]| {
-        for block in blocks {
-            if block.offset == 0 || !super::pointer_in_nursery(block.data as usize) {
-                continue;
-            }
-            for_each_block_header(block, |header: *mut GcHeader| unsafe {
-                let flags = (*header).gc_flags;
-                if flags & GC_FLAG_TENURED != 0 && flags & GC_FLAG_FORWARDED == 0 {
-                    bytes += (*header).size as usize;
-                }
-            });
-        }
-    };
-    ARENA.with(|arena| {
-        let arena = unsafe { &*arena.get() };
-        walk(&arena.blocks);
-    });
-    with_survivor_arena(0, |arena| walk(&arena.blocks));
-    with_survivor_arena(1, |arena| walk(&arena.blocks));
-    bytes
-}
-
-/// Walk only objects physically allocated in the old-generation arena.
-/// Dirty-page remembered scanning uses this to process old-gen modbuf
-/// pages without touching nursery or longlived blocks.
+/// Every old cell of the page heap with a written header of a walkable kind.
+/// The header says "old" (`pheap::is_old`), so the answer also holds inside a
+/// collection: a cell the running collection made old is one. `callback` must
+/// not allocate or collect.
 pub fn old_arena_walk_objects(mut callback: impl FnMut(*mut u8)) {
-    use crate::gc::GcHeader;
-
-    OLD_ARENA.with(|arena| {
-        let arena = unsafe { &*arena.get() };
-        for block in &arena.blocks {
-            let mut offset = 0usize;
-            while offset < block.offset {
-                let aligned = (offset + 7) & !7;
-                if aligned >= block.offset {
-                    break;
-                }
-
-                let header_ptr = unsafe { block.data.add(aligned) };
-                let header = header_ptr as *const GcHeader;
-
-                unsafe {
-                    let total_size = (*header).size as usize;
-                    if total_size == 0 || total_size > block.size {
-                        break;
-                    }
-
-                    let obj_type = (*header).obj_type;
-                    if crate::gc::gc_type_is_arena_walkable(obj_type) {
-                        callback(header_ptr);
-                    }
-
-                    offset = aligned + total_size;
-                }
-            }
+    crate::pheap::for_each_cell(&mut |cell| unsafe {
+        let header = cell.header as *const crate::gc::GcHeader;
+        if *(cell.header as *const u64) != 0
+            && crate::pheap::is_old(cell.header)
+            && crate::gc::gc_type_is_arena_walkable((*header).obj_type)
+        {
+            callback(cell.header);
         }
     });
+    if !super::BLOCKS {
+        return;
+    }
 }
 
 /// Like `arena_walk_objects` but also passes the block's global index
@@ -1050,6 +964,9 @@ pub fn old_arena_walk_objects(mut callback: impl FnMut(*mut u8)) {
 /// for the general arena, `general_block_count()..arena_block_count()`
 /// for the longlived arena (issue #179).
 pub fn arena_walk_objects_with_block_index(mut callback: impl FnMut(*mut u8, usize)) {
+    if !super::BLOCKS {
+        return;
+    }
     sync_inline_arena_state();
 
     let general_n = ARENA.with(|a| unsafe { (*a.get()).blocks.len() });
@@ -1107,6 +1024,9 @@ pub(crate) fn for_each_block_header(
     block: &ArenaBlock,
     mut callback: impl FnMut(*mut crate::gc::GcHeader),
 ) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     let mut offset = 0usize;
     while offset < block.offset {
         let aligned = (offset + 7) & !7;
@@ -1131,6 +1051,9 @@ pub fn arena_walk_objects_filtered(
     mut block_filter: impl FnMut(usize) -> bool,
     mut callback: impl FnMut(*mut u8, usize),
 ) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     sync_inline_arena_state();
 
     let general_n = ARENA.with(|a| unsafe { (*a.get()).blocks.len() });
@@ -1196,6 +1119,9 @@ pub fn arena_walk_objects_filtered(
 /// `..longlived_end()` for longlived, the rest for old-gen
 /// (gen-GC Phase B).
 pub fn arena_block_count() -> usize {
+    if !crate::arena::BLOCKS {
+        return 0;
+    }
     let g = ARENA.with(|arena| unsafe { (*arena.get()).blocks.len() });
     let s0 = SURVIVOR_ARENA_0.with(|arena| unsafe { (*arena.get()).blocks.len() });
     let s1 = SURVIVOR_ARENA_1.with(|arena| unsafe { (*arena.get()).blocks.len() });
@@ -1211,28 +1137,19 @@ pub fn arena_block_count() -> usize {
 /// regions; only the nursery resets).
 #[inline]
 pub fn general_block_count() -> usize {
+    if !crate::arena::BLOCKS {
+        return 0;
+    }
     ARENA.with(|arena| unsafe { (*arena.get()).blocks.len() })
-}
-
-/// Per-block `size` for the general (nursery-Eden) arena, indexed by
-/// general block index (`0..general_block_count()`, tombstones report
-/// size 0). Used by the evacuation policy to translate "this block's
-/// reset is blocked only by movable candidates" into the block-granule
-/// bytes a defrag would actually hand back.
-pub(crate) fn general_block_sizes() -> Vec<usize> {
-    ARENA.with(|arena| unsafe {
-        (*arena.get())
-            .blocks
-            .iter()
-            .map(|block| if block.data.is_null() { 0 } else { block.size })
-            .collect()
-    })
 }
 
 /// Whether a general-arena block is in the caller-saved-register safety
 /// window used by `arena_reset_empty_blocks`.
 #[inline]
 pub(crate) fn general_block_in_recent_window(block_idx: usize) -> bool {
+    if !crate::arena::BLOCKS {
+        return false;
+    }
     ARENA.with(|arena| unsafe {
         let arena = &*arena.get();
         if block_idx >= arena.blocks.len() {
@@ -1272,6 +1189,13 @@ pub(crate) struct ArenaIndexBases {
 }
 
 pub(crate) fn arena_index_bases() -> ArenaIndexBases {
+    if !super::BLOCKS {
+        return ArenaIndexBases {
+            survivor0: 0,
+            survivor1: 0,
+            old: 0,
+        };
+    }
     let g = ARENA.with(|arena| unsafe { (*arena.get()).blocks.len() });
     let s0 = SURVIVOR_ARENA_0.with(|arena| unsafe { (*arena.get()).blocks.len() });
     let s1 = SURVIVOR_ARENA_1.with(|arena| unsafe { (*arena.get()).blocks.len() });
@@ -1328,8 +1252,11 @@ fn large_extent_lists_holes() -> bool {
 pub(crate) fn old_arena_walk_all_headers_listing_holes(
     old_block_start: usize,
     mut block_filter: impl FnMut(usize) -> bool,
-    mut callback: impl FnMut(*mut u8, usize, bool) -> bool,
+    mut callback: impl FnMut(*mut u8, usize) -> bool,
 ) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     use crate::gc::GcHeader;
     OLD_ARENA.with(|arena| {
         let arena = unsafe { &mut *arena.get() };
@@ -1343,7 +1270,6 @@ pub(crate) fn old_arena_walk_all_headers_listing_holes(
             {
                 continue;
             }
-            let holder = matches!(block.extent_kind, super::region::Kind::CollectingHolder);
             let data = block.data;
             let mut listed = false;
             // Adjacent holes become one: `(offset, bytes)` of the run of
@@ -1355,7 +1281,7 @@ pub(crate) fn old_arena_walk_all_headers_listing_holes(
                     (*header).size = bytes as u32;
                     super::page_meta::clear_arena_object_starts(header as usize, bytes);
                 }
-                callback(header as *mut u8, block_idx, holder)
+                callback(header as *mut u8, block_idx)
             };
             let mut offset = 0usize;
             while offset < block.offset {
@@ -1390,84 +1316,4 @@ pub(crate) fn old_arena_walk_all_headers_listing_holes(
             block.old_free_holes = listed;
         }
     });
-}
-
-/// #11505 (tests): mark the old block holding `addr` as holding a listed hole,
-/// for a hole listed outside a rebuild.
-#[cfg(test)]
-pub(crate) fn old_arena_note_listed_hole_for_test(addr: usize) {
-    OLD_ARENA.with(|arena| {
-        let arena = unsafe { &mut *arena.get() };
-        let block = arena
-            .blocks
-            .iter_mut()
-            .find(|block| {
-                let base = block.data as usize;
-                !block.data.is_null() && addr >= base && addr < base + block.size
-            })
-            .expect("a listed hole must lie in an old block");
-        block.old_free_holes = true;
-    });
-}
-
-/// #11505 (tests): the old block holding `addr`, as its GLOBAL block index and
-/// its `old_free_holes` bit.
-#[cfg(test)]
-pub(crate) fn old_arena_block_for_test(addr: usize) -> Option<(usize, bool)> {
-    let old_block_start = longlived_end();
-    OLD_ARENA.with(|arena| {
-        let arena = unsafe { &*arena.get() };
-        arena
-            .blocks
-            .iter()
-            .enumerate()
-            .find(|(_, block)| {
-                let base = block.data as usize;
-                !block.data.is_null() && addr >= base && addr < base + block.size
-            })
-            .map(|(i, block)| (old_block_start + i, block.old_free_holes))
-    })
-}
-
-/// `PERRY_GC_CENSUS` (gc/census.rs): per-space block accounting in walk
-/// order (general, survivor0, survivor1, longlived, old), with the global
-/// block-index range each space occupies.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ArenaSpaceCensus {
-    pub(crate) name: &'static str,
-    pub(crate) blocks: usize,
-    pub(crate) tombstones: usize,
-    pub(crate) capacity_bytes: usize,
-    pub(crate) used_bytes: usize,
-    pub(crate) object_starts_bytes: usize,
-    pub(crate) block_index_start: usize,
-    pub(crate) block_index_end: usize,
-}
-
-pub(crate) fn arena_space_census() -> [ArenaSpaceCensus; 5] {
-    sync_inline_arena_state();
-    let mut out = [ArenaSpaceCensus::default(); 5];
-    let mut base = 0usize;
-    let mut fill = |arena: &Arena, name: &'static str, slot: &mut ArenaSpaceCensus| {
-        slot.name = name;
-        slot.block_index_start = base;
-        for b in &arena.blocks {
-            if b.data.is_null() {
-                slot.tombstones += 1;
-            } else {
-                slot.blocks += 1;
-                slot.capacity_bytes += b.size;
-                slot.used_bytes += b.offset;
-            }
-            slot.object_starts_bytes += b.object_starts.bytes();
-        }
-        base += arena.blocks.len();
-        slot.block_index_end = base;
-    };
-    ARENA.with(|a| fill(unsafe { &*a.get() }, "nursery_eden", &mut out[0]));
-    SURVIVOR_ARENA_0.with(|a| fill(unsafe { &*a.get() }, "survivor0", &mut out[1]));
-    SURVIVOR_ARENA_1.with(|a| fill(unsafe { &*a.get() }, "survivor1", &mut out[2]));
-    LONGLIVED_ARENA.with(|a| fill(unsafe { &*a.get() }, "longlived", &mut out[3]));
-    OLD_ARENA.with(|a| fill(unsafe { &*a.get() }, "old", &mut out[4]));
-    out
 }

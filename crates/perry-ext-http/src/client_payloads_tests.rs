@@ -9,8 +9,7 @@ const UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 /// Two full collections: the first ages every parked id past its young
 /// epoch, the second decides by reachability alone.
 fn collect() {
-    perry_runtime::gc::js_gc_collect();
-    perry_runtime::gc::js_gc_collect();
+    perry_runtime::gc::testing::collect_rooted_only(2);
 }
 
 /// Each test runs on its own mutator: the GC, its roots and the parked set

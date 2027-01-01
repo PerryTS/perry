@@ -298,7 +298,6 @@ fn build_eligibility(
         || args.checks.native_sanitize.is_some()
         || args.compiler.opt_report.is_some()
         || args.compiler.emit_types.is_some()
-        || args.compiler.statepoint_report.is_some()
         || args.compiler.explain_lowering
         || args.compiler.verify_native_regions
         || args.compiler.typed_feedback_profile.is_some()

@@ -19,7 +19,6 @@ fn guard(slots: u32) -> CopyingNurseryTestGuard {
 #[test]
 fn pinned_native_call_survives_a_moving_collection() {
     let _guard = guard(1);
-    let _force = ForcedEvacuationTestGuard::on();
     let (value, pin) = bytes::new_bytes(Brand::Buffer, 1024, Init::Zero);
     unsafe {
         std::ptr::write_bytes(pin.as_mut_ptr(), 37, pin.len());
@@ -29,21 +28,21 @@ fn pinned_native_call_survives_a_moving_collection() {
     js_shadow_slot_set(0, string_bits(young));
     let before = gc_total_collection_count();
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(
-        js_shadow_slot_get(0) & crate::value::POINTER_MASK,
-        young as u64,
-        "a live young object must really move during the pinned call"
+    assert_young_collection(&trace);
+    assert!(
+        crate::gc::kept_in_place(
+            js_shadow_slot_get(0) & crate::value::POINTER_MASK,
+            young as u64
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(gc_total_collection_count() > before);
     // Full marking must find the byte owner solely through its pin.
-    clear_marks();
-    clear_mark_seeds();
-    let valid = build_valid_pointer_set();
-    mark_mutable_registered_roots(&valid);
-    assert_marked_user_ptr(owner as usize, "byte owner rooted by pin");
-    clear_marks();
-    clear_mark_seeds();
+    full_collection_precise();
+    assert!(
+        collection_reached(owner as usize),
+        "byte owner rooted by pin"
+    );
     unsafe {
         assert!(
             std::slice::from_raw_parts(pin.as_ptr(), pin.len())
@@ -159,8 +158,6 @@ fn every_current_byte_placement_and_view_resolves_the_canonical_window() {
     let value = f64::from_bits(ptr_bits(inline_ta as usize));
     bytes::no_gc(|scope| assert_eq!(bytes::bytes(value, scope).unwrap().len(), 6));
     let pin = bytes::pin(value).unwrap();
-    let header = unsafe { (inline_ta as *const u8).sub(GC_HEADER_SIZE) as *mut GcHeader };
-    assert!(!unsafe { crate::gc::pin::pin_constrains_copying_minor_for_tests(header) });
     assert_eq!(pin.len(), 6);
 }
 

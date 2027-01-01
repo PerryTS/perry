@@ -47,6 +47,7 @@ pub(super) fn park_trim_and_purge() {
     PARK_PURGE_OWED.with(|owed| owed.set(false));
     let _ = run_malloc_trim(GcProgressKind::NormalIncremental);
     let _ = run_allocator_purge(true, true);
+    super::give_back::settle();
 }
 
 #[cfg(test)]
@@ -125,6 +126,7 @@ pub(crate) fn owe_purge_after_restart() {
 pub(crate) fn pay_restart_purge() {
     if RESTART_PURGE_OWED.with(|owed| owed.replace(false)) {
         let _ = run_allocator_purge(true, true);
+        super::give_back::settle();
     }
 }
 
@@ -134,9 +136,11 @@ pub(crate) fn restart_purge_owed() -> bool {
 }
 
 /// Purges the allocator the process actually allocates through: mimalloc
-/// (`mi_collect`), which `lib.rs` installs as the global allocator on every
+/// (the two halves of `mi_collect`), which `lib.rs` installs as the global allocator on every
 /// 64-bit target and which [`run_malloc_trim`] does not reach. Runs only for
-/// major collections, at Reclaim outside the atomic tail.
+/// major collections, at Reclaim outside the atomic tail. This thread hands its
+/// free pages to the arenas; the arenas' pages go to the system beside the
+/// program ([`super::give_back`]).
 ///
 /// `force` says whether the memory is owed back now: a requested full (`gc()`,
 /// emergency, critical pressure, idle reclaim) decommits every free page; a
@@ -166,8 +170,9 @@ pub(super) fn run_allocator_purge(major: bool, force: bool) -> MallocTrimOutcome
             }
         }
         unsafe {
-            libmimalloc_sys::mi_collect(force);
+            libmimalloc_sys::mi_collect_thread(force);
         }
+        super::give_back::owe_purge(force);
         MallocTrimOutcome {
             status: AllocatorMaintenanceStatus::Executed,
             reason: if force {
@@ -338,8 +343,10 @@ pub(crate) fn purge_allocator_on_region_growth() {
     // SAFETY: as in `run_allocator_purge`: mimalloc's own maintenance entry,
     // called from a thread that allocates; it touches allocator metadata only.
     unsafe {
-        libmimalloc_sys::mi_collect(true);
+        libmimalloc_sys::mi_collect_thread(true);
     }
+    super::give_back::owe_purge(true);
+    super::give_back::before_growth(1);
 }
 
 /// mimalloc's default `purge_delay`.

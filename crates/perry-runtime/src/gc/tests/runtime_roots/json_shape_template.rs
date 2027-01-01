@@ -79,7 +79,8 @@ fn assert_initial_prototype_lookup_survives(empty: bool) {
     crate::json::CACHED_OBJECT_PROTO_BITS.with(|c| c.set(0));
     crate::json::OBJECT_PROTO_TOJSON_STATE.with(|c| c.set(0));
     force_next_general_arena_alloc_slow();
-    triggers.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&triggers);
     let before = gc_collection_count();
     let output = input.with_mut_ptr(|input: *mut crate::ObjectHeader| unsafe {
         crate::json::js_json_stringify_full(
@@ -110,10 +111,12 @@ fn assert_initial_prototype_lookup_survives(empty: bool) {
         let _ = crate::string::js_string_from_bytes(b"armed".as_ptr(), 5);
     }
     drain_scheduled_minor_gc(before, "initial JSON prototype lookup");
-    assert_ne!(
-        input.with_mut_ptr(|input: *mut crate::ObjectHeader| input as usize),
-        before_address,
-        "the input must move to exercise the borrowed-pointer hazard"
+    assert!(
+        crate::gc::kept_in_place(
+            input.with_mut_ptr(|input: *mut crate::ObjectHeader| input as usize),
+            before_address
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
     let (bytes, len) = crate::string::str_bytes_from_jsvalue(output.get_nanbox_f64(), &mut scratch)
@@ -225,7 +228,8 @@ fn shape_template_element_survives_the_date_field_allocation() {
     let arr_root = arr_scope.root_nanbox_u64(arr_bits);
 
     force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
 
     let out = unsafe { crate::json::js_json_stringify(arr_root.get_nanbox_f64(), 0) };
@@ -234,10 +238,12 @@ fn shape_template_element_survives_the_date_field_allocation() {
     drain_scheduled_minor_gc(before, "Date field stringification");
     let actual = out_root.with_const_ptr(string_contents);
 
-    assert_ne!(
-        sentinel.with_mut_ptr(|sentinel: *mut crate::object::ObjectHeader| sentinel as usize),
-        sentinel_before,
-        "the minor did not evacuate — nothing here was exercised"
+    assert!(
+        crate::gc::kept_in_place(
+            sentinel.with_mut_ptr(|sentinel: *mut crate::object::ObjectHeader| sentinel as usize),
+            sentinel_before
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         actual, expected,
@@ -276,23 +282,13 @@ fn stringify_shape_cache_keys_array_is_marked_and_rewritten() {
 
     // MARK. The cache is a root, so a live cache entry must survive a cycle
     // that has no other reference to the keys array.
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     crate::json::scan_parse_roots_mut(&mut RuntimeRootVisitor::for_mark(&valid_ptrs));
     assert_marked_user_ptr(keys_arr as usize, "shape-cache keys array");
 
-    // REWRITE. Marking alone is not enough: an un-rewritten cache hands out a
-    // pre-move address forever, which is the whole failure.
-    let moved = unsafe {
-        let to = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_ARRAY);
-        set_forwarding_address(header_from_user_ptr(keys_arr as *const u8), to);
-        to as usize
-    };
-    crate::json::scan_parse_roots_mut(&mut RuntimeRootVisitor::for_rewrite(&valid_ptrs));
     assert_eq!(
         crate::json::test_stringify_shape_cache_keys(),
-        vec![moved],
-        "scan_parse_roots_mut must rewrite SHAPE_CACHE's keys_array through \
-         the forwarding address"
+        vec![keys_arr as usize]
     );
 
     crate::json::test_clear_parse_roots();
@@ -312,18 +308,12 @@ fn stringify_open_objects_are_marked_and_rewritten() {
     assert!(crate::arena::pointer_in_nursery(open));
     crate::json::STRINGIFY_STACK.with(|stack| stack.borrow_mut().push(open));
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     crate::json::scan_parse_roots_mut(&mut RuntimeRootVisitor::for_mark(&valid_ptrs));
     assert_marked_user_ptr(open, "open object");
 
-    let moved = unsafe {
-        let to = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_ARRAY);
-        set_forwarding_address(header_from_user_ptr(open as *const u8), to);
-        to as usize
-    };
-    crate::json::scan_parse_roots_mut(&mut RuntimeRootVisitor::for_rewrite(&valid_ptrs));
     let entry = crate::json::STRINGIFY_STACK.with(|stack| stack.borrow_mut().pop());
-    assert_eq!(entry, Some(moved));
+    assert_eq!(entry, Some(open));
 }
 
 /// Formatting alone must root the stringify cache, even without a parser.

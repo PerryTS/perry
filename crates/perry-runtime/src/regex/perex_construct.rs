@@ -42,7 +42,7 @@ fn compile<'s>(
     flags: CanonicalFlags,
 ) -> Result<GcProgram<'s>, EngineError> {
     super::perex_cache::get_or_compile(scope, &source, flags, || {
-        compile_uncached(scope, source, flags)
+        compile_uncached(scope, source.dup(), flags)
     })
 }
 
@@ -150,7 +150,7 @@ pub(super) fn new_data<'s>(
     }
     let (canonical, flags) = canonical(scope, flags)?;
     match super::perex_cache::data_or_compile(scope, &source, canonical, || {
-        compile_uncached(scope, source, canonical)
+        compile_uncached(scope, source.dup(), canonical)
     })? {
         super::perex_cache::Construction::Data(data) => Ok(data),
         super::perex_cache::Construction::Program(program) => {

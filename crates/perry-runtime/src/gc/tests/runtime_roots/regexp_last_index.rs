@@ -18,7 +18,6 @@
 //! allocation, after the regex engine has returned captures borrowing the
 //! subject. They cover the standard `exec` and fancy `String#match` paths.
 
-use super::super::super::*;
 use super::super::support::*;
 
 use crate::array::ArrayHeader;
@@ -80,7 +79,6 @@ fn regexp_exec_survives_a_moving_minor_inside_the_lastindex_coercion() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_regex_roots();
 
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -111,13 +109,13 @@ fn regexp_exec_survives_a_moving_minor_inside_the_lastindex_coercion() {
         crate::regex::set_last_index(hdr, f64::from_bits(coercer_value.to_bits()));
     });
 
-    let cycles_before = copying_minor_cycles();
+    let cycles_before = crate::gc::collections_run();
     let matched = s_handle.with_const_ptr::<StringHeader, _>(|subject_now| {
         re_handle.with_mut_ptr::<RegExpHeader, _>(|re_now| {
             crate::regex::js_regexp_exec(re_now, subject_now)
         })
     });
-    let cycles_after = copying_minor_cycles();
+    let cycles_after = crate::gc::collections_run();
 
     assert!(
         cycles_after > cycles_before,
@@ -125,9 +123,9 @@ fn regexp_exec_survives_a_moving_minor_inside_the_lastindex_coercion() {
          (before={cycles_before}, after={cycles_after})"
     );
     let subject_after = s_handle.with_const_ptr::<StringHeader, _>(|p| p as usize);
-    assert_ne!(
-        subject_before, subject_after,
-        "subject not live: the collection must actually move the subject string"
+    assert!(
+        crate::gc::kept_in_place(subject_before, subject_after),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     // The discriminating check: pre-fix the match ran over the retired
@@ -194,7 +192,8 @@ fn regexp_exec_materializes_an_owned_snapshot_after_an_alloc_point_minor() {
     // The next general-arena block allocation is the result array created only
     // after the engine has matched and copied the scalar capture spans.
     super::force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&trigger_guard);
     let collections_before = gc_collection_count();
     let matched = subject_handle.with_const_ptr::<StringHeader, _>(|subject_now| {
         re_handle.with_mut_ptr::<RegExpHeader, _>(|re_now| {
@@ -208,10 +207,12 @@ fn regexp_exec_materializes_an_owned_snapshot_after_an_alloc_point_minor() {
         gc_collection_count() > collections_before,
         "subject not live: the result-array allocation must run a copying minor"
     );
-    assert_ne!(
-        subject_before,
-        subject_handle.with_const_ptr::<StringHeader, _>(|p| p as usize),
-        "subject not live: the allocation-point minor must move the subject"
+    assert!(
+        crate::gc::kept_in_place(
+            subject_before,
+            subject_handle.with_const_ptr::<StringHeader, _>(|p| p as usize)
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_captures(matched, &["young-42", "young", "42"]);
 }
@@ -249,12 +250,15 @@ fn string_match_fancy_materializes_an_owned_snapshot_after_an_alloc_point_minor(
     }
     fn arm_result_array_minor() {
         super::force_next_general_arena_alloc_slow();
+        crate::pheap::retire_all();
         let just_due = crate::arena::arena_total_bytes().saturating_sub(1);
         crate::gc::policy::GC_NEXT_TRIGGER_BYTES.with(|trigger| trigger.set(just_due));
+        crate::pheap::set_young_budget(0);
     }
     let _hook = HookGuard(crate::regex::perex_api::set_before_result_alloc(Some(
         arm_result_array_minor,
     )));
+    crate::gc::testing::poison();
     let collections_before = gc_collection_count();
     let matched = subject_handle.with_const_ptr::<StringHeader, _>(|subject_now| {
         re_handle.with_const_ptr::<RegExpHeader, _>(|re_now| {
@@ -270,10 +274,12 @@ fn string_match_fancy_materializes_an_owned_snapshot_after_an_alloc_point_minor(
         gc_collection_count() > collections_before,
         "subject not live: the match-array allocation must run a copying minor"
     );
-    assert_ne!(
-        subject_before,
-        subject_handle.with_const_ptr::<StringHeader, _>(|p| p as usize),
-        "subject not live: the allocation-point minor must move the subject"
+    assert!(
+        crate::gc::kept_in_place(
+            subject_before,
+            subject_handle.with_const_ptr::<StringHeader, _>(|p| p as usize)
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_captures(matched, &["young-42", "young", "42"]);
 }

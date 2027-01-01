@@ -55,7 +55,6 @@ pub(crate) fn operation(target: f64, kind: u32, argument: f64) -> Option<f64> {
         }
     }
     let value = value.get_nanbox_f64();
-    drop(scope);
     if result.status == 1 {
         crate::exception::throw_open(value);
     }

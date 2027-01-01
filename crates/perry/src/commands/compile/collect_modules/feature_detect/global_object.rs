@@ -46,7 +46,11 @@ fn expression(expr: &Expr, sloppy: bool) -> bool {
         Expr::PropertyGet {
             object, property, ..
         } if receiver(object, sloppy) => {
-            return matches!(property.as_str(), "global" | "globalThis");
+            // `globalThis.process` and `globalThis.console` have their own
+            // scans; behind a sloppy `this` nothing else sees the two.
+            return matches!(property.as_str(), "global" | "globalThis")
+                || (matches!(object.as_ref(), Expr::This)
+                    && matches!(property.as_str(), "process" | "console"));
         }
         Expr::PropertySet { object, value, .. } if receiver(object, sloppy) => {
             return expression(value, sloppy);

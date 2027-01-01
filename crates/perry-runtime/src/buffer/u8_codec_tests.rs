@@ -39,7 +39,7 @@ fn bytes_of(value: f64) -> Vec<u8> {
 
 fn bag(fields: &[(&str, f64)]) -> f64 {
     let scope = RuntimeHandleScope::new();
-    let values: Vec<_> = fields
+    let values: crate::gc::RootedSlice<'_> = fields
         .iter()
         .map(|(_, v)| scope.root_nanbox_f64(*v))
         .collect();

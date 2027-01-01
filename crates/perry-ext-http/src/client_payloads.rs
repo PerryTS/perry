@@ -76,7 +76,16 @@ pub(crate) unsafe fn capture_handle_at(closure: *const RawClosureHeader, index: 
 
 /// The same slots `scan_http_roots` visits for a native-owned request, plus
 /// the response it produced.
+///
+/// The record of a thread that ended is another thread's to decide, and its cells went with
+/// their heap: such a record only names the other half of its exchange.
 fn request_edges(req: &ClientRequestHandle, out: &mut Vec<u64>) {
+    if req.incoming_handle != 0 {
+        out.push(handle_word(req.incoming_handle));
+    }
+    if req.owner_agent != perry_ffi::agent_post::current_agent() {
+        return;
+    }
     out.extend([req.socket_handle, req.tls.check_server_identity_callback].map(address_word));
     out.extend([
         req.abort_signal_bits,
@@ -96,14 +105,17 @@ fn request_edges(req: &ClientRequestHandle, out: &mut Vec<u64>) {
             out.push(address_word(listener.raw_wrapper));
         }
     }
-    if req.incoming_handle != 0 {
-        out.push(handle_word(req.incoming_handle));
-    }
 }
 
 /// The same slots `scan_http_roots` visits for a native-owned response, plus
 /// `res.req`.
 fn incoming_edges(msg: &IncomingMessageHandle, out: &mut Vec<u64>) {
+    if msg.request_handle != 0 {
+        out.push(handle_word(msg.request_handle));
+    }
+    if msg.owner_agent != perry_ffi::agent_post::current_agent() {
+        return;
+    }
     out.push(address_word(msg.socket_handle));
     out.extend(msg.listeners.values().flatten().map(|&cb| address_word(cb)));
     out.extend(msg.pipes.iter().copied());
@@ -121,9 +133,6 @@ fn incoming_edges(msg: &IncomingMessageHandle, out: &mut Vec<u64>) {
     }
     if msg.read.response_on_end_fn != 0 {
         out.push(address_word(msg.read.response_on_end_fn));
-    }
-    if msg.request_handle != 0 {
-        out.push(handle_word(msg.request_handle));
     }
 }
 

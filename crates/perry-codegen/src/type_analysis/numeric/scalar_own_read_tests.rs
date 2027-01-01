@@ -208,6 +208,8 @@ fn scalar_own_read_preserves_whole_write_numeric_proof() {
 
 #[test]
 fn scalar_own_read_declines_nonnumber_branch_writes() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     for value in [
         Expr::String("s".into()),
         Expr::Undefined,

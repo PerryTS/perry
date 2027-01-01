@@ -985,8 +985,7 @@ mod tests {
                         .unwrap();
                     let slot = format!("%{slot}");
                     assert!(
-                        roots.contains_key(&slot)
-                            || body.contains(&format!("{slot} = alloca ptr addrspace(1)")),
+                        roots.contains_key(&slot) || body.contains(&format!("{slot} = alloca i64")),
                         "{name}: {field}{slot} must be a statepoint root"
                     );
                 }

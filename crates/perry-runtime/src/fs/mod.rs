@@ -636,16 +636,25 @@ pub(crate) fn read_file_encoding(options_value: f64) -> Option<String> {
     }
 }
 
-fn read_file_flag(options_value: f64) -> String {
+/// The open of `readFile`. A `flag` is a string or the bits of open(2).
+fn read_file_open_options(options_value: f64) -> fs::OpenOptions {
     let value = crate::value::JSValue::from_bits(options_value.to_bits());
     if value.is_undefined() || value.is_null() || js_string_value(options_value).is_some() {
-        return "r".to_string();
+        return open_options_from_flag_str("r").0;
     }
     let flag = unsafe { options_field_value(options_value, b"flag") };
-    match flag.filter(|flag| !flag.is_null() && !flag.is_undefined()) {
-        Some(flag) => checked_flag(f64::from_bits(flag.bits()), "r"),
+    let flag = match flag.filter(|flag| !flag.is_null() && !flag.is_undefined()) {
+        Some(flag) => {
+            let given = f64::from_bits(flag.bits());
+            let text = checked_flag(given, "r");
+            if flag.is_number() {
+                return open_options_from_flags(given).0;
+            }
+            text
+        }
         None => file_options_flag(options_value, "r"),
-    }
+    };
+    open_options_from_flag_str(&flag).0
 }
 
 /// A `flag` option that is present. As in node's `stringToFlags`, a value that
@@ -663,14 +672,6 @@ fn checked_flag(flag: f64, default_flag: &str) -> String {
         return default_flag.to_string();
     }
     crate::validators::throw_invalid_arg_value_inspected("flags", "is invalid", flag)
-}
-
-fn open_file_for_read_flag(
-    path: impl AsRef<std::path::Path>,
-    flag: &str,
-) -> std::io::Result<fs::File> {
-    let (mut opts, _) = open_options_from_flag_str(flag);
-    fs::open_with(&mut opts, path)
 }
 
 // node writeFileSync: getOptions (encoding, signal), validateBoolean(flush),

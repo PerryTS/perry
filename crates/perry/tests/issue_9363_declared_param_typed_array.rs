@@ -25,6 +25,9 @@
 //! but is flat, because that benchmark's cost is its accumulator's dynamic
 //! add and rooting, not its reads (#9361).
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -90,9 +93,7 @@ fn run(bin: &Path, dir: &Path, gc_stress: bool) -> Output {
     let mut command = Command::new(bin);
     command.current_dir(dir);
     if gc_stress {
-        command
-            .env("PERRY_GC_HEAP_LIMIT", "8")
-            .env("PERRY_GC_FORCE_EVACUATE", "1");
+        command.env("PERRY_GC_HEAP_LIMIT", "8").envs(gc_stress::ENV);
     }
     command.output().expect("run compiled binary")
 }

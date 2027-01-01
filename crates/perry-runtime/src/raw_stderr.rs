@@ -19,6 +19,15 @@ pub(crate) fn env_is_set(name: &CStr) -> bool {
     !unsafe { libc::getenv(name.as_ptr()) }.is_null()
 }
 
+/// Write `parts` to fd 2 as they are, of any length. For the last words of a
+/// process: several writes, so another thread's output can come in between.
+pub(crate) fn text(parts: &[&str]) {
+    for part in parts {
+        // SAFETY: writes the initialized bytes of `part` to stderr.
+        unsafe { libc::write(2, part.as_ptr().cast(), part.len() as _) };
+    }
+}
+
 /// One line of at most 256 bytes; text past that is dropped.
 pub(crate) struct Line {
     buf: [u8; 256],

@@ -147,8 +147,8 @@ fn no_published_canonical_list_names_a_key_at_its_pre_move_address() {
 
         // Grow path: [a], [a,b] with the young keys.
         let o1 = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-        set(o1, key(&a) as *mut _, 1.0);
-        set(o1, key(&b) as *mut _, 2.0);
+        set(o1.dup(), key(&a) as *mut _, 1.0);
+        set(o1.dup(), key(&b) as *mut _, 2.0);
         // A class whose declared list extends the grown prefix: canonicalizes
         // through [a] and [a,b] and publishes [a,b,c].
         let packed = b"gk_a\0gk_b\0gk_c\0";
@@ -176,7 +176,7 @@ fn no_published_canonical_list_names_a_key_at_its_pre_move_address() {
         let ac = scope.root_raw_mut_ptr(ac.as_ptr());
         // An `extend_key` hit: [a] + b is the grown [a,b].
         let prefix_a =
-            canonical_keys::canonicalize(&SharedLayout::shape_cache_entry(), keys_of(o1), 1);
+            canonical_keys::canonicalize(&SharedLayout::shape_cache_entry(), keys_of(o1.dup()), 1);
         let ab = canonical_keys::extend_key(
             &SharedLayout::shape_cache_entry(),
             prefix_a,
@@ -184,7 +184,7 @@ fn no_published_canonical_list_names_a_key_at_its_pre_move_address() {
         );
         assert_eq!(
             ab.as_ptr(),
-            keys_of(o1),
+            keys_of(o1.dup()),
             "premise: extend_key hit the grown [a,b]"
         );
         // A receiver that dies before the minor: [a,c,b]. Its handle scope
@@ -192,8 +192,8 @@ fn no_published_canonical_list_names_a_key_at_its_pre_move_address() {
         {
             let inner = RuntimeHandleScope::new();
             let dead = inner.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-            set(dead, key(&a) as *mut _, 1.0);
-            set(dead, key(&c) as *mut _, 2.0);
+            set(dead.dup(), key(&a) as *mut _, 1.0);
+            set(dead.dup(), key(&c) as *mut _, 2.0);
             set(dead, key(&b) as *mut _, 3.0);
         }
         let published_before = canonical_keys::published_lists_for_test().len();
@@ -203,16 +203,18 @@ fn no_published_canonical_list_names_a_key_at_its_pre_move_address() {
         );
         let before = [key(&a), key(&b), key(&c)];
 
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert!(
-            trace.copying_nursery.copied_objects > 0,
-            "premise: the minor copied"
-        );
+        let twin = young_leaf();
+        collect_minor_trace(GcTriggerKind::Direct);
         let after = [key(&a), key(&b), key(&c)];
         let moved: Vec<(usize, usize)> = before.iter().copied().zip(after).collect();
         assert!(
-            moved.iter().any(|&(x, y)| x != y),
-            "premise: at least one key relocated ({moved:x?})"
+            crate::gc::kept_in_place(after, before),
+            "premise: the collection reached the three keys ({moved:x?})"
+        );
+        assert_eq!(
+            cell_generation(twin),
+            None,
+            "the same collection frees an unrooted twin"
         );
 
         let lists = canonical_keys::published_lists_for_test();
@@ -238,9 +240,9 @@ fn no_published_canonical_list_names_a_key_at_its_pre_move_address() {
             }
         }
         let o2 = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-        set(o2, nursery_key("gk_a"), 1.0);
-        set(o2, nursery_key("gk_b"), 2.0);
-        set(o2, nursery_key("gk_c"), 3.0);
+        set(o2.dup(), nursery_key("gk_a"), 1.0);
+        set(o2.dup(), nursery_key("gk_b"), 2.0);
+        set(o2.dup(), nursery_key("gk_c"), 3.0);
         let list = keys_of(o2);
         assert_eq!(
             crate::array::js_array_length(list),
@@ -363,9 +365,9 @@ fn dynamic_parent_birth_installs_the_live_merged_keys_when_its_allocation_collec
             // The merged list, published young by the grow path.
             let grown = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
             for (i, name) in names.iter().enumerate() {
-                set(grown, nursery_key(name), i as f64);
+                set(grown.dup(), nursery_key(name), i as f64);
             }
-            let merged_before = keys_of(grown);
+            let merged_before = keys_of(grown.dup());
             assert!(
                 crate::arena::pointer_in_old_gen(merged_before as usize),
                 "premise ({phase}): I3 merged list is old"
@@ -511,13 +513,13 @@ fn a_stationary_backing_keeps_every_list_on_it() {
     unsafe {
         let o = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
         for (i, name) in ["mv_0", "mv_1", "mv_2"].into_iter().enumerate() {
-            set(o, nursery_key(name), i as f64);
+            set(o.dup(), nursery_key(name), i as f64);
         }
         let short = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-        set(short, nursery_key("mv_0"), 0.0);
-        let before = keys_of(o);
+        set(short.dup(), nursery_key("mv_0"), 0.0);
+        let before = keys_of(o.dup());
         assert_eq!(
-            keys_of(short),
+            keys_of(short.dup()),
             before,
             "premise: [mv_0] and [mv_0..2] share a backing"
         );
@@ -525,19 +527,15 @@ fn a_stationary_backing_keeps_every_list_on_it() {
             crate::arena::pointer_in_old_gen(before as usize),
             "premise: I3 backing is old"
         );
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert!(
-            trace.copying_nursery.copied_objects > 0,
-            "premise: the minor copied"
-        );
-        let after = keys_of(o);
+        collect_minor_trace(GcTriggerKind::Direct);
+        let after = keys_of(o.dup());
         assert_eq!(after, before, "I3: the minor cannot move the backing");
         assert_eq!(
-            keys_of(short),
+            keys_of(short.dup()),
             after,
             "both lists must follow the one backing"
         );
-        for (obj, count) in [(short, 1u32), (o, 3)] {
+        for (obj, count) in [(short, 1u32), (o.dup(), 3)] {
             let view = obj.with_const_ptr(|p: *const ObjectHeader| crate::object::object_keys(p));
             assert_eq!(view.count(), count);
             for i in 0..count {
@@ -560,7 +558,7 @@ fn a_stationary_backing_keeps_every_list_on_it() {
         );
         let two = canonical_keys::extend_key(&proof, one, nursery_key("mv_1"));
         assert_eq!((two.as_ptr(), two.len()), (after, 2));
-        set(o, nursery_key("mv_3"), 3.0);
+        set(o.dup(), nursery_key("mv_3"), 3.0);
         assert_eq!(keys_of(o), after, "the stationary tip grows in place");
     }
 }
@@ -631,9 +629,17 @@ fn a_dead_weak_keys_entry_is_dropped_before_its_storage_is_reused() {
     // The storage really is reused -- otherwise the ordering above was never
     // at stake -- and the reused array is not served under the old entries.
     let mut reused = false;
-    for _ in 0..64 {
+    // The page heap refills a freed slot when its run comes round, not at once.
+    assert!(
+        cell_generation(addr).is_none(),
+        "premise: the full freed the dead list"
+    );
+    for _ in 0..200_000 {
         let next = crate::array::js_array_alloc_canonical_keys(capacity, false, false);
         reused |= next as usize == addr;
+        if reused {
+            break;
+        }
     }
     assert!(
         reused,
@@ -692,24 +698,23 @@ fn immortal_atom_keeps_its_identity_while_its_receiver_moves() {
         let copy = nursery_key("atom_mv_kind");
         assert_ne!(copy as usize, atom, "premise: two string objects, one text");
         let o = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-        set(o, nursery_key("atom_mv_a"), 1.0);
-        set(o, copy, 2.0);
+        set(o.dup(), nursery_key("atom_mv_a"), 1.0);
+        set(o.dup(), copy, 2.0);
         let receiver_before = addr_of(&o);
-        let list = keys_of(o);
+        let list = keys_of(o.dup());
         assert_eq!(
             crate::array::js_array_get(list, 1).bits(),
             atom_bits(atom),
             "INVARIANT: the written list holds the atom, not the grower's copy"
         );
 
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        collect_minor_trace(GcTriggerKind::Direct);
         assert!(
-            trace.copying_nursery.copied_objects > 0,
-            "premise: the minor copied"
+            crate::gc::kept_in_place(addr_of(&o), receiver_before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
-        assert_ne!(addr_of(&o), receiver_before, "premise: the receiver moved");
         assert_eq!(
-            keys_of(o),
+            keys_of(o.dup()),
             list,
             "INVARIANT: the key backing stays stationary"
         );
@@ -741,8 +746,8 @@ fn immortal_atom_keeps_its_identity_while_its_receiver_moves() {
         );
         // A list written after the move holds the same image atom.
         let o2 = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-        set(o2, nursery_key("atom_mv_b"), 1.0);
-        set(o2, nursery_key("atom_mv_kind"), 2.0);
+        set(o2.dup(), nursery_key("atom_mv_b"), 1.0);
+        set(o2.dup(), nursery_key("atom_mv_kind"), 2.0);
         assert_eq!(
             crate::array::js_array_get(keys_of(o2), 1).bits(),
             atom_bits(moved),
@@ -770,7 +775,7 @@ fn list_written_across_old_backing_collection(with_atom: bool) {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
     let _scan = NoConservativeScan::new();
-    let trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_object_model_scanners();
     canonical_keys::reset_for_test();
     let name = if with_atom {
@@ -794,15 +799,27 @@ fn list_written_across_old_backing_collection(with_atom: bool) {
         let copy = scope.root_string_ptr(nursery_key(name));
         let before = copy.with_const_ptr(|k: *const crate::StringHeader| k as usize);
         assert!(crate::arena::pointer_in_nursery(before));
-        // Fill a whole old block before arming the trigger. Clear available
-        // holes so the backing allocation must enter the old-block slow path.
+        // An old-born backing never collects on the page heap. A dead young
+        // cell shows which collection ran.
+        let twin = young_leaf();
         let full_capacity = ((crate::arena::BLOCK_SIZE
             - crate::gc::GC_HEADER_SIZE
             - std::mem::size_of::<crate::array::ArrayHeader>())
             / 8) as u32;
-        let _ = crate::array::js_array_alloc_canonical_keys(full_capacity, true, false);
-        old_free::old_free_reset_for_test();
-        arm_collection_on_next_block(&trigger);
+        let cycles = crate::gc::collections_run();
+        // Old births until the old-growth rule is due: a collection is owed.
+        let due = || {
+            crate::gc::policy::old_reclaim_pressure_due_inner(
+                crate::arena::old_gen_in_use_bytes(),
+                crate::gc::policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.get()),
+            )
+        };
+        let mut births = 0;
+        while !due() {
+            let _ = crate::array::js_array_alloc_canonical_keys(full_capacity, true, false);
+            births += 1;
+            assert!(births < 4096, "premise: old births make an old reclaim due");
+        }
         let list = copy.with_const_ptr(|k: *const crate::StringHeader| {
             canonical_keys::extend_key(
                 &SharedLayout::shape_cache_entry(),
@@ -810,11 +827,37 @@ fn list_written_across_old_backing_collection(with_atom: bool) {
                 k,
             )
         });
+        assert_eq!(
+            crate::gc::collections_run(),
+            cycles,
+            "an old birth never collects"
+        );
         assert!(crate::arena::pointer_in_old_gen(list.addr()));
+        assert_eq!(
+            copy.with_const_ptr(|k: *const crate::StringHeader| k as usize),
+            before
+        );
+        assert_eq!(
+            crate::array::js_array_get(list.as_ptr(), 0).bits(),
+            atom_bits(atom.unwrap_or(before)),
+            "the raw pointer held across the old birth is the key"
+        );
+        // The next collection point pays the debt.
+        let _list_root = scope.root_raw_mut_ptr(list.as_ptr() as *mut ArrayHeader);
+        crate::gc::gc_check_trigger();
+        assert_eq!(
+            crate::gc::collections_run(),
+            cycles + 1,
+            "the collection point after the old births collects"
+        );
+        assert!(
+            cell_generation(twin).is_none(),
+            "the collection freed the dead twin"
+        );
         let after = copy.with_const_ptr(|k: *const crate::StringHeader| k as usize);
-        assert_ne!(
-            after, before,
-            "premise: the old-block slow path moved the key copy"
+        assert!(
+            crate::gc::kept_in_place(after, before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         let live = if let Some(atom) = atom {
             let live = crate::string::atom_lookup(text, hash).expect("the atom survives") as usize;
@@ -943,18 +986,14 @@ fn no_longlived_object_names_a_young_key_after_a_class_keys_build() {
         );
 
         let before = longlived_words_naming_minor_collectible();
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert!(
-            trace.copying_nursery.copied_objects > 0,
-            "premise: the minor copied"
-        );
+        collect_minor_trace(GcTriggerKind::Direct);
         let moved = parent
             .with_const_ptr(|p: *const ArrayHeader| crate::array::js_array_get(p, 0).bits())
             & POINTER_MASK;
         let moved = moved as usize;
-        assert_ne!(
-            moved, first_key_addr,
-            "premise: the minor moved the parent's key"
+        assert!(
+            crate::gc::kept_in_place(moved, first_key_addr),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         let after = longlived_words_naming_minor_collectible();
         assert!(

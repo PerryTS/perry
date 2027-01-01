@@ -19,6 +19,7 @@ const TYPE_ID: u64 = {
 static VTABLE: crate::native_payload::PayloadVTable = crate::native_payload::PayloadVTable {
     drop: drop_metadata,
     stream: None,
+    release: crate::native_payload::ReleaseKind::Foreign,
 };
 unsafe extern "C" fn drop_metadata(resource: *mut c_void, _hint: *mut c_void) {
     let metadata = Box::from_raw(resource.cast::<ObjectMetadata>());

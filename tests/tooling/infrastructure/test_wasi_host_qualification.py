@@ -8,9 +8,10 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests/integration/wasi/component_acceptance'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts/wasi'))
 
+import gc_stress
 from component_guest_acceptance import prepare_rust_host_manifest
 from wasi_host_qualification import (
-    COMMAND_PHASES, P2_PHASES, complete_phases, discover, moving_witness, unit_results, verdict,
+    COMMAND_PHASES, P2_PHASES, complete_phases, discover, unit_results, verdict,
 )
 
 
@@ -76,13 +77,21 @@ class QualificationTests(unittest.TestCase):
         self.assertTrue(verdict(7, 7, b"before\n", 0, 0, b"before\n"))
         self.assertTrue(verdict(7, 7, b"before\n", 0, 7, b"before\nafter\n"))
 
-    def test_collection_count_alone_cannot_pass_moving_qualification(self):
-        copied = b"[gc-copy-minor] ran copied_objects=5\n"
-        verified = b"[gc-verify] evacuation_ok\n"
-        quarantine = b"[gc-fromspace-protect] mode=ProtectPages retired_set=2\n"
-        self.assertFalse(moving_witness(copied + verified)["passed"])
-        self.assertFalse(moving_witness(verified + quarantine)["passed"])
-        self.assertTrue(moving_witness(copied + verified + quarantine)["passed"])
+    def test_a_stress_run_shows_young_and_full_collections_and_quarantined_pages(self):
+        def line(youngs, fulls, pages):
+            return (f"[poison] freed_cells=9 checked_slots=9 quarantined_small_pages={pages} "
+                    f"quarantined_run_pages=0 zombies=0 zombie_pages=0 youngs={youngs} fulls={fulls} "
+                    "protected_bytes=0 os_page=4096\n")
+        self.assertEqual(gc_stress.collections(line(30, 2, 4) + line(15, 1, 0)),
+                         {"youngs": 45, "fulls": 3, "quarantinedPages": 4, "passed": True})
+        for text in ["", line(30, 0, 4), line(0, 2, 4), line(30, 2, 0),
+                     "[poison] on: first quarantined page 0x7f0000010000\n"]:
+            self.assertFalse(gc_stress.collections(text)["passed"])
+
+    def test_a_native_page_is_no_witness_for_the_guest(self):
+        native = "[poison] on: first quarantined page 0x7f0000010000\n"
+        self.assertFalse(gc_stress.guest_quarantined(native))
+        self.assertTrue(gc_stress.guest_quarantined(native + "[poison] on: first quarantined page 0x1f0000\n"))
 
     def test_discovery_excludes_import_helpers_and_type_declarations(self):
         with tempfile.TemporaryDirectory() as directory:

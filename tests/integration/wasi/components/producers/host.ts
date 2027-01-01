@@ -6,7 +6,11 @@ import { load as loadResourceStream } from "./generated-resource-stream/bindings
 import type { ComponentAsyncType } from "perry/component";
 declare function gc(): void;
 function check(ok: boolean, message: string): void { if (!ok) throw new Error(message); }
-async function delay(): Promise<void> { await new Promise<void>(resolve => setTimeout(resolve, 1)); }
+// A turn of the event loop runs due timers, then polls the components, then runs the immediates. A slow
+// run finds the timer due before the first poll; the immediate waits for the poll that follows it.
+async function delay(): Promise<void> {
+  await new Promise<void>(resolve => setTimeout(() => setImmediate(resolve), 1));
+}
 function type(component: any, kind: string, payloadKind: string): ComponentAsyncType {
   for (const factory of component.asyncTypes()) {
     const schema = JSON.parse(factory.schema);
@@ -144,24 +148,34 @@ async function resources(): Promise<void> {
   check(quiet, "future disposal without an observer retires quietly");
   unobserved.dispose();
 }
+// Writes `item` and keeps only the reader. A producer pair holds its writer, so
+// a caller that still used the pair would keep the writer reachable.
+async function unobservedWrite(component: any, item: any): Promise<{ reader: any }> {
+  const pair = await component.asyncTypes()[0].create<any>();
+  if (pair.kind !== "stream") throw new Error("wrong resource stream");
+  pair.writer.write([item]);
+  // The writer may be collected from here on. A write that has not begun leaves
+  // `item` with the caller, whose frame still holds it. A synchronous call drains
+  // the driver queue in order, so the component owns it before the writer can go.
+  component.exports["test:producer/data"].drops();
+  return { reader: pair.value };
+}
 async function resourceStreamGc(): Promise<void> {
   const component = loadResourceStream(readFileSync(process.argv[4]), {});
   const data = component.exports["test:producer/data"];
-  const pair = await component.asyncTypes()[0].create<any>();
-  if (pair.kind !== "stream") throw new Error("wrong resource stream");
   const original = await data.make();
   const chunk = await original.read(1);
   check(!chunk.done, "source stream yields owned resource");
   if (chunk.done) throw new Error("empty source");
   check((await original.read()).done, "source stream reaches EOF");
-  await (async () => { pair.writer.write([chunk.value[0]]); })();
+  const { reader } = await unobservedWrite(component, chunk.value[0]);
   await delay();
   gc();
   await delay();
   gc();
   await delay();
   check(data.drops() === 1, "collecting an unobserved pending write disposes unconsumed owners");
-  check((await pair.value.read()).done, "collected pending stream writer closes readable endpoint");
+  check((await reader.read()).done, "collected pending stream writer closes readable endpoint");
   const next = await data.make();
   const item = await next.read(1);
   if (item.done) throw new Error("empty reused source");
@@ -169,10 +183,31 @@ async function resourceStreamGc(): Promise<void> {
   check((await next.read()).done && data.drops() === 2, "component stays reusable after writer GC");
   component.dispose();
 }
+// The other side of that rule: a write closed before it began took nothing.
+async function closedBeforeWrite(): Promise<void> {
+  const component = loadResourceStream(readFileSync(process.argv[4]), {});
+  const data = component.exports["test:producer/data"];
+  const chunk = await (await data.make()).read(1);
+  if (chunk.done) throw new Error("empty source");
+  const item = chunk.value[0];
+  const pair = await component.asyncTypes()[0].create<any>();
+  if (pair.kind !== "stream") throw new Error("wrong resource stream");
+  let refused = false;
+  const writing = pair.writer.write([item]).catch(() => { refused = true; });
+  pair.writer.dispose();
+  await writing;
+  check(refused && data.drops() === 0, "a write closed before it began leaves its payload with the caller");
+  item.dispose();
+  check(data.drops() === 1, "the caller disposes the payload of a write that never began");
+  check((await pair.value.read()).done, "closing the writer ends the stream");
+  component.dispose();
+}
 async function main(): Promise<void> {
   await scalarCases();
   await resources();
   await resourceStreamGc();
+  await closedBeforeWrite();
   console.log("PASS component producers: factories, ownership, partial writes, cancellation, GC");
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+// An undisposed component with a suspended task would keep the process alive.
+main().catch(error => { console.error(error); process.exit(1); });

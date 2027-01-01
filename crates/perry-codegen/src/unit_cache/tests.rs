@@ -71,7 +71,7 @@ fn everything_that_decides_the_object_is_in_the_key() {
 #[test]
 fn program_state_the_backend_reads_is_in_the_key() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = vec![source.join("inprocess.rs"), source.join("gc_map.rs")];
+    let mut files = vec![source.join("inprocess.rs")];
     let mut directories = vec![source.join("inprocess"), source.join("dialect")];
     while let Some(directory) = directories.pop() {
         for file in std::fs::read_dir(directory).unwrap() {

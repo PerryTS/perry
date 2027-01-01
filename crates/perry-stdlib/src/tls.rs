@@ -971,7 +971,7 @@ pub(crate) unsafe extern "C" fn js_tls_tlssocket_constructor(
 pub(crate) unsafe extern "C" fn js_tls_server_listen(handle: i64, args: i64) -> i64 {
     let args = args as *const perry_runtime::ArrayHeader;
     let count = if args.is_null() { 0 } else { (*args).length };
-    let args: Vec<f64> = (0..count)
+    let args: perry_runtime::gc::HeldValues = (0..count)
         .map(|i| perry_runtime::array::js_array_get_f64(args, i))
         .collect();
     listen_server(handle, &args);

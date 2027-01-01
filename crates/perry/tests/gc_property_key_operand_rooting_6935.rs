@@ -18,9 +18,7 @@
 //! answer, whereas here the stale `value` is **written into a live object**, so
 //! the dangling pointer outlives the call.
 //!
-//! The programs run with `PERRY_GC_FORCE_EVACUATE=1` (stress-copies every
-//! marked non-pinned nursery object) and `PERRY_GC_VERIFY_EVACUATION=1` (panics
-//! if a live slot still points at a forwarded object). Every stored payload is
+//! The programs run under GC stress (`support/gc_stress.rs`). Every stored payload is
 //! a heap object whose fields are read back **after a further collection**, so
 //! a stale store shows up as a wrong field value rather than passing by luck.
 //!
@@ -61,11 +59,11 @@
 //! `common_methods` method-call forms), `js_object_has_property`, and the proxy
 //! `target_set` forward-to-target write.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::Command;
-
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
 
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
@@ -87,8 +85,7 @@ fn compile_and_run_forced_evacuation(dir: &std::path::Path, source: &str) -> Str
         .arg(&entry)
         .arg("-o")
         .arg(&output)
-        .arg("--no-cache")
-        .envs(gc_verify::COMPILE_ENV);
+        .arg("--no-cache");
     if cfg!(target_os = "macos") {
         let extra = match std::env::var("PERRY_EXTRA_LINK_ARGS") {
             Ok(existing) if !existing.trim().is_empty() => {
@@ -108,8 +105,7 @@ fn compile_and_run_forced_evacuation(dir: &std::path::Path, source: &str) -> Str
 
     let run = Command::new(&output)
         .current_dir(dir)
-        .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .envs(gc_verify::RUN_ENV)
+        .envs(gc_stress::ENV)
         .output()
         .expect("run compiled binary");
     assert!(
@@ -119,7 +115,7 @@ fn compile_and_run_forced_evacuation(dir: &std::path::Path, source: &str) -> Str
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
     );
-    gc_verify::assert_verified(&String::from_utf8_lossy(&run.stderr), "forced evacuation");
+    gc_stress::assert_ran(&String::from_utf8_lossy(&run.stderr), "forced evacuation");
     String::from_utf8_lossy(&run.stdout).into_owned()
 }
 

@@ -98,6 +98,11 @@ pub(crate) struct NodeStmt {
     /// Bumped by every run; an iterator is valid while it matches.
     epoch: u64,
 }
+/// Its drop finalizes a statement of the shared connection.
+impl perry_runtime::native_payload::Payload for NodeStmt {
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Foreign;
+}
 
 impl Drop for NodeStmt {
     fn drop(&mut self) {
@@ -122,6 +127,11 @@ pub(crate) struct NodeStmtIter {
     /// Rows come from stepping the statement's own `sqlite3_stmt`; otherwise
     /// from the `rows` array of a run that could not use it.
     stepping: bool,
+}
+/// Numbers and flags.
+impl perry_runtime::native_payload::Payload for NodeStmtIter {
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Leaf;
 }
 
 #[unsafe(no_mangle)]
@@ -422,7 +432,7 @@ pub(crate) unsafe fn row_value_checked(
 ) -> Result<JSValue, perry_runtime::error::CoreError> {
     let column_count = ffi::sqlite3_column_count(raw_stmt).max(0);
     let scope = RuntimeHandleScope::new();
-    let mut values = Vec::with_capacity(column_count as usize);
+    let mut values = perry_runtime::gc::RootedSlice::with_capacity(column_count as usize);
     for index in 0..column_count {
         let value = column_value_checked(raw_stmt, index, flags.read_bigints)?;
         values.push(scope.root_nanbox_u64(value.bits()));

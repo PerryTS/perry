@@ -23,7 +23,16 @@ crate::perry_thread_local! {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_register_static_plugin(path: *const StringHeader, export_value: f64) {
     let path_str = string_as_str(path).to_string();
+    crate::gc::gc_register_mutable_root_scanner_named_once("static_plugins", scan_static_plugins);
     STATIC_PLUGINS.with(|m| m.borrow_mut().insert(path_str, export_value));
+}
+
+fn scan_static_plugins(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    STATIC_PLUGINS.with(|m| {
+        for value in m.borrow_mut().values_mut() {
+            visitor.visit_nanbox_f64_slot(value);
+        }
+    });
 }
 
 /// Look up a pre-compiled plugin by its canonical source path.

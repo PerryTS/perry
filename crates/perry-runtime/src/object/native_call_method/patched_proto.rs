@@ -100,7 +100,7 @@ pub unsafe extern "C-unwind" fn js_native_call_method_patched_proto_apply(
     } else {
         crate::array::js_array_length(arr) as usize
     };
-    let buf: Vec<f64> = (0..len)
+    let buf: crate::gc::HeldValues = (0..len)
         .map(|i| crate::array::js_array_get_f64(arr, i as u32))
         .collect();
     js_native_call_method_patched_proto(

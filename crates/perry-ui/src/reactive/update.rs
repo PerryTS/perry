@@ -285,6 +285,11 @@ pub fn has_deferred_rebuilds() -> bool {
 /// any user closure runs, so a re-entrant `state_set` sees it empty.
 pub fn replay_deferred_rebuilds() {
     let pending = with_core(|core| std::mem::take(&mut core.deferred));
+    // An earlier rebuild can dispose the binding that names a later closure.
+    let scope = perry_ffi::TransientRootScope::enter();
+    for item in &pending {
+        scope.root_nanbox(item.render_closure);
+    }
     let ops = ops();
     for item in pending {
         // An earlier replay may have disposed this host with its row.

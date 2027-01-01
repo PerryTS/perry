@@ -69,8 +69,9 @@ pub(crate) fn plain_birth(ctx: &FnCtx<'_>, expr: &Expr) -> Option<PlainBirth> {
     if *captures_this || *captures_new_target {
         return None;
     }
-    // Compiler-private async step closures take the singleton paths.
-    if crate::expr::plain_async_step_release_ids(body).is_some() {
+    // A compiler-private async step closure keeps its own birth
+    // (`expr::closure::lower`).
+    if crate::expr::is_plain_async_step(body) {
         return None;
     }
     let captures = crate::type_analysis::compute_auto_captures(ctx, params, body, captures);

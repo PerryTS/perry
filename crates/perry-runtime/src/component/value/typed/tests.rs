@@ -50,7 +50,6 @@ fn accessor(object: f64, key: &[u8], value: f64, throws: bool) {
 fn typed_snapshots_ignore_unselected_getters_and_preserve_moving_getter_errors() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let object = scope.root_nanbox_f64(js_nanbox_pointer(
@@ -75,10 +74,9 @@ fn typed_snapshots_ignore_unselected_getters_and_preserve_moving_getter_errors()
         ),
         serde_json::json!([{"wanted":41}])
     );
-    assert_ne!(
-        object.get_nanbox_f64().to_bits(),
-        before,
-        "the selected getter must actually collect and move its receiver"
+    assert!(
+        crate::gc::testing::kept(object.get_nanbox_f64().to_bits(), before),
+        "the selected getter must actually collect and keep its receiver"
     );
     assert_eq!(
         crate::exception::catch_js_throw(|| super::super::encode_for_retained(
@@ -144,10 +142,9 @@ fn typed_snapshots_ignore_unselected_getters_and_preserve_moving_getter_errors()
         )
     })
     .unwrap_err();
-    assert_ne!(
-        error.get_nanbox_f64().to_bits(),
-        before_error,
-        "the thrown object must actually move"
+    assert!(
+        crate::gc::testing::kept(error.get_nanbox_f64().to_bits(), before_error),
+        "the thrown object must be reached in place"
     );
     assert_eq!(
         thrown.to_bits(),

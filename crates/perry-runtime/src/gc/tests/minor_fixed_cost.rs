@@ -44,7 +44,7 @@ fn weak_intern_does_not_keep_a_young_string_alive() {
     crate::string::js_string_intern(young, hash);
     assert_eq!(crate::string::test_intern_slot_ptr(hash), young as usize);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert_eq!(crate::string::test_intern_slot_ptr(hash), 0);
 }
 
@@ -78,9 +78,12 @@ fn live_interned_string_moves_without_an_intern_scanner() {
     crate::string::js_string_intern(young, hash);
     js_shadow_slot_set(0, crate::value::JSValue::string_ptr(young).bits());
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let after = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::StringHeader;
-    assert_ne!(after as usize, young as usize);
+    assert!(
+        crate::gc::kept_in_place(after as usize, young as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(crate::string::test_intern_slot_ptr(hash), 0);
     assert_eq!(crate::string::js_string_intern(after, hash), after);
     unsafe {
@@ -114,6 +117,26 @@ fn array_tail_tables_are_skipped_only_while_unarmed() {
     crate::object::array_tail_transition::test_arm_and_publish(LayoutWord(3));
     assert!(crate::object::array_tail_transition::test_tables_may_hold_entries());
     crate::object::array_tail_transition::test_clear();
+}
+
+/// R-NOTE-GATE: the carrier notes of a full trace read no table without an entry.
+#[test]
+fn carrier_notes_walk_no_empty_table() {
+    use crate::object::array_tail_transition as tail;
+    use crate::pheap::cmark;
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _clear = ClearTablesOnDrop;
+    tail::test_clear();
+    let walks = || {
+        let before = tail::NOTE_WALKS.get();
+        tail::recompute_cache_carriers_after_full_trace();
+        tail::NOTE_WALKS.get() - before
+    };
+    cmark::sabotage2_in_tests(0);
+    assert_eq!(walks(), 0);
+    cmark::sabotage2_in_tests(cmark::S2_EMPTYWALK);
+    assert_eq!(walks(), 2, "the sabotage word");
+    cmark::sabotage2_in_tests(0);
 }
 
 /// The small-int cache is skipped by a minor outright. Its
@@ -155,16 +178,28 @@ fn image_atom_survives_without_a_scanner() {
     let hash = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
     let atom = crate::string::js_string_pool_atom(bytes.as_ptr(), bytes.len() as u32, hash, 0);
     assert_eq!(
-        crate::arena::classify_heap_space(atom as usize),
-        crate::arena::HeapSpace::Longlived
+        crate::gc::tests::support::cell_generation(atom as usize),
+        Some(crate::pheap::Gen::Old),
+        "born old"
     );
+    let twin = young_leaf();
     let header = unsafe { header_from_user_ptr(atom.cast()) };
     assert_ne!(unsafe { (*header).gc_flags } & GC_FLAG_PINNED, 0);
     assert_eq!(unsafe { (*header).gc_flags } & GC_FLAG_INTERNED, 0);
     assert_eq!(unsafe { (*atom).refcount }, 0);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    assert_eq!(
+        crate::gc::tests::support::cell_generation(twin),
+        None,
+        "the full frees an unrooted young cell"
+    );
+    assert_eq!(
+        crate::gc::tests::support::cell_generation(atom as usize),
+        Some(crate::pheap::Gen::Old),
+        "and keeps the image atom"
+    );
     assert_eq!(
         crate::string::atom_lookup(bytes, hash),
         Some(atom as *const _)
@@ -193,10 +228,22 @@ fn non_atom_pool_literals_are_immortal_image_strings() {
         let string =
             crate::string::js_string_pool_atom(bytes.as_ptr(), bytes.len() as u32, hash, wtf8);
         assert_eq!(
-            crate::arena::classify_heap_space(string as usize),
-            crate::arena::HeapSpace::Longlived
+            crate::gc::tests::support::cell_generation(string as usize),
+            Some(crate::pheap::Gen::Old),
+            "born old"
         );
+        let twin = young_leaf();
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+        assert_eq!(
+            crate::gc::tests::support::cell_generation(twin),
+            None,
+            "the full frees an unrooted young cell"
+        );
+        assert_eq!(
+            crate::gc::tests::support::cell_generation(string as usize),
+            Some(crate::pheap::Gen::Old),
+            "and keeps the image string"
+        );
         unsafe {
             assert_string_bytes(string, bytes);
         }

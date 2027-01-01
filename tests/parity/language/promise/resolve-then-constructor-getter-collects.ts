@@ -1,8 +1,8 @@
+// parity-gc: stress
 // Gap test for #13556: the fused `Promise.resolve(p).then(f, r)` reads p's own
 // `constructor` before it attaches f and r. A getter that allocates enough to
-// run a collection must not leave the runtime holding moved handler closures.
-// Under PERRY_GC_SCHEDULE_SEED + PERRY_GC_PROTECT_FROMSPACE=1 a stale closure
-// faults instead of printing.
+// run a collection must not leave the runtime holding freed handler closures.
+// A freed closure is poisoned and faults instead of printing.
 function churn(): number {
   let keep = 0;
   for (let i = 0; i < 20000; i++) {

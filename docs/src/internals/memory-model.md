@@ -39,22 +39,23 @@ representation](representation.md).
 
 ## Objects on the heap
 
-Each thread has its own heap: a nursery (Eden and two survivor spaces), an old generation, storage
-for large objects, and cells from malloc. An allocation starts with 8 bytes that the program never
+Each thread has its own page heap, where every page holds cells of one size and an object keeps its
+address for life, and cells from malloc. An allocation starts with 8 bytes that the program never
 sees (`crates/perry-runtime/src/gc/types.rs`):
 
 ```rust
 #[repr(C)]
 pub struct GcHeader {
     pub obj_type: u8,    // GC_TYPE_ARRAY, GC_TYPE_STRING, …
-    pub gc_flags: u8,    // MARKED | ARENA | PINNED | TENURED | HAS_SURVIVED | …
+    pub gc_flags: u8,    // MARKED | ARENA | PINNED | …
     pub _reserved: u16,  // facts of the type, such as whether an object can be called
     pub size: u32,       // whole size, to walk a block
 }
 ```
 
-Everybody else holds the address after it, and the collector subtracts 8. Emitted code allocates by
-moving a cursor and writes the complete layout itself; the other paths are helpers of the runtime.
+Everybody else holds the address after it, and the collector subtracts 8. The mark and the age of a
+cell of the page heap are bits of its page, not of the header. Emitted code allocates by moving a
+cursor and writes the complete layout itself; the other paths are helpers of the runtime.
 
 ## Growing strings
 
@@ -147,24 +148,20 @@ caller turns into its own error.
 | Allocation outside the arena | `crates/perry-runtime/src/gc/malloc.rs` | `gc_malloc` |
 | Shadow frames | `crates/perry-runtime/src/gc/roots/shadow_stack.rs` | `js_shadow_frame_push` |
 | Root scanners | `crates/perry-runtime/src/gc/roots.rs` | `gc_register_mutable_root_scanner` |
-| Copying minor | `crates/perry-runtime/src/gc/copying.rs` | `move_young` |
-| Promotion in place | `crates/perry-runtime/src/arena/promote.rs` | `finish_in_place_promotion` |
-| Age of promotion | `crates/perry-runtime/src/gc/tenuring.rs` | `tenuring_survivals` |
+| Page heap | `crates/perry-runtime/src/pheap/mod.rs` | `trace3_window_bytes` |
+| Stack scan | `crates/perry-runtime/src/pheap/scan.rs` | `for_each_word` |
 | Write barriers | `crates/perry-runtime/src/gc/barrier_store.rs` | `runtime_write_barrier_slot` |
-| Pinning | `crates/perry-runtime/src/gc/pin.rs` | `pin_object` |
-| Conservative pins | `crates/perry-runtime/src/gc/rewrite.rs` | `is_conservatively_pinned` |
+| Remembered parents | `crates/perry-runtime/src/pheap/remset.rs` | `remember` |
 | Triggers | `crates/perry-runtime/src/gc/policy.rs` | `gc_check_trigger` |
 
 <!-- gc-symbol: GcHeader in crates/perry-runtime/src/gc/types.rs -->
 <!-- gc-symbol: gc_malloc in crates/perry-runtime/src/gc/malloc.rs -->
 <!-- gc-symbol: js_shadow_frame_push in crates/perry-runtime/src/gc/roots/shadow_stack.rs -->
 <!-- gc-symbol: gc_register_mutable_root_scanner in crates/perry-runtime/src/gc/roots.rs -->
-<!-- gc-symbol: move_young in crates/perry-runtime/src/gc/copying.rs -->
-<!-- gc-symbol: finish_in_place_promotion in crates/perry-runtime/src/arena/promote.rs -->
-<!-- gc-symbol: tenuring_survivals in crates/perry-runtime/src/gc/tenuring.rs -->
+<!-- gc-symbol: trace3_window_bytes in crates/perry-runtime/src/pheap/mod.rs -->
+<!-- gc-symbol: for_each_word in crates/perry-runtime/src/pheap/scan.rs -->
 <!-- gc-symbol: runtime_write_barrier_slot in crates/perry-runtime/src/gc/barrier_store.rs -->
-<!-- gc-symbol: pin_object in crates/perry-runtime/src/gc/pin.rs -->
-<!-- gc-symbol: is_conservatively_pinned in crates/perry-runtime/src/gc/rewrite.rs -->
+<!-- gc-symbol: remember in crates/perry-runtime/src/pheap/remset.rs -->
 <!-- gc-symbol: gc_check_trigger in crates/perry-runtime/src/gc/policy.rs -->
 
 `scripts/check/check_gc_doc_claims.py` compares this table and the tags above with the code.

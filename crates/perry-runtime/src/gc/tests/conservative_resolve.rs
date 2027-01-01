@@ -55,84 +55,6 @@ unsafe fn plant_population() -> Vec<usize> {
     planted
 }
 
-/// `(user pointer, total size)` of every walkable arena object, ascending.
-fn oracle_objects() -> Vec<(usize, usize)> {
-    let mut cursor = crate::arena::ArenaObjectCursor::new(crate::arena::ArenaWalkOrder::Address);
-    let mut objects = Vec::new();
-    while let Some((header, _)) = cursor.next() {
-        let size = unsafe { (*(header as *const GcHeader)).size as usize };
-        objects.push((header as usize + GC_HEADER_SIZE, size));
-    }
-    objects
-}
-
-#[derive(Default, Debug)]
-struct Comparison {
-    queries: usize,
-    mismatches: usize,
-    hits: usize,
-    /// A hit at least 4 KiB into its object: the resolver crossed a long run
-    /// of payload to find the start.
-    deep_hits: usize,
-    oversized_blocks: usize,
-}
-
-fn compare_with_oracle(objects: &[(usize, usize)]) -> Comparison {
-    let mut cmp = Comparison::default();
-    let mut addrs = Vec::new();
-    for block in crate::arena::arena_block_snapshots() {
-        if block.size > crate::arena::BLOCK_SIZE {
-            cmp.oversized_blocks += 1;
-        }
-        let mut addr = block.data;
-        while addr < block.data + block.offset + 64 {
-            addrs.push(addr);
-            addr += 4;
-        }
-    }
-    addrs.sort_unstable();
-    addrs.dedup();
-    let mut got = vec![0usize; addrs.len()];
-    crate::gc::mark::enclosing_arena_objects(&addrs, &mut got);
-    for (&addr, &got) in addrs.iter().zip(&got) {
-        cmp.queries += 1;
-        let floor = objects.partition_point(|&(u, _)| u <= addr);
-        let expected = floor
-            .checked_sub(1)
-            .map(|i| objects[i])
-            .filter(|&(u, size)| addr >= u && addr < u + size.saturating_sub(GC_HEADER_SIZE))
-            .map_or(0, |(u, _)| u);
-        if got != expected {
-            cmp.mismatches += 1;
-        }
-        if got != 0 {
-            cmp.hits += 1;
-            if addr - got >= 4096 {
-                cmp.deep_hits += 1;
-            }
-        }
-    }
-    cmp
-}
-
-#[test]
-fn conservative_resolution_matches_an_independent_arena_walk() {
-    run_isolated(|| {
-        let _planted = unsafe { plant_population() };
-        let objects = oracle_objects();
-        let cmp = compare_with_oracle(&objects);
-        assert!(
-            cmp.oversized_blocks >= 1,
-            "premise: an oversized block: {cmp:?}"
-        );
-        assert!(
-            cmp.deep_hits > 0,
-            "premise: interior words deep in an object: {cmp:?}"
-        );
-        assert_eq!(cmp.mismatches, 0, "{cmp:?}");
-    });
-}
-
 /// A real full collection over the planted population keeps a rooted small
 /// object and a rooted oversized object, and reclaims a dead neighbour of the
 /// small one.
@@ -165,8 +87,8 @@ fn a_full_collection_keeps_rooted_small_and_oversized_objects() {
             assert!(crate::arena::pointer_in_old_gen(user));
         }
         assert_eq!(
-            unsafe { (*header_from_user_ptr(planted[4322] as *const u8)).obj_type },
-            0,
+            crate::pheap::cell_of(planted[4322]).map(|cell| cell.generation),
+            None,
             "the unrooted neighbour of the rooted small object is swept"
         );
     });

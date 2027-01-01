@@ -5,9 +5,31 @@ use super::*;
 use crate::{async_context as als, async_hooks::AsyncResourceIds};
 use std::{cell::RefCell, collections::BTreeMap, ops::Deref};
 
+/// The batch's two rooted cells, [owner, rows], in one rooted buffer. The
+/// buffer is filled once here and this type has no way to grow it, so the
+/// address of `rows` is stable for as long as the pair lives: the boxed
+/// frames' slots point at it.
+struct RootPair<'a>(crate::gc::RootedSlice<'a>);
+
+impl<'a> RootPair<'a> {
+    fn new(owner: RuntimeHandle<'a>, rows: RuntimeHandle<'a>) -> Self {
+        let mut cells = crate::gc::RootedSlice::with_capacity(2);
+        cells.push(owner);
+        cells.push(rows);
+        Self(cells)
+    }
+
+    fn owner(&self) -> &RuntimeHandle<'a> {
+        &self.0[0]
+    }
+
+    fn rows(&self) -> &RuntimeHandle<'a> {
+        &self.0[1]
+    }
+}
+
 pub(in crate::component) struct FrameBatch<'a> {
-    owner: RuntimeHandle<'a>,
-    rows: RuntimeHandle<'a>,
+    roots: RootPair<'a>,
     frames: RefCell<BTreeMap<u64, Box<InvocationFrame<'a>>>>,
 }
 
@@ -20,8 +42,7 @@ impl<'a> FrameBatch<'a> {
             crate::array::js_array_alloc(0) as i64,
         ));
         Self {
-            owner,
-            rows,
+            roots: RootPair::new(owner, rows),
             frames: RefCell::new(BTreeMap::new()),
         }
     }
@@ -41,8 +62,8 @@ impl<'a> FrameBatch<'a> {
             .map(|frame| &**frame as *const InvocationFrame<'a>);
         let pointer = existing.unwrap_or_else(|| {
             let frame = Box::new(InvocationFrame::new(
-                self.rows,
-                self.owner.get_nanbox_f64(),
+                self.roots.rows(),
+                self.roots.owner().get_nanbox_f64(),
                 record,
                 ids,
             ));
@@ -75,21 +96,21 @@ impl<'a> FrameBatch<'a> {
 /// copied JS address survives a callback.
 #[derive(Clone, Copy)]
 pub(in crate::component) struct RowSlot<'a> {
-    rows: RuntimeHandle<'a>,
+    rows: *const RuntimeHandle<'a>,
     row: u32,
     column: u32,
 }
 impl RowSlot<'_> {
     pub fn get_nanbox_f64(&self) -> f64 {
         let row = crate::array::js_array_get_f64(
-            array_pointer(self.rows.get_nanbox_f64()).unwrap(),
+            array_pointer(unsafe { &*self.rows }.get_nanbox_f64()).unwrap(),
             self.row,
         );
         crate::array::js_array_get_f64(array_pointer(row).unwrap(), self.column)
     }
     pub fn set_nanbox_f64(&self, value: f64) {
         let row = crate::array::js_array_get_f64(
-            array_pointer(self.rows.get_nanbox_f64()).unwrap(),
+            array_pointer(unsafe { &*self.rows }.get_nanbox_f64()).unwrap(),
             self.row,
         );
         crate::array::js_array_set_f64(array_pointer(row).unwrap(), self.column, value);
@@ -112,7 +133,7 @@ impl<'a> Deref for InvocationFrame<'a> {
 }
 
 impl<'a> InvocationFrame<'a> {
-    fn new(rows: RuntimeHandle<'a>, owner: f64, record: f64, ids: AsyncResourceIds) -> Self {
+    fn new(rows: &RuntimeHandle<'a>, owner: f64, record: f64, ids: AsyncResourceIds) -> Self {
         let scope = RuntimeHandleScope::new();
         let owner = scope.root_nanbox_f64(owner);
         let record = scope.root_nanbox_f64(record);
@@ -143,7 +164,7 @@ impl<'a> InvocationFrame<'a> {
         );
         rows.set_nanbox_f64(crate::value::js_nanbox_pointer(grown as i64));
         let slot = |column| RowSlot {
-            rows,
+            rows: rows as *const RuntimeHandle<'a>,
             row: index,
             column,
         };

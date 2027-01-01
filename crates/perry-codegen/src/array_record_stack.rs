@@ -525,6 +525,22 @@ pub(crate) fn generator_resume(
     (done, value)
 }
 
+/// End the custody of `home`: its value moves to the returned register and the
+/// home forgets it. The stack scan reads every word of a live frame, so a home
+/// that only carried a loop's source over the entry call would keep the source
+/// for as long as the frame lives, whichever way the loop is left. Both
+/// accesses are volatile: the optimizer would drop the clear as a dead store.
+pub(crate) fn take_from_home(ctx: &mut FnCtx<'_>, home: &str) -> String {
+    let value = ctx.block().load_volatile(DOUBLE, home);
+    clear_home(ctx, home);
+    value
+}
+
+pub(crate) fn clear_home(ctx: &mut FnCtx<'_>, home: &str) {
+    let undefined = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+    ctx.block().store_volatile(DOUBLE, &undefined, home);
+}
+
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<Option<String>> {
     match method {
         "arrayRecordNeedsIterator" => {
@@ -536,6 +552,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
             };
             let value = lower_expr(ctx, input)?;
             ctx.block().store_volatile(DOUBLE, &value, &r.fields[0]);
+            ctx.func.record_payload_homes.push(r.fields[0].clone());
             crate::expr::array_iteration::check_walk(ctx, &value, Some(*source));
             let counted = matches!(args.get(1), Some(Expr::Bool(true)));
             let mut flags = u32::from(counted) * perry_abi::RECORD_ENTER_COUNTED;

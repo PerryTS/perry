@@ -207,6 +207,9 @@ impl<'e> PrivateCallee<'e> {
             Self::Field(site, _) if site.is_static => lower_static_get_operands(ctx, site, obj),
             Self::Field(site, property) => lower_get_operands(ctx, site, obj, property),
             Self::Accessor { guard, property } => {
+                if let Some(getter) = super::private_getter::direct_getter(ctx, guard) {
+                    return super::private_getter::emit(ctx, &getter, obj, property);
+                }
                 let obj = super::logical_collections::emit_private_guard(ctx, guard, obj)?;
                 Ok(emit_private_member_get(ctx, &obj, property))
             }

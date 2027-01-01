@@ -11,11 +11,6 @@ const KEY_PROMPT: &[u8] = b"__perryReplPrompt";
 const LISTENERS_PREFIX: &[u8] = b"__perryReplListeners:";
 const ONCE_PREFIX: &[u8] = b"__perryReplOnce:";
 
-thread_local! {
-    static RECOVERABLE_ERRORS: std::cell::RefCell<std::collections::HashSet<usize>> =
-        std::cell::RefCell::new(std::collections::HashSet::new());
-}
-
 fn key(name: &str) -> *mut crate::StringHeader {
     crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32)
 }
@@ -303,6 +298,13 @@ fn emit_event(server: f64, event: &str, args: &[f64]) {
     if snapshot.is_empty() {
         return;
     }
+    let _held = crate::gc::PinnedValues::new(
+        snapshot
+            .iter()
+            .map(|entry| entry.0)
+            .chain(args.iter().copied())
+            .chain([server]),
+    );
     if snapshot.iter().any(|(_, once)| *once) {
         remove_once_listeners(server, event_value);
     }
@@ -365,7 +367,7 @@ extern "C" fn repl_emit_thunk(
     let Some(event_name) = string_to_rust(event) else {
         return bool_value(false);
     };
-    let args: Vec<f64> = [arg0, arg1]
+    let args: crate::gc::HeldValues = [arg0, arg1]
         .into_iter()
         .filter(|value| value.to_bits() != TAG_UNDEFINED)
         .collect();
@@ -535,16 +537,6 @@ fn own_data_prop(value: f64, name: &str) -> f64 {
             .map(|value| f64::from_bits(value.bits()))
             .unwrap_or_else(undefined)
     }
-}
-
-fn mark_recoverable_error(error: *mut crate::error::ErrorHeader) {
-    RECOVERABLE_ERRORS.with(|errors| {
-        errors.borrow_mut().insert(error as usize);
-    });
-}
-
-fn is_marked_recoverable_error(raw: usize) -> bool {
-    RECOVERABLE_ERRORS.with(|errors| errors.borrow().contains(&raw))
 }
 
 fn context_number(server: f64, name: &str) -> Option<f64> {
@@ -746,8 +738,8 @@ pub extern "C" fn js_repl_repl_server_new(options: f64) -> f64 {
 pub extern "C" fn js_repl_recoverable_new(err: f64) -> f64 {
     let empty = crate::string::js_string_from_bytes(b"".as_ptr(), 0);
     let recoverable = crate::error::js_syntaxerror_new(empty);
+    unsafe { crate::error::error_mark_repl_recoverable(recoverable) };
     crate::node_submodules::set_error_user_prop(recoverable as usize, "err", err);
-    mark_recoverable_error(recoverable);
     crate::value::js_nanbox_pointer(recoverable as i64)
 }
 
@@ -762,11 +754,9 @@ pub fn is_recoverable_value(value: f64) -> bool {
         if (*gc_header).obj_type != crate::gc::GC_TYPE_ERROR {
             return false;
         }
-        if !is_marked_recoverable_error(raw) {
-            return false;
-        }
         let err = raw as *mut crate::error::ErrorHeader;
-        (*err).error_kind == crate::error::ERROR_KIND_SYNTAX_ERROR
+        crate::error::error_is_repl_recoverable(err)
+            && (*err).error_kind == crate::error::ERROR_KIND_SYNTAX_ERROR
             && crate::node_submodules::error_user_prop(raw, "err").is_some()
     }
 }

@@ -34,6 +34,10 @@ pub(crate) struct Rot13 {
     final_done: bool,
     reserve: usize,
 }
+/// A fixture codec.
+impl crate::native_payload::Payload for Rot13 {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Foreign;
+}
 
 impl Drop for Rot13 {
     fn drop(&mut self) {
@@ -345,7 +349,8 @@ fn bytes_of(value: f64) -> Vec<u8> {
 
 fn closure0(info: *const crate::closure::JsFunctionInfo, captures: &[f64]) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let roots: Vec<_> = captures.iter().map(|c| scope.root_nanbox_f64(*c)).collect();
+    let roots: crate::gc::RootedSlice<'_> =
+        captures.iter().map(|c| scope.root_nanbox_f64(*c)).collect();
     let c = js_closure_alloc(info, roots.len() as u32);
     for (i, r) in roots.iter().enumerate() {
         js_closure_set_capture_f64(c, i as u32, r.get_nanbox_f64());
@@ -1168,11 +1173,9 @@ fn every_stream_sabotage_makes_its_witness_red() {
             "keep_step_closure",
             "gc::tests::native_payload_streams::z8_churn_releases_every_codec_at_completion_and_drops_every_payload",
         ),
-        // This fault is detected by the from-space poison instrument.
-        #[cfg(perry_gc_instruments)]
         (
             "hold_slice_across_push",
-            "gc::tests::native_payload_streams::z9_moving_gc_inside_data_keeps_the_output_correct",
+            "gc::tests::native_payload_streams::z9b_a_chunk_transferred_inside_data_is_read_no_further",
         ),
         (
             "drain_after_teardown",
@@ -1221,6 +1224,10 @@ fn every_stream_sabotage_makes_its_witness_red() {
 // ─── test seams for the gc witnesses ──────────────────────────────────────
 
 struct LazyCodec;
+/// No state.
+impl crate::native_payload::Payload for LazyCodec {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Leaf;
+}
 unsafe extern "C" fn lazy_step(_: *mut std::ffi::c_void, input: &StepIn, output: &mut StepOut) {
     output.consumed = input.len;
     output.status = if input.op == StreamOp::FINAL {

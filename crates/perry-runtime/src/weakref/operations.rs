@@ -125,7 +125,7 @@ pub(crate) fn set(map: f64, key: f64, value: f64, receiver: Receiver) -> f64 {
         let map = scope.root_nanbox_f64(map);
         let key = scope.root_nanbox_f64(key);
         let value = scope.root_nanbox_f64(value);
-        let grown = storage::grow(map);
+        let grown = storage::grow(&map);
         (*grown).insert(
             key.get_nanbox_f64().to_bits(),
             value.get_nanbox_f64().to_bits(),

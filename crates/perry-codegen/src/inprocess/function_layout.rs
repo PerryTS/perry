@@ -288,10 +288,9 @@ fn is_cold(f: FunctionValue<'_>) -> bool {
     f.get_enum_attribute(AttributeLoc::Function, kind).is_some()
 }
 
-/// The functions `f` calls directly (a call or an invoke, or the target of
-/// a GC statepoint, which wraps every call after RS4GC), in program order.
+/// The functions `f` calls directly (a call or an invoke), in program order.
 fn direct_callees<'ctx>(f: FunctionValue<'ctx>) -> Vec<FunctionValue<'ctx>> {
-    use llvm_sys::core::{LLVMGetCalledValue, LLVMGetOperand, LLVMGetValueName2, LLVMIsAFunction};
+    use llvm_sys::core::{LLVMGetCalledValue, LLVMIsAFunction};
     let mut out = Vec::new();
     for block in f.get_basic_block_iter() {
         let mut at = block.get_first_instruction();
@@ -307,18 +306,9 @@ fn direct_callees<'ctx>(f: FunctionValue<'ctx>) -> Vec<FunctionValue<'ctx>> {
             // thread owns; every handle stays inside that module.
             unsafe {
                 let raw = inst.as_value_ref();
-                let mut callee = LLVMIsAFunction(LLVMGetCalledValue(raw));
+                let callee = LLVMIsAFunction(LLVMGetCalledValue(raw));
                 if callee.is_null() {
                     continue;
-                }
-                let mut len = 0usize;
-                let name = LLVMGetValueName2(callee, &mut len);
-                let name = std::slice::from_raw_parts(name.cast::<u8>(), len);
-                if name.starts_with(b"llvm.experimental.gc.statepoint") {
-                    callee = LLVMIsAFunction(LLVMGetOperand(raw, 2));
-                    if callee.is_null() {
-                        continue;
-                    }
                 }
                 if let Some(callee) = FunctionValue::new(callee) {
                     out.push(callee);

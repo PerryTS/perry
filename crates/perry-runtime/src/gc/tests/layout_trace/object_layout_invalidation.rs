@@ -24,7 +24,7 @@ fn test_layout_scan_trace_counts_raw_numeric_object_fields() {
     // Charter step 5: the raw-numeric fields are the shape's `F64` lanes.
     unsafe { restamp_with_rep(obj, f64_lanes(0..2)) };
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     assert!(try_mark_value(
         POINTER_TAG | (obj as u64 & POINTER_MASK),
         &valid_ptrs
@@ -75,7 +75,7 @@ fn test_layout_scan_trace_counts_mixed_raw_numeric_object_fields() {
     // Charter step 5: slot 0 is the shape's `F64` lane, slot 1 stays `Any`.
     unsafe { restamp_with_rep(obj, f64_lanes([0])) };
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     assert!(try_mark_value(
         POINTER_TAG | (obj as u64 & POINTER_MASK),
         &valid_ptrs
@@ -127,9 +127,15 @@ fn test_f64_lanes_move_with_the_shape_on_copying_minor_and_skip_raw_slots() {
     let child_after = unsafe { (*fields.add(1) & POINTER_MASK) as usize };
     let third = f64::from_bits(unsafe { *fields.add(2) });
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(after, obj as usize);
-    assert_ne!(child_after, child);
+    assert_young_collection(&trace);
+    assert!(
+        crate::gc::kept_in_place(after, obj as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(child_after, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(after));
     assert!(crate::arena::pointer_in_nursery(child_after));
     assert_eq!(first, 10.5);
@@ -167,8 +173,8 @@ fn test_heap_child_iterator_all_f64_lane_object_yields_no_child_slots() {
 
     assert_eq!(test_heap_child_slot_count(obj as *mut u8), 0);
 
-    let valid_ptrs = build_valid_pointer_set();
-    let mut worklist = Vec::new();
+    let valid_ptrs = ValidPointerSet::new();
+    let mut worklist = TraceList::new();
     test_reset_trace_slot_reads();
     unsafe {
         trace_object(obj as *mut u8, &valid_ptrs, &mut worklist);

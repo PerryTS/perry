@@ -25,6 +25,17 @@ pub(crate) fn ebadf_os_error() -> std::io::Error {
     }
 }
 
+/// An OS "invalid argument" error: on Windows `libc::EINVAL` (22) is
+/// `ERROR_BAD_COMMAND`, which libuv translates to `EIO`.
+pub(crate) fn einval_os_error() -> std::io::Error {
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+    std::io::Error::from_raw_os_error(if cfg!(windows) {
+        ERROR_INVALID_PARAMETER
+    } else {
+        libc::EINVAL
+    })
+}
+
 /// A failed file read (`readFile`, a read stream): the OS error plus the
 /// syscall Node reports it under. Node opens before it reads, so a missing file
 /// fails the `open` and names the path, while a directory opens fine and fails

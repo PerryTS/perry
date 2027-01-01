@@ -1214,6 +1214,118 @@ def check_runtime_claims(files: dict[str, str]) -> tuple[list[str], dict]:
     return errors, summary
 
 
+# --- the write-side rule of a concurrent (snapshot) mark, per audited site ---
+# A store that overwrites a slot of a cell that existed when marking started
+# must log the OLD word first. The generational claim of a marker says nothing
+# about that: POINTER_FREE (the NEW value is no reference) and a post-hoc
+# barrier replay both leave the old word unlogged. This report states, per
+# marker, whether the overwritten word can be such a reference and which call
+# that can log precedes the write in the same function. Name-based and
+# function-granular like the claim check above: evidence, not a proof.
+SATB_LOG_GROUND = ("satb_pre_store", "satb_pre_store_ptr", "satb_log_range", "satb_log_value")
+SATB_SITE_WINDOW = 6
+ANY_MARKER_RE = re.compile(r"GC_STORE_AUDIT\((" + "|".join(sorted(AUDIT_CLASSES)) + r")\):\s*(.*)")
+SATB_NO_OLD_REF = {
+    "INIT": "the destination is a newly allocated cell or space: no reference of the snapshot is overwritten",
+    "STACK": "the destination is a stack local, not a cell",
+    "ROOT": "the destination is a root slot, not a cell: roots are taken when marking starts",
+}
+
+
+def satb_log_levels(bodies: dict[str, str]) -> dict[str, int]:
+    """fn name -> calls needed to reach a log primitive (0 = the primitive), up to DISCHARGE_MAX_DEPTH."""
+    level = {name: 0 for name in SATB_LOG_GROUND}
+    callees = {name: set(re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", body)) for name, body in bodies.items()}
+    for depth in range(1, DISCHARGE_MAX_DEPTH + 1):
+        known = set(level)
+        for name, called in callees.items():
+            if name not in level and called & known:
+                level[name] = depth
+    return level
+
+
+def satb_report(files: dict[str, str]) -> list[dict]:
+    _, bodies = runtime_discharge_index(files)
+    level = satb_log_levels(bodies)
+    call_re = re.compile(r"\b(" + "|".join(sorted(re.escape(n) for n in level)) + r")\s*\(")
+    rows: list[dict] = []
+    for rel in sorted(files):
+        if not rel.startswith("crates/perry-runtime/src/"):
+            continue
+        original = files[rel].splitlines()
+        stripped_lines = strip_rust_comments(files[rel], keep_strings=False).splitlines()
+        spans = rust_function_spans("\n".join(stripped_lines))
+        for idx, line in enumerate(original):
+            match = ANY_MARKER_RE.search(line)
+            if not match:
+                continue
+            cls = match.group(1)
+            fn = enclosing_fn(spans, idx)
+            row = {"path": rel, "line": idx + 1, "class": cls, "fn": fn[0] if fn else "", "evidence": "", "claim": match.group(2).strip()[:120]}
+            if rel.startswith("crates/perry-runtime/src/gc/") or rel.startswith("crates/perry-runtime/src/pheap/"):
+                row["verdict"] = "collector"
+            elif cls in SATB_NO_OLD_REF:
+                row["verdict"] = "no-old-ref"
+                row["evidence"] = "class " + cls
+            elif cls == "POINTER_FREE" and is_pointer_free_module(REPO_ROOT / rel):
+                row["verdict"] = "no-old-ref"
+                row["evidence"] = "byte storage module"
+            else:
+                before = after = ""
+                best = DISCHARGE_MAX_DEPTH + 1
+                if fn is not None:
+                    site_end = min(fn[2], idx + SATB_SITE_WINDOW)
+                    for j in range(fn[1], fn[2] + 1):
+                        if j >= len(stripped_lines) or FN_DEF_RE.match(stripped_lines[j]):
+                            continue
+                        for found in call_re.finditer(stripped_lines[j]):
+                            name = found.group(1)
+                            if j <= site_end and level[name] <= best:
+                                best, before = level[name], f"{name}@{j + 1}"
+                            elif j > site_end and not after:
+                                after = f"{name}@{j + 1}"
+                if before and best <= 1:
+                    row["verdict"], row["evidence"] = "log-before", before
+                elif before:
+                    row["verdict"], row["evidence"] = "via-helper", f"{before} (depth {best})"
+                elif cls == "EXTERNAL_BARRIERED":
+                    row["verdict"], row["evidence"] = "external", after
+                elif after:
+                    row["verdict"], row["evidence"] = "log-after-only", after
+                else:
+                    row["verdict"] = "no-log"
+            rows.append(row)
+    return rows
+
+
+def write_satb_report(path: Path, rows: list[dict]) -> None:
+    verdicts = ["log-before", "via-helper", "no-old-ref", "external", "log-after-only", "no-log", "collector"]
+    by_dir: dict[str, dict[str, int]] = {}
+    for row in rows:
+        parts = row["path"][len("crates/perry-runtime/src/"):].split("/")
+        key = parts[0] if len(parts) > 1 else parts[0]
+        by_dir.setdefault(key, {}).setdefault(row["verdict"], 0)
+        by_dir[key][row["verdict"]] += 1
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as out:
+        out.write("path\tline\tclass\tfn\tverdict\tevidence\tclaim\n")
+        for row in rows:
+            out.write("\t".join(str(row[k]) for k in ("path", "line", "class", "fn", "verdict", "evidence", "claim")) + "\n")
+    print("Snapshot-mark write rule per audited site (" + str(len(rows)) + " markers in perry-runtime; name-based evidence, not a proof):")
+    print("  " + "module".ljust(28) + "".join(v.rjust(16) for v in verdicts))
+    total = {v: 0 for v in verdicts}
+    for key in sorted(by_dir, key=lambda k: -sum(by_dir[k].values())):
+        print("  " + key.ljust(28) + "".join(str(by_dir[key].get(v, 0)).rjust(16) for v in verdicts))
+        for v in verdicts:
+            total[v] += by_dir[key].get(v, 0)
+    print("  " + "TOTAL".ljust(28) + "".join(str(total[v]).rjust(16) for v in verdicts))
+    print("  log-before: a log primitive, or a function that calls one directly, is called before the write in the same")
+    print("  function. via-helper: only a function 2-4 calls away from a log primitive is (weak: names, not slots).")
+    print("  no-old-ref: by the marker's class.")
+    print("  external: the barrier is the caller's or the compiled code's. log-after-only / no-log: the overwritten word")
+    print("  can be a reference of the snapshot and nothing in the function logs it before the write: review each.")
+
+
 def load_repo_files() -> dict[str, str]:
     files: dict[str, str] = {}
     for path in iter_scan_roots():
@@ -1979,6 +2091,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json-out", type=Path)
     parser.add_argument("--gate", action="store_true")
     parser.add_argument("--allowlist", type=Path, default=DEFAULT_ALLOWLIST)
+    parser.add_argument("--satb-report", type=Path)
     args = parser.parse_args(argv)
     if args.self_test:
         return run_self_tests()
@@ -1990,6 +2103,8 @@ def main(argv: list[str] | None = None) -> int:
     files = load_repo_files()
     claim_errors, rot_errors, verify_summary = verify_claims(files)
     unverified = unverified_marker_counts(files)
+    if args.satb_report:
+        write_satb_report(args.satb_report, satb_report(files))
 
     if args.json_out:
         write_inventory_json(

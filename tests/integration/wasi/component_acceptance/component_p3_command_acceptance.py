@@ -4,9 +4,10 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
+
+import gc_stress
 
 
 def immediate(status):
@@ -78,8 +79,7 @@ def main():
     payload = bytes((n * 17 + 31) % 256 for n in range(3 * 1024 * 1024 + 137))
     for moving in ([False, True] if args.moving_gc else [False]):
         name = 'moving' if moving else 'ordinary'
-        instruments = {key: '1' for key in ['PERRY_GC_INSTRUMENTS', 'PERRY_GC_FORCE_EVACUATE',
-            'PERRY_GC_VERIFY_EVACUATION', 'PERRY_GC_PROTECT_FROMSPACE', 'PERRY_GC_DIAG']} if moving else {}
+        instruments = dict(gc_stress.ENV) if moving else {}
         executable = out / ('host-' + name)
         run('compile-' + name, [args.perry.resolve(), 'compile', out / 'host.ts', '--no-cache', '--no-auto-optimize', '-o', executable], instruments)
         results = run(name, [executable, 'cases', out], instruments)
@@ -87,10 +87,8 @@ def main():
         io = run('stdio-' + name, [executable, 'stdio', out / 'closed-stdio.wasm'], instruments, payload)
         assert io.stdout == payload and b'PASS P3 command: exact native stdio completed' in io.stderr
         if moving:
-            diagnostics = results.stderr.decode() + io.stderr.decode()
-            assert sum(map(int, re.findall(r'\bcopied_objects=(\d+)', diagnostics))) > 0
-            assert 'evacuation_ok' in diagnostics
-            assert re.search(r'mode=ProtectPages retired_set=#\d+[^\n]*\bbytes_protected=[1-9]\d*', diagnostics)
+            for finished in (results, io):
+                assert gc_stress.collections(finished.stderr.decode())['passed'], 'the stress run did not collect'
 
 
 if __name__ == '__main__':

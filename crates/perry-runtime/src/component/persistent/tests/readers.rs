@@ -107,11 +107,13 @@ extern "C" fn unused_handler(
 fn observed_temporary_readers_survive_moving_gc_and_release_their_owner_after_settlement() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();
-    let component = scope.root_nanbox_f64(load(&scope, 42.0));
+    let mut held = crate::gc::RootedSlice::new();
+    held.push(scope.root_nanbox_f64(load(&scope, 42.0)));
+    held.push(scope.root_nanbox_f64(undefined()));
+    let component = &held[0];
     let _lease = EngineLease(
         context::get(component.get_nanbox_f64()),
         engine(component.get_nanbox_f64()),
@@ -119,7 +121,7 @@ fn observed_temporary_readers_survive_moving_gc_and_release_their_owner_after_se
     unsafe {
         (*engine(component.get_nanbox_f64())).defer_reads = true;
     }
-    let weak = scope.root_nanbox_f64(undefined());
+    let weak = &held[1];
     {
         let temporary = RuntimeHandleScope::new();
         let future = temporary.root_nanbox_f64(readable(
@@ -170,11 +172,13 @@ fn observed_temporary_readers_survive_moving_gc_and_release_their_owner_after_se
 fn abandoned_unobserved_reads_are_weak_and_queue_soft_collection() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();
-    let component = scope.root_nanbox_f64(load(&scope, 42.0));
+    let mut held = crate::gc::RootedSlice::new();
+    held.push(scope.root_nanbox_f64(load(&scope, 42.0)));
+    held.push(scope.root_nanbox_f64(undefined()));
+    let component = &held[0];
     let _lease = EngineLease(
         context::get(component.get_nanbox_f64()),
         engine(component.get_nanbox_f64()),
@@ -182,7 +186,7 @@ fn abandoned_unobserved_reads_are_weak_and_queue_soft_collection() {
     unsafe {
         (*engine(component.get_nanbox_f64())).defer_reads = true;
     }
-    let weak = scope.root_nanbox_f64(undefined());
+    let weak = &held[1];
     {
         let temporary = RuntimeHandleScope::new();
         let future = temporary.root_nanbox_f64(readable(
@@ -229,9 +233,9 @@ extern "C-unwind" fn refuse_read(
 
 #[test]
 fn refused_ready_read_rejects_with_the_hook_error_and_collects_its_owned_output() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();
@@ -287,11 +291,13 @@ fn refused_ready_read_rejects_with_the_hook_error_and_collects_its_owned_output(
 fn read_completion_after_observer_collection_retires_owned_output_without_decoding_it() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();
-    let component = scope.root_nanbox_f64(load(&scope, 42.0));
+    let mut held = crate::gc::RootedSlice::new();
+    held.push(scope.root_nanbox_f64(load(&scope, 42.0)));
+    held.push(scope.root_nanbox_f64(undefined()));
+    let component = &held[0];
     let _lease = EngineLease(
         context::get(component.get_nanbox_f64()),
         engine(component.get_nanbox_f64()),
@@ -299,7 +305,7 @@ fn read_completion_after_observer_collection_retires_owned_output_without_decodi
     unsafe {
         (*engine(component.get_nanbox_f64())).defer_reads = true;
     }
-    let weak = scope.root_nanbox_f64(undefined());
+    let weak = &held[1];
     {
         let temporary = RuntimeHandleScope::new();
         let future = temporary.root_nanbox_f64(readable(

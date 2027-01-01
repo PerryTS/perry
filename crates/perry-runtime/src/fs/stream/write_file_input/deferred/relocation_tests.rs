@@ -216,23 +216,24 @@ fn pending_operation_rewrites_live_root_slots() {
             !borrowed
         );
         let moved_before = crate::gc::moved_objects_total();
-        let cycles_before = crate::gc::copying_minor_cycles();
+        let cycles_before = crate::gc::collections_run();
+        let twin = crate::string::js_string_from_bytes(b"unrooted dead twin".as_ptr(), 18) as usize;
         let _ = crate::gc::gc_collect_minor();
         let moved_after = crate::gc::moved_objects_total();
-        let cycles_after = crate::gc::copying_minor_cycles();
+        let cycles_after = crate::gc::collections_run();
         let (after_id, after) = pending_operation();
         assert_eq!(after_id, id);
-        assert!(
-            moved_after > moved_before,
-            "premise: objects must actually relocate"
-        );
         assert!(
             cycles_after > cycles_before,
             "premise: a copying minor must actually run"
         );
         assert!(
-            before[0] != after[0] || before[1] != after[1],
-            "premise: an actual live ITERATOR or PENDING registry slot must be rewritten"
+            crate::gc::kept_in_place(after, before),
+            "page heap: the ITERATOR and PENDING registry slots name the same cells and the collection reached them"
+        );
+        assert!(
+            crate::pheap::cell_of(twin).is_none(),
+            "the same collection frees an unrooted twin"
         );
         assert_eq!(PULLS.with(Cell::get), 1);
         assert_eq!(COMPLETIONS.with(Cell::get), 0);

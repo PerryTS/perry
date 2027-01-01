@@ -183,14 +183,3 @@ pub fn remembered_set_clear() {
     let mut state = RememberedSetClearState::new();
     while !state.step(usize::MAX) {}
 }
-
-/// #7035: is the old slot `addr` currently in the remembered set?
-pub(in crate::gc) fn dirty_now_for_addr(addr: usize) -> bool {
-    crate::arena::remembered_slot_is_set(addr)
-}
-
-/// #7035: was `addr`'s old page EVER dirtied? Distinguishes "barrier never ran"
-/// from "edge was recorded then lost".
-pub(in crate::gc) fn ever_dirty_for_addr(addr: usize) -> bool {
-    ever_dirty_old_page(crate::arena::generation_page_for_addr(addr))
-}

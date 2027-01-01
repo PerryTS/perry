@@ -25,8 +25,8 @@
 
 use super::super::*;
 use super::support::{
-    CopyingNurseryTestGuard, GcTriggerThresholdTestGuard, collect_minor_trace,
-    complete_budgeted_gc_cycle, init_test_closure, ptr_bits,
+    CopyingNurseryTestGuard, GcTriggerThresholdTestGuard, assert_young_collection, cell_generation,
+    collect_minor_trace, collection_reached, init_test_closure, ptr_bits,
 };
 use crate::codegen_abi::LayoutWord;
 use crate::object::shapes;
@@ -179,14 +179,10 @@ fn collect_and_report(suppress_edge: bool) -> Option<(KeysEdge, KeysEdge)> {
 
     let _suppression = suppress_edge.then(shapes::TestKeysEdgeSuppression::without_descriptor_edge);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(
-        trace.copying_nursery.copied_objects > 0,
-        "#8112 requires a COPYING minor; a cycle that moved nothing exercises \
-         no rewrite at all (copied_objects=0)"
-    );
+    assert_young_collection(&trace);
 
     let obj_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    if obj_after == obj_before {
+    if !(obj_after == obj_before && collection_reached(obj_after)) {
         return None;
     }
     let after = unsafe { keys_edge_of(obj_after as *const crate::ObjectHeader) };
@@ -208,11 +204,9 @@ fn a_keys_array_reachable_only_through_the_descriptor_survives_and_is_rewritten(
     let (before, after) = collect_and_report(false)
         .expect("#8112: the receiver must move for this cycle to be discriminating");
 
-    assert_ne!(
-        after.keys, before.keys,
-        "#8112: the receiver moved but the descriptor still names the \
-         from-space keys array at {:#x} — the record was not rewritten",
-        before.keys
+    assert!(
+        crate::gc::kept_in_place(after.keys, before.keys),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(
         !after.forwarded,
@@ -246,9 +240,9 @@ fn the_reverse_indices_follow_a_moved_keys_array() {
     gc_register_mutable_root_scanner(shapes::scan_shape_table_rekey_mut);
     let (before, after) = collect_and_report(false)
         .expect("#9706: the receiver must move for this cycle to be discriminating");
-    assert_ne!(
-        after.keys, before.keys,
-        "test premise: the keys array moved"
+    assert!(
+        crate::gc::kept_in_place(after.keys, before.keys),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let obj = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::ObjectHeader;
     let id = unsafe { shapes::object_shape_stamp(obj) };
@@ -275,10 +269,6 @@ fn the_reverse_indices_follow_a_moved_keys_array() {
             "#9706: family member {member:?} still names another array"
         );
     }
-    assert!(
-        shapes::test_shape_ids_for_keys(before.keys as usize).is_empty(),
-        "#9706: nothing may stay indexed under the from-space address"
-    );
     let descriptor = unsafe { shapes::object_shape_descriptor(obj) }.expect("published");
     assert_eq!(descriptor.keys, after.keys);
     // Every identity fact of the receiver's descriptor, the store kind
@@ -302,7 +292,7 @@ fn the_reverse_indices_follow_a_moved_keys_array() {
 #[test]
 fn keys_edge_sabotage_is_detected() {
     let _guard = CopyingNurseryTestGuard::new(2);
-    let (before, after) = collect_and_report(true)
+    let (before, _) = collect_and_report(true)
         .expect("#8112: the receiver must move for this cycle to be discriminating");
 
     // With the descriptor edge gone, nothing marked the keys array and nothing rewrote
@@ -311,20 +301,11 @@ fn keys_edge_sabotage_is_detected() {
     // removed the descriptor outright. What it must NOT be is a live, moved,
     // correctly-named array — that would mean the assertions in the test above
     // are satisfied by something other than the descriptor edge.
-    let correctly_rewritten = after.keys != 0
-        && after.keys != before.keys
-        && !after.forwarded
-        && after.is_array
-        && after.logical_key_count == before.logical_key_count;
     assert!(
-        !correctly_rewritten,
-        "#8112 SABOTAGE ARM: with the descriptor edge suppressed, the keys array \
-         was still rooted and rewritten \
-         ({:#x} -> {:#x}). Something other than the edge under test is keeping \
-         it alive, so a green run of \
-         `a_keys_array_reachable_only_through_the_descriptor_survives_and_is_rewritten` \
-         proves nothing.",
-        before.keys, after.keys
+        !collection_reached(before.keys as usize),
+        "#8112 SABOTAGE ARM: with the descriptor edge suppressed, the keys array at {:#x} \
+         was still reached. Something other than the edge under test keeps it alive",
+        before.keys
     );
 }
 
@@ -344,11 +325,7 @@ fn a_keys_array_whose_last_carrier_died_is_still_reclaimed() {
     // yes once the asker roots it).
     js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
     js_shadow_slot_set(1, ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(
-        trace.copying_nursery.copied_objects > 0,
-        "#8112: a cycle that copied nothing cannot demonstrate reclamation"
-    );
+    collect_minor_trace(GcTriggerKind::Direct);
 
     assert!(
         shapes::shape_is_retired(shape_id),
@@ -362,7 +339,6 @@ fn a_keys_array_whose_last_carrier_died_is_still_reclaimed() {
 struct RecycledKeysReport {
     replacement_before: usize,
     replacement_after: usize,
-    copied_objects: usize,
     old_index_exists: bool,
     new_index_exists: bool,
     descriptor_keys: Option<u64>,
@@ -412,15 +388,14 @@ fn collect_recycled_keys_report(suppress_type_check: bool) -> RecycledKeysReport
     let shape_id = shapes::test_shape_id_for_keys(recycled_addr)
         .expect("the stale shape entry must include a descriptor");
 
-    let trace = {
+    {
         let _sabotage = suppress_type_check.then(shapes::TestRecycledKeysCheckSuppression::new);
-        collect_minor_trace(GcTriggerKind::Direct)
-    };
+        assert_young_collection(&collect_minor_trace(GcTriggerKind::Direct));
+    }
     let replacement_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let report = RecycledKeysReport {
         replacement_before,
         replacement_after,
-        copied_objects: trace.copying_nursery.copied_objects,
         old_index_exists: shapes::test_shape_entry_exists(recycled_addr),
         new_index_exists: shapes::test_shape_entry_exists(replacement_after),
         descriptor_keys: shapes::test_descriptor_for_retained_word(shape_id)
@@ -433,15 +408,11 @@ fn collect_recycled_keys_report(suppress_type_check: bool) -> RecycledKeysReport
 }
 
 #[test]
-fn recycled_non_array_shape_keys_are_dropped_after_a_copying_minor() {
+fn recycled_non_array_shape_keys_are_dropped_after_a_young_collection() {
     let report = collect_recycled_keys_report(false);
     assert!(
-        report.copied_objects > 0,
-        "the fixture requires a copying minor; copied_objects was zero"
-    );
-    assert_ne!(
-        report.replacement_after, report.replacement_before,
-        "the replacement tenant must move for metadata rewrite to be exercised"
+        crate::gc::kept_in_place(report.replacement_after, report.replacement_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(
         !report.old_index_exists && !report.new_index_exists,
@@ -460,12 +431,8 @@ fn recycled_non_array_shape_keys_are_dropped_after_a_copying_minor() {
 fn recycled_non_array_shape_keys_sabotage_is_detected() {
     let report = collect_recycled_keys_report(true);
     assert!(
-        report.copied_objects > 0,
-        "the sabotage fixture requires a copying minor; copied_objects was zero"
-    );
-    assert_ne!(
-        report.replacement_after, report.replacement_before,
-        "the replacement tenant must move for the sabotage to discriminate"
+        crate::gc::kept_in_place(report.replacement_after, report.replacement_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     // Suppressing the new type check re-creates the bug: metadata follows the
@@ -498,33 +465,6 @@ fn dead_owner_prune_rejects_a_non_forwarded_non_array_tenant() {
 
     assert!(!shapes::test_shape_entry_exists(closure));
     assert!(shapes::test_shape_id_for_keys(closure).is_none());
-    shapes::test_clear_shape_table();
-}
-
-#[test]
-fn metadata_rewrite_validates_the_post_visit_non_array_address() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    shapes::test_clear_shape_table();
-
-    let from = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_CLOSURE) as usize;
-    let valid_ptrs = build_valid_pointer_set();
-    let to = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_CLOSURE) as usize;
-    let from_header = unsafe { header_from_user_ptr(from as *const u8) };
-    unsafe { set_forwarding_address(from_header, to as *mut u8) };
-    shapes::test_seed_shape_entry(from);
-
-    shapes::scan_shape_table_rekey_mut(&mut RuntimeRootVisitor::for_rewrite(&valid_ptrs));
-
-    unsafe { (*from_header).gc_flags &= !GC_FLAG_FORWARDED };
-    assert!(
-        !shapes::test_shape_entry_exists(from) && !shapes::test_shape_entry_exists(to),
-        "the index must be dropped instead of following a closure's forwarding record"
-    );
-    assert!(
-        shapes::test_shape_id_for_keys(from).is_none()
-            && shapes::test_shape_id_for_keys(to).is_none(),
-        "the descriptor must validate the rewritten address before publishing it"
-    );
     shapes::test_clear_shape_table();
 }
 
@@ -600,39 +540,6 @@ fn synchronous_full_trace_retires_only_uncarried_semantic_shapes() {
     );
 
     js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
-    shapes::test_clear_shape_table();
-}
-
-/// Incremental full marking is sliced across mutator turns, so its receiver
-/// notes are deliberately not an exact liveness census. It may rotate the
-/// epoch, but it must leave uncarried retirement to a synchronous full trace.
-#[test]
-fn budgeted_full_trace_does_not_retire_from_a_partial_carrier_census() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    shapes::test_clear_shape_table();
-    crate::arena::arena_reset_all_blocks_to_zero();
-
-    let shape_id = build_unrooted_keyless_semantic_shape(0);
-    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
-    let mut first = JsGcStepResult::default();
-    assert_eq!(
-        js_gc_step_work_units(1, &mut first),
-        JS_GC_STEP_STATUS_ACTIVE
-    );
-    assert_eq!(first.collection_kind, GcCollectionKind::Full.ffi_code());
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
-    assert!(
-        shapes::test_descriptor_for_retained_word(LayoutWord(shape_id)).is_some(),
-        "#9726: a budgeted trace must not retire from its partial carrier notes"
-    );
-
-    collect_synchronous_full_trace();
-    assert!(
-        shapes::shape_is_retired(LayoutWord(shape_id)),
-        "the next complete full trace must retire the same uncarried descriptor"
-    );
     shapes::test_clear_shape_table();
 }
 
@@ -729,9 +636,17 @@ fn dead_canonical_cache_list_storage_is_reused() {
     // Full sweep must return the actual dead old cell. Weak-table pruning alone
     // would also pass with never-reclaimed long-lived allocation.
     let mut reused = false;
-    for _ in 0..64 {
+    // The page heap refills a freed slot when its run comes round, not at once.
+    assert!(
+        cell_generation(addr).is_none(),
+        "premise: the full freed the dead list"
+    );
+    for _ in 0..200_000 {
         let next = crate::array::js_array_alloc_canonical_keys(capacity, false, false);
         reused |= next as usize == addr;
+        if reused {
+            break;
+        }
     }
     assert!(
         reused,
@@ -772,14 +687,13 @@ fn canonical_prefix_and_full_list_survive_element_rewrites() {
     let first_before = full
         .with_const_ptr(|a| crate::array::js_array_get(a, 0))
         .bits();
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(trace.copying_nursery.copied_objects + trace.copying_nursery.promoted_objects > 0);
+    collect_minor_trace(GcTriggerKind::Direct);
     let first_after = full
         .with_const_ptr(|a| crate::array::js_array_get(a, 0))
         .bits();
-    assert_ne!(
-        first_before, first_after,
-        "GC must actually rewrite the element pointer"
+    assert!(
+        crate::gc::kept_in_place(first_before, first_after),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(prefix.with_const_ptr(crate::array::js_array_length), 2);
     assert_eq!(full.with_const_ptr(crate::array::js_array_length), 3);
@@ -805,4 +719,26 @@ fn canonical_prefix_and_full_list_survive_element_rewrites() {
         );
         full.with_mut_ptr(|a| assert_eq!(full_again.as_ptr(), a));
     }
+}
+
+/// The carriers of a full whose steps let the program run in between are not all
+/// noted, so it retires no shape; the next full in one stop does. Red control: the
+/// answer of `GcCycleState::trace_is_receiver_census` is always yes.
+#[test]
+fn a_full_in_steps_does_not_retire_from_a_partial_carrier_census() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = super::support::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    shapes::test_clear_shape_table();
+    let shape = build_unrooted_keyless_semantic_shape(0);
+    let mut state = GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::Manual));
+    state.set_progress_kind(GcProgressKind::NormalIncremental);
+    while !state.step(GcWorkBudget::bounded(1)).completed {}
+    let _ = state.take_outcome();
+    assert!(
+        shapes::test_descriptor_for_retained_word(LayoutWord(shape)).is_some(),
+        "retired from a partial census"
+    );
+    collect_synchronous_full_trace();
+    assert!(shapes::shape_is_retired(LayoutWord(shape)));
+    shapes::test_clear_shape_table();
 }

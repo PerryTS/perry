@@ -4,7 +4,7 @@ use super::perex_api as api;
 use super::perex_memory::MemoryBudget;
 use super::perex_owner::{GcProgram, OwnerError};
 use super::perex_runtime::{self as host, CaptureMode, EngineError};
-use crate::gc::RuntimeHandleScope;
+use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use perex::Budget;
 use perex::binding::{BoundProgram, BoundSubject, ImmutableSubject, Subject};
 
@@ -19,8 +19,15 @@ impl ImmutableSubject for NativeText<'_> {
 
 pub(crate) struct GlobProgram<'s> {
     program: BoundProgram<GcProgram<'s>>,
+    root: RuntimeHandle<'s>,
 }
 impl<'s> GlobProgram<'s> {
+    /// A second handle to the program cell: the root of a `GlobProgram` that
+    /// goes into a Rust-heap container.
+    pub(crate) fn root(&self) -> RuntimeHandle<'s> {
+        self.root.dup()
+    }
+
     #[cfg(test)]
     pub(crate) fn program_words_address(&self) -> usize {
         self.program
@@ -51,9 +58,10 @@ impl<'s> GlobProgram<'s> {
             api::PROGRAM_BYTES,
             &mut host::poll,
         )?;
+        let root = program.root();
         let program =
             BoundProgram::new(program, &mut budget).map_err(|e| EngineError::Program(e.error))?;
-        Ok(Self { program })
+        Ok(Self { program, root })
     }
 
     pub(crate) fn is_match(&self, input: &str) -> Result<bool, EngineError> {

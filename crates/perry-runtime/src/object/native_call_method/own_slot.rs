@@ -252,7 +252,6 @@ mod tests {
     fn method_lookup_10502_index_survives_moving_keys() {
         let _guard = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         crate::gc::gc_register_mutable_root_scanner(crate::object::scan_object_cache_roots_mut);
         crate::gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);

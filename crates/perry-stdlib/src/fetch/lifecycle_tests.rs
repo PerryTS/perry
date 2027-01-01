@@ -34,10 +34,29 @@ impl Hidden {
     }
 }
 
-/// An unreachable id whose only native trace is the masked copy returned.
+/// How many ids [`garbage`] leaves behind.
+const GARBAGE: usize = 8;
+
+/// Unreachable blob ids whose only native traces are the masked copies
+/// returned. Several, because the stack scan is conservative: a slot nobody
+/// wrote in a live frame may keep one of them, and no test may require that a
+/// chosen one dies.
 #[inline(never)]
-fn garbage(alloc: fn() -> usize) -> Hidden {
-    Hidden::new(std::hint::black_box(alloc()))
+fn garbage() -> Vec<Hidden> {
+    (0..GARBAGE)
+        .map(|_| Hidden::new(alloc_blob(BlobData::blob(vec![2], String::new()))))
+        .collect()
+}
+
+/// The full trace inside the reader released ids of the reader's own kind.
+/// Most of them: were the scan to keep whatever once lay in the stack, it
+/// would keep all of them.
+#[track_caller]
+fn assert_released(garbage: &[Hidden]) {
+    let blobs = BLOB_REGISTRY.lock().unwrap();
+    let kept = garbage.iter().filter(|id| blobs.contains_key(&id.id()));
+    let kept = kept.count();
+    assert!(2 * kept < garbage.len(), "{kept} of {} kept", garbage.len());
 }
 
 /// Words of dead stack [`scrub_dead_stack`] zeroes: 64 KiB, deeper than the
@@ -63,11 +82,14 @@ fn scrub_dead_stack() {
     std::hint::black_box(&mut words);
 }
 
-/// Fill the dead stack below the caller's frame with `id`, the way a
-/// returned call chain that handled the id leaves it.
+/// Fill the dead stack below the caller's frame with `ids`, the way a
+/// returned call chain that handled them leaves it.
 #[inline(never)]
-fn plant_in_dead_stack(id: &Hidden) {
-    let mut words = [id.id() as u64; SCRUB_WORDS];
+fn plant_in_dead_stack(ids: &[Hidden]) {
+    let mut words = [0u64; SCRUB_WORDS];
+    for (word, id) in words.iter_mut().zip(ids.iter().cycle()) {
+        *word = id.id() as u64;
+    }
     std::hint::black_box(&mut words);
 }
 
@@ -159,7 +181,7 @@ fn response_string_readers_survive_a_full_trace_in_their_allocation() {
 }
 
 /// `release()` locks BLOB_REGISTRY only when some id died, so the case leaves
-/// one old, unreachable id of the right kind behind.
+/// old, unreachable ids of the right kind behind.
 #[test]
 fn readers_survive_a_full_trace_that_releases_ids_of_their_own_kind() {
     let _band = crate::fetch::handle_band_test_lock();
@@ -167,7 +189,7 @@ fn readers_survive_a_full_trace_that_releases_ids_of_their_own_kind() {
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let blob = alloc_blob(BlobData::blob(vec![1], big('b')));
         let _root = scope.root_nanbox_f64(handle_to_f64(blob));
-        let garbage = garbage(|| alloc_blob(BlobData::blob(vec![2], String::new())));
+        let garbage = garbage();
         let before = arm_full_trace();
         scrub_dead_stack();
         dispatch::dispatch_blob_property(blob, "type").unwrap();
@@ -175,7 +197,7 @@ fn readers_survive_a_full_trace_that_releases_ids_of_their_own_kind() {
             full_traces() > before,
             "no full trace ran inside the reader"
         );
-        assert!(!BLOB_REGISTRY.lock().unwrap().contains_key(&garbage.id()));
+        assert_released(&garbage);
     });
 }
 
@@ -189,7 +211,7 @@ fn a_stale_dead_stack_copy_of_the_id_is_scrubbed_before_the_reader() {
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let blob = alloc_blob(BlobData::blob(vec![1], big('b')));
         let _root = scope.root_nanbox_f64(handle_to_f64(blob));
-        let garbage = garbage(|| alloc_blob(BlobData::blob(vec![2], String::new())));
+        let garbage = garbage();
         let before = arm_full_trace();
         plant_in_dead_stack(&garbage);
         scrub_dead_stack();
@@ -198,7 +220,7 @@ fn a_stale_dead_stack_copy_of_the_id_is_scrubbed_before_the_reader() {
             full_traces() > before,
             "no full trace ran inside the reader"
         );
-        assert!(!BLOB_REGISTRY.lock().unwrap().contains_key(&garbage.id()));
+        assert_released(&garbage);
     });
 }
 
@@ -258,7 +280,7 @@ fn a_young_id_and_its_edges_survive_the_first_full_trace() {
         let id = handle_id(body_metadata::js_form_data_new());
         let method = dispatch::dispatch_form_data_property(id, "get").unwrap();
         let before = full_traces();
-        perry_runtime::gc::js_gc_collect();
+        perry_runtime::gc::testing::collect_rooted_only(1);
         assert!(full_traces() > before, "gc() must run a full trace");
         assert!(
             body_metadata::FORM_DATA_REGISTRY
@@ -286,7 +308,7 @@ fn a_young_id_and_its_edges_survive_the_first_full_trace() {
             id
         );
         // Once old, an unreachable id is reclaimed by the next full trace.
-        perry_runtime::gc::js_gc_collect();
+        perry_runtime::gc::testing::collect_rooted_only(1);
         assert!(
             !body_metadata::FORM_DATA_REGISTRY
                 .lock()
@@ -325,6 +347,30 @@ fn full_trace_requests_scale_with_the_surviving_handle_count() {
     .unwrap();
 }
 
+/// An id that a trace kept only because it is young is not counted as reachable: the
+/// ids born inside each marking cycle would raise the trigger by their number every time.
+#[test]
+fn ids_a_trace_only_kept_do_not_raise_the_trigger() {
+    let _band = crate::fetch::handle_band_test_lock();
+    std::thread::spawn(|| {
+        perry_runtime::gc::gc_init();
+        for _ in 0..MIN_TRIGGER - 1 {
+            alloc_blob(BlobData::blob(Vec::new(), String::new()));
+        }
+        EPOCH.with(|epoch| epoch.borrow_mut().trigger_at = usize::MAX);
+        for _ in 0..MIN_TRIGGER {
+            alloc_blob(BlobData::blob(Vec::new(), String::new()));
+        }
+        perry_runtime::gc::testing::collect_rooted_only(1);
+        let owned = OWNED.with(|owned| owned.borrow().len());
+        assert_eq!(owned, 2 * MIN_TRIGGER - 1, "premise: all are young");
+        let trigger = EPOCH.with(|epoch| epoch.borrow().trigger_at);
+        assert_eq!(trigger, owned + MIN_TRIGGER);
+    })
+    .join()
+    .unwrap();
+}
+
 /// Every registry the collector locks, and the allocating calls that may run a
 /// collection. A guard on one of these tables held across one of those calls
 /// can self-deadlock (see the `lifecycle` module doc).
@@ -337,6 +383,11 @@ const LOCKED_BY_GC: &[&str] = &[
     "OBJECT_URL_REGISTRY",
 ];
 const ALLOCATES: &[&str] = &[
+    "alloc_fetch_handle_id",
+    "alloc_blob(",
+    "alloc_form_data(",
+    "alloc_response(",
+    "register_response(",
     "js_string_from_bytes",
     "js_array_alloc",
     "js_array_push",
@@ -495,20 +546,24 @@ fn a_weak_entry_does_not_outlive_the_id_that_keys_it() {
         perry_runtime::gc::gc_init();
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let map = js_weakmap_new();
-        let map = scope.root_nanbox_f64(perry_runtime::value::js_nanbox_pointer(map as i64));
+        let map = perry_runtime::value::js_nanbox_pointer(map as i64);
         let blob = || handle_to_f64(alloc_blob(BlobData::blob(b"x".to_vec(), String::new())));
-        let (dead, held, url) = (blob(), scope.root_nanbox_f64(blob()), blob());
+        let (dead, held, url) = (blob(), blob(), blob());
+        // A slice is named on the handle stack, which these collections read;
+        // the ids in this frame do not count.
+        let kept = scope.root_nanbox_f64_slice(&[map, held]);
+        let (map, held) = (&kept[0], &kept[1]);
         unsafe { crate::fetch_blob::js_url_create_object_url(url) };
         let has = |key: f64| js_weakmap_get(map.get_nanbox_f64(), key).to_bits() != TAG_UNDEFINED;
         for (value, key) in [(1.0, dead), (2.0, held.get_nanbox_f64()), (3.0, url)] {
             js_weakmap_set(map.get_nanbox_f64(), key, value);
         }
-        perry_runtime::gc::js_gc_collect();
+        perry_runtime::gc::testing::collect_rooted_only(1);
         assert!(
             has(dead),
             "the first trace after the birth of an id keeps it"
         );
-        perry_runtime::gc::js_gc_collect();
+        perry_runtime::gc::testing::collect_rooted_only(1);
         assert!(!BLOB_REGISTRY.lock().unwrap().contains_key(&handle_id(dead)));
         assert!(!has(dead), "the entry must go with the id");
         assert!(

@@ -117,64 +117,6 @@ fn neither_gate_skips_a_malloc_parent() {
     );
 }
 
-/// **The invariant, made able to fail.** Every production path that can place a
-/// live object at an address `classify_heap_generation` calls `Old` must leave
-/// `GC_FLAG_TENURED` set on it.
-///
-/// Deliberately exercises the birth paths that do NOT go through tenuring —
-/// those are the ones where the bit is a caller's remembered obligation rather
-/// than a consequence of having survived:
-///
-/// * the size-independent born-old wrapper (`arena_alloc_gc_old_born_tenured`),
-/// * the promotion of a young large cell at its address (`arena/young_large.rs`
-///   `finish`), the route a large birth takes into old-gen,
-/// * `buffer_alloc`, which is old-gen because its bytes are handed to FFI.
-///
-/// The survivor/evacuation paths (`gc/copying.rs`, `gc/oldgen.rs`) set the bit
-/// in the same expression that selects the old-gen allocation, so they cannot
-/// drift apart; these three can.
-#[test]
-fn every_old_gen_birth_path_sets_tenured() {
-    let _guard = GcTestIsolationGuard::new();
-
-    let born_tenured =
-        crate::arena::arena_alloc_gc_old_born_tenured(64, 8, GC_TYPE_OBJECT) as usize;
-    // Sized from the SAME function the allocator consults, so the fixture
-    // follows a future retune of either threshold instead of silently ceasing
-    // to be an old-gen birth (which is how this assertion would stop covering
-    // its invariant rather than fail).
-    // A large birth is young now; it becomes old by promotion at its address,
-    // which must stamp TENURED like every other route into the old generation.
-    let large = unsafe {
-        promote_young_large(crate::arena::arena_alloc_gc(
-            crate::gc::large_object_threshold_for_type(GC_TYPE_OBJECT) + 64,
-            8,
-            GC_TYPE_OBJECT,
-        ))
-    } as usize;
-    let buffer = crate::buffer::buffer_alloc(128) as usize;
-
-    for (label, addr) in [
-        ("arena_alloc_gc_old_born_tenured", born_tenured),
-        ("young large promotion", large),
-        ("buffer_alloc", buffer),
-    ] {
-        assert_eq!(
-            crate::arena::classify_heap_generation(addr),
-            crate::arena::HeapGeneration::Old,
-            "{label} is supposed to be an OLD-generation birth — if it is not, this test has \
-             stopped covering the invariant it exists for"
-        );
-        assert_ne!(
-            header_flags(addr) & GC_FLAG_TENURED,
-            0,
-            "{label} produced a LIVE old-gen object with GC_FLAG_TENURED clear. The #7511 inline \
-             gate skips the write barrier on exactly that header, so a store into this object \
-             would leave a real old->young edge unrecorded"
-        );
-    }
-}
-
 /// Perform an array-element store the way the guarded codegen sequence does:
 /// the slot write is unconditional, and the barrier runs only when `gate`
 /// accepts the PARENT. Returns whether the barrier was called.
@@ -222,8 +164,7 @@ fn sabotaged_parent_gate_strands_a_young_child_the_shipped_gate_keeps() {
     // `every_old_gen_birth_path_sets_tenured`), so set it here to model one.
     unsafe {
         (*old_header).gc_flags |= GC_FLAG_TENURED;
-        crate::gc::mark_state::set_marked(old_header)
-    };
+    }
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     assert!(
         unsafe {
@@ -236,17 +177,8 @@ fn sabotaged_parent_gate_strands_a_young_child_the_shipped_gate_keeps() {
         },
         "a TENURED parent must take the barrier branch"
     );
-    let stats = verify_old_to_young_edges_covered();
-    assert_eq!(stats.checked_old_to_young_edges, 1);
-    assert_eq!(stats.missing_edges, 0);
-    let valid_ptrs = build_valid_pointer_set();
-    let scan = mark_remembered_set_roots(&valid_ptrs);
-    assert_eq!(scan.newly_marked, 1, "the child must survive the minor");
-    unsafe { crate::gc::mark_state::clear_marked(old_header) };
-    clear_marks();
-    remembered_set_clear();
+    assert_remembered_parent_keeps(old_obj as usize, young, "shipped gate");
 
-    // (2) SABOTAGE: a gate that never accepts.
     fn never_needs_remembering(_flags: u8, _active: u32) -> bool {
         false
     }
@@ -256,24 +188,23 @@ fn sabotaged_parent_gate_strands_a_young_child_the_shipped_gate_keeps() {
     let old_header2 = unsafe { header_from_user_ptr(old_obj2 as *const u8) };
     unsafe {
         (*old_header2).gc_flags |= GC_FLAG_TENURED;
-        crate::gc::mark_state::set_marked(old_header2)
-    };
+    }
     let young2 = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     assert!(
         !unsafe { gated_slot_store(old_obj2, fields2, ptr_bits(young2), never_needs_remembering) },
         "the sabotaged gate must skip the barrier — otherwise this arm proves nothing"
     );
-    let rejected = crate::test_support::child_unwind(verify_old_to_young_edges_covered);
-    assert!(
-        rejected.is_err(),
-        "a skipped barrier on an OLD parent must leave the old->young edge unrecorded — this is \
-         the stranded child the shipped gate must never produce"
+    assert_parent_not_remembered(old_obj2 as usize, "sabotaged gate");
+    let _ = young_collection_trace();
+    assert_eq!(
+        cell_generation(young2),
+        None,
+        "a skipped barrier on an OLD parent strands the child: the young collection frees it"
     );
-    unsafe { crate::gc::mark_state::clear_marked(old_header2) };
-    clear_marks();
-    remembered_set_clear();
+    unsafe {
+        *fields2 = 0;
+    }
 
-    // (3) shipped gate, NURSERY parent — skipped, and nothing is stranded.
     reset_remembered_set();
     clear_marks();
     let (young_parent, yfields) = unsafe { alloc_nursery_test_object(1) };
@@ -295,13 +226,15 @@ fn sabotaged_parent_gate_strands_a_young_child_the_shipped_gate_keeps() {
         },
         "a nursery parent publishes no old->young edge, so the gate must skip the call"
     );
-    let young_stats = verify_old_to_young_edges_covered();
-    assert_eq!(
-        young_stats.missing_edges, 0,
+    assert_parent_not_remembered(young_parent as usize, "nursery parent");
+    register_runtime_handle_root_scanner_for_tests();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let _rooted = scope.root_raw_mut_ptr(young_parent as *mut u8);
+    let _ = young_collection_trace();
+    assert!(
+        collection_reached(young3),
         "a young->young store strands nothing when its barrier is skipped"
     );
-    clear_marks();
-    remembered_set_clear();
 }
 
 /// **No cycle clause** (GCCONC slice 3, R-YOUNG-ROOT). While a cycle marks, a

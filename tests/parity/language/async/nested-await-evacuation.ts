@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1
+// parity-gc: stress
 // Regression test for #1597: selective generational evacuation must keep
 // Promise async-resumption edges up to date after young closures/promises move.
 //

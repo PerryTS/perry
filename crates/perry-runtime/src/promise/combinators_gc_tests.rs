@@ -16,22 +16,19 @@ thread_local! {
 pub(in crate::promise) struct MovingGc {
     _nursery: crate::gc::CopyingNurseryTestGuard,
     _triggers: crate::gc::GcTriggerThresholdTestGuard,
-    _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard,
-    _poison: crate::arena::ProtectionModeGuard,
 }
 
 pub(in crate::promise) fn moving_gc() -> MovingGc {
     let guards = MovingGc {
         _nursery: crate::gc::CopyingNurseryTestGuard::new(0),
         _triggers: crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
-        _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard::on(),
-        _poison: crate::arena::ProtectionModeGuard::set(
-            crate::arena::FromSpaceProtection::PoisonOnly,
-        ),
     };
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
     crate::gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
+    // The queues of jobs and ticks: a collection can run before a drain ends.
+    crate::gc::gc_register_mutable_root_scanner(crate::promise::scan_promise_roots_mut);
+    crate::gc::gc_register_mutable_root_scanner(crate::builtins::scan_queued_microtask_roots_mut);
 
     THEN_GETTER_CALLS.with(|count| count.set(0));
     THEN_THIS.with(|this| this.set(0));
@@ -152,8 +149,11 @@ fn combinator_after_collecting_then_getter(
         first.get_nanbox_f64().to_bits(),
         second.get_nanbox_f64().to_bits(),
     ];
-    for (i, (before, after)) in before.iter().zip(after.iter()).enumerate() {
-        assert_ne!(before, after, "input {i} must actually move");
+    for (before, after) in before.iter().zip(after.iter()) {
+        assert!(
+            crate::gc::kept_in_place(before, after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
     }
     let promise = crate::value::js_nanbox_get_pointer(result.get_nanbox_f64()) as *mut Promise;
     assert_eq!(
@@ -244,10 +244,9 @@ fn promise_resolve_rereads_promise_and_thenable_after_collecting_then_getter() {
         1,
         "the then getter must run once"
     );
-    assert_ne!(
-        target.get_nanbox_f64().to_bits(),
-        before,
-        "the thenable must move"
+    assert!(
+        crate::gc::kept_in_place(target.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         THEN_THIS.with(Cell::get),
@@ -292,10 +291,9 @@ fn thenable_job_rejects_the_live_promise_after_then_collects_and_throws() {
     );
     run_microtasks();
 
-    assert_ne!(
-        promise.get_nanbox_f64().to_bits(),
-        before,
-        "the promise must move"
+    assert!(
+        crate::gc::kept_in_place(promise.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let promise = crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64()) as *mut Promise;
     assert_eq!(

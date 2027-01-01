@@ -227,8 +227,8 @@ pub extern "C" fn js_ws_connect(url_ptr: *const StringHeader) -> *mut Promise {
 
     ws_log(&format!("js_ws_connect: url={}", url));
 
-    // Create a Promise to resolve once connected
-    let promise = perry_runtime::js_promise_new();
+    // Resolved once connected. Until then only the connection thread names it.
+    let promise = perry_runtime::promise::js_promise_new_cross_thread();
 
     start_connection(url, Some(SendPromise(promise)));
 

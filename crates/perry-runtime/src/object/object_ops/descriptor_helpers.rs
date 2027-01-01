@@ -195,7 +195,7 @@ impl<'scope> DescView<'scope> {
     ) -> Self {
         let mut view = Self {
             present: [false; 6],
-            handles: [None; 6],
+            handles: [const { None }; 6],
         };
         let flag = |b: bool| crate::value::JSValue::bool(b).bits();
         for (field, bits) in [
@@ -242,7 +242,7 @@ impl<'scope> DescView<'scope> {
         let mask = f64::from_bits(scope.ffi_nanbox_handle(at + 1).get_nanbox_u64()) as u32;
         let mut view = DescView {
             present: [false; 6],
-            handles: [None; 6],
+            handles: [const { None }; 6],
         };
         for f in 0..6 {
             if mask & (1 << f) != 0 {
@@ -289,7 +289,7 @@ pub(crate) unsafe fn decode_property_descriptor<'scope>(
     } else {
         let mut view = DescView {
             present: [false; 6],
-            handles: [None; 6],
+            handles: [const { None }; 6],
         };
         for name in [
             b"enumerable".as_slice(),
@@ -372,7 +372,7 @@ pub(crate) unsafe fn decode_own_descriptor_result<'scope>(
 ) -> DescView<'scope> {
     let mut view = DescView {
         present: [false; 6],
-        handles: [None; 6],
+        handles: [const { None }; 6],
     };
     for name in [
         b"enumerable".as_slice(),
@@ -521,7 +521,7 @@ pub(crate) unsafe fn try_decode_descriptor<'scope>(
 
     let mut view = DescView {
         present: [false; 6],
-        handles: [None; 6],
+        handles: [const { None }; 6],
     };
     let keys_view = crate::object::object_keys(obj);
     let keys = keys_view.arr();

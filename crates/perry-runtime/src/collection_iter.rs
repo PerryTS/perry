@@ -411,7 +411,7 @@ pub(crate) fn iterator_next_value(iter: f64, next: f64) -> Option<f64> {
 /// %ArrayIteratorPrototype%.next does, so an adder that grows or shortens the
 /// source array is followed. The array is read from its root: the previous
 /// step ran user code.
-pub(crate) fn array_step_value(arr: crate::gc::RuntimeHandle<'_>, index: u32) -> Option<f64> {
+pub(crate) fn array_step_value(arr: &crate::gc::RuntimeHandle<'_>, index: u32) -> Option<f64> {
     crate::array::array_step_get(arr.get_nanbox_f64(), index)
 }
 

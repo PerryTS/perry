@@ -332,8 +332,9 @@ pub unsafe extern "C" fn js_node_http2_server_on(
     callback: i64,
 ) -> f64 {
     let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
-    if let Some(s) = get_handle_mut::<Http2SecureServer>(handle) {
-        s.base.add_listener(&event, callback, false, false);
+    if callback == 0 {
+        super::server_stream::function_arg("listener", None);
     }
+    crate::server::server_emitter::add(handle, &event, callback, false, false);
     f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits())
 }

@@ -15,8 +15,7 @@ const context = new AsyncLocalStorage<{ label: string }>();
 function instance(network: any = {}, fuel = 100000000000): Component {
   return load(bytes, {}, { memoryBytes: 268435456, fuel,
     wasi: { inheritStderr: true, network, env: guestMoving ? {
-      PERRY_GC_FORCE_EVACUATE: "1", PERRY_GC_VERIFY_EVACUATION: "1",
-      PERRY_GC_DIAG: "1", PERRY_GC_INSTRUMENTS: "1"
+      PHEAP_STRESS: "everyalloc", PHEAP_POISON: "1"
     } : {} } });
 }
 function listener() {
@@ -114,4 +113,5 @@ async function main(): Promise<void> {
   }
   console.log("PASS Perry HTTP guest");
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+// An undisposed component with a suspended task would keep the process alive.
+main().catch(error => { console.error(error); process.exit(1); });

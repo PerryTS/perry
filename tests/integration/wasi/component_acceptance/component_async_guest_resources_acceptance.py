@@ -14,6 +14,8 @@ import re
 import shutil
 import subprocess
 
+import gc_stress
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -98,9 +100,8 @@ def main():
             run("moving", [host, guest / "world.wit", component, "--moving"])
             log = (out / "moving.log").read_text()
             assert marker in log
-            copied = sum(int(n) for n in re.findall(r"\[gc-copy-minor\][^\n]*\bcopied_objects=(\d+)", log))
-            assert copied > 0 and "evacuation_ok" in log, "guest moving GC was not exercised"
-            (out / "moving.json").write_text(json.dumps(dict(copiedObjects=copied, evacuationVerified=True), indent=2) + "\n")
+            assert gc_stress.guest_quarantined(log), "the guest stress run did not collect"
+            (out / "moving.json").write_text(json.dumps(dict(guestQuarantined=True), indent=2) + "\n")
     paths = [generator, host, args.perry.resolve(), args.runtime.resolve(), args.plain_runtime.resolve(),
              library, *components, guest / "world.wit", guest / "guest.ts", *generated.iterdir()]
     identities = {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths if path.is_file()}

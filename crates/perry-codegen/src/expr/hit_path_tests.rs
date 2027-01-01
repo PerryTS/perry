@@ -679,6 +679,11 @@ fn a_spread_copies_with_the_keys_around_it_and_keeps_no_state() {
     );
     let fallback = block_body(&ir, "spread.runtime");
     assert!(fallback.contains("@js_object_spread_keys("), "{fallback}");
+    // The result is born in the page heap, as a literal is: the shared state
+    // never opens, and a copy that bumps it always ends in the runtime.
+    let births = |state: &str| ir.contains(&format!("p0(ptr @{state})"));
+    assert!(births("PERRY_PHEAP_STATES"), "{ir}");
+    assert!(!births("PERRY_INLINE_ARENA_STATE"), "{ir}");
     let foreign = block_body(&ir, "spread.foreign");
     assert!(!foreign.contains("call "), "{foreign}");
     assert!(!ir.contains("call i64 @js_object_alloc_plain("), "{ir}");

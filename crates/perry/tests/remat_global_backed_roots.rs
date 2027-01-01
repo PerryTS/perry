@@ -1,31 +1,19 @@
-//! Rematerialized global-backed roots, end to end.
+//! Global-backed values across collections, end to end.
 //!
-//! `perry-codegen`'s native root lowering does not relocate a slot whose only
-//! heap value is a copy of a string-literal handle or a class-keys global; it
-//! re-reads the global at each use (`function/precise_roots/remat.rs`). This
-//! test compiles `tests/parity/language/class/remat-global-backed-roots.ts` once and
-//! runs it under several collector configurations, each of which must print the
-//! node oracle.
+//! A string literal's local and a class-keys array are copies of what a global
+//! holds. This test compiles
+//! `tests/parity/language/class/remat-global-backed-roots.ts`, which holds them
+//! across allocation-heavy calls, and runs it under several collector
+//! configurations, each of which must print the node oracle.
 //!
-//! It cannot pass vacuously in either of the two ways that matter:
-//!
-//! - **The subject is in the artifact.** The `--trace llvm` output must contain
-//!   both a rematerialized string-handle read and a rematerialized class-keys
-//!   read, or the program never exercised the transform.
-//! - **Objects actually moved.** The forced-evacuation arm must report copying
-//!   minors that relocated objects (`[gc-copy-minor] ran` records, the copying
-//!   minor's own counters; #7025). `PERRY_GC_VERIFY_EVACUATION=1` then panics if
-//!   any live mutable slot still points at a forwarded nursery object.
-//!
-//! Sabotage (performed when this landed, see the changelog fragment): making
-//! the rewritten read return the slot's cached address instead of re-loading
-//! the global turns the forced-evacuation arm red.
+//! The stress arms must report collections; with freed memory poisoned, a value
+//! the collector lost ends the program at its next use.
 
-use std::path::{Path, PathBuf};
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
+use std::path::PathBuf;
 use std::process::Command;
-
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
 
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
@@ -54,8 +42,8 @@ const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GC_SCAVENGE_NURSERY_MB",
     "PERRY_GC_MOVING_SAFEPOINT",
     "PERRY_GC_MOVING_LOOP_POLLS",
-    "PERRY_GC_FORCE_EVACUATE",
-    "PERRY_GC_VERIFY_EVACUATION",
+    "PHEAP_STRESS",
+    "PHEAP_POISON",
     "PERRY_GC_DIAG",
     "PERRY_CONSERVATIVE_STACK_SCAN",
     "PERRY_WRITE_BARRIERS",
@@ -65,41 +53,8 @@ const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GC_SCHEDULE_RATE",
 ];
 
-/// Objects relocated by the copying minor, from its own `[gc-copy-minor] ran`
-/// records (in-place block promotion moves nothing and is not counted).
-fn copy_minor_relocated_objects(stderr: &str) -> u64 {
-    stderr
-        .lines()
-        .filter_map(|line| line.strip_prefix("[gc-copy-minor] ran "))
-        .map(|fields| {
-            let (mut in_place, mut copied, mut promoted) = (false, 0u64, 0u64);
-            for field in fields.split_whitespace() {
-                match field.split_once('=') {
-                    Some(("in_place", v)) => in_place = v == "true",
-                    Some(("copied_objects", v)) => copied = v.parse().unwrap_or(0),
-                    Some(("promoted_objects", v)) => promoted = v.parse().unwrap_or(0),
-                    _ => {}
-                }
-            }
-            if in_place { 0 } else { copied + promoted }
-        })
-        .sum()
-}
-
-fn traced_ir(dir: &Path) -> String {
-    let mut all = String::new();
-    let trace = dir.join(".perry-trace").join("llvm");
-    for entry in std::fs::read_dir(&trace).expect("--trace llvm wrote .perry-trace/llvm") {
-        let path = entry.expect("dir entry").path();
-        if path.extension().is_some_and(|e| e == "ll") {
-            all.push_str(&std::fs::read_to_string(&path).expect("read traced IR"));
-        }
-    }
-    all
-}
-
 #[test]
-fn global_backed_roots_survive_evacuation_when_rematerialized() {
+fn global_backed_roots_survive_collections() {
     let dir = tempfile::tempdir().expect("tempdir");
     let entry = dir.path().join("main.ts");
     let output = dir.path().join("main_bin");
@@ -112,15 +67,10 @@ fn global_backed_roots_survive_evacuation_when_rematerialized() {
         .arg(&entry)
         .arg("-o")
         .arg(&output)
-        .arg("--no-cache")
-        .arg("--trace")
-        .arg("llvm");
+        .arg("--no-cache");
     for key in GC_ENV_OVERRIDES {
         compile.env_remove(key);
     }
-    // The verifier and the copying minor's records are in the diagnostic
-    // collector, which a program links only when it is compiled for it.
-    compile.envs(gc_verify::COMPILE_ENV);
     let compiled = compile.output().expect("run perry compile");
     assert!(
         compiled.status.success(),
@@ -129,42 +79,21 @@ fn global_backed_roots_survive_evacuation_when_rematerialized() {
         String::from_utf8_lossy(&compiled.stderr)
     );
 
-    // The subject is live: both global families were rematerialized.
-    let ir = traced_ir(dir.path());
-    let remat_reads: Vec<&str> = ir.lines().filter(|l| l.contains(".rmg = load ")).collect();
-    assert!(
-        remat_reads.iter().any(|l| l.contains("load double, ptr @")
-            && l.contains(".str.")
-            && l.ends_with(".handle")),
-        "no rematerialized string-literal read in the traced IR; the test's \
-         subject never ran. Rematerialized reads:\n{}",
-        remat_reads.join("\n")
-    );
-    assert!(
-        remat_reads
-            .iter()
-            .any(|l| l.contains("load i64, ptr @perry_class_keys_")),
-        "no rematerialized class-keys read in the traced IR; the test's \
-         subject never ran. Rematerialized reads:\n{}",
-        remat_reads.join("\n")
-    );
-
-    let mut forced = vec![("PERRY_GC_FORCE_EVACUATE", "1")];
-    forced.extend(gc_verify::RUN_ENV);
+    let forced: &[(&str, &str)] = &[gc_stress::STRESS, gc_stress::POISON, ("PERRY_GC_DIAG", "1")];
     type Arm<'a> = (String, Vec<(&'a str, &'a str)>, bool);
     let mut arms: Vec<Arm<'_>> = vec![
         ("default".into(), vec![], false),
-        ("forced-evacuation".into(), forced.clone(), true),
+        ("forced-evacuation".into(), forced.to_vec(), true),
     ];
     for mb in ["1", "2", "4"] {
-        let mut env = forced.clone();
+        let mut env = forced.to_vec();
         env.push(("PERRY_GC_SCAVENGE_NURSERY_MB", mb));
         arms.push((format!("forced-evacuation nursery={mb}MB"), env, true));
     }
-    // Control: full mark-sweep never moves anything.
+    // Control: every collection is a full one.
     arms.push(("PERRY_GEN_GC=0".into(), vec![("PERRY_GEN_GC", "0")], false));
 
-    for (label, env, must_move) in &arms {
+    for (label, env, must_collect) in &arms {
         let mut cmd = Command::new(&output);
         cmd.current_dir(dir.path());
         for key in GC_ENV_OVERRIDES {
@@ -184,17 +113,11 @@ fn global_backed_roots_survive_evacuation_when_rematerialized() {
         assert_eq!(
             String::from_utf8_lossy(&run.stdout),
             NODE_ORACLE,
-            "[{label}] a rematerialized string literal or class-keys array read \
-             a stale address"
+            "[{label}] a string literal or class-keys array was read wrong \
+             after a collection"
         );
-        if *must_move {
-            gc_verify::assert_verified(&stderr, label);
-            let moved = copy_minor_relocated_objects(&stderr);
-            assert!(
-                moved > 0,
-                "[{label}] no copying minor relocated anything, so this arm \
-                 proved nothing about stale addresses"
-            );
+        if *must_collect {
+            gc_stress::assert_ran(&stderr, label);
         }
     }
 }

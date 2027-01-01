@@ -81,6 +81,9 @@ fn register_scanners() {
         crate::object::scan_native_callable_export_roots_mut,
         crate::timer::scan_timer_roots_mut,
         crate::fs::scan_fs_stream_roots_mut,
+        // The queues of jobs and ticks: a collection can run before a drain ends.
+        crate::promise::scan_promise_roots_mut,
+        crate::builtins::scan_queued_microtask_roots_mut,
     ] {
         crate::gc::gc_register_mutable_root_scanner(scanner);
     }
@@ -102,7 +105,6 @@ fn a_long_queue_survives_a_collection_and_drains_in_order() {
     // Force a moving minor whose only roots are the registered scanners.
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     register_scanners();
     const COUNT: usize = 2000;
     let path = std::env::temp_dir().join(format!("perry-write-queue-{}", std::process::id()));
@@ -111,10 +113,9 @@ fn a_long_queue_survives_a_collection_and_drains_in_order() {
 
     let before = stream.get_nanbox_u64();
     crate::gc::gc_collect_minor();
-    assert_ne!(
-        before,
-        stream.get_nanbox_u64(),
-        "the stream must have moved"
+    assert!(
+        crate::gc::kept_in_place(before, stream.get_nanbox_u64()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     drain_turns();
@@ -168,7 +169,6 @@ fn a_failing_writev_errors_every_write_in_order() {
 fn a_destroy_during_a_write_closes_the_fd_after_it() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     register_scanners();
     let path = std::env::temp_dir().join(format!("perry-write-destroy-{}", std::process::id()));
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -196,10 +196,9 @@ fn a_destroy_during_a_write_closes_the_fd_after_it() {
     crate::gc::gc_collect_minor();
     let (_, _, after) = request();
     let callback = |request: Option<(f64, f64)>| request.expect("destroy waits").1.to_bits();
-    assert_ne!(
-        callback(before),
-        callback(after),
-        "the collection rewrote it"
+    assert!(
+        crate::gc::kept_in_place(callback(before), callback(after)),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     drain_turns();

@@ -1063,8 +1063,8 @@ pub(crate) unsafe fn assert_constfn_slot_body(
 ) {
     let expected = record.constfn_info(slot as u32);
     let actual = if bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG {
-        crate::gc::field_rep_live_address((bits & crate::value::POINTER_MASK) as usize)
-            .and_then(|addr| constfn_store_info(crate::value::POINTER_TAG | addr as u64))
+        // Nothing is forwarded on the page heap: the word names its object.
+        constfn_store_info(crate::value::POINTER_TAG | (bits & crate::value::POINTER_MASK))
     } else {
         None
     };

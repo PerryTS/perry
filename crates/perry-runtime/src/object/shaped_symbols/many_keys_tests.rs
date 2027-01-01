@@ -12,10 +12,11 @@ fn scanned(f: impl FnOnce()) -> usize {
 
 #[test]
 fn a_lookup_among_many_symbols_scans_no_key_list() {
+    crate::pheap::scan::test_force_scan();
     const KEYS: usize = 3_000;
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj = scope.root_raw_mut_ptr(js_object_alloc(0, 0));
-    let symbols: Vec<_> = (0..KEYS)
+    let symbols: crate::gc::RootedSlice<'_> = (0..KEYS)
         .map(|_| scope.root_nanbox_f64(unsafe { crate::symbol::js_symbol_new_empty() }))
         .collect();
     let addr = |i: usize| (symbols[i].get_nanbox_u64() & crate::value::POINTER_MASK) as usize;

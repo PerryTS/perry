@@ -1,3 +1,4 @@
+// parity-gc: stress
 // #7475: `{ tags: [...o.meta.tags] }` drains the array iterator through
 // `js_iterator_to_array`, and EVERY value that loop carried across a `.next()`
 // call used to live in a bare Rust local:
@@ -14,7 +15,7 @@
 // leaves its pre-move copy in retired from-space, and the next dispatch reads
 // THAT copy's field 0 — the backing array — so
 // `dispatch_array_iterator_method` called `js_array_length` on a from-space
-// address. `PERRY_GC_PROTECT_FROMSPACE=1` faults on it precisely.
+// address. Protected from-space faulted on it precisely.
 //
 // STRUCTURE IS LOAD-BEARING, so this file deliberately mirrors
 // `benchmarks/apps/object_deep_clone.ts` where it was found
