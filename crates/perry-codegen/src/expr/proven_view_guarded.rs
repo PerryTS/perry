@@ -124,10 +124,7 @@ pub(crate) fn arena_view_receiver(
 }
 
 /// For an arena view, whether its arena is not disposed now.
-fn arena_alive(
-    ctx: &mut FnCtx<'_>,
-    view: &crate::native_value::BufferViewSlot,
-) -> Option<String> {
+fn arena_alive(ctx: &mut FnCtx<'_>, view: &crate::native_value::BufferViewSlot) -> Option<String> {
     let native = view.native_owned.as_ref()?;
     // The header is no element of any view. Saying so lets LLVM move this test
     // out of a loop that stores elements and calls nothing.

@@ -226,9 +226,18 @@ fn a_non_object_length_owns_the_storage_and_a_parameter_does_not() {
     assert!(!public.contains("pview."), "{public}");
 }
 
-/// `const arena = NativeArena.alloc(64); const view = arena.view(TA, 0, 8);
-/// <between>; view[k] = k; return view[k]` with `k = p / 2`.
 fn arena_ir(class: &str, kind: u8, between: Vec<Stmt>) -> String {
+    arena_ir_with_key(class, kind, (BinaryOp::Div, 2), between)
+}
+
+/// `const arena = NativeArena.alloc(64); const view = arena.view(TA, 0, 8);
+/// <between>; view[k] = k; return view[k]` with `k = p <op> <right>`.
+fn arena_ir_with_key(
+    class: &str,
+    kind: u8,
+    (op, right): (BinaryOp, i64),
+    between: Vec<Stmt>,
+) -> String {
     let byte = kind == perry_hir::TYPED_ARRAY_KIND_UINT8;
     let view = || Box::new(Expr::LocalGet(21));
     let key = || Box::new(Expr::LocalGet(22));
@@ -256,9 +265,9 @@ fn arena_ir(class: &str, kind: u8, between: Vec<Stmt>) -> String {
             Type::Number,
             Expr::Binary {
                 byte_offset: 0,
-                op: BinaryOp::Div,
+                op,
                 left: Box::new(Expr::LocalGet(1)),
-                right: Box::new(Expr::Integer(2)),
+                right: Box::new(Expr::Integer(right)),
             },
         ),
     ];
@@ -353,5 +362,68 @@ fn a_disposed_arena_view_is_not_guarded() {
     ] {
         let ir = arena_ir(class, kind, vec![dispose.clone()]);
         assert!(!ir.contains("pview."), "{class}: {ir}");
+    }
+}
+
+/// Counts the disposal tests of `ir` that leave for the throwing block.
+fn throwing_disposal_tests(ir: &str) -> usize {
+    ir.lines()
+        .filter(|l| l.trim_start().starts_with("br i1") && l.contains("%arena.disposed"))
+        .count()
+}
+
+/// A key that is a proven integer in range keeps the direct access, and each
+/// access makes the same disposal test first.
+#[test]
+fn an_arena_view_under_an_integer_key_tests_for_disposal() {
+    for (class, kind) in [
+        ("Int8Array", perry_hir::TYPED_ARRAY_KIND_INT8),
+        ("Uint8Array", perry_hir::TYPED_ARRAY_KIND_UINT8),
+        ("Int16Array", perry_hir::TYPED_ARRAY_KIND_INT16),
+        ("Uint16Array", perry_hir::TYPED_ARRAY_KIND_UINT16),
+        ("Int32Array", perry_hir::TYPED_ARRAY_KIND_INT32),
+        ("Uint32Array", perry_hir::TYPED_ARRAY_KIND_UINT32),
+        ("Float32Array", perry_hir::TYPED_ARRAY_KIND_FLOAT32),
+        ("Float64Array", perry_hir::TYPED_ARRAY_KIND_FLOAT64),
+    ] {
+        let ir = arena_ir_with_key(class, kind, (BinaryOp::BitAnd, 7), vec![]);
+        let accesses = ir
+            .lines()
+            .filter(|l| l.starts_with("bufacc.inbounds"))
+            .count();
+        assert!(accesses >= 2, "{class}: no direct access:\n{ir}");
+        assert_eq!(throwing_disposal_tests(&ir), accesses, "{class}:\n{ir}");
+        let alive =
+            block_body(&ir, "arena.alive").unwrap_or_else(|| panic!("{class}: no live arm:\n{ir}"));
+        assert!(alive.contains("%bufacc.inbounds"), "{class}: {alive}");
+    }
+}
+
+/// The bulk operations read the cached pointer too: one test for each view.
+#[test]
+fn a_bulk_operation_on_an_arena_view_tests_for_disposal() {
+    let view = || Box::new(Expr::LocalGet(21));
+    for (bulk, tests) in [
+        (
+            Expr::NativeMemoryFillU32 {
+                view: view(),
+                value: Box::new(Expr::Integer(0)),
+            },
+            1,
+        ),
+        (
+            Expr::NativeMemoryCopy {
+                dst: view(),
+                src: view(),
+            },
+            2,
+        ),
+    ] {
+        let ir = arena_ir(
+            "Uint32Array",
+            perry_hir::TYPED_ARRAY_KIND_UINT32,
+            vec![Stmt::Expr(bulk)],
+        );
+        assert_eq!(throwing_disposal_tests(&ir), tests, "{ir}");
     }
 }
