@@ -752,6 +752,7 @@ pub(super) unsafe fn stringify_object_walk(
             keys_stale = true;
             if let Some(gv) = getter_value {
                 field_bits = gv.to_bits();
+                has_closure_field = true;
             }
         }
         let mut field_val = f64::from_bits(field_bits);
@@ -887,10 +888,14 @@ pub(super) unsafe fn stringify_object_walk(
 }
 
 /// Whether `ptr`'s own enumerable properties live outside its slots: an
-/// elements-backed object or a native-module namespace.
+/// elements-backed object, a native-module namespace or a deferred one.
 pub(super) unsafe fn keys_not_in_slots(ptr: *const u8) -> bool {
     crate::array::subclass_elements::own_elements(ptr as usize).is_some()
-        || (*(ptr as *const crate::ObjectHeader)).class_id == crate::object::NATIVE_MODULE_CLASS_ID
+        || matches!(
+            (*(ptr as *const crate::ObjectHeader)).class_id,
+            crate::object::NATIVE_MODULE_CLASS_ID
+                | crate::object::deferred_namespace::DEFERRED_NAMESPACE_CLASS_ID
+        )
 }
 
 /// SerializeJSONObject for an elements-backed object or a native-module

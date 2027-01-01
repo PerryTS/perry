@@ -137,7 +137,7 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
     module.declare_function("js_http_set_header", I64, &[I64, I64, I64]);
     module.declare_function("js_http_set_timeout", I64, &[I64, DOUBLE]);
     module.declare_function("js_http_status_code", DOUBLE, &[I64]);
-    module.declare_function("js_http_status_message", I64, &[I64]);
+    module.declare_function("js_http_status_message", DOUBLE, &[I64]);
 
     // ========== http.Agent / https.Agent (#2129 / #2154) ==========
     module.declare_function("js_http_agent_new", I64, &[DOUBLE]);
@@ -272,7 +272,7 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
     // node:http2 settings helpers (#3168) — getDefaultSettings()/
     // getUnpackedSettings() return a JSON StringHeader (reparsed via
     // NR_OBJ_FROM_JSON_STR); getPackedSettings() returns a Buffer pointer.
-    module.declare_function("js_node_http2_get_default_settings", I64, &[]);
+    module.declare_function("js_node_http2_get_default_settings", DOUBLE, &[]);
     module.declare_function("js_node_http2_get_packed_settings", I64, &[I64]);
-    module.declare_function("js_node_http2_get_unpacked_settings", I64, &[I64]);
+    module.declare_function("js_node_http2_get_unpacked_settings", I64, &[I64, I64]);
 }

@@ -433,8 +433,12 @@ fn send_target(socket: f64, args: &[f64], port: u16) -> SendTarget {
     } else {
         2
     };
+    let named = |value: &f64| match value.to_bits() {
+        TAG_NULL => Some("null".to_string()),
+        _ => string_to_rust(*value),
+    };
     SendTarget {
-        address: args.get(at).and_then(|value| string_to_rust(*value)),
+        address: args.get(at).and_then(named),
         port,
     }
 }

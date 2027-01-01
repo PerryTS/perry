@@ -178,7 +178,7 @@ pub(super) fn is_too_wide(width: usize) -> bool {
 /// value, where no option gives them. As Node, which reads them once for each
 /// value: a hook that changes them does not change the rest of that value.
 /// `None` when there is nothing to put, as while no program has read them.
-pub(super) fn begin_default_lengths() -> Option<InspectSettingsGuard> {
+pub(crate) fn begin_default_lengths() -> Option<InspectSettingsGuard> {
     let defaults = crate::object::util_inspect_default_options_if_made()?;
     let settings = inspect_settings();
     if settings.max_array_length.is_some()

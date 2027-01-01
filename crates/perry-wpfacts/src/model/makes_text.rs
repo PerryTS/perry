@@ -42,6 +42,7 @@ impl Cons {
             | Cons::GreaterThan { .. }
             | Cons::ProxyArmTarget { .. }
             | Cons::Identity { .. }
+            | Cons::PlainProto { .. }
             | Cons::Detached { .. }
             | Cons::ProtoKey { .. }
             | Cons::Load { .. }

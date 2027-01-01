@@ -643,6 +643,8 @@ impl Drop for NoStackGuard {
 pub(crate) fn test_every_birth_collects(on: bool) -> u64 {
     let h = super::heap();
     h.stress_every_alloc = on;
+    // The window changed: no answer given before holds.
+    crate::gc::trigger_watermark::retire_trigger_watermark();
     h.youngs + h.fulls
 }
 

@@ -1,4 +1,5 @@
-//! Functions that never run are not optimized, only cleaned up.
+//! Functions that never run, or run once and hold no loop, are not optimized,
+//! only cleaned up.
 //!
 //! The whole-program facts name the bodies that no path reaches. They stay in
 //! the program, because a fact that missed a call must cost speed and never
@@ -18,8 +19,9 @@ use llvm_sys::transforms::pass_builder::{
     LLVMCreatePassBuilderOptions, LLVMDisposePassBuilderOptions, LLVMRunPassesOnFunction,
 };
 
-/// On the define line of a body that never runs (`LlFunction::never_runs`).
-const ATTRIBUTE: &str = "perry-never-runs";
+/// On the define line of a body that never runs, or runs once without a loop
+/// (`LlFunction::never_runs`, `LlFunction::runs_once`).
+const ATTRIBUTES: [&str; 2] = ["perry-never-runs", "perry-runs-once"];
 const CLEANUP: &std::ffi::CStr = c"sroa,early-cse<memssa>,simplifycfg,dce";
 
 /// Cleans up every such body of `module` and holds the optimizer off it, until
@@ -48,9 +50,12 @@ pub(super) fn release(module: &Module<'_>) {
 
 fn marked<'ctx>(module: &Module<'ctx>) -> impl Iterator<Item = FunctionValue<'ctx>> {
     module.get_functions().filter(|function| {
-        function
-            .get_string_attribute(AttributeLoc::Function, ATTRIBUTE)
-            .is_some()
+        function.get_first_basic_block().is_some()
+            && ATTRIBUTES.iter().any(|name| {
+                function
+                    .get_string_attribute(AttributeLoc::Function, name)
+                    .is_some()
+            })
     })
 }
 
@@ -98,19 +103,20 @@ mod tests {
     };
     use inkwell::values::AnyValue;
 
-    /// Two functions with the same body: a slot, and a call that can go inline.
+    /// Functions with the same body: a slot, and a call that can go inline.
     fn ir() -> String {
         let body = "entry:\n  %slot = alloca i32\n  store i32 %x, ptr %slot\n  \
                     %v = load i32, ptr %slot\n  %r = call i32 @twice(i32 %v)\n  ret i32 %r\n}\n";
         format!(
             "define internal i32 @twice(i32 %x) {{\nentry:\n  %r = add i32 %x, %x\n  ret i32 %r\n}}\n\
              define i32 @runs(i32 %x) inlinehint optsize {{\n{body}\
-             define i32 @never(i32 %x) inlinehint optsize \"perry-never-runs\" {{\n{body}"
+             define i32 @never(i32 %x) inlinehint optsize \"perry-never-runs\" {{\n{body}\
+             define i32 @once(i32 %x) inlinehint optsize \"perry-runs-once\" {{\n{body}"
         )
     }
 
     #[test]
-    fn a_body_that_never_runs_is_cleaned_up_and_not_optimized() {
+    fn a_body_that_runs_at_most_once_is_cleaned_up_and_not_optimized() {
         Target::initialize_native(&InitializationConfig::default()).unwrap();
         let triple = Machine::get_default_triple();
         let machine = Target::from_triple(&triple)
@@ -139,16 +145,18 @@ mod tests {
             function.print_to_string().to_string()
         };
         assert!(!text("runs").contains("call"), "{}", text("runs"));
-        let never = text("never");
-        assert!(never.contains("@twice("), "optimized: {never}");
-        assert!(!never.contains("alloca"), "not cleaned up: {never}");
-        let has = |name: &str| {
-            module
-                .get_function("never")
-                .unwrap()
-                .get_enum_attribute(AttributeLoc::Function, kind(name))
-                .is_some()
-        };
-        assert!(has("optsize") && !has("optnone"));
+        for name in ["never", "once"] {
+            let held = text(name);
+            assert!(held.contains("@twice("), "optimized: {held}");
+            assert!(!held.contains("alloca"), "not cleaned up: {held}");
+            let has = |attribute: &str| {
+                module
+                    .get_function(name)
+                    .unwrap()
+                    .get_enum_attribute(AttributeLoc::Function, kind(attribute))
+                    .is_some()
+            };
+            assert!(has("optsize") && !has("optnone"));
+        }
     }
 }

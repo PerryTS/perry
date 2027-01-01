@@ -727,6 +727,15 @@ pub(super) fn gc_check_trigger_inlined() {
         super::trigger_watermark::verify_nothing_due();
         return;
     }
+    gc_check_trigger_due();
+}
+
+/// The rest of [`gc_check_trigger_inlined`], out of line: a request of an allocation is one
+/// call by this name wherever the check in front of it is inlined, and so the collection is
+/// a collection for the table of runtime effects (`scripts/gc_call_effects/seeds.txt`).
+#[cold]
+#[inline(never)]
+fn gc_check_trigger_due() {
     gc_check_trigger_evaluate_from(crate::pheap::scan::from_entry);
 }
 

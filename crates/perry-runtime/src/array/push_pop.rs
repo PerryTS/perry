@@ -83,8 +83,8 @@ crate::cteval!(pure);
 /// then takes its complete push.
 ///
 /// Never collects, never runs JavaScript, never throws: the caller's value and
-/// receiver registers stay valid across the call. Its class is
-/// `AllocOnly`.
+/// receiver registers stay valid across the call. Its class is `Leaf` (at most
+/// `AllocOnly`): the birth may take a slice of the marker, never a collection.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_grow_for_push(arr: *mut ArrayHeader) -> *mut ArrayHeader {
     let Some(header) = (unsafe { value::addr_class::try_read_gc_header(arr as usize) }) else {
@@ -2038,11 +2038,7 @@ pub extern "C" fn js_array_shift_f64(arr: *mut ArrayHeader) -> f64 {
         // descriptors and prototype properties require the specified live
         // HasProperty/Get/Set/Delete order; their accessors can also freeze the
         // receiver or make `length` non-writable before the final length Set.
-        if crate::array::array_iteration_is_exotic(arr)
-            || (crate::object::prototype_chain::array_static_proto_recorded()
-                && array_custom_prototype(arr).is_some())
-            || array_object_flags_resolved(arr) & (gc::OBJ_FLAG_FROZEN | gc::OBJ_FLAG_SEALED) != 0
-        {
+        if !super::storage::shift_is_dense(arr) {
             return shift_array_spec_path(arr);
         }
         super::storage::shift_dense(arr)

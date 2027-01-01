@@ -5960,7 +5960,7 @@ native	node:net	Stream	node:net.Socket
 native	node:net	_createServerHandle	node:net._createServerHandle
 native	node:net	_normalizeArgs	node:net._normalizeArgs
 native	node:net	connect	node:net.connect
-native	node:net	createConnection	node:net.createConnection
+native	node:net	createConnection	node:net.connect
 native	node:net	createServer	node:net.createServer
 native	node:net	getDefaultAutoSelectFamily	node:net.getDefaultAutoSelectFamily
 native	node:net	getDefaultAutoSelectFamilyAttemptTimeout	node:net.getDefaultAutoSelectFamilyAttemptTimeout
@@ -6018,7 +6018,7 @@ native	node:net.default	_createServerHandle	node:net._createServerHandle
 native	node:net.default	_normalizeArgs	node:net._normalizeArgs
 native	node:net.default	connect	node:net.connect
 native	node:net.default	constructor	Object
-native	node:net.default	createConnection	node:net.createConnection
+native	node:net.default	createConnection	node:net.connect
 native	node:net.default	createServer	node:net.createServer
 native	node:net.default	getDefaultAutoSelectFamily	node:net.getDefaultAutoSelectFamily
 native	node:net.default	getDefaultAutoSelectFamilyAttemptTimeout	node:net.getDefaultAutoSelectFamilyAttemptTimeout
@@ -12464,8 +12464,6 @@ ns	node:net._normalizeArgs	length
 ns	node:net._normalizeArgs	name
 ns	node:net.connect	length
 ns	node:net.connect	name
-ns	node:net.createConnection	length
-ns	node:net.createConnection	name
 ns	node:net.createServer	length
 ns	node:net.createServer	name
 ns	node:net.getDefaultAutoSelectFamily	length

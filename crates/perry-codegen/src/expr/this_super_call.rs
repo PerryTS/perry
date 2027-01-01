@@ -297,7 +297,7 @@ fn bind_from_arrow(ctx: &mut FnCtx<'_>, bound: Option<&str>) -> Result<()> {
                 .cond_br(&unbound, &continue_label, &duplicate_label);
             ctx.current_block = duplicate_idx;
             ctx.block()
-                .call(DOUBLE, "js_throw_reference_error_this_before_super", &[]);
+                .call(DOUBLE, "js_throw_reference_error_super_called_twice", &[]);
             ctx.block().unreachable();
             ctx.current_block = continue_idx;
         }
@@ -337,7 +337,7 @@ fn bind_own_this(ctx: &mut FnCtx<'_>) {
 
     ctx.current_block = duplicate_idx;
     ctx.block()
-        .call(DOUBLE, "js_throw_reference_error_this_before_super", &[]);
+        .call(DOUBLE, "js_throw_reference_error_super_called_twice", &[]);
     ctx.block().unreachable();
 
     ctx.current_block = continue_idx;

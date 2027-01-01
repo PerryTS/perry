@@ -12,6 +12,7 @@
 
 use super::colors::{styled, uncoloured};
 use super::settings::is_too_wide;
+use crate::object_value_doors::object_door;
 use std::borrow::Cow;
 
 /// node `inspectDefaultOptions.breakLength`.
@@ -366,7 +367,12 @@ pub(super) fn inspect_wtf8_with(
 
 /// `util.inspect(text)`.
 pub(crate) fn inspect_text(bytes: &[u8]) -> String {
-    let _defaults = super::settings::begin_default_lengths();
+    // The defaults are an object of the program: without objects nothing made it.
+    let _defaults = object_door!(
+        BEGIN_DEFAULT_LENGTHS,
+        super::settings::begin_default_lengths
+    )
+    .and_then(|begin| begin());
     inspect_wtf8_value(bytes, 0)
 }
 

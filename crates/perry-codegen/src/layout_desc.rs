@@ -1711,13 +1711,15 @@ pub(crate) fn namespace_desc_symbol(keys: &[(String, u8)]) -> String {
 /// change after the namespace is built (and may be in its TDZ), and an
 /// `export * as X` names a namespace that may be built only after this one:
 /// this module's own (#10160), or another module's in an import cycle
-/// (#11826).
+/// (#11826). A class function takes its parent when it is made, so a
+/// namespace built before the class is defined must not make it.
 pub(crate) fn namespace_entry_is_live(entry: &crate::NamespaceEntry) -> bool {
     matches!(
         &entry.kind,
         crate::NamespaceEntryKind::LocalVar { .. }
             | crate::NamespaceEntryKind::ForeignVar { .. }
             | crate::NamespaceEntryKind::NestedNamespace { .. }
+            | crate::NamespaceEntryKind::LiveClass { .. }
     )
 }
 

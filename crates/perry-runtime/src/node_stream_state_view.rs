@@ -674,12 +674,12 @@ pub(super) fn write_birth_data(obj: *mut ObjectHeader, data: StateData, value: f
     true
 }
 
-/// The inline slot of `data` in a state on its birth shape.
-#[inline]
-fn birth_slot(obj: *const ObjectHeader, data: StateData) -> Option<usize> {
+/// The inline slot of `data` on the birth shape.
+#[inline(always)]
+pub(super) const fn data_slot(data: StateData) -> usize {
     use crate::object::runtime_layouts::{READABLE_STATE as read, WRITABLE_STATE as write};
     use crate::object::slot_value::LayoutKey;
-    let index = match data {
+    (match data {
         StateData::ReadableHwm => read::ATOM_0::SLOT,
         StateData::ReadableChunks => read::ATOM_1::SLOT,
         StateData::ReadableBuffered => read::ATOM_3::SLOT,
@@ -688,7 +688,13 @@ fn birth_slot(obj: *const ObjectHeader, data: StateData) -> Option<usize> {
         StateData::WritableLength => write::ATOM_3::SLOT,
         StateData::WritableCorked => write::ATOM_6::SLOT,
         StateData::WritableWriteLen => write::ATOM_8::SLOT,
-    } as usize;
+    }) as usize
+}
+
+/// The inline slot of `data` in a state on its birth shape.
+#[inline]
+fn birth_slot(obj: *const ObjectHeader, data: StateData) -> Option<usize> {
+    let index = data_slot(data);
     // Identity is the layout's fixed word: a program that reaches no stream
     // defines neither state descriptor, and naming one is a birth.
     let word = if data.readable() {
@@ -830,6 +836,9 @@ fn new_state_view(stream: f64, kind: usize) -> f64 {
 
 extern "C" fn state_onwrite(c: *const ClosureHeader, _: crate::closure::JsThis, err: f64) -> f64 {
     let stream = js_closure_get_capture_f64(c, 0);
+    if super::steps::onwrite(stream, err) {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let err = scope.root_nanbox_f64(err);

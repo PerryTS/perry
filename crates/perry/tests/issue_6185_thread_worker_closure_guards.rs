@@ -147,7 +147,7 @@ const data = [1, 2, 3, 10];
 const out = parallelMap(data, (x: number) => x * config.threshold);
 console.log(out);
 "#,
-        "module-scope variable",
+        "uses file-level variable",
     );
 }
 
@@ -163,7 +163,7 @@ const data = [1, 2, 3];
 const out = parallelMap(data, (x: number) => double(x));
 console.log(out);
 "#,
-        "module-scope variable",
+        "uses file-level variable",
     );
 }
 
@@ -184,6 +184,6 @@ class Jobs {
 }
 console.log(Jobs.run([1, 2, 3]));
 "#,
-        "module-scope variable",
+        "uses file-level variable",
     );
 }

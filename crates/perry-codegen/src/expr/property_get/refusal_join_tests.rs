@@ -73,6 +73,7 @@ fn calls<'a>(blocks: &'a Blocks, callee: &str) -> Vec<(&'a str, &'a str)> {
 
 #[test]
 fn shared_refusal_joins_the_receiver_failure_and_probe_decline() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     for target in [
         "x86_64-unknown-linux-gnu",
         "aarch64-apple-darwin",
@@ -177,6 +178,7 @@ fn shared_refusal_joins_the_receiver_failure_and_probe_decline() {
 
 #[test]
 fn shared_refusal_is_per_site_and_keeps_the_colored_shape_proof_inline() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let ir = emit(&["value"], true, "x86_64-unknown-linux-gnu");
     let b = blocks(&ir);
     for prefix in ["l2c.word.", "l2c.record.", "l2c.load.", "l2c.hit."] {
@@ -223,6 +225,7 @@ fn shared_refusal_is_per_site_and_keeps_the_colored_shape_proof_inline() {
 
 #[test]
 fn shared_refusal_preserves_length_and_required_global_entries() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let ir = emit(&["length"], false, "x86_64-unknown-linux-gnu");
     let b = blocks(&ir);
     assert!(calls(&b, "js_object_get_field_value").is_empty());
@@ -249,6 +252,7 @@ fn shared_refusal_preserves_length_and_required_global_entries() {
 
 #[test]
 fn shared_refusal_keeps_collection_and_binding_probe_semantics() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     for (key, probe) in [
         ("size", "perry_probe_get"),
         ("#private", "perry_probe_get_binding"),
@@ -276,6 +280,7 @@ fn shared_refusal_keeps_collection_and_binding_probe_semantics() {
 /// there is no answer, so an index name goes to the complete read.
 #[test]
 fn an_index_name_is_read_by_the_complete_read_only() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let ir = emit(&["0"], false, "x86_64-unknown-linux-gnu");
     let b = blocks(&ir);
     assert!(calls(&b, "perry_probe_get_binding").is_empty());
@@ -290,6 +295,7 @@ fn an_index_name_is_read_by_the_complete_read_only() {
 /// size load has no other way in.
 #[test]
 fn collection_size_storage_answer_requires_the_intrinsic_chain() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     // wasm32 is the one 32-bit layout codegen emits, and only with its feature.
     let wasm = cfg!(feature = "target-wasi").then_some("wasm32-wasip1");
     let lp64 = [

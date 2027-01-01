@@ -67,9 +67,11 @@ impl JSValue {
     #[inline]
     pub fn handle(id: usize) -> Self {
         debug_assert!(crate::value::addr_class::is_small_handle(id));
-        Self {
-            bits: HANDLE_TAG | id as u64,
+        let bits = HANDLE_TAG | id as u64;
+        if crate::gc::satb_marking() {
+            crate::gc::perry_ffi_gc_handle_handed_out(bits);
         }
+        Self { bits }
     }
 
     #[inline]

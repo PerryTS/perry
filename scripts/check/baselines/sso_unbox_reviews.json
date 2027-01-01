@@ -4,16 +4,16 @@
     {
       "path": "crates/perry-runtime/src/object/builtin_method.rs",
       "function": "slow",
-      "body_sha256": "afd473d03ddc07fb171ac54629ef6e00b9a137e6a2856aa42871fbe20818145e",
-      "claim": "Reviewed 2026-12-29: the header is read only for a key tagged exactly STRING_TAG. Any other key, an inline string included, goes to the dispatcher, which reads the method by its dispatch id.",
+      "body_sha256": "14771e3e9a79705aa2f33880e533d78e5d7f2dce2b915b5a41530fec58342720",
+      "claim": "Reviewed 2027-01-01: the header is read only for a key tagged exactly STRING_TAG. Any other key, an inline string included, goes to the dispatcher, which reads the method by its dispatch id, as the call of a replaced method does.",
       "rule": "mask-cast",
       "support_files": []
     },
     {
       "path": "crates/perry-runtime/src/object/builtin_method.rs",
       "function": "slow",
-      "body_sha256": "afd473d03ddc07fb171ac54629ef6e00b9a137e6a2856aa42871fbe20818145e",
-      "claim": "Reviewed 2026-12-29: the header is read only for a key tagged exactly STRING_TAG. Any other key, an inline string included, goes to the dispatcher, which reads the method by its dispatch id.",
+      "body_sha256": "14771e3e9a79705aa2f33880e533d78e5d7f2dce2b915b5a41530fec58342720",
+      "claim": "Reviewed 2027-01-01: the header is read only for a key tagged exactly STRING_TAG. Any other key, an inline string included, goes to the dispatcher, which reads the method by its dispatch id, as the call of a replaced method does.",
       "rule": "heap-tag-only",
       "support_files": []
     },
@@ -520,7 +520,7 @@
     "crates/perry-runtime/src/node_stream_event_emitter.rs": "bf0107280f6142af3da7854f9c4535f65fc34ac9f32a895c975b16891c3529b2",
     "crates/perry-runtime/src/string/concat.rs": "a573f27c598431e2f4207c85402aa57b057203cbc300f0094c6d054c096c80a7",
     "crates/perry-runtime/src/object/builtin_proto_entries.rs": "5d6c600abb8cf12ec0754d95c47fcdc5ea7df3fa2421a61429e92a111c01f040",
-    "crates/perry-runtime/src/object/property_ops/put_value.rs": "74230d70cb5caf9faf435d7eb957981ce2a7b954afd7d925244633162727ee18",
+    "crates/perry-runtime/src/object/property_ops/put_value.rs": "6c5799708d80bcf76fc71d931f518ca0dc3871638379515629957d5481152cf4",
     "crates/perry-runtime/src/array/join.rs": "68f958899daa554a42678614fe16b061f61cbac9788d4dff7c8ffe1d75f444bc",
     "crates/perry-runtime/src/dgram/listeners.rs": "926230bb1d69e31fb51a579930c99cff2df195814584c8d3f91a6a0b39a67a4a",
     "crates/perry-codegen/src/expr/rest_fields.rs": "24091eaad7503a41772c030590e0db04235be4d99aa7ed73969ad934e0cc067c",

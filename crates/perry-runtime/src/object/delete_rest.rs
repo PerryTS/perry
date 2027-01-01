@@ -944,6 +944,7 @@ unsafe fn copy_rest_symbol_properties(
 /// store does; an array, a function, a class, a proxy or a Map does not.
 unsafe fn rest_reads_slots(src: *const ObjectHeader) -> bool {
     super::object_is_regular(src)
+        && (*src).class_id != super::deferred_namespace::DEFERRED_NAMESPACE_CLASS_ID
         && super::string_wrapper::length(src as usize).is_none()
         && crate::array::subclass_elements::own_elements(src as usize).is_none()
 }

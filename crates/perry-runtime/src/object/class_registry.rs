@@ -132,13 +132,13 @@ pub(crate) use state::{
     class_register_declared_static_global_slot, class_static_alias_sync,
     class_static_clear_defined_attrs, class_static_defined_attrs, class_static_defined_attrs_bytes,
     class_static_field_define, class_static_key_deleted, class_static_key_deleted_bytes,
-    class_static_prototype, class_static_prototype_root_clear, class_static_prototype_root_store,
-    class_static_set_defined_attrs, class_static_set_defined_attrs_bytes,
-    creation_realm_object_prototype_bits, decl_prototype_identity_id, global_object_prototype_bits,
-    holder_class, holder_id, is_bound_native_constructor_closure_value,
-    is_non_constructable_builtin_function_value, member_class_id, parent_closure_in_chain,
-    proto_member_has_no_string_key_bytes, template_has_class_objects,
-    throw_non_constructable_builtin_function,
+    class_static_key_is_non_enumerable, class_static_prototype, class_static_prototype_root_clear,
+    class_static_prototype_root_store, class_static_set_defined_attrs,
+    class_static_set_defined_attrs_bytes, creation_realm_object_prototype_bits,
+    decl_prototype_identity_id, global_object_prototype_bits, holder_class, holder_id,
+    is_bound_native_constructor_closure_value, is_non_constructable_builtin_function_value,
+    member_class_id, parent_closure_in_chain, proto_member_has_no_string_key_bytes,
+    template_has_class_objects, throw_non_constructable_builtin_function,
 };
 
 // ── prototype_objects.rs ────────────────────────────────────────────────────

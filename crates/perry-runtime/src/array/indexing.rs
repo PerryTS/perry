@@ -1074,7 +1074,8 @@ fn array_strict_index_write_guard_resolved(clean: *mut ArrayHeader, index: u32, 
         let key = index.to_string();
         if let Some(accessor) = crate::object::get_accessor_descriptor(clean as usize, &key) {
             if accessor.set == 0 {
-                throw_frozen_array_index_write(index);
+                let array = crate::value::js_nanbox_pointer(clean as i64);
+                crate::error::throw_getter_only(array, &key);
             }
             return;
         }
@@ -1902,9 +1903,7 @@ pub(crate) fn array_spec_set(
                     // A getter-only inherited index rejects the Set. Sloppy
                     // code observes that as a no-op (#9394); strict throws.
                     if strict {
-                        crate::collection_iter::throw_type_error(&format!(
-                            "Cannot set property {index} which has only a getter"
-                        ));
+                        crate::error::throw_getter_only(receiver(), &key);
                     }
                 } else {
                     crate::object::invoke_accessor_setter(

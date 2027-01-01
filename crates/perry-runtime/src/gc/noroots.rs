@@ -221,7 +221,13 @@ fn seed_word(
     if cells {
         scan::named(word, &mut |cell, form| {
             hit = true;
-            seeded(unsafe { seed_cell(cell.header as usize) }, form);
+            let seed = || unsafe { seed_cell(cell.header as usize) };
+            // Read with the receiver offset, any raw word may name a cell by chance.
+            let seed = match form {
+                scan::Form::Bias => crate::pheap::cmark::as_a_stack_word(seed),
+                _ => seed(),
+            };
+            seeded(seed, form);
         });
     }
     seed_malloc(word, hit, malloc_roots)

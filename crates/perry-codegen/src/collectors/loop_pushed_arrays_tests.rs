@@ -61,6 +61,7 @@ fn only_a_loop_entered_after_the_binding_counts() {
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn the_larger_birth_reserves_sixteen_slots() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let m = module(vec![empty(1), looped(vec![push(1)]), empty(2), push(2)]);
     let ir = String::from_utf8(
         crate::compile_module(&m, crate::expr::class_field_barrier_tests::ir_opts()).unwrap(),
@@ -182,6 +183,7 @@ fn ir_with_list_capacities(m: &Module, caps: &[(u32, u32)]) -> String {
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_list_capacity_from_the_facts_is_the_sized_birth() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let m = module(vec![
         empty(1),
         looped(vec![push(1)]),

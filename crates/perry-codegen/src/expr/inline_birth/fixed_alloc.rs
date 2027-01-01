@@ -33,6 +33,9 @@ fn allocate(
     initialize: impl FnOnce(&mut FnCtx<'_>, &str) -> String,
     slow: impl FnOnce(&mut FnCtx<'_>) -> String,
 ) -> (String, Option<String>) {
+    if crate::verify_facts::in_cold_body() {
+        return (slow(ctx), None);
+    }
     let arena = crate::target_layout::inline_arena_layout(ctx.target_triple);
     let class_state = crate::expr::class_arena_state(ctx, size);
     let state = match &class_state {

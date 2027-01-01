@@ -21,6 +21,7 @@ pub(crate) mod map_vals;
 mod native_born;
 mod not_error;
 mod own_read;
+mod plain_proto;
 mod proto_first;
 mod proto_setter;
 mod range_inputs;
@@ -597,6 +598,7 @@ impl Model {
                 | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
+                | Cons::PlainProto { .. }
                 | Cons::NotInstance { .. }
                 | Cons::MemberOf { .. }
                 | Cons::Meet { .. }

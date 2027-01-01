@@ -354,14 +354,6 @@ pub(crate) fn set_field_by_name_object_tail(
                 let name = std::str::from_utf8(&key_bytes).ok();
                 let this_f64: f64 =
                     f64::from_bits(crate::value::js_nanbox_pointer(obj as i64).to_bits());
-                let throw_getter_only = || {
-                    let class_name = super::class_registry::class_name_for_id(class_id)
-                        .unwrap_or_else(|| "Object".to_string());
-                    let display_name = String::from_utf8_lossy(&key_bytes);
-                    crate::collection_iter::throw_type_error(&format!(
-                        "Cannot set property {display_name} of #<{class_name}> which has only a getter"
-                    ));
-                };
                 // #11499: the receiver carrying a `class_id` may be the
                 // CLASS OBJECT itself, not an instance of that class. The
                 // vtable accessors below live on `C.prototype`, which is
@@ -393,7 +385,10 @@ pub(crate) fn set_field_by_name_object_tail(
                         // strict is the TS default; sloppy writes reach
                         // `js_put_value_set` with `strict = 0`, whose
                         // OrdinarySet walk refuses the same write silently).
-                        Some(false) => throw_getter_only(),
+                        Some(false) => crate::error::throw_getter_only(
+                            this_f64,
+                            &String::from_utf8_lossy(&key_bytes),
+                        ),
                         None => {}
                     }
                 }

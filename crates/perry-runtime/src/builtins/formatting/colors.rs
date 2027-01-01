@@ -2,6 +2,7 @@
 //! `inspect.styles`, and the layout measures the text without its codes.
 
 use super::inspect_settings;
+use crate::object_value_doors::object_door;
 use std::borrow::Cow;
 
 /// `text` as the inspection in progress prints a value of the kind `flavour`
@@ -9,10 +10,13 @@ use std::borrow::Cow;
 /// collect, so the caller holds no raw heap address over this.
 pub(super) fn styled(text: impl Into<String>, flavour: &str) -> String {
     let text = text.into();
-    if inspect_settings().colors {
-        super::hook_arguments::stylize_text(&text, flavour)
-    } else {
-        text
+    if !inspect_settings().colors {
+        return text;
+    }
+    // Only an options object asks for colours, so a program without objects has none.
+    match object_door!(STYLIZE_TEXT, super::hook_arguments::stylize_text) {
+        Some(stylize) => stylize(&text, flavour),
+        None => text,
     }
 }
 

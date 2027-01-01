@@ -127,7 +127,15 @@ pub(super) unsafe fn visit_gc_layout_slot_descriptors_generic<const DIAGNOSTICS:
     if (*header).obj_type == GC_TYPE_CLOSURE && (*header).gc_flags & GC_FLAG_FORWARDED == 0 {
         let closure = (header as *mut u8).add(GC_HEADER_SIZE) as *mut crate::closure::ClosureHeader;
         if let Some(row) = crate::object::shapes::closure_shape_record(closure) {
-            visit_closure_row(closure as usize, row, &mut |slot| visit(slot));
+            for slot in closure_row_slots(closure as usize, row)
+                .into_iter()
+                .flatten()
+            {
+                visit(
+                    GcMutableSlotDescriptor::Slot(GcMutableSlot::runtime_root(slot))
+                        .with_layout(HeapChildSlotReadKind::Prefix),
+                );
+            }
         }
     }
     visit_gc_layout_own_slots::<DIAGNOSTICS, _>(header, visit);
@@ -137,11 +145,10 @@ pub(super) unsafe fn visit_gc_layout_slot_descriptors_generic<const DIAGNOSTICS:
 /// ([`visit_object_layout_slots`]). Out of line, as hardly any function has a row of its own.
 #[cold]
 #[inline(never)]
-unsafe fn visit_closure_row(
+unsafe fn closure_row_slots(
     closure: usize,
     row: crate::object::shapes::ShapeRecordRef,
-    visit: &mut dyn FnMut(GcMutableSlotDescriptor),
-) {
+) -> [Option<*mut u64>; 3] {
     use crate::object::shapes;
     let (full, row) = (full_trace_active(), Some(row));
     if full {
@@ -152,19 +159,11 @@ unsafe fn visit_closure_row(
     {
         shapes::note_old_generation_carrier(row);
     }
-    for slot in [
+    [
         crate::object::gc_shape_keys_edge_slot(row),
         crate::object::gc_shape_prototype_edge_slot(row, full),
         shapes::evaluation_holder_slot(row, full),
     ]
-    .into_iter()
-    .flatten()
-    {
-        visit(
-            GcMutableSlotDescriptor::Slot(GcMutableSlot::runtime_root(slot))
-                .with_layout(HeapChildSlotReadKind::Prefix),
-        );
-    }
 }
 
 /// The slots of a cell, without the row a function names (the marker of a cycle gives
@@ -511,7 +510,7 @@ unsafe fn visit_gc_rewrite_slot_descriptors_with<
                 &mut (*promise).on_rejected as *mut _ as *mut usize,
             ));
             visit(pointer_slot(&mut (*promise).next as *mut _ as *mut usize));
-            if crate::async_hook_slots::resource_state::get((*promise).async_id).is_some() {
+            if crate::async_hook_slots::resource_state::is_state((*promise).async_id) {
                 visit(pointer_slot(
                     std::ptr::addr_of_mut!((*promise).async_id).cast(),
                 ));
@@ -867,6 +866,30 @@ pub(super) unsafe fn visit_gc_rewrite_slot_descriptors_shared<const DIAGNOSTICS:
         return object_support::visit_slot_descriptors(header, visit);
     }
     visit_gc_rewrite_slot_descriptors_with::<DIAGNOSTICS, true>(header, visit);
+}
+
+/// [`visit_gc_rewrite_slot_descriptors_shared`] for the marker's sink
+/// (`gc::cmark_slots`): the same slots in the same order, and every call of
+/// it is direct.
+#[inline(never)]
+pub(super) unsafe fn visit_gc_rewrite_slots_to_sink(
+    header: *mut GcHeader,
+    sink: &mut crate::pheap::cmark::CellSink<'_>,
+) {
+    #[cfg(test)]
+    if (*header).obj_type == crate::gc::GC_TYPE_NATIVE_HANDLE
+        && crate::native_payload::callback_sabotage("rewrite")
+    {
+        return;
+    }
+    #[cfg(target_family = "wasm")]
+    return object_support::visit_slot_descriptors(header, &mut |slot| {
+        super::cmark_slots::give(sink, slot)
+    });
+    #[cfg(not(target_family = "wasm"))]
+    visit_gc_rewrite_slot_descriptors_with::<false, true>(header, |slot| {
+        super::cmark_slots::give(sink, slot)
+    });
 }
 
 /// ObjectFields already proves the exact carrier. Enumerate its descriptor

@@ -1993,6 +1993,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         &[DOUBLE, DOUBLE],
     );
     module.declare_function("js_throw_reference_error_this_before_super", DOUBLE, &[]);
+    module.declare_function("js_throw_reference_error_super_called_twice", DOUBLE, &[]);
     module.declare_function("js_throw_reference_error_super_delete", DOUBLE, &[]);
     module.declare_function(
         "js_throw_reference_error_unresolved_assignment",

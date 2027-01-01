@@ -21,6 +21,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 if [[ "${1:-}" == "--cargo-profile" ]]; then
   profile="${2:?usage: sidecars.sh --cargo-profile <profile>}"
   target_dir="${CARGO_TARGET_DIR:-$ROOT/target}"
+  # `C:\target`, or `\\?\C:\target` of a canonical path.
+  [[ "$target_dir" != [A-Za-z]:* && "$target_dir" != \\\\* ]] || target_dir="$(cygpath -u "$target_dir")"
   [[ "$target_dir" = /* ]] || target_dir="$ROOT/$target_dir"
   dir="$target_dir/$profile"
 else

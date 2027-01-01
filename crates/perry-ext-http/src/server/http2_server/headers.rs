@@ -448,7 +448,14 @@ pub(super) fn request_head(
             }
         }
     }
-    let pseudo_headers = [":method", ":authority", ":scheme", ":path", ":protocol"];
+    let pseudo_headers = [
+        ":status",
+        ":method",
+        ":authority",
+        ":scheme",
+        ":path",
+        ":protocol",
+    ];
     validate(&fields, &pseudo_headers);
     RequestHead {
         sent,

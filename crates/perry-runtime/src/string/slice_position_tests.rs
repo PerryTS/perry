@@ -109,6 +109,7 @@ fn every_position_and_needle_matches_the_model() {
         haystack(&lone, 90),
         haystack(&well_formed, 12),
         haystack(&[&[0xd83d, 0xde00]], 40),
+        haystack(&[&[A]], 12),
     ];
     let mut needles: Vec<Vec<u16>> = vec![Vec::new()];
     for a in alphabet {

@@ -259,6 +259,7 @@ fn unproven_flatten_and_splice_methods_keep_the_dense_helpers_behind_the_guard()
 
 #[test]
 fn unproven_reduce_right_with_three_arguments_is_plain_dispatch() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     // Array.prototype.reduceRight's static lowering rejects three arguments,
     // but a user method may accept them: no guard, no compile error.
     let ir = main_ir(
@@ -443,12 +444,16 @@ fn unproven_date_setter_roots_its_argument_across_the_own_override_test() {
     // call that may collect, so it is rooted, and the builtin reads it from the root.
     let ir = main_ir(
         "kind_guard_own_set_utc_hours.ts",
-        vec![method_call(any_value(), "setUTCHours", vec![any_value()])],
+        vec![method_call(
+            any_value(),
+            "setUTCHours",
+            vec![Expr::Array(vec![Expr::Undefined], Default::default())],
+        )],
     );
     let results = call_results(&ir, MAKE);
-    assert_eq!(results.len(), 2, "receiver and argument:\n{ir}");
+    assert_eq!(results.len(), 1, "the receiver:\n{ir}");
     assert!(
-        crate::testing::temp_slots::temp_root_slot_holding(&ir, &results[1]).is_some(),
+        crate::testing::temp_slots::temp_root_slots(&ir).len() >= 2,
         "the argument must be rooted across the own-override test:\n{ir}"
     );
     assert!(
@@ -461,6 +466,60 @@ fn unproven_date_setter_roots_its_argument_across_the_own_override_test() {
         "js_date_apply_setter",
         "the setter below the own-override test",
     );
+}
+
+#[test]
+fn an_argument_that_runs_code_comes_after_the_read_of_the_method() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
+    for method in ["setUTCHours", "toSorted"] {
+        let ir = main_ir(
+            "kind_guard_lookup_first.ts",
+            vec![method_call(any_value(), method, vec![any_value()])],
+        );
+        let argument = ir.rfind(&format!("@{MAKE}(")).expect("the argument");
+        let lookup = ir.find("@js_method_lookup(").expect("the lookup");
+        let call = ir.find("@js_method_call_split(").expect("the call");
+        assert!(lookup < argument && argument < call, "{method}:\n{ir}");
+    }
+}
+
+fn closure(body: Vec<Stmt>) -> Expr {
+    Expr::Closure {
+        type_params: Vec::new(),
+        byte_offset: 0,
+        func_id: 0,
+        params: vec![],
+        return_type: Type::Any,
+        body,
+        captures: vec![],
+        mutable_captures: vec![],
+        captures_this: false,
+        captures_new_target: false,
+        construct_only: false,
+        enclosing_class: None,
+        is_arrow: false,
+        is_async: false,
+        is_generator: false,
+        is_strict: false,
+    }
+}
+
+/// A known array's guard asks before the arguments and its entry reads no
+/// member, so the call needs no lookup.
+#[test]
+fn a_known_array_keeps_its_entry_for_any_argument() {
+    let map = |arg: Expr| {
+        let array = Expr::Array(vec![Expr::Number(1.0)], Default::default());
+        main_ir(
+            "known_array_map.ts",
+            vec![method_call(array, "map", vec![arg])],
+        )
+    };
+    for arg in [closure(vec![Stmt::Expr(any_value())]), any_value()] {
+        let ir = map(arg);
+        assert!(ir.contains("@js_array_map("), "{ir}");
+        assert!(!ir.contains("@js_method_lookup("), "{ir}");
+    }
 }
 
 #[test]

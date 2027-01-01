@@ -321,7 +321,7 @@ fn resolve_file_candidate(path: &std::path::Path) -> Option<std::path::PathBuf> 
     if path.is_file() {
         return Some(crate::fs::real_path(path).unwrap_or_else(|_| path.to_path_buf()));
     }
-    if !path.is_absolute() {
+    if !path.has_root() {
         return None;
     }
     let mut normalized = std::path::PathBuf::new();
@@ -333,6 +333,10 @@ fn resolve_file_candidate(path: &std::path::Path) -> Option<std::path::PathBuf> 
             }
             component => normalized.push(component.as_os_str()),
         }
+    }
+    if cfg!(windows) && !path.is_absolute() {
+        // A root without a drive is the one of `--source-root`, baked with `/`.
+        normalized = normalized.to_string_lossy().replace('\\', "/").into();
     }
     MODULE_PATH_REGISTRY
         .with(|registry| registry.contains_registered(&normalized.to_string_lossy()))

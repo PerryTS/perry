@@ -1376,7 +1376,9 @@ pub(crate) unsafe fn nm_const_http(
             "globalAgent" => Some(unsafe { http_global_agent_object() }),
             // #2519: `http.STATUS_CODES` maps status codes to reason phrases.
             "STATUS_CODES" => Some(unsafe { http_status_codes_object() }),
-            "WebSocket" => Some(crate::object::builtin_constructor_value("WebSocket")),
+            "WebSocket" | "CloseEvent" | "MessageEvent" => {
+                Some(crate::object::builtin_constructor_value(property))
+            }
             // #4974: `require('_http_server').kConnectionsCheckingInterval`
             // (the module aliases to "http" in cjs_wrap). Node exports a
             // Symbol used as `server[k]` to reach the connections-checking

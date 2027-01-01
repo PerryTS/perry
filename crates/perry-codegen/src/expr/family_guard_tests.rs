@@ -459,6 +459,7 @@ console.log(String(new C().a));
 /// record arm first; the class-id arm sits only on the record arm's miss edge.
 #[test]
 fn checked_read_tries_the_record_arm_before_the_class_id_arm() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let m = module(TM1);
     let ir = ir_with_facts(&m, tm1_facts(&m));
     let at = |p: &str| ir.lines().position(|l| l.starts_with(p));

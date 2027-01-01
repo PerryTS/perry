@@ -229,7 +229,7 @@ pub(crate) unsafe fn class_static_accessor_setter_apply_bytes(
             class_dynamic_static_accessor_setter_apply_bytes(cid, name, receiver, value)
         {
             if !applied {
-                throw_static_getter_only_bytes(class_id, name);
+                crate::error::throw_getter_only(receiver, &String::from_utf8_lossy(name));
             }
             return true;
         }
@@ -239,7 +239,7 @@ pub(crate) unsafe fn class_static_accessor_setter_apply_bytes(
             .flatten()
         {
             if !crate::object::class_value::class_static_accessor_call_set(acc, receiver, value) {
-                throw_static_getter_only_bytes(class_id, name);
+                crate::error::throw_getter_only(receiver, &String::from_utf8_lossy(name));
             }
             return true;
         }
@@ -252,23 +252,6 @@ pub(crate) unsafe fn class_static_accessor_setter_apply_bytes(
         }
     }
     false
-}
-
-fn throw_static_getter_only(class_id: u32, name: &str) -> ! {
-    let class_name = class_name_for_id(class_id).unwrap_or_default();
-    crate::collection_iter::throw_type_error(&format!(
-        "Cannot set property {name} of [class {class_name}] which has only a getter"
-    ))
-}
-
-fn throw_static_getter_only_bytes(class_id: u32, name: &[u8]) -> ! {
-    if let Ok(name) = std::str::from_utf8(name) {
-        throw_static_getter_only(class_id, name);
-    }
-    let class_name = class_name_for_id(class_id).unwrap_or_default();
-    crate::collection_iter::throw_type_error(&format!(
-        "Cannot set property of [class {class_name}] which has only a getter"
-    ))
 }
 
 unsafe fn private_static_accessor_setter_apply(

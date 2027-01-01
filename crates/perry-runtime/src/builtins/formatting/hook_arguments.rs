@@ -267,7 +267,7 @@ extern "C" fn stylize(
 }
 
 /// [`stylize_with_color`] of what the formatter prints itself.
-pub(super) fn stylize_text(text: &str, flavour: &str) -> String {
+pub(crate) fn stylize_text(text: &str, flavour: &str) -> String {
     let scope = RuntimeHandleScope::new();
     let string = crate::value::boxed_text::create_string_f64;
     let text = scope.root_nanbox_f64(string(text));

@@ -380,6 +380,7 @@ fn lower_module(
     // VR-3a: the facts' record bindings are their fields by
     // value (`value_records`); every lowering below sees the rewritten body.
     let mut opts = opts;
+    entry::ns_populate::defer_classes(&mut opts);
     let records_hir = crate::value_records::rewrite_module(hir, &mut opts.program_facts.elision);
     let hir = records_hir.as_ref().unwrap_or(hir);
     // The driver supplies whole-program ownership in opts. Direct callers
@@ -420,6 +421,7 @@ fn lower_module(
     // afresh for every module — including the `false` case, to clear any prior
     // module's decision on this thread.
     set_full_outline_ic(decide_full_outline_ic(module_callable_count(hir)));
+    crate::verify_facts::set_run_once_functions(entry_outline::run_once_functions(hir));
     // Initial-exec TLS only in an image that is never `dlopen`ed.
     crate::expr::agent_ptr::set_output_is_executable(opts.output_type == "executable");
     // #8595: report the module-entry outlining analysis when asked. Pure

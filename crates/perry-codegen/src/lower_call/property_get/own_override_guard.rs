@@ -246,7 +246,13 @@ pub(crate) fn emit_own_override_branch(
 /// to `builtin_label` for a live `GC_TYPE_ARRAY` with no named layout and no
 /// own `[[Prototype]]`, else to `ask_label`.
 fn emit_array_header_test(ctx: &mut FnCtx<'_>, recv: &str, ask_label: &str, builtin_label: &str) {
-    let blk = ctx.block();
+    let requires_get = emit_array_requires_get(ctx.block(), recv);
+    ctx.block().cond_br(&requires_get, ask_label, builtin_label);
+}
+
+/// The `i1` of [`emit_array_header_test`]: set unless `recv`, a heap pointer, is
+/// such an array.
+pub(super) fn emit_array_requires_get(blk: &mut crate::block::LlBlock, recv: &str) -> String {
     let bits = blk.bitcast_double_to_i64(recv);
     let handle = blk.and(I64, &bits, HANDLE_MASK_48);
     let obj_ptr = blk.inttoptr(I64, &handle);
@@ -263,8 +269,7 @@ fn emit_array_header_test(ctx: &mut FnCtx<'_>, recv: &str, ask_label: &str, buil
     // particular a Proxy's empty prefix proves no method identity.
     let kind = blk.and(I32, &hdr, "255");
     let not_array = crate::target_layout::emit_gc_type_is_not_array(blk, I32, &kind);
-    let requires_get = blk.or(I1, &maybe_owns, &not_array);
-    blk.cond_br(&requires_get, ask_label, builtin_label);
+    blk.or(I1, &maybe_owns, &not_array)
 }
 
 /// The guard's out-of-line question: `predicate(recv, key)` non-zero takes

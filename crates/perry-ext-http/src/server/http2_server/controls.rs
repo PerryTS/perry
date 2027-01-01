@@ -22,7 +22,7 @@ use super::*;
 
 use perry_ffi::{JsValue, get_handle, get_handle_mut, iter_handle_ids_of};
 
-use crate::server::types::{TAG_UNDEFINED, jsvalue_to_body_bytes};
+use crate::server::types::TAG_UNDEFINED;
 
 pub(crate) fn numeric_value(value: f64) -> Option<f64> {
     let v = JsValue::from_bits(value.to_bits());
@@ -202,13 +202,32 @@ pub(crate) fn queue_session_settings(handle: i64, args: &[f64]) -> f64 {
 }
 
 pub(crate) fn queue_session_goaway(handle: i64, args: &[f64]) -> f64 {
-    let code = args.first().and_then(|v| numeric_value(*v)).unwrap_or(0.0);
-    let last_stream_id = args.get(1).and_then(|v| numeric_value(*v)).unwrap_or(0.0);
-    let opaque_data = args
-        .get(2)
-        .copied()
-        .and_then(jsvalue_to_body_bytes)
-        .unwrap_or_default();
+    if get_handle::<Http2SessionHandle>(handle).is_none_or(|session| session.destroyed) {
+        perry_ffi::throw_with_code(
+            "The session has been destroyed",
+            "ERR_HTTP2_INVALID_SESSION",
+            perry_ffi::ErrorKind::Error,
+        );
+    }
+    let given = |at: usize| {
+        args.get(at)
+            .copied()
+            .filter(|v| v.to_bits() != TAG_UNDEFINED)
+    };
+    let opaque_data = given(2).map(|data| {
+        let data = JsValue::from_bits(data.to_bits());
+        crate::server::http2_settings::checked_buffer("opaqueData", data)
+    });
+    let opaque_data = opaque_data.unwrap_or_default();
+    let number = |at, name| {
+        given(at).map_or(0.0, |value| {
+            numeric_value(value).unwrap_or_else(|| {
+                super::server_stream::throw_invalid_type(name, "of type number", value)
+            })
+        })
+    };
+    let code = number(0, "code");
+    let last_stream_id = number(1, "lastStreamID");
     if let Some(conn) = turnloop_of(handle) {
         crate::server::turnloop_h2::control::send_goaway(
             conn,

@@ -2026,10 +2026,13 @@ mod stable_dump_tests {
     fn the_cache_dir_is_not_part_of_a_synthetic_module_name() {
         let dump = |cache: &Path| {
             let dir = cache.join("synthetic-modules");
-            let line = format!("M 3 {}/perry-cjs-00ff.mjs\nF /src/app.ts\n", dir.display());
+            let line = format!(
+                "M 3 {}/perry-cjs-00ff.mjs\nF /src/app.ts\n{dir:?}\n",
+                dir.display()
+            );
             stable_synthetic_paths(line.into_bytes(), &synthetic_module_dirs(cache))
         };
-        let na = dump(Path::new("/tmp/c-a"));
+        let na = dump(Path::new(r"C:\tmp\c-a"));
         let nb = dump(Path::new("/var/x/c-b"));
         assert_eq!(na, nb);
         assert!(

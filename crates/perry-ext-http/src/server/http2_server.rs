@@ -51,6 +51,7 @@ pub(crate) mod dispatch;
 pub(crate) mod emitter;
 mod file_response;
 pub(crate) mod headers;
+pub(crate) mod origin_frames;
 pub(crate) mod parked;
 mod pump;
 pub(crate) mod server_stream;
@@ -76,15 +77,15 @@ pub(crate) use session::{
     local_server_session_event_ready, mark_server_sessions_closed,
 };
 pub(crate) use turnloop_glue::{
-    announce_session, bind_turnloop_client_port, bind_turnloop_session, complete_turnloop_ping,
-    complete_turnloop_settings, detach_turnloop_session, error_of_session, fail_server_session,
-    mark_turnloop_client_connected, mark_turnloop_session_closed, mark_turnloop_session_ended,
-    mark_turnloop_settings_acked, mark_turnloop_stream_closed, nghttp_error, queue_turnloop_goaway,
-    queue_turnloop_identity, queue_turnloop_protocol_error, queue_turnloop_remote_settings,
-    queue_turnloop_session_error, queue_turnloop_session_tls_error, queue_turnloop_stream_error,
-    queue_turnloop_stream_reset, register_turnloop_server_session, register_turnloop_stream_handle,
-    release_turnloop_session_socket, server_has_stream_listener, socket_of_session,
-    turnloop_conn_of_session, turnloop_target_of_stream,
+    announce_session, bind_turnloop_client_port, bind_turnloop_session, codec_error,
+    complete_turnloop_ping, complete_turnloop_settings, detach_turnloop_session, error_of_session,
+    fail_server_session, mark_turnloop_client_connected, mark_turnloop_session_closed,
+    mark_turnloop_session_ended, mark_turnloop_settings_acked, mark_turnloop_stream_closed,
+    nghttp_error, queue_turnloop_goaway, queue_turnloop_identity, queue_turnloop_protocol_error,
+    queue_turnloop_remote_settings, queue_turnloop_session_error, queue_turnloop_session_tls_error,
+    queue_turnloop_stream_error, queue_turnloop_stream_reset, register_turnloop_server_session,
+    register_turnloop_stream_handle, release_turnloop_session_socket, server_has_stream_listener,
+    socket_of_session, turnloop_conn_of_session, turnloop_target_of_stream,
 };
 
 /// Shared by every agent of the process, so each event names the agent that
@@ -174,6 +175,8 @@ pub struct Http2SecureServer {
     pub allow_http1: bool,
     /// What one peer may do and hold.
     pub(crate) budget: crate::server::turnloop_h2::budget::PeerBudget,
+    /// The ORIGIN frame of `options.origins`, empty for none.
+    pub(crate) origins: Vec<u8>,
 }
 
 pub struct Http2SessionHandle {
@@ -225,6 +228,7 @@ pub struct Http2SessionHandle {
     pub turnloop_conn: i64,
     /// What `destroy()` was given, due with `'close'`, or `undefined`.
     pub(crate) destroy_error: f64,
+    pub(crate) origins: origin_frames::OriginSet,
 }
 
 /// The compat pair a server stream reads its body from and answers through.
@@ -358,6 +362,11 @@ pub(crate) enum Http2PendingEvent {
         payload: Vec<u8>,
         duration: f64,
     },
+    /// The peer of a client sent an ORIGIN or an ALTSVC frame.
+    SessionExtension {
+        session_handle: i64,
+        received: origin_frames::Received,
+    },
     SessionGoaway {
         session_handle: i64,
         code: f64,
@@ -462,12 +471,17 @@ pub(crate) fn settings_value(settings: &Http2SettingsState) -> f64 {
     unsafe { f64::from_bits(js_json_parse(text.as_raw())) }
 }
 
-pub(crate) fn session_state_value(session: &Http2SessionHandle) -> f64 {
+pub(crate) fn session_state_value(handle: i64, session: &Http2SessionHandle) -> f64 {
+    let (last_own, last_peer) = turnloop_conn_of_session(handle)
+        .and_then(|conn| {
+            super::turnloop_h2::conn::peek(conn, |conn| (conn.last_own, conn.last_peer))
+        })
+        .unwrap_or_default();
+    let first = if session.session_type == 1 { 1 } else { 2 };
+    let next = if last_own == 0 { first } else { last_own + 2 };
     let json = format!(
-        "{{\"localWindowSize\":{},\"effectiveLocalWindowSize\":{},\"nextStreamID\":{},\"lastProcStreamID\":0,\"remoteWindowSize\":65535,\"outboundQueueSize\":0,\"deflateDynamicTableSize\":0,\"inflateDynamicTableSize\":0}}",
-        session.local_window_size,
-        session.local_window_size,
-        if session.session_type == 1 { 1 } else { 2 }
+        "{{\"localWindowSize\":{},\"effectiveLocalWindowSize\":{},\"nextStreamID\":{},\"lastProcStreamID\":{},\"remoteWindowSize\":65535,\"outboundQueueSize\":0,\"deflateDynamicTableSize\":0,\"inflateDynamicTableSize\":0}}",
+        session.local_window_size, session.local_window_size, next, last_peer
     );
     let text = alloc_string(&json);
     unsafe { f64::from_bits(js_json_parse(text.as_raw())) }
@@ -572,19 +586,27 @@ pub(crate) fn emit_catching<const N: usize>(
 }
 
 /// `http2.createSecureServer(opts, handler)` — opts carries `{ key, cert }`
-/// PEM strings + the usual handler closure. ALPN advertises both
-/// `h2` and `http/1.1` so non-HTTP/2 clients are still served (matches
-/// Node's behavior with `allowHTTP1: true`, default in Node 14+).
+/// PEM strings + the usual handler closure. As in Node, ALPN offers `http/1.1`
+/// beside `h2` only with `allowHTTP1: true`; another client is refused in the
+/// handshake.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handler: i64) -> i64 {
     unsafe {
         ensure_gc_scanner_registered();
 
+        // A program that imports neither `tls` nor `https` has them from here.
+        perry_ext_net::enable_socket_tls_members();
         let scope = perry_ffi::TransientRootScope::enter();
         let handler = scope.root_addr(handler);
+        server_stream::assert_object("options", opts_f64);
         let opts = scope.root_nanbox(perry_ext_net::own_options(opts_f64));
+        let (settings, allow_http1, budget, origins) = turnloop_listen::server_options(opts.get());
+        let mut alpn = vec![b"h2".to_vec()];
+        if allow_http1 {
+            alpn.push(b"http/1.1".to_vec());
+        }
         let tls_config = perry_ext_net::ServerTls::new(perry_ext_net::ServerOptions {
-            alpn: vec![b"h2".to_vec(), b"http/1.1".to_vec()],
+            alpn,
             ..perry_ext_net::ServerOptions::read(opts.get())
         })
         .unwrap_or_else(|error| perry_ext_net::throw_option_error(error));
@@ -599,9 +621,6 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
                 perry_ffi::ErrorKind::TypeError,
             );
         }
-        let opts_f64 = opts.get();
-
-        let (settings, allow_http1, budget) = turnloop_listen::server_options(opts_f64);
         let handler = handler.get();
         register_handle(Http2SecureServer {
             handler,
@@ -612,6 +631,7 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
             settings,
             allow_http1,
             budget,
+            origins,
         })
     }
 }
@@ -638,7 +658,8 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
         };
         let scope = perry_ffi::TransientRootScope::enter();
         let handler = scope.root_addr(handler);
-        let (settings, allow_http1, budget) = turnloop_listen::server_options(options);
+        server_stream::assert_object("options", options);
+        let (settings, allow_http1, budget, origins) = turnloop_listen::server_options(options);
         let handler = handler.get();
         register_handle(Http2SecureServer {
             handler,
@@ -649,6 +670,7 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
             settings,
             allow_http1,
             budget,
+            origins,
         })
     }
 }

@@ -234,7 +234,10 @@ fn runtime_barrier_entry_points_reject_implausible_parents_without_dereferencing
         ("common handle band", 0x1234),
         ("fetch handle band", 0x4_0010),
         ("proxy id band", 0xF_0008),
-        ("above platform heap range", 0x9000_0000_0000),
+        (
+            "above platform heap range",
+            crate::value::addr_class::HEAP_ADDR_END as usize + 0x1000_0000_0000,
+        ),
         ("unaligned heap-shaped word", 0x0000_7f31_0000_1003),
     ];
 

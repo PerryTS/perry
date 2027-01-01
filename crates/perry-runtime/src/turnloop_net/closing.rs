@@ -161,7 +161,7 @@ fn owner_of(completion: &Completion) -> Option<Owner> {
 }
 
 /// Whether `completion` is the `Closed` of a handle a close queued.
-fn is_queued_close(completion: &Completion) -> bool {
+pub(crate) fn is_queued_close(completion: &Completion) -> bool {
     if transport::owns(completion.token) {
         return transport::is_queued_close(completion);
     }

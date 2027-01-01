@@ -251,7 +251,7 @@ pub(crate) fn on_headers(
                     return;
                 }
                 Admission::Lost => {
-                    conn.broken = Some((INTERNAL_ERROR, "INTERNAL_ERROR"));
+                    conn.broken = Some((INTERNAL_ERROR, "INTERNAL_ERROR", ""));
                     return;
                 }
             }
@@ -318,7 +318,7 @@ pub(crate) fn on_data(conn: &mut H2Conn, h2_id: u32, bytes: Vec<u8>, end_stream:
     stream.withheld = stream.withheld.saturating_add(len);
     if stream.withheld as usize > limit {
         if is_server {
-            conn.broken = Some((FLOW_CONTROL_ERROR, "FLOW_CONTROL_ERROR"));
+            conn.broken = Some((FLOW_CONTROL_ERROR, "FLOW_CONTROL_ERROR", ""));
             return;
         }
         if let Some(core) = conn.core.as_mut() {
@@ -613,6 +613,12 @@ pub(crate) fn on_goaway(conn: &mut H2Conn, last_stream: u32, code: u32, opaque: 
     }
     // The peer takes no new stream.
     open_pending(conn);
+    // Node answers with the GOAWAY of its own `close()`; any other code makes it
+    // destroy the session.
+    if code == 0 && !conn.said_goodbye {
+        conn.said_goodbye = true;
+        super::control::write_goaway(conn, 0, 0, &[]);
+    }
 }
 
 pub(crate) fn on_ping(conn: &mut H2Conn, ack: bool, data: [u8; 8]) {
@@ -781,7 +787,7 @@ pub(crate) fn body_forbidden(status: u16, head_request: bool) -> bool {
 /// `res.end(body)` on a fully buffered response.
 pub(crate) fn h2_send_response(conn_id: impl Into<Target>, h2_id: u32, shape: ResponseShape) {
     let conn_id = conn_id.into();
-    super::conn::with_owned(conn_id, |conn| {
+    with_ending(conn_id, |conn| {
         let Some(i) = index_of(conn, h2_id) else {
             return;
         };
@@ -855,7 +861,7 @@ pub(crate) fn h2_begin_stream(
     defer_head: bool,
 ) -> bool {
     let conn_id = conn_id.into();
-    super::conn::with_owned(conn_id, |conn| {
+    with_ending(conn_id, |conn| {
         let Some(i) = index_of(conn, h2_id) else {
             return false;
         };
@@ -923,7 +929,7 @@ pub(crate) fn h2_finish_body(
     trailers: &[(String, String)],
 ) {
     let conn_id = conn_id.into();
-    super::conn::with_owned(conn_id, |conn| {
+    with_ending(conn_id, |conn| {
         let Some(i) = index_of(conn, h2_id) else {
             return;
         };
@@ -966,7 +972,7 @@ pub(crate) fn set_trailers(target: Target, h2_id: u32, trailers: Vec<Header>) {
 /// End the body of `h2_id` with its trailers. As in Node, a block without
 /// fields is an empty DATA frame.
 pub(crate) fn release_trailers(target: Target, h2_id: u32) {
-    super::conn::with_owned(target, |conn| {
+    with_ending(target, |conn| {
         let Some(i) = index_of(conn, h2_id) else {
             return;
         };
@@ -975,13 +981,12 @@ pub(crate) fn release_trailers(target: Target, h2_id: u32) {
         open_pending(conn);
         flush(conn);
     });
-    maybe_drain(target);
 }
 
 /// `res.destroy()` / `stream.close(code)` — one stream, not the connection.
 pub(crate) fn destroy_stream(conn_id: impl Into<Target>, h2_id: u32, code: u32) {
     let conn_id = conn_id.into();
-    super::conn::with_owned(conn_id, |conn| {
+    with_ending(conn_id, |conn| {
         if index_of(conn, h2_id).is_none() {
             return;
         }
@@ -993,7 +998,6 @@ pub(crate) fn destroy_stream(conn_id: impl Into<Target>, h2_id: u32, code: u32) 
         open_pending(conn);
         flush(conn);
     });
-    maybe_drain(conn_id);
 }
 
 fn send_head(conn: &mut H2Conn, i: usize, headers: &[Header], end_stream: bool) -> bool {
@@ -1182,12 +1186,28 @@ pub(crate) fn writable_below_watermark(conn: &H2Conn, h2_id: u32) -> bool {
     stalled + queued <= HIGH_WATER_MARK
 }
 
+/// `with_owned` for an `f` that can end a stream: a connection that was asked to
+/// close may then be drained. It looks the connection up once, which each
+/// response pays.
+fn with_ending<R>(conn_id: Target, f: impl FnOnce(&mut H2Conn) -> R) -> Option<R> {
+    let (result, drained) = super::conn::with_owned(conn_id, |conn| {
+        let result = f(conn);
+        let drained = super::conn::is_drained(conn);
+        if drained {
+            super::conn::say_farewell(conn);
+        }
+        (result, drained)
+    })?;
+    if drained {
+        super::conn::graceful_close(conn_id);
+    }
+    Some(result)
+}
+
 /// After a stream ends, a connection that was asked to close may now be drained.
 pub(super) fn maybe_drain(conn_id: impl Into<Target>) {
     let conn_id = conn_id.into();
-    let drained = super::conn::peek(conn_id, |conn| {
-        conn.core.as_ref().is_some_and(|core| core.is_drained())
-    });
+    let drained = super::conn::peek(conn_id, super::conn::is_drained);
     if drained == Some(true) {
         super::conn::graceful_close(conn_id);
     }
@@ -1233,7 +1253,12 @@ pub(crate) fn open_pending(conn: &mut H2Conn) {
     let mut opened = false;
     while let Some(i) = conn.streams.iter().position(|s| s.pending_head.is_some()) {
         let conn_id = conn.id;
-        let H2Conn { core, streams, .. } = &mut *conn;
+        let H2Conn {
+            core,
+            streams,
+            last_own,
+            ..
+        } = &mut *conn;
         let (Some(core), Some((headers, end_stream))) = (core, &streams[i].pending_head) else {
             return;
         };
@@ -1241,6 +1266,7 @@ pub(crate) fn open_pending(conn: &mut H2Conn) {
         match core.open(headers, end_stream) {
             Ok(h2_id) => {
                 let stream = &mut streams[i];
+                *last_own = h2_id;
                 stream.h2_id = h2_id;
                 stream.pending_head = None;
                 stream.headers_sent = true;
@@ -1268,6 +1294,7 @@ pub(crate) fn open_pending(conn: &mut H2Conn) {
         if let Some(core) = conn.core.as_mut() {
             let _ = core.shutdown();
         }
+        conn.said_goodbye = true;
         conn.draining = true;
     }
 }
@@ -1330,10 +1357,11 @@ pub(crate) fn session_close(conn_id: impl Into<Target>) {
             if let Some(core) = conn.core.as_mut() {
                 let _ = core.shutdown();
             }
+            conn.said_goodbye = true;
             conn.draining = true;
         }
         flush(conn);
-        conn.core.as_ref().is_some_and(|core| core.is_drained())
+        super::conn::is_drained(conn)
     });
     if drained == Some(true) {
         super::conn::graceful_close(conn_id);

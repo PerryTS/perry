@@ -103,6 +103,7 @@ pub use ids::{
     take_ids,
 };
 pub use lap::lap;
+pub(crate) use slots::CellSink;
 pub use words::*;
 
 /// WHAT THE CLOSING STEP MAY FEED THE MARKER (`PHEAP_CMARK_OWED`, a list of
@@ -258,6 +259,19 @@ pub fn ctx_phase(name: &'static str) {
     h.cm.ctx = (name, "", 0);
     h.cm.root_bit = phase_bit(name);
 }
+/// `named` gives the marker a cell that a word names only by chance, or only as a stack
+/// word may: read with the receiver offset added. In the closing step the marker is owed
+/// it wherever the word lies, as it is owed the cells of the stack (`OW_STACK`): the end
+/// reads the word the same way and keeps the cell.
+pub(crate) fn as_a_stack_word<R>(named: impl FnOnce() -> R) -> R {
+    if !BUILT || !heap().cm.closing {
+        return named();
+    }
+    let phase = std::mem::replace(&mut heap().cm.root_bit, OW_STACK);
+    let result = named();
+    heap().cm.root_bit = phase;
+    result
+}
 pub fn ctx_scanner(name: &'static str) {
     heap().cm.ctx.1 = name;
 }
@@ -277,7 +291,7 @@ pub(super) fn reached(h: &mut Heap, header: usize) {
     }
 }
 
-pub(super) struct Cm {
+pub(crate) struct Cm {
     /// `PHEAP_CMARK`, `PHEAP_CMARK_CHECK` (1: fatal, 2: report and go on, 3: 2 and the t0 copy),
     /// `PHEAP_FULL_EVERY`, `PHEAP_CMARK_LOG`, the sabotage words.
     pub on: bool,
@@ -2204,6 +2218,7 @@ pub fn owe_all_in_tests() {
 pub fn test_stress_full_now(on: bool) {
     let h = heap();
     h.stress_every_alloc = on;
+    crate::gc::trigger_watermark::retire_trigger_watermark();
     let every = super::STRESS_FULL_EVERY;
     h.youngs += (every - 1).wrapping_sub(h.youngs + h.fulls) % every;
 }

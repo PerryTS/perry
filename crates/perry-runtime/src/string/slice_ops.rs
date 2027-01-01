@@ -578,6 +578,13 @@ pub extern "C" fn js_string_index_of(
     js_string_index_of_from(haystack, needle, 0)
 }
 
+/// [`super::is_ascii_string`] out of line: inlined into the search it costs
+/// the search for a word a quarter of its time.
+#[inline(never)]
+fn is_ascii_text(s: *const StringHeader) -> bool {
+    super::is_ascii_string(s)
+}
+
 /// Find index of substring starting from a given position (-1 if not found).
 /// from_index and return value are in UTF-16 code unit indices (JS semantics).
 #[unsafe(no_mangle)]
@@ -594,6 +601,11 @@ pub extern "C" fn js_string_index_of_from(
         let start = from_index.max(0).min((*haystack).utf16_len as i32) as usize;
         if (*needle).byte_len == 0 {
             return start as i32;
+        }
+        // A character past U+007F has fewer code units than bytes, and an ASCII
+        // text has none.
+        if (*needle).utf16_len != (*needle).byte_len && is_ascii_text(haystack) {
+            return -1;
         }
         let Some(h) = header_str_checked(haystack) else {
             return search_utf16(haystack, needle, start, false);
