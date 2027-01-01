@@ -374,6 +374,7 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
         ast::Expr::Tpl(tpl) => expr_misc::lower_tpl(ctx, tpl),
         ast::Expr::OptChain(opt_chain) => {
             let mut lowered = lower_opt_chain_expr(ctx, opt_chain)?;
+            expr_call::env_method_receiver(&mut lowered);
             if let ast::OptChainBase::Call(call) = opt_chain.base.as_ref() {
                 super::call_site_text::attach_callee_text(&call.callee, &mut lowered);
             }
@@ -530,14 +531,16 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
             }
 
             let callee = lower_expr(ctx, &tagged.tag)?;
-            Ok(Expr::Call {
+            let mut lowered = Expr::Call {
                 byte_end: tagged.span.hi.0,
                 callee: Box::new(callee),
                 args: call_args,
                 type_args: vec![],
                 byte_offset: tagged.span.lo.0,
                 callee_text: None,
-            })
+            };
+            expr_call::env_method_receiver(&mut lowered);
+            Ok(lowered)
         }
         // Class expression used as a value (not in `new` context) —
         // refs #740. JS semantics: a class expression evaluates to the

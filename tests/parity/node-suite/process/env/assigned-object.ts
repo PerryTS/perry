@@ -62,6 +62,19 @@ process.env = {
 } as any;
 show("accessor", process.env.W);
 
+// A method of the new value is called on it.
+process.env = {
+  F(...rest: number[]) {
+    return [this === process.env, rest.length];
+  },
+  N: 3,
+} as any;
+const f = ["F"].join("");
+const env: any = process.env;
+show("this", (process.env.F as any)(1), process.env.F?.(), process.env?.F(), process.env["F"](...[1, 2]));
+show("this", process.env[f](), process.env[f]?.(), env.F(), process.env.F``);
+show("number", process.env.N + 1, (process.env.N as any) === 3);
+
 let failure = "";
 (process as any).env = undefined;
 try {
@@ -72,4 +85,11 @@ try {
 process.env = first;
 process.env.BACK = 7 as any;
 show("undefined", failure);
+show("method of the first object", process.env.toString(), process.env.hasOwnProperty("BACK"));
+// Node's console reads process.env: nothing prints while it is gone.
+const deleted = [delete (process as any).env, typeof process.env, "env" in process];
+process.env = first;
+const direct = [delete process.env, typeof process.env, "env" in process];
+process.env = first;
+show("deleted", deleted, direct);
 show("first again", process.env.BACK, first.BACK, process.env.BEFORE);
