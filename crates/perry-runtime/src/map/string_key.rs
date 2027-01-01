@@ -102,11 +102,15 @@ impl StrKey {
                 Some(StrKey::Short { len, data })
             }
             STRING_UPPER => {
-                // Not SSO, so the view points into the heap string itself and
-                // outlives `scratch`.
-                let mut scratch = [0u8; SHORT_STRING_MAX_LEN];
-                let (ptr, len) = string_view_from_bits(bits, &mut scratch)?;
-                Some(StrKey::Heap { ptr, len })
+                // The tag names a live string: only its null payload is not one.
+                let header =
+                    (bits & crate::value::POINTER_MASK) as *const crate::string::StringHeader;
+                crate::string::is_valid_string_ptr(header).then(|| unsafe {
+                    StrKey::Heap {
+                        ptr: crate::string::string_data(header),
+                        len: (*header).byte_len,
+                    }
+                })
             }
             _ => None,
         }
@@ -235,11 +239,7 @@ impl Found {
 #[inline(never)]
 pub(super) unsafe fn find_indexed(map: *const super::MapHeader, key_bits: u64) -> Found {
     let (Some(key), Some(store)) = (StrKey::decode(key_bits), (*map).store.as_ref()) else {
-        let index = match super::find_key_index_cold(map, f64::from_bits(key_bits)) {
-            miss if miss < 0 => MISS_WITHOUT_HASH,
-            index => index,
-        };
-        return Found { index, hash: 0 };
+        return find_undecoded(map, key_bits);
     };
     let used = (*map).used;
     let entries = super::entries_ptr(map);
@@ -258,6 +258,22 @@ pub(super) unsafe fn find_indexed(map: *const super::MapHeader, key_bits: u64) -
             },
         )
         .map_or(-1, |i| i as i32);
+    Found { index, hash }
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn find_undecoded(map: *const super::MapHeader, key_bits: u64) -> Found {
+    let index = super::find_key_index_cold(map, f64::from_bits(key_bits));
+    if index < 0 {
+        return Found {
+            index: MISS_WITHOUT_HASH,
+            hash: 0,
+        };
+    }
+    // The hash under which the index holds the entry, for its deletion.
+    let stored = super::map_entry_key_raw(map, index as u32).to_bits();
+    let hash = super::string_content_hash(stored).map_or(0, super::string_bucket_hash);
     Found { index, hash }
 }
 

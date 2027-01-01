@@ -97,9 +97,9 @@ unsafe fn find_entry(map: *const MapHeader, key: f64) -> i32 {
 }
 
 /// The entry of `key`, and for a string key into a large map its bucket hash,
-/// so that the insert after a miss does not hash the text again.
+/// so that the insert after a miss, or a deletion, does not hash the text again.
 #[inline(always)]
-unsafe fn find_for_set(map: *const MapHeader, key: f64) -> (i32, Option<u32>) {
+pub(super) unsafe fn find_with_hash(map: *const MapHeader, key: f64) -> (i32, Option<u32>) {
     if (*map).used > SIDE_TABLE_THRESHOLD && crate::value::is_string_bits(key.to_bits()) {
         let found = string_key::find_indexed(map, key.to_bits());
         return (found.entry(), found.hash());
@@ -127,6 +127,22 @@ pub(super) unsafe fn find_entry_after_identity_miss(map: *const MapHeader, key: 
     find_key_index(map, key)
 }
 
+/// Write `value` to `slot`, a word of the Map's own live store. What owes no
+/// barrier (a word that names no cell, a store that is young) is decided here:
+/// the barrier is a call.
+#[inline(always)]
+pub(super) unsafe fn store_entry_word(map: *const MapHeader, slot: *mut f64, value: f64) {
+    let store = (*map).store as usize;
+    crate::gc::satb_pre_store(slot as *const u64);
+    // GC_STORE_AUDIT(BARRIERED): the slot's barrier follows.
+    ptr::write(slot, value);
+    if !crate::gc::barrier_scalar_child_skips(value.to_bits())
+        && crate::gc::newborn_parent_needs_barrier(store)
+    {
+        crate::gc::runtime_write_barrier_gc_slot(store, slot as usize, value.to_bits());
+    }
+}
+
 #[inline(always)]
 pub(super) fn set(map: *mut MapHeader, key: f64, value: f64) -> *mut MapHeader {
     if let Some(map) = plain_receiver(map) {
@@ -146,15 +162,10 @@ fn set_receiver_fallback(map: *mut MapHeader, key: f64, value: f64) -> *mut MapH
 #[inline(always)]
 pub(super) fn set_resolved(map: *mut MapHeader, key: f64, value: f64) -> *mut MapHeader {
     unsafe {
-        let (index, hash) = find_for_set(map, key);
+        let (index, hash) = find_with_hash(map, key);
         if index >= 0 {
             let value_slot = entries_ptr_mut(map).add(index as usize * 2 + 1);
-            // GC_STORE_AUDIT(BARRIERED): exact slot in the existing owned store.
-            crate::gc::runtime_store_gc_jsvalue_slot(
-                (*map).store as usize,
-                value_slot as usize,
-                value.to_bits(),
-            );
+            store_entry_word(map, value_slot, value);
         } else {
             append_resolved(map, normalize_zero(key), value, hash);
         }
@@ -252,17 +263,8 @@ pub(super) unsafe fn append_resolved(
 
     let key_slot = entries.add((used as usize) * 2);
     let value_slot = entries.add((used as usize) * 2 + 1);
-    // GC_STORE_AUDIT(EXTERNAL_BARRIERED): map append key/value slots use the shared external-slot helper.
-    crate::gc::runtime_store_gc_jsvalue_slot(
-        (*map).store as usize,
-        key_slot as usize,
-        key.to_bits(),
-    );
-    crate::gc::runtime_store_gc_jsvalue_slot(
-        (*map).store as usize,
-        value_slot as usize,
-        value.to_bits(),
-    );
+    store_entry_word(map, key_slot, key);
+    store_entry_word(map, value_slot, value);
 
     (*map).size = size + 1;
     (*map).used = used + 1;
