@@ -114,6 +114,8 @@ unsafe fn existing_own_data_overwrite(
         // slot exists for e.g. `pathname`, but its setter must also rebuild
         // `href`/`origin`; do not mistake that slot for ordinary data.
         || ((*obj).class_id == 0 && crate::object::url_layout::is_url_object_shape(obj))
+        // The slot mirrors a host record that this store must reach.
+        || crate::object::named_setter::object_takes_store(obj)
     {
         return false;
     }
@@ -868,7 +870,8 @@ fn object_set_field_by_name_transition_fast_impl_value<const CHAIN_PROVEN: bool>
         )?;
         // A native-module namespace is declined at the edge below
         // (`runtime_receiver_declines_key_add`), before any write.
-        if !object_kind.is_ordinary_layout() {
+        if !object_kind.is_ordinary_layout() || crate::object::named_setter::object_takes_store(obj)
+        {
             return None;
         }
         let key_gc =
