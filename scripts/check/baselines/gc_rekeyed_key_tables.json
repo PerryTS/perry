@@ -47,7 +47,7 @@
     {
       "table": "crates/perry-runtime/src/gc/ephemeron.rs::EPHEMERON_SEEDS",
       "death": "self_pruned:clear_seeds",
-      "why": "Collection-local queue populated only by discover while marking a live WeakStorage. Ephemerons::absorb takes the queue into collector-owned work; clear_seeds drops residual work at collection boundaries before any storage can be reused. It is never a strong owner."
+      "why": "Collection-local queue populated only by discover and discover_due while marking a live WeakStorage. Ephemerons::absorb and YoungPairs::shade_step take the queue into collector-owned work; clear_seeds drops residual work at collection boundaries before any storage can be reused. It is never a strong owner."
     },
     {
       "table": "crates/perry-runtime/src/json/mod.rs::PARSE_KEY_RING",

@@ -448,7 +448,7 @@
       "file": "crates/perry-runtime/src/gc/census.rs",
       "name": "PASS1_MARKED",
       "verdict": "non_moving_snapshot",
-      "why": "Only a synchronous full trace records the raw header set after mark propagation. trace_is_receiver_census excludes both budgeted cycles and a mutator window after the snapshot. An open marking cycle of pheap::cmark is abandoned when a census is armed (cmark_before_full), so the trace is exact: the end of such a cycle would record every young cell and the old cells that died since t0 too. Block persistence and weak processing operate on existing edges. The sweep consumes the set before reclaiming anything, and the unswept pages of an earlier cycle are swept before the trace begins. No object moves, and no other collection, JS callback or resumed mutator intervenes. Re-audited 2027-01-01: cycle.rs gives memory back to the system after the sweep has consumed the set; gc/mod.rs runs the young collection before an end only when no census is armed (cmark_before_full returns first); budgeted.rs takes a completed cycle out of its slot after the step instead of in it; inline.rs gained a compile-time marking only. The helper thread unmaps regions that left the heap before, never one of a cell in the set. gc/mod.rs: an explicit gc() abandons an open marking cycle on the same path, after the census test, which still returns first. barrier/mod.rs exports one more function of the log. policy.rs puts the evaluation of an allocation's request into a function of its own and safepoint.rs calls it by that name: the same calls in the same order, all of them before a trace begins or after the sweep. parse_pressure.rs and policy.rs: js_json_parse asks for its collection through a function that passes the caller's stack pointer and registers on to the same gc_check_trigger_of a compiled allocation uses. It runs at the call of a parse, before the parser makes a cell, never from inside a collection.",
+      "why": "Only a synchronous full trace records the raw header set after mark propagation. trace_is_receiver_census excludes both budgeted cycles and a mutator window after the snapshot. An open marking cycle of pheap::cmark is abandoned when a census is armed (cmark_before_full), so the trace is exact: the end of such a cycle would record every young cell and the old cells that died since t0 too. Block persistence and weak processing operate on existing edges. The sweep consumes the set before reclaiming anything, and the unswept pages of an earlier cycle are swept before the trace begins. No object moves, and no other collection, JS callback or resumed mutator intervenes. Re-audited 2027-01-01: cycle.rs gives memory back to the system after the sweep has consumed the set; gc/mod.rs runs the young collection before an end only when no census is armed (cmark_before_full returns first); budgeted.rs takes a completed cycle out of its slot after the step instead of in it; inline.rs gained a compile-time marking only. The helper thread unmaps regions that left the heap before, never one of a cell in the set. gc/mod.rs: an explicit gc() abandons an open marking cycle on the same path, after the census test, which still returns first. barrier/mod.rs exports one more function of the log. policy.rs puts the evaluation of an allocation's request into a function of its own and safepoint.rs calls it by that name: the same calls in the same order, all of them before a trace begins or after the sweep. parse_pressure.rs and policy.rs: js_json_parse asks for its collection through a function that passes the caller's stack pointer and registers on to the same gc_check_trigger_of a compiled allocation uses. It runs at the call of a parse, before the parser makes a cell, never from inside a collection. ephemeron.rs reads fewer pairs of a weak table in a young collection, which takes no census; a full still reads every pair of every table, and neither reading allocates, collects, moves a cell or calls JS.",
       "window": {
         "start": {
           "file": "crates/perry-runtime/src/gc/census.rs",
@@ -471,7 +471,7 @@
           "crates/perry-runtime/src/gc/policy.rs": "02b7326de8fd7ffa0b34a3047f9b8f5d3dddcdc3c2e2f4ca2ea5ad72af4437f0",
           "crates/perry-runtime/src/gc/progress.rs": "4ae530846dbe6c99facfec1c4ad52efb2b4d36914dda72c912bb5d87b149fb4f",
           "crates/perry-runtime/src/gc/allocation_pacing.rs": "b3c6fecb90e983f179aaa7b4397cb690fca7f5e10a71d91dd24cc6b80fff1a72",
-          "crates/perry-runtime/src/gc/ephemeron.rs": "a8f7bb5c95d78a15537ffea9220a9720e2d8d63af9a6ab3aeca3ba8cb98e07a9",
+          "crates/perry-runtime/src/gc/ephemeron.rs": "710c75e054dd4bf531ae8caac43bd9e79e652cc1f447637901a24033c97d1b72",
           "crates/perry-runtime/src/gc/cycle/weak_ephemerons.rs": "3e745077d48847cee3a8ae8cb362408dcf1597b29667ab465ed6f353a631e364",
           "crates/perry-runtime/src/gc/verify_honest.rs": "114284196edefe0a5ff627faa61bb269f4e430b16dc38d6951062abc524b0ddd",
           "crates/perry-runtime/src/gc/policy/budgeted.rs": "33b51a77e6fea7658e84c6847db012b3898ffddae3c14bef7eccd25f8177e19e",
@@ -2295,6 +2295,12 @@
       "name": "RESTART_PURGE_OWED",
       "verdict": "not_a_gc_pointer",
       "why": "f5e13af077: per-thread Cell<bool> set by owe_purge_after_restart and replaced with false by the next host post-trace purge (cycle_malloc_trim.rs:76-89). A flag; the purge it triggers is an allocator call over no heap object."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/ephemeron.rs",
+      "name": "YOUNG_PAIRS_READ",
+      "verdict": "test_only",
+      "why": "#[cfg(test)] Cell<usize>: how many pairs of weak tables young collections read, for gc/tests/weak_pairs_young.rs. A count, no address; absent from shipped builds."
     },
     {
       "file": "crates/perry-runtime/src/gc/ephemeron.rs",
