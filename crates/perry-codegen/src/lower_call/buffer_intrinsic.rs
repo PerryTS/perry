@@ -387,13 +387,7 @@ pub(super) fn try_emit_buffer_read_intrinsic(
     };
     crate::verify_facts::builtin_method_of_local(ctx, object, method)?;
     crate::builtin_proto::emit_contract_check(ctx.block(), &[BuiltinProto::Buffer]);
-    Ok(Some(emit_local_view_read(
-        ctx,
-        proof,
-        access_spec,
-        &spec,
-        method,
-    )))
+    emit_local_view_read(ctx, proof, access_spec, &spec, method).map(Some)
 }
 
 /// The folded read of a proven local Buffer view: the access pointer, the
@@ -404,13 +398,13 @@ fn emit_local_view_read(
     access_spec: BufferAccessSpec,
     spec: &BufferNumericReadSpec,
     method: &str,
-) -> LoweredValue {
+) -> Result<LoweredValue> {
     let emission = crate::expr::emit_buffer_access_pointer(
         ctx,
         &proof,
         access_spec,
         crate::expr::OutOfBoundsArm::Abort,
-    );
+    )?;
     let result = emit_numeric_load(
         ctx.block(),
         spec,
@@ -479,7 +473,7 @@ fn emit_local_view_read(
         },
     );
     attach_buffer_view_facts(ctx, &proof.view);
-    result
+    Ok(result)
 }
 
 /// `buf.equals(other)` at a site the whole-program facts prove calls

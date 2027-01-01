@@ -179,6 +179,9 @@ pub(crate) struct NativeOwnedViewFact {
 #[derive(Debug, Clone)]
 pub(crate) struct NativeOwnedViewSlot {
     pub owner_local_id: u32,
+    /// Frame slot with the address of the owner cell, read from the view when
+    /// it was made. Its header says whether the arena is disposed now.
+    pub owner_slot: String,
     pub byte_offset: Option<i64>,
     pub byte_length: Option<i64>,
     pub owner_rooted: bool,

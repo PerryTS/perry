@@ -814,6 +814,16 @@ pub(crate) fn lower(
             )? {
                 return Ok(value);
             }
+            // The tier the other element kinds of an arena view take in
+            // `IndexGet`.
+            if super::arena_view_receiver(ctx, array).is_some()
+                && let Some(value) = crate::try_lower!(
+                    ctx,
+                    super::try_lower_proven_view_guarded_load(ctx, array, index)
+                )?
+            {
+                return Ok(value);
+            }
             // All numeric byte cells use the same checked element read,
             // including an unknown/fractional key. Strong tracked views above
             // keep their native proof; misses keep the boxed [[Get]] protocol.
@@ -949,6 +959,18 @@ pub(crate) fn lower(
                     stored,
                     MaterializationReason::FunctionAbi,
                 ));
+            }
+            if super::arena_view_receiver(ctx, array).is_some() {
+                let strict = ctx.is_strict_fn;
+                if let Some(stored) =
+                    super::try_lower_proven_view_guarded_store(ctx, array, index, value, strict)?
+                {
+                    return Ok(if value_discarded {
+                        double_literal(0.0)
+                    } else {
+                        stored
+                    });
+                }
             }
             // R-TA-SITE-DECL: a site the facts prove an owner of one kind
             // takes the single proven store (expr/typed_element.rs).
