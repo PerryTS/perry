@@ -341,9 +341,7 @@ pub(super) fn try_emit_data_view_accessor(
     };
     // The entries read the member after the arguments. A facts-proven member
     // is never replaced.
-    if read_first::needed(ctx, property, args)
-        && !crate::builtin_proto::native_member_proven(ctx, callee)
-    {
+    if read_first::needed(ctx, args) && !crate::builtin_proto::native_member_proven(ctx, callee) {
         let call = read_first::Call {
             object,
             property,

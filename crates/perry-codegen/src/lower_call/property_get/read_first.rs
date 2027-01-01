@@ -19,26 +19,12 @@ pub(crate) struct Call<'a> {
     pub(crate) byte_offset: u32,
 }
 
-/// Does the direct entry need its member `property` read before the arguments?
-/// An argument that calls code or stores to such a member can replace it.
-/// Creating a callback runs none of its code.
-pub(crate) fn needed(ctx: &FnCtx<'_>, property: &str, args: &[Expr]) -> bool {
-    args.iter().any(|arg| {
-        crate::expr::method_site::may_run_user_code(ctx, arg)
-            && (crate::collectors::expr_contains_call(arg) || stores_member(arg, property))
-    })
-}
-
-/// Does `e` itself store to a member that may be named `property`?
-fn stores_member(e: &Expr, property: &str) -> bool {
-    let mut found = match e {
-        Expr::PropertySet { property: name, .. } => name == property,
-        Expr::IndexSet { .. } => true,
-        Expr::Closure { .. } => return false,
-        _ => false,
-    };
-    perry_hir::walker::walk_expr_children(e, &mut |child| found |= stores_member(child, property));
-    found
+/// Does the direct entry need its member read before the arguments? A call, a
+/// getter or a store in an argument can replace it. Creating a callback runs
+/// none of its code.
+pub(crate) fn needed(ctx: &FnCtx<'_>, args: &[Expr]) -> bool {
+    args.iter()
+        .any(|arg| crate::expr::method_site::may_run_user_code(ctx, arg))
 }
 
 /// Does the chain of `class` end at a built-in whose instances are no ordinary

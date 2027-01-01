@@ -230,7 +230,8 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
         receiver_expr,
         call.method,
     )? {
-        return lookup_first::lower_generic(ctx, receiver_expr, call.method, &call.args).map(Some);
+        return lookup_first::lower_generic(ctx, receiver_expr, call.method, &call.args, 0)
+            .map(Some);
     }
     // An Array method node whose site the facts prove (`method_site`: every
     // receiver value an Array, the member the realm's built-in on each) is
@@ -400,7 +401,7 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
         }
 
         ctx.current_block = generic_idx;
-        let generic_value = lookup_first::lower_generic(ctx, receiver_expr, method, &call.args)?;
+        let generic_value = lookup_first::lower_generic(ctx, receiver_expr, method, &call.args, 0)?;
         let generic_end = ctx.block().label.clone();
         ctx.block().br(&merge_label);
 

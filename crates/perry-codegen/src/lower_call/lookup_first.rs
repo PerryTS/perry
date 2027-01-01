@@ -119,14 +119,17 @@ pub(crate) fn lower_generic(
     receiver: &Expr,
     method: &str,
     args: &[&Expr],
+    call_byte_offset: u32,
 ) -> Result<String> {
     use crate::builtin_proto::{GenericRead, emit_generic_call};
+    use crate::expr::calls::emit_call_location_at;
     let observing = args.iter().any(|arg| {
         crate::expr::method_site::args_may_observe_lookup(ctx, std::slice::from_ref(*arg))
     });
     if observing {
         let (key, args) = (Key::Name(method), Args::List(args));
         return lower(ctx, receiver, key, args, |ctx, p| {
+            emit_call_location_at(ctx, call_byte_offset);
             emit_generic_by_name(ctx, method, p)
         });
     }
@@ -135,6 +138,7 @@ pub(crate) fn lower_generic(
     operands.extend(args.iter().copied());
     crate::rooting::with_operands_rooted(ctx, &operands, |ctx, values| {
         let (recv, args) = values.split_first().expect("the receiver is operand 0");
+        emit_call_location_at(ctx, call_byte_offset);
         Ok(emit_generic_call(
             ctx,
             GenericRead::Receiver,

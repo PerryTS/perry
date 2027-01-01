@@ -72,15 +72,14 @@ pub(crate) fn try_lower_number_string_methods(
         return Ok(Some(nanbox_string_result(blk, &handle)));
     }
     // The entries of `toString(x)` read it after the argument.
-    let may_run = args
-        .iter()
-        .any(|arg| crate::expr::method_site::may_run_user_code(ctx, arg));
-    let read_first = (may_run && !is_numeric_expr(ctx, object)).then_some(read_first::Call {
-        object,
-        property,
-        args,
-        byte_offset: call_byte_offset,
-    });
+    let read_first = (read_first::needed(ctx, args) && !is_numeric_expr(ctx, object)).then_some(
+        read_first::Call {
+            object,
+            property,
+            args,
+            byte_offset: call_byte_offset,
+        },
+    );
     // Buffer.prototype.toString(encoding) — handled BEFORE the radix
     // path because the encoding arg is a STRING ('utf8'/'hex'/'base64'),
     // not a number. Routing a string arg through `fptosi` produces

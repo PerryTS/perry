@@ -406,7 +406,7 @@ pub(super) fn emit_dispatcher(
 ) -> Result<String> {
     let args: Vec<&Expr> = args.iter().collect();
     crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);
-    crate::lower_call::lookup_first::lower_generic(ctx, object, property, &args)
+    crate::lower_call::lookup_first::lower_generic(ctx, object, property, &args, call_byte_offset)
 }
 
 /// Lower `object.property(args…)` under one own-override diamond.
