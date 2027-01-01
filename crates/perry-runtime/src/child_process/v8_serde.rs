@@ -355,8 +355,12 @@ impl Serializer {
         self.write_varint(0);
     }
 
-    /// `owner[key]`, which can run a getter. `None` once one has thrown.
+    /// `owner[key]`, which can run a getter. `None` once the value is refused:
+    /// no more program code runs then.
     fn read_property(&mut self, owner: f64, key: f64) -> Option<f64> {
+        if self.refusal.is_some() {
+            return None;
+        }
         self.getter_runs += 1;
         let read = || crate::value::js_dyn_index_get(owner, key);
         crate::exception::catch_thrown(read)
@@ -406,6 +410,9 @@ impl Serializer {
         // head. Identity (`refs`) and the length read need the live one.
         let raw = crate::value::resolve_value_forwarding(value.to_bits());
         let value = crate::value::js_nanbox_pointer(raw as i64);
+        if crate::value::addr_class::is_proxy_cell(raw) {
+            return false;
+        }
         if crate::buffer::is_registered_buffer(raw) {
             if self.write_reference_or_register(raw) {
                 return true;
@@ -465,7 +472,7 @@ impl Serializer {
             // A plain Array is written from itself: `js_array_from_value` is
             // `Array.from`, whose copy turns every hole into `undefined` and
             // reads a sparse Array's gap index by index. Anything else that
-            // IsArray (a Proxy over an Array) is still read through that copy.
+            // IsArray (a lazy array) is still read through that copy.
             let plain = crate::value::addr_class::pointer_value_header(value.to_bits())
                 .is_some_and(|header| crate::gc_type_is_array!(header.obj_type));
             let array = if plain {
@@ -520,7 +527,7 @@ impl Serializer {
                 self.write_dense_array(raw as *mut crate::array::ArrayHeader);
                 return true;
             }
-            if is_opaque_object(value) {
+            if opaque_name(value).is_some() {
                 return false;
             }
             if crate::gc_type_is_object!(header.obj_type) {
@@ -668,9 +675,6 @@ impl Serializer {
         self.out.push(TAG_BEGIN_DENSE_ARRAY);
         self.write_varint(len as u64);
         for i in 0..len {
-            if self.refusal.is_some() {
-                break;
-            }
             let live = live_array(arr);
             let elem = if unsafe { crate::array::array_has_element_accessors_resolved(live) } {
                 self.read_property(crate::value::js_nanbox_pointer(live as i64), i as f64)
@@ -850,9 +854,12 @@ impl Serializer {
             if !JSValue::from_bits(key.to_bits()).is_any_string() {
                 continue;
             }
+            // An optional key whose slot holds the hole is absent, also when a
+            // getter fills it during the walk.
             let entry = crate::object::key_attrs::keys_entry(keys_arr, f);
             if !crate::object::key_attrs::entry_is_private(entry)
                 && entry & crate::object::key_attrs::ENTRY_NON_ENUMERABLE == 0
+                && !crate::object::key_view::position_is_hole(obj, keys_arr_view, f)
             {
                 self.keys.push((key, f));
             }
@@ -876,9 +883,6 @@ impl Serializer {
         }
         let owner = crate::value::js_nanbox_pointer(obj as i64);
         for at in first_key..self.keys.len() {
-            if self.refusal.is_some() {
-                break;
-            }
             let (key, f) = self.keys[at];
             // A getter, also one of a value inside this object, can delete or
             // change the properties after it, so these are read by name.
@@ -888,9 +892,6 @@ impl Serializer {
                     continue;
                 }
                 self.read_property(owner, key)
-            } else if crate::object::key_view::position_is_hole(obj, keys_arr_view, f) {
-                // An optional key whose slot holds the hole is absent.
-                continue;
             } else if crate::object::key_attrs::key_is_accessor_at(keys_arr, f) {
                 self.read_property(owner, key)
             } else {
@@ -917,13 +918,42 @@ fn live_array(arr: *const crate::array::ArrayHeader) -> *const crate::array::Arr
     if live.is_null() { arr } else { live }
 }
 
-/// Whether V8 keeps state in `value` that no clone carries.
-fn is_opaque_object(value: f64) -> bool {
+/// V8's name of an object whose state no clone carries; `None` for another one.
+fn opaque_name(value: f64) -> Option<&'static str> {
     use crate::object as types;
+    use crate::weakref::WeakWrapperKind;
     let is = |test: extern "C" fn(f64) -> f64| test(value).to_bits() == TAG_TRUE_F64.to_bits();
-    is(types::js_util_types_is_weak_map)
-        || is(types::js_util_types_is_weak_set)
-        || is(types::js_util_types_is_generator_object)
+    let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
+    let is_object = crate::value::addr_class::pointer_value_header(value.to_bits())
+        .is_some_and(|header| crate::gc_type_is_object!(header.obj_type));
+    let weak = is_object.then(|| crate::weakref::weak_wrapper_kind(addr as *const ObjectHeader));
+    if let Some(kind) = weak.flatten() {
+        Some(match kind {
+            WeakWrapperKind::WeakRef => "#<WeakRef>",
+            WeakWrapperKind::FinalizationRegistry => "#<FinalizationRegistry>",
+            WeakWrapperKind::WeakMap => "#<WeakMap>",
+            WeakWrapperKind::WeakSet => "#<WeakSet>",
+        })
+    } else if is(types::js_util_types_is_promise) {
+        Some("#<Promise>")
+    } else if is(types::js_util_types_is_generator_object) {
+        Some("[object Generator]")
+    } else if is_object {
+        // SAFETY: the header says that the cell is an object.
+        match unsafe { (*(addr as *const ObjectHeader)).class_id } {
+            crate::collection_iter_object::MAP_ITERATOR_CLASS_ID => Some("[object Map Iterator]"),
+            crate::collection_iter_object::SET_ITERATOR_CLASS_ID => Some("[object Set Iterator]"),
+            crate::array::ARRAY_ITERATOR_CLASS_ID => Some("[object Array Iterator]"),
+            crate::string::STRING_ITERATOR_CLASS_ID => Some("[object String Iterator]"),
+            crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID => {
+                Some("[object RegExp String Iterator]")
+            }
+            crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID => Some("[object Iterator Helper]"),
+            _ => None,
+        }
+    } else {
+        None
+    }
 }
 
 /// Serialize a JS value to a V8 structured-clone payload (with header), for a
@@ -957,16 +987,14 @@ fn serialize(value: f64, refuse_keys: bool) -> Vec<u8> {
 
 /// V8's error for a value that no clone can hold.
 fn refuse_clone(value: f64) -> ! {
-    use crate::object as types;
-    let is = |test: extern "C" fn(f64) -> f64| test(value).to_bits() == TAG_TRUE_F64.to_bits();
-    let description = if is(types::js_util_types_is_promise) {
-        "#<Promise>".to_string()
-    } else if is(types::js_util_types_is_weak_map) {
-        "#<WeakMap>".to_string()
-    } else if is(types::js_util_types_is_weak_set) {
-        "#<WeakSet>".to_string()
-    } else if is(types::js_util_types_is_generator_object) {
-        "[object Generator]".to_string()
+    let description = if let Some(name) = opaque_name(value) {
+        name.to_string()
+    } else if crate::proxy::js_proxy_is_revoked(value) != 0 {
+        "null".to_string()
+    } else if crate::proxy::js_proxy_is_proxy(value) != 0
+        && crate::array::js_array_is_array(value).to_bits() == TAG_TRUE_F64.to_bits()
+    {
+        "[object Array]".to_string()
     } else if unsafe { crate::symbol::js_is_symbol(value) } != 0 {
         let text = unsafe { crate::symbol::js_symbol_to_string(value) };
         let text = JSValue::string_ptr(text as *mut crate::string::StringHeader);

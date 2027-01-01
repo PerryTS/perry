@@ -10,6 +10,7 @@ const withGetter = (change: () => void): any => ({ get x() { change(); return 1;
 run("inner getter deletes", () => { const o: any = { a: withGetter(() => { delete o.b; }), b: 2, c: 3 }; return copy(o); });
 run("inner getter deletes the first", () => { const o: any = { z: 0, a: withGetter(() => { delete o.z; }), b: 2, c: 3 }; return copy(o); });
 run("inner getter changes", () => { const o: any = { a: withGetter(() => { o.b = 7; o.n = 1; }), b: 2, c: 3 }; return copy(o); });
+run("inner getter adds", () => { const o: any = { a: withGetter(() => { o.n = 1; }), b: 2 }; return Object.keys(copy(o)).join(); });
 run("index keys", () => { const o: any = { 0: withGetter(() => { delete o[1]; }), 1: 5, 2: 6, z: 1 }; return copy(o); });
 run("map entry deleted", () => { const m = new Map<any, any>(); m.set(1, withGetter(() => { m.delete(1); m.delete(2); })); m.set(2, "two"); m.set(3, "three"); return copy(m); });
 run("map cleared", () => { const m = new Map<any, any>(); m.set(1, withGetter(() => m.clear())); m.set(2, "two"); return copy(m); });

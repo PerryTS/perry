@@ -96,7 +96,7 @@ fn adopt_two_leading_args_discard_rest<'a>(
 
 /// The first arguments of `new ReadableStream` / `WritableStream` /
 /// `TransformStream`: the underlying source, sink or transformer (`undefined`
-/// when absent), then one strategy per entry of `defaults`. The object is
+/// when absent), then the strategies, `count` values in all. The object is
 /// passed whole, a literal too: it is `this` of its callbacks.
 fn lower_stream_ctor_args(ctx: &mut FnCtx<'_>, args: &[Expr], count: usize) -> Result<Vec<String>> {
     let mut group = rooting::open_rooted_group(count);
