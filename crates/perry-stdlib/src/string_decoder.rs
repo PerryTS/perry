@@ -504,6 +504,10 @@ unsafe fn bytes_from_write_arg(value: f64) -> Vec<u8> {
     throw_invalid_buf_arg(value)
 }
 
+fn register_decoder(mode: DecodingMode) -> i64 {
+    crate::common::register_reclaimable_handle(StringDecoderHandle::with_mode(mode))
+}
+
 /// The mode an encoding argument names. A String object names one as its text
 /// does, but for the empty text.
 unsafe fn mode_of(value: f64) -> DecodingMode {
@@ -540,7 +544,7 @@ pub(crate) unsafe fn init_subclass(owner: f64, encoding: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(owner);
     let mode = mode_of(encoding);
-    let handle = crate::common::register_reclaimable_handle(StringDecoderHandle::with_mode(mode));
+    let handle = register_decoder(mode);
     let handle = perry_runtime::value::js_nanbox_handle(handle);
     if !js_stream_subclass_handle_set(owner.get_nanbox_f64(), handle) {
         return f64::from_bits(JSValue::undefined().bits());
@@ -568,7 +572,7 @@ pub(crate) unsafe extern "C" fn js_string_decoder_new(encoding_bits: i64) -> i64
     let mode = mode_of(f64::from_bits(encoding_bits as u64));
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let name = scope.root_nanbox_f64(string_value(canonical_encoding_name(mode)));
-    let handle = crate::common::register_reclaimable_handle(StringDecoderHandle::with_mode(mode));
+    let handle = register_decoder(mode);
     // `encoding` is an ordinary own data property: every reflection, write and
     // delete finds it in the handle's own properties.
     perry_runtime::object::handle_expando::handle_expando_set(
