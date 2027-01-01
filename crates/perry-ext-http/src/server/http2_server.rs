@@ -84,8 +84,8 @@ pub(crate) use turnloop_glue::{
     mark_turnloop_stream_closed, nghttp_error, queue_turnloop_goaway, queue_turnloop_identity,
     queue_turnloop_ping, queue_turnloop_protocol_error, queue_turnloop_remote_settings,
     queue_turnloop_session_blocked, queue_turnloop_session_error, queue_turnloop_session_tls_error,
-    queue_turnloop_stream_error, queue_turnloop_stream_reset, refuse_turnloop_session,
-    register_turnloop_server_session, register_turnloop_stream_handle,
+    queue_turnloop_session_unreachable, queue_turnloop_stream_error, queue_turnloop_stream_reset,
+    refuse_turnloop_session, register_turnloop_server_session, register_turnloop_stream_handle,
     release_turnloop_session_socket, server_has_stream_listener, socket_of_session,
     turnloop_conn_of_session, turnloop_target_of_stream,
 };
@@ -412,6 +412,12 @@ pub(crate) enum Http2PendingEvent {
         syscall: String,
         code: String,
         target: Option<perry_ffi::turnloop_net::Endpoint>,
+    },
+    /// No address of the peer's name took the connection of a session: the
+    /// `AggregateError` of `net`.
+    SessionUnreachable {
+        session_handle: i64,
+        attempts: Vec<(String, perry_ffi::turnloop_net::Endpoint)>,
     },
 }
 

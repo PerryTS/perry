@@ -50,8 +50,8 @@ pub use ffi::{
 
 // Listener storage / emit (used by trunk SOCKET_METHODS thunks + FFI siblings).
 pub(crate) use listeners::{
-    add_listener, emit_event, emit_event_then, emit_event_value, event_names_impl,
-    listener_snapshot, remove_listener,
+    add_listener, emit_event, emit_event_value, emit_on_tick, event_names_impl, listener_snapshot,
+    remove_listener,
 };
 
 // Networking helpers + `dgram_emit_message` (the latter is called from
@@ -93,6 +93,7 @@ pub(crate) const KEY_ADDRESS: Slot = Slot::Address;
 pub(crate) const KEY_FAMILY: Slot = Slot::Family;
 pub(crate) const KEY_PORT: Slot = Slot::Port;
 pub(crate) const KEY_CONNECTED: Slot = Slot::Connected;
+pub(crate) const KEY_CONNECTING: Slot = Slot::Connecting;
 pub(crate) const KEY_REMOTE_ADDRESS: Slot = Slot::RemoteAddress;
 pub(crate) const KEY_REMOTE_FAMILY: Slot = Slot::RemoteFamily;
 pub(crate) const KEY_REMOTE_PORT: Slot = Slot::RemotePort;

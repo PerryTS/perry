@@ -253,6 +253,8 @@ pub(crate) struct H2Conn {
     /// What the session's `blockList` said of the first address it was asked
     /// about: `Err` has the address that it refused.
     pub(crate) first_address: Option<Result<(), String>>,
+    /// The addresses of the peer's name that failed, with the code of each.
+    pub(crate) failed_attempts: Vec<(String, tl::Endpoint)>,
     pub(crate) timer: Timer,
     pub(crate) draining: bool,
     pub(crate) closing: bool,
@@ -463,6 +465,19 @@ pub(crate) fn intercept(c: &tl::NetCompletion) -> bool {
             if address_refused(c.id, &address) {
                 tl::refuse_attempt();
             }
+        }
+        tl::NET_ATTEMPT if c.user == tl::NET_ATTEMPT_FAILED => {
+            // SAFETY: as for the data; the code is a `'static` string.
+            let (bytes, code) = unsafe { (c.bytes(), c.code()) };
+            let address = String::from_utf8_lossy(bytes).into_owned();
+            let family = if address.contains(':') { 6 } else { 4 };
+            let target = tl::Endpoint {
+                address,
+                port: c.conn as u16,
+                family,
+            };
+            let code = code.unwrap_or("ECONNREFUSED").to_string();
+            with_owned(c.id, |conn| conn.failed_attempts.push((code, target)));
         }
         // SAFETY: valid for the duration of this sink call.
         tl::NET_DATA => on_data(c.id, unsafe { c.bytes() }),
@@ -678,6 +693,7 @@ pub(crate) fn connect_client(
         peer_address: host.to_string(),
         peer_port: port,
         first_address: None,
+        failed_attempts: Vec::new(),
         // Node's `maxSessionMemory` default, in bytes.
         timer: Timer::None,
         draining: false,
@@ -1900,6 +1916,12 @@ pub(super) fn on_error(id: impl Into<Target>, code: Option<&str>, syscall: Optio
             crate::server::http2_server::queue_turnloop_session_blocked(session, message);
             return destroy_connection(id);
         }
+        let attempts = peek(id, |conn| conn.failed_attempts.clone()).unwrap_or_default();
+        if syscall == "connect" && attempts.len() > 1 {
+            cancel_requests(id, Some(""));
+            crate::server::http2_server::queue_turnloop_session_unreachable(session, attempts);
+            return destroy_connection(id);
+        }
         let target = match id {
             Target::Client(client) if syscall == "connect" => connect_target(client),
             _ => None,
@@ -1968,6 +1990,7 @@ mod prescan_tests {
             peer_address: String::new(),
             peer_port: 0,
             first_address: None,
+            failed_attempts: Vec::new(),
             timer: Timer::None,
             draining: false,
             closing: false,

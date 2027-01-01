@@ -216,23 +216,37 @@ pub(crate) fn emit_event(socket: f64, event: &str, args: &[f64]) -> bool {
     emit_host_event(socket, event, args) != Some(false)
 }
 
-/// Emit `event`, then call `callback`, which Node registers as the event's last
-/// listener: a throw before it skips it, and `call` traps its own.
-pub(crate) fn emit_event_then(
-    socket: f64,
-    event: &str,
-    callback: Option<f64>,
-    call: impl FnOnce(f64, f64),
-) {
+/// Emit `event` on the next tick, as Node does: a listener attached after the
+/// call sees it. `callback` listens from now on, and once. A socket closed
+/// meanwhile has only its `'close'` left to tell.
+pub(crate) fn emit_on_tick(socket: f64, event: &str, callback: Option<f64>) {
     let scope = RuntimeHandleScope::new();
     let socket = scope.root_nanbox_f64(socket);
     let callback = callback.map(|callback| scope.root_nanbox_f64(callback));
-    if emit_host_event(socket.get_nanbox_f64(), event, &[]).is_none() {
-        return;
-    }
+    let event = scope.root_nanbox_f64(str_value(event));
     if let Some(callback) = callback {
-        call(callback.get_nanbox_f64(), socket.get_nanbox_f64());
+        let (socket, event) = (socket.get_nanbox_f64(), event.get_nanbox_f64());
+        add_listener(socket, event, callback.get_nanbox_f64(), true);
     }
+    let tick = js_closure_alloc(crate::fn_info!(event_tick, 0; with_declared(0)), 2);
+    js_closure_set_capture_f64(tick, 0, socket.get_nanbox_f64());
+    js_closure_set_capture_f64(tick, 1, event.get_nanbox_f64());
+    crate::builtins::js_queue_next_tick(tick as i64);
+}
+
+extern "C" fn event_tick(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let socket = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
+    let event = string_to_rust(js_closure_get_capture_f64(closure, 1)).unwrap_or_default();
+    let closing = event == "close";
+    if closing || !is_truthy_hidden(socket.get_nanbox_f64(), KEY_CLOSED) {
+        emit_host_event(socket.get_nanbox_f64(), &event, &[]);
+    }
+    if closing {
+        let ids = socket_async_ids(socket.get_nanbox_f64());
+        crate::async_hook_slots::destroy(ids.async_id);
+    }
+    undefined_value()
 }
 
 fn emit_host_event(socket: f64, event: &str, args: &[f64]) -> Option<bool> {

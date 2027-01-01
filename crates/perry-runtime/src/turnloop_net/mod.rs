@@ -1626,7 +1626,12 @@ fn attempt_next_address(id: i64) {
         return attempt_next_address(id);
     }
     // The sink can have closed the connect.
-    if !NET.with(|net| net.borrow().plans.contains_key(&id)) {
+    let planned = NET.with(|net| {
+        let mut net = net.borrow_mut();
+        let plan = net.plans.get_mut(&id);
+        plan.map(|plan| plan.attempt = Some(addr)).is_some()
+    });
+    if !planned {
         return;
     }
     if let Err(err) = tcp_connect(id, subsystem, addr, nodelay) {
@@ -1645,6 +1650,17 @@ fn attempt_next_address(id: i64) {
 /// A connect attempt failed. Returns true when the failure was absorbed into
 /// a retry (the caller must not report it).
 fn connect_failed(id: i64, err: NodeError) -> bool {
+    let attempt = NET.with(|net| {
+        let net = net.borrow();
+        let plan = net.plans.get(&id)?;
+        Some((plan.subsystem, plan.attempt?))
+    });
+    if let Some((subsystem, addr)) = attempt {
+        let ip = addr.ip().to_string();
+        let failed =
+            NetCompletion::attempt(id, sink::NET_ATTEMPT_FAILED, &ip, addr.port(), Some(err));
+        sink::emit(subsystem, failed);
+    }
     let retry = NET.with(|net| {
         let mut net = net.borrow_mut();
         // A socket the caller already closed takes no next attempt: its

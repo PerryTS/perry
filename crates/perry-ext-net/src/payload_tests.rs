@@ -212,6 +212,62 @@ fn a_listener_that_cannot_accept_leaves_no_socket_file() {
     .unwrap();
 }
 
+/// `listen({ fd })` takes a bound socket of the program, of an address or a
+/// path, and leaves a descriptor that is no stream socket alone.
+#[cfg(unix)]
+#[test]
+fn a_server_listens_on_a_descriptor_of_the_program() {
+    use std::os::fd::{AsRawFd, IntoRawFd};
+    let _serial = crate::test_serial();
+    std::thread::spawn(|| {
+        let agent = perry_runtime::agent::enter_worker_agent();
+        unsafe { crate::native_dispatch::js_ext_net_nm_install() };
+        assert!(io::enabled());
+        let scope = TransientRootScope::enter();
+        let server_on = |fd: i32| {
+            let owner = scope.root_nanbox(server::new_server(
+                io::ROUTE,
+                p::undefined(),
+                p::undefined(),
+            ));
+            let options = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
+            p::own_set(options.get(), "fd", f64::from(fd));
+            server::listen(owner.get(), &[options.get()]);
+            owner
+        };
+        let listening = |owner: f64| unsafe {
+            p::server_ptr(server::link(owner)).is_ok_and(|payload| (*payload).ext.listening)
+        };
+
+        let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = tcp.local_addr().unwrap();
+        let owner = server_on(tcp.into_raw_fd());
+        assert!(listening(owner.get()));
+        std::net::TcpStream::connect(address).unwrap();
+        let bound = unsafe {
+            let core = p::server_core(server::link(owner.get())).unwrap();
+            perry_ffi::turnloop_net::link_local_address(&mut *core, server::link(owner.get()))
+        };
+        assert_eq!(bound.unwrap().port, address.port());
+        server::close(owner.get(), p::undefined());
+
+        let path = std::env::temp_dir().join(format!("perry-listen-fd-{}", std::process::id()));
+        let unix = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let owner = server_on(unix.into_raw_fd());
+        assert!(listening(owner.get()));
+        std::os::unix::net::UnixStream::connect(&path).unwrap();
+        server::close(owner.get(), p::undefined());
+        std::fs::remove_file(&path).unwrap();
+
+        let file = std::fs::File::open("/dev/null").unwrap();
+        assert!(!listening(server_on(file.as_raw_fd()).get()));
+        file.metadata().expect("the refused descriptor stays open");
+        perry_runtime::agent::retire_agent(agent);
+    })
+    .join()
+    .unwrap();
+}
+
 #[test]
 fn an_http2_server_gets_the_host_that_node_ignores() {
     let _serial = crate::test_serial();

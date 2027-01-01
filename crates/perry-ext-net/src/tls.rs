@@ -663,7 +663,33 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
         };
 
         let (host, port, servername, verify, callback_arg, metadata_options_arg);
-        if let Some(h) = as_string(rooted_args[0].get()) {
+        let mut path = None;
+        let legacy = JsValue::from_bits(rooted_args[1].get().to_bits()).is_number();
+        if let Some(name) = as_string(rooted_args[0].get())
+            .filter(|name| !legacy && !name.is_empty() && name.trim().parse::<f64>().is_err())
+        {
+            // Node path form: tls.connect(path[, options][, cb]).
+            let options = [1, 2].into_iter().find(|&index| {
+                let value = rooted_args[index].get();
+                is_nanboxed_pointer(value) && !is_closure(value)
+            });
+            let text = |key| {
+                options.and_then(|index| get_object_string_field(rooted_args[index].get(), key))
+            };
+            host = text("host")
+                .filter(|host| !host.is_empty())
+                .unwrap_or_else(|| "localhost".to_string());
+            servername = text("servername").unwrap_or_else(|| host.clone());
+            verify = options
+                .and_then(|index| reject_unauthorized(rooted_args[index].get()))
+                .unwrap_or(true);
+            callback_arg = [1, 2]
+                .into_iter()
+                .find(|&index| is_closure(rooted_args[index].get()));
+            metadata_options_arg = options;
+            port = 0;
+            path = Some(name);
+        } else if let Some(h) = as_string(rooted_args[0].get()) {
             // Legacy Perry positional: (host, port, servername?, verify?).
             let p = JsValue::from_bits(rooted_args[1].get().to_bits());
             if !p.is_number() {
@@ -761,7 +787,10 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
                 }
                 return crate::payload_transport::raw_owner(owner.get());
             }
+            path = get_object_string_field(rooted_args[0].get(), "path")
+                .filter(|path| !path.is_empty());
             port = match get_object_number_field(rooted_args[0].get(), "port") {
+                _ if path.is_some() => 0,
                 Some(p) => {
                     js_net_validate_connect_port(p);
                     p as u16
@@ -805,11 +834,20 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
             defer_failure(owner.get(), "ABORT_ERR:The operation was aborted");
             return crate::payload_transport::raw_owner(owner.get());
         }
-        let connect_options = root_scope.root_nanbox(crate::payload_lookup::connect_options(
-            metadata_options_arg.map(|index| rooted_args[index].get()),
-            port,
-            &host,
-        ));
+        let connect_options = root_scope.root_nanbox(match &path {
+            Some(path) => {
+                let options =
+                    root_scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
+                let path = crate::payload_events::string(path);
+                crate::payload_transport::own_set(options.get(), "path", path);
+                options.get()
+            }
+            None => crate::payload_lookup::connect_options(
+                metadata_options_arg.map(|index| rooted_args[index].get()),
+                port,
+                &host,
+            ),
+        });
         crate::payload_socket::connect(
             owner.get(),
             connect_options.get(),
@@ -857,11 +895,14 @@ unsafe fn record_connect_target(owner: f64, args: &[perry_ffi::TransientRootedNa
     }
     for key in CONNECT_TARGET {
         let mut found = JsValue::UNDEFINED;
-        for arg in args {
+        for (index, arg) in args.iter().enumerate() {
             let value = JsValue::from_bits(arg.get().to_bits());
+            // A string in front names the path, unless a port follows it.
+            let is_path = index == 0 && !JsValue::from_bits(args[1].get().to_bits()).is_number();
             let given = match key {
                 "port" if value.is_number() => value,
-                "host" if value.is_any_string() => value,
+                "path" if value.is_any_string() && is_path => value,
+                "host" if value.is_any_string() && !is_path => value,
                 _ if value.is_pointer()
                     && unsafe { js_value_is_closure(value.bits() as i64) } == 0 =>
                 {
