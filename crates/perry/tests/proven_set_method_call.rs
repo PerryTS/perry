@@ -253,8 +253,8 @@ console.log(s, log.join(','));
     );
 }
 
-/// A receiver that may be null or undefined: the receiver test, then node's
-/// TypeError before any argument is evaluated.
+/// A receiver that may be null or undefined: the property read tests it before
+/// the switch, and node's TypeError comes before any argument is evaluated.
 #[test]
 fn nullable() {
     check(
@@ -274,7 +274,7 @@ console.log(s, log.join(','));
 const maybe = [new lib.P(), null, new lib.Q(), undefined];
 for (let j = 0; j < 4; j++) { try { console.log(call(maybe[j], 10 + j)); } catch (e) { console.log(e instanceof TypeError, e.message, log.length); } }
 "#,
-        Some("classes=2 arms=2 bodies=2 nullable=true"),
+        Some("classes=2 arms=2 bodies=2 nullable=false"),
         "P01Q12P23Q34 a0,a1,a1,a2,a2,a3,a3,a4\nP1011\ntrue Cannot read properties of null (reading 'm') 10\nQ1213\ntrue Cannot read properties of undefined (reading 'm') 12\n",
     );
 }

@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 const ENTRIES: usize = 64;
 static ENV_GENERATION: AtomicU64 = AtomicU64::new(1);
 static FOREIGN_CODE: AtomicBool = AtomicBool::new(false);
+/// No read may use the table: [`FOREIGN_CODE`], or `process.env` names another value.
+static UNCACHED: AtomicBool = AtomicBool::new(false);
 
 struct Entry {
     generation: u64,
@@ -39,6 +41,12 @@ pub fn generation() -> u64 {
 /// A library was loaded that can call `setenv` itself.
 pub(crate) fn note_foreign_code() {
     FOREIGN_CODE.store(true, Ordering::Release);
+    UNCACHED.store(true, Ordering::Release);
+}
+
+/// The program wrote the property `process.env` itself.
+pub(super) fn note_replaced() {
+    UNCACHED.store(true, Ordering::Release);
 }
 
 /// Was [`note_foreign_code`] called?
@@ -67,7 +75,7 @@ pub(super) unsafe fn value(
 ) -> f64 {
     // The instruments' census records each read (`snap_census::env_var`).
     if !crate::value::addr_class::is_above_handle_band(name as usize)
-        || FOREIGN_CODE.load(Ordering::Acquire)
+        || UNCACHED.load(Ordering::Acquire)
         || cfg!(perry_gc_instruments)
     {
         return read(name);

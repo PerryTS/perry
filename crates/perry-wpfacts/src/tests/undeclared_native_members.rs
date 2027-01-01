@@ -71,9 +71,12 @@ fn the_socket_prototype_declares_its_members() {
     use perry_hir::realm_manifest::RealmOwnValue as V;
     assert_eq!(own("setNoDelay"), V::Function);
     assert_eq!(own("cork"), V::Function);
+    assert_eq!(own("getFinished"), V::Function);
     assert_eq!(own("remoteAddress"), V::Primitive);
     assert_eq!(own("_readableState"), V::Any);
     assert_eq!(own("bytesRead"), V::Number);
     assert_eq!(own("connecting"), V::Boolean);
+    assert_eq!(own("readableDidRead"), V::Boolean);
+    assert_eq!(own("errored"), V::Any);
     assert_eq!(own("readyState"), V::String);
 }

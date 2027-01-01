@@ -405,6 +405,15 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                     key: key.clone(),
                 });
             }
+            // `delete process.env`: the property, which the read does not name.
+            if let (ast::Expr::Member(member), Expr::ProcessEnv) = (del_arg, &*operand) {
+                return Ok(Expr::Delete(Box::new(Expr::PropertyGet {
+                    object: Box::new(lower_expr(ctx, &member.obj)?),
+                    property: "env".to_string(),
+                    byte_offset: member.span.lo.0,
+                    byte_end: 0,
+                })));
+            }
             Ok(Expr::Delete(operand))
         }
         ast::UnaryOp::Void => Ok(Expr::Void(operand)),

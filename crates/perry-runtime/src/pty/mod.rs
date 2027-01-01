@@ -315,7 +315,10 @@ mod platform_impl {
     /// Read `options.env` as the FULL child environment (node-pty semantics:
     /// `options.env || process.env`). `None` → inherit the parent env.
     fn pty_env_field(opts: f64) -> Option<Vec<(String, String)>> {
-        let env_val = cp_get_field(opts, b"env");
+        let mut env_val = cp_get_field(opts, b"env");
+        if cp_object_ptr(env_val).is_none() {
+            env_val = crate::process::replaced_env()?;
+        }
         let obj = cp_object_ptr(env_val)?;
         let keys = crate::object::js_object_keys(obj);
         if keys.is_null() {

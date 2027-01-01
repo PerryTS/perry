@@ -126,7 +126,7 @@ pub(in super::super) unsafe fn past_object_default(
     }
     #[cfg(not(feature = "native-host-objects"))]
     {
-        if !crate::value::is_heap_string_bits(key_bits)
+        if !crate::value::is_string_bits(key_bits)
             || crate::object::OBJECT_INTRINSIC_PTR.load(std::sync::atomic::Ordering::Acquire) != 0
             || object_prototype(dir).is_some()
             || !realm_default_link(cur, rc)

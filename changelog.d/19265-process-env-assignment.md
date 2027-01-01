@@ -1,0 +1,1 @@
+`process.env = {...}` now replaces `process.env`: every later read, write and delete uses the new value, `process.env.f()` calls `f` with that object as `this` (so `process.env.toString()` works too), and `delete process.env` removes the property. A program that never assigns it keeps the fast read.

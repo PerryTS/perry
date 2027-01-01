@@ -100,7 +100,6 @@ pub(crate) use env_cache::{test_keep as test_keep_env_read, test_kept as test_ke
 pub(crate) use env_misc::end_process_now;
 #[cfg(target_family = "wasm")]
 pub(crate) use env_misc::run_exit_sequence_with_listeners;
-pub(crate) use env_misc::store_exit_code;
 pub use env_misc::{
     is_process_env_object, is_process_env_ptr, js_getenv, js_getenv_value, js_process_abort,
     js_process_active_resources_info, js_process_add_uncaught_exception_capture_callback,
@@ -116,6 +115,7 @@ pub use env_misc::{
     js_process_stop_profiler_idle_notifier, js_process_thread_cpu_usage, js_process_tick_callback,
     js_process_unref, js_removeenv, js_setenv,
 };
+pub(crate) use env_misc::{note_env_replaced, replaced_env, set_environment, store_exit_code};
 
 // ── exec_env / attributes re-exports (preserve `crate::process::*` paths) ───
 pub use attributes::{
@@ -992,7 +992,7 @@ pub fn process_metadata_property(property: &str) -> Option<f64> {
         // the same runtime constructors the intrinsics call so all three
         // forms observe the same values (env/stdout are live singletons).
         "exitCode" => js_process_exit_code_get(),
-        "env" => js_process_env(),
+        "env" => env_misc::environment_object(),
         "argv" => crate::os::js_process_argv_value(),
         "platform" => f64::from_bits(JSValue::string_ptr(crate::os::js_os_platform()).bits()),
         "arch" => f64::from_bits(JSValue::string_ptr(crate::os::js_os_arch()).bits()),

@@ -794,6 +794,30 @@ pub(super) unsafe fn computed_key_complete(dir: *const u8, key_bits: u64) -> Opt
     Some((key_bits, h))
 }
 
+/// The key word and hash of a string value that [`computed_key`] finds no atom
+/// for: the value itself. The walks take it like an atom. A key list compares
+/// it by text with every entry that is no atom (`text_entry_matches`), an
+/// overflow holds atoms only (`overflow::find_bytes`), and a prototype not
+/// born yet is asked by the hash: a walk that misses proves absence. `None`
+/// for an index-like text, for a name that begins with `#` (no list has the
+/// members the complete read finds under it), and for any other value.
+///
+/// # Safety
+/// Any value bits.
+#[cold]
+#[inline(never)]
+pub(crate) unsafe fn unnamed_text_key(key_bits: u64) -> Option<(u64, u64)> {
+    let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    let text = crate::string::js_string_key_bytes(crate::JSValue::from_bits(key_bits), &mut sso)?;
+    if index_like(text) || text.first() == Some(&b'#') {
+        return None;
+    }
+    Some((
+        key_bits,
+        crate::object::key_bytes_hash(text.as_ptr(), text.len()),
+    ))
+}
+
 /// [`computed_key`]'s first sight of plain heap string `s` as a key (no key
 /// word yet, or a unique-owner string that never takes one): its atom and
 /// hash by its bytes; null for an index-like text and for a text no atom
@@ -878,7 +902,7 @@ pub unsafe extern "C" fn perry_probe_get_keyed(
 #[inline(never)]
 unsafe extern "C" fn get_keyed_resolving(dir: *const u8, payload: usize, key_bits: u64) -> f64 {
     let Some((key, hash)) = computed_key_complete(dir, key_bits) else {
-        return hole();
+        return unnamed_get(payload, key_bits);
     };
     probe_get(
         dir,
@@ -886,6 +910,19 @@ unsafe extern "C" fn get_keyed_resolving(dir: *const u8, payload: usize, key_bit
         key,
         hash,
     )
+}
+
+/// `counts[word]` for a word no atom names: `undefined` when the walk proves
+/// that no object of the chain has it, else the complete read's.
+#[inline(never)]
+unsafe fn unnamed_get(payload: usize, key_bits: u64) -> f64 {
+    if let Some((bits, hash)) = unnamed_text_key(key_bits)
+        && let lookup::Own::Absent =
+            lookup::find(payload as *const ObjectHeader, lookup::Key { bits, hash })
+    {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
+    hole()
 }
 
 /// What the own-slot leaf ([`own_slot_holds`]) found for one own key.

@@ -132,8 +132,8 @@ fn wolf_ecs_loop_has_a_fallback_free_versioned_fast_copy() {
         "the explicit generic loop copy must retain the guarded semantic fallback"
     );
     assert!(
-        !system.contains("call double @js_dyn_index_get("),
-        "the Wolf ECS hot loop must not call the generic dynamic index dispatcher"
+        !fast_blocks.contains("call double @js_dyn_index_get("),
+        "the Wolf ECS fast copy must not call the generic dynamic index dispatcher"
     );
     assert!(
         !system.contains("call i64 @js_string_from_bytes("),

@@ -53,6 +53,8 @@ try {
 }
 console.log("stringify-after:", JSON.stringify([1, 2]))
 
+// Deeper than the native stack of any system: a level takes more than 40 bytes.
+for (let i = 0; i < 200000; i++) value = [value]
 try {
   structuredClone(value)
   console.log("clone: missed")
