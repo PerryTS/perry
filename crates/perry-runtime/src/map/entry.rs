@@ -127,15 +127,21 @@ pub(super) unsafe fn find_entry_after_identity_miss(map: *const MapHeader, key: 
     find_key_index(map, key)
 }
 
-/// Write `value` to `slot`, a word of the Map's own live store.
+/// Write `value` to `slot`, a word of the Map's own live store. What owes no
+/// barrier (a word that names no cell, a store that is young) is decided here:
+/// the barrier is a call. `runtime_store_resolved_gc_heap_word_slot` decides
+/// the same, but its barrier classifies an old store a second time.
 #[inline(always)]
 pub(super) unsafe fn store_entry_word(map: *const MapHeader, slot: *mut f64, value: f64) {
-    // GC_STORE_AUDIT(BARRIERED): log, write and barrier from the store's header.
-    crate::gc::runtime_store_resolved_gc_heap_word_slot(
-        (*map).store as usize,
-        slot as usize,
-        value.to_bits(),
-    );
+    let store = (*map).store as usize;
+    crate::gc::satb_pre_store(slot as *const u64);
+    // GC_STORE_AUDIT(BARRIERED): the slot's barrier follows.
+    ptr::write(slot, value);
+    if !crate::gc::barrier_scalar_child_skips(value.to_bits())
+        && crate::gc::newborn_parent_needs_barrier(store)
+    {
+        crate::gc::runtime_write_barrier_gc_slot(store, slot as usize, value.to_bits());
+    }
 }
 
 #[inline(always)]
