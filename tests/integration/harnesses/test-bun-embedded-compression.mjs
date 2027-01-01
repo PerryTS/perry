@@ -84,7 +84,7 @@ for (const mode of ['default', 'compact']) {
   const settings = { ...env, TMPDIR: staging, TEMP: staging, TMP: staging, PERRY_LL_OPT_LEVEL: 'z' };
   for (const key of ['PERRY_FULL_OUTLINE_IC']) delete settings[key];
   if (mode === 'compact') Object.assign(settings, { PERRY_FULL_OUTLINE_IC: '1' });
-  const output = path.join(work, mode + '-app');
+  const output = path.join(work, mode + (process.platform === 'win32' ? '-app.exe' : '-app'));
   run(mode + '-compile', compiler, ['compile', path.join(source, 'entry.js'),
     '-o', output, '--platform', 'bun', '--bunfs-root', source, '--keep-intermediates',
     '--cache-dir', path.join(staging, 'cache'), '--no-auto-optimize', '--no-color',
