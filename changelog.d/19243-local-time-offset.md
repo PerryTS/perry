@@ -1,0 +1,1 @@
+Local time of a `Date` keeps the offset of the zone for each block of six days and asks the system only near a change of the offset: `getHours()`, `setHours()`, `new Date(y, m, d)` and the packages built on them need less work. A change of `process.env.TZ` is followed as before; a change of the system's zone while the program runs is not.
