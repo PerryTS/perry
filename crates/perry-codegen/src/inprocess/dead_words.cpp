@@ -353,6 +353,8 @@ public:
         if (next->isEHPad())
           live |= liveIn[next->getNumber()];
     };
+    // `Backward` below sums up this rule for a whole block: a change here is a
+    // change there, or the words live at a mark and at the block's start disagree.
     auto stepBack = [&](const MachineInstr &instr, const BitVector &pads, BitVector &live) {
       slotsOf(instr, [&](unsigned word, bool whole, bool) {
         if (whole)
