@@ -12,18 +12,30 @@ fn sweep_removes_dead_pid_dirs_and_keeps_live_ones() {
     let dead = tmp.join(format!("perry_strip_{}", u32::MAX));
     let live = tmp.join(format!("perry_strip_{ALWAYS_LIVE_PID}"));
     let mine = strip_tmp_base().to_path_buf();
+    let objects = tmp.join(format!("perry-objs-{}-1", u32::MAX));
+    let live_objects = tmp.join(format!("perry-objs-{}-1", std::process::id()));
+    let kept_objects = tmp.join(format!("perry-kept-objs-{}-1", u32::MAX));
+    for dir in [&objects, &live_objects, &kept_objects] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
 
     std::fs::create_dir_all(&dead).unwrap();
     std::fs::create_dir_all(&live).ok();
     std::fs::write(dead.join("_x_trimmed.lib"), b"leaked").unwrap();
 
-    sweep_dead_strip_dirs();
+    sweep_dead_temp_dirs();
 
     assert!(!dead.exists(), "dead-PID dir must be swept (#7261)");
     assert!(live.exists(), "a LIVE pid's dir must never be touched");
     assert!(mine.exists(), "this process's own dir must never be swept");
 
-    std::fs::remove_dir_all(&live).ok();
+    assert!(!objects.exists(), "objects of a dead compile must be swept");
+    assert!(live_objects.exists(), "objects of a live compile must stay");
+    assert!(kept_objects.exists(), "--keep-intermediates must stay");
+
+    for dir in [&live, &live_objects, &kept_objects] {
+        std::fs::remove_dir_all(dir).ok();
+    }
 }
 
 /// The eight call sites must share one directory, not create eight.

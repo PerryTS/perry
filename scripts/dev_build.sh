@@ -109,6 +109,7 @@ case "${1:-build}" in
   test)
     crate="${2:?usage: dev_build.sh test <crate> [filter]}"
     shift 2
+    source scripts/build/test_temp_dir.sh
     cargo test --profile perry-dev --lib -p "$crate" -- "$@"
     ;;
   instr)

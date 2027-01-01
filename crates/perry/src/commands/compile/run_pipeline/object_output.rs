@@ -20,14 +20,9 @@ pub(super) fn stage(args: &CompileArgs, total_codegen_modules: usize) -> Result<
     let object_staging: Option<object_staging::StagingDir> = if args.no_link {
         None
     } else {
-        let staging = object_staging::StagingDir::create()?;
-        if args.keep_intermediates {
-            // `--keep-intermediates` is the single opt-in for keeping the
-            // staged objects. Disarmed once, here, where the directory is
-            // created — not re-checked at each exit.
-            staging.keep();
-        }
-        Some(staging)
+        // `--keep-intermediates` is the single opt-in for keeping the staged
+        // objects: decided once, here, and not re-checked at each exit.
+        Some(object_staging::StagingDir::create(args.keep_intermediates)?)
     };
     let no_link_destination =
         object_staging::NoLinkDestination::resolve(args.output.as_deref(), total_codegen_modules);
