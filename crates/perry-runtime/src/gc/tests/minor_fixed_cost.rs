@@ -213,9 +213,10 @@ fn image_atom_survives_without_a_scanner() {
     }
 }
 
-/// Empty, long and lone-surrogate pools use the same immortal birth funnel.
+/// Empty, long and lone-surrogate pools use the same immortal birth funnel,
+/// and each string is the agent's atom of its text.
 #[test]
-fn non_atom_pool_literals_are_immortal_image_strings() {
+fn pool_literals_of_every_kind_are_immortal_atoms() {
     let _guard = CopyingNurseryTestGuard::new(0);
     // The empty text is an atom: the runtime's `""` image.
     let empty_hash = crate::object::key_bytes_hash(b"".as_ptr(), 0);
@@ -248,5 +249,9 @@ fn non_atom_pool_literals_are_immortal_image_strings() {
             assert_string_bytes(string, bytes);
         }
         assert_eq!(unsafe { (*string).refcount }, 0);
+        assert_eq!(
+            crate::string::atom_lookup(bytes, hash),
+            Some(string as *const _)
+        );
     }
 }
