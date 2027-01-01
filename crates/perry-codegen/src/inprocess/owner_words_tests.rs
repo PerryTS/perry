@@ -1,5 +1,5 @@
 use super::*;
-use crate::inprocess::{optimize_and_emit_module, parse_ir_text, single_piece};
+use crate::inprocess::parse_ir_text;
 use inkwell::context::Context;
 
 const HEAD: &str = "declare void @collects()\n\
@@ -303,16 +303,17 @@ fn numbers_get_no_mark() {
     assert!(marks(&ir).is_empty(), "{ir}");
 }
 
-const CHILD: &str = "PERRY_OWNER_WORDS_CHILD";
-const NAME: &str =
-    "inprocess::owner_words::tests::the_machine_code_keeps_the_owner_and_the_checker_sees_it";
-
 /// Through the pipeline and the back end, for the checker of the machine code
 /// (`owner_check.cpp`): nothing to report with the pass, and a report without.
 /// In a child process: both read the environment.
 #[cfg(not(windows))]
 #[test]
 fn the_machine_code_keeps_the_owner_and_the_checker_sees_it() {
+    use crate::inprocess::{optimize_and_emit_module, single_piece};
+    const CHILD: &str = "PERRY_OWNER_WORDS_CHILD";
+    const NAME: &str =
+        "inprocess::owner_words::tests::the_machine_code_keeps_the_owner_and_the_checker_sees_it";
+
     if let Ok(triple) = std::env::var(CHILD) {
         let context = Context::create();
         let source = format!("{HEAD}{}", loop_with(OUTSIDE, "@collects"));

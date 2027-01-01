@@ -11,10 +11,31 @@
 use super::*;
 
 fn whole(src: &str) -> ProgramFacts {
+    whole_with(src, false)
+}
+
+/// `allow`: `--allow-computed-proto-writes`. DECISIONS 217: without it the
+/// program stops before a copy writes the key `"__proto__"`.
+fn whole_with(src: &str, allow: bool) -> ProgramFacts {
     let path = "t.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
     let hir = perry_hir::lower_module(&module, "t", &path).expect("lowers");
-    crate::compute(&[(path, &hir)], &FactsConfig::default())
+    let cfg = FactsConfig {
+        computed_proto_writes: allow,
+        ..FactsConfig::default()
+    };
+    crate::compute(&[(path, &hir)], &cfg)
+}
+
+/// Does `r.keptv = d.tag()` hold the object only `fa` returns? Any other
+/// function under `d.tag` does not give it.
+fn holds_fa(pf: &ProgramFacts) -> bool {
+    let mark = pf
+        .templates
+        .iter()
+        .find(|t| t.fields.iter().any(|f| f.key == "famark"))
+        .unwrap_or_else(|| panic!("no famark\n{}", pf.dump_text()));
+    kept(pf).objs.contains(&mark.display)
 }
 
 fn kept(pf: &ProgramFacts) -> crate::derive::KindFact {
@@ -81,39 +102,57 @@ fn skinroot19_typed_array_enum_proto_not_accessor() {
     );
 }
 
+const K1: &str = "const P: any = { tag: function fa() { return { famark: 1 }; } };
+     const s: any = new Float32Array(4);
+     Object.defineProperty(s, \"__proto__\", { value: P, enumerable: true });
+     const d: any = {};
+     for (const k in s) d[k] = s[k];
+     const r: any = { keptv: 0 };
+     r.keptv = d.tag();
+     console.log(r.keptv.famark);";
+
 /// (k1) An own enumerable `"__proto__"` the program defined on the typed
-/// array: the copy gives its value P.
+/// array: the copy gives its value P to d's prototype, so `d.tag` is `fa`
+/// (DECISIONS 217: with the flag).
 #[test]
 fn keep_skinroot19_defined_enumerable_proto_on_typed_array() {
-    let src = "const P: any = { tag: function fa() {} };
-         const s: any = new Float32Array(4);
-         Object.defineProperty(s, \"__proto__\", { value: P, enumerable: true });
-         const d: any = {};
-         for (const k in s) d[k] = s[k];
-         const r: any = { keptv: 0 };
-         r.keptv = d.tag;
-         console.log(String(r.keptv));";
-    let pf = whole(src);
+    let pf = whole_with(K1, true);
+    assert!(kept(&pf).top || holds_fa(&pf), "{}", pf.dump_text());
+}
+
+/// (k1) without the flag: the program stops at the copy of `"__proto__"`
+/// (DECISIONS 217), so `d.tag` never is `fa`. The value `r.keptv` has until
+/// then stays.
+#[test]
+fn skinroot19_defined_enumerable_proto_stops_without_the_flag() {
+    let pf = whole(K1);
     let k = kept(&pf);
-    assert!(k.top || k.funcs >= 1, "{k:?}\n{}", pf.dump_text());
+    assert!(
+        k.top || k.prims & crate::model::prim::NUM != 0 && !holds_fa(&pf),
+        "{k:?}\n{}",
+        pf.dump_text()
+    );
 }
 
 /// (k2) A parsed document with an own `"__proto__"` key: its JSON value is
-/// given to `d` (CreateDataProperty, then the setter of `d["__proto__"]`).
+/// given to `d` (CreateDataProperty, then the setter of `d["__proto__"]`),
+/// so d's prototype may be a parsed object beside `Object.prototype`
+/// (DECISIONS 217: with the flag; without it the prototype stays).
 #[test]
 fn keep_skinroot19_json_proto_key_given() {
     let src = "const s: any = JSON.parse(process.argv[2]);
          const d: any = {};
          for (const k in s) d[k] = s[k];
          const r: any = { keptv: 0 };
-         r.keptv = d.tag;
-         console.log(String(r.keptv));";
-    let pf = whole(src);
-    let k = kept(&pf);
+         r.keptv = Object.getPrototypeOf(d);
+         console.log(r.keptv === Object.prototype);";
+    let given = whole_with(src, true);
+    let born = kept(&whole(src));
+    let k = kept(&given);
     assert!(
-        k.top || !k.objs.is_empty() || k.prims & !crate::model::prim::UNDEF != 0,
-        "{k:?}\n{}",
-        pf.dump_text()
+        k.top || k.builtin_objs > born.builtin_objs,
+        "{k:?} {born:?}\n{}",
+        given.dump_text()
     );
 }
 
@@ -132,18 +171,18 @@ fn keep_skinroot19_plain_proto_read_typed_array() {
 
 /// (k4) A program getter made enumerable under `"__proto__"` on
 /// `Float32Array.prototype`: for-in yields the key and `s[k]` calls the
-/// program getter, whose value P becomes d's prototype.
+/// program getter, whose value P becomes d's prototype (DECISIONS 217: with
+/// the flag).
 #[test]
 fn keep_skinroot19_program_enumerable_getter_on_kind_prototype() {
-    let src = "const P: any = { tag: function fa() {} };
+    let src = "const P: any = { tag: function fa() { return { famark: 1 }; } };
          Object.defineProperty(Float32Array.prototype, \"__proto__\", { enumerable: true, get() { return P; } });
          const s: any = new Float32Array(4);
          const d: any = {};
          for (const k in s) d[k] = s[k];
          const r: any = { keptv: 0 };
-         r.keptv = d.tag;
-         console.log(String(r.keptv));";
-    let pf = whole(src);
-    let k = kept(&pf);
-    assert!(k.top || k.funcs >= 1, "{k:?}\n{}", pf.dump_text());
+         r.keptv = d.tag();
+         console.log(r.keptv.famark);";
+    let pf = whole_with(src, true);
+    assert!(kept(&pf).top || holds_fa(&pf), "{}", pf.dump_text());
 }

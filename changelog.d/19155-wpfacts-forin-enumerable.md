@@ -1,0 +1,1 @@
+A read `o[k]` inside `for (k in o)` is now proven from the enumerable members only, for typed arrays as for other objects, and a typed array of a known kind gives Numbers or BigInts, not both. Fixes proofs that could give a wrong value in such loops and in loops that copy an object key by key.

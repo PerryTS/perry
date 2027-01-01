@@ -92,13 +92,16 @@ fn seen_with(sab: u32, word: u32, before: &dyn Fn(), open: &dyn Fn(), drained: &
     SEEN.with(|seen| seen.borrow().contains(&ID))
 }
 fn check(before: &dyn Fn(), open: &dyn Fn(), drained: &dyn Fn()) {
+    check_with(cmark::SAB_NOIDS, before, open, drained);
+}
+fn check_with(sab: u32, before: &dyn Fn(), open: &dyn Fn(), drained: &dyn Fn()) {
     assert!(
         seen(0, before, open, drained),
         "the provider missed a held id"
     );
     assert!(
-        !seen(cmark::SAB_NOIDS, before, open, drained),
-        "noids: the fixture does not depend on the marker's ids"
+        !seen(sab, before, open, drained),
+        "the fixture does not depend on the marker's ids"
     );
 }
 
@@ -140,6 +143,47 @@ fn an_id_in_a_young_object_at_the_start_reaches_its_provider() {
         &|| js_shadow_slot_set(OTHER, UNDEFINED),
         &|| store(KEEP, BOXED),
     );
+}
+
+/// R-HANDED-ID. No scanned place names the id at t0: a field of native memory does. Native code
+/// gives it to the program, which stores it into an old object the marker is done with and
+/// returns, so no stack names it when the cycle ends.
+#[test]
+fn an_id_native_code_hands_out_inside_the_cycle_reaches_its_provider() {
+    check_with(cmark::SAB_NOWEAKLOG, &|| {}, &|| {}, &|| {
+        store(KEEP, crate::JSValue::handle(ID as usize).bits());
+    });
+}
+
+/// The same, and the program keeps only what the record named at t0: a listener, say.
+#[test]
+fn what_a_handed_out_record_names_outlives_the_cycle() {
+    let lives = |sab| {
+        let alive = Cell::new(false);
+        with_record(|| {
+            let cell = Cell::new(0u64);
+            seen_with(
+                sab,
+                0,
+                &|| {
+                    cell.set(old_bits());
+                    EDGE.with(|edge| edge.set(cell.get()));
+                },
+                &|| {},
+                &|| {
+                    let _ = crate::JSValue::handle(ID as usize);
+                    EDGE.with(|edge| edge.set(0));
+                    store(KEEP, cell.get());
+                },
+            );
+            let header = (cell.get() & POINTER_MASK) as usize - GC_HEADER_SIZE;
+            alive.set(crate::pheap::is_cell_start(header));
+            true
+        });
+        alive.get()
+    };
+    assert!(lives(0), "the record's edge of t0");
+    assert!(!lives(cmark::SAB_NOWEAKLOG), "noweakread");
 }
 
 #[test]

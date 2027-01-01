@@ -643,7 +643,7 @@ pub fn restore_store(token: i64, stores: Option<(u64, Vec<f64>)>) {
 /// The child-slot contract shared by root snapshots and owner-held snapshots.
 pub(crate) fn for_each_snapshot_store_slot(
     snapshot: &mut AsyncContextSnapshot,
-    visit: &mut dyn FnMut(*mut f64),
+    visit: &mut impl FnMut(*mut f64),
 ) {
     for entry in &mut snapshot.entries {
         for store in &mut entry.stores {

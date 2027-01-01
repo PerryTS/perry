@@ -534,7 +534,7 @@ fn metadata_links(meta: &fs::Metadata) -> FileLinks {
 
 /// The metadata of `path` and its links. `follow` is `stat`, not `lstat`.
 pub(crate) fn metadata_and_links(
-    path: &str,
+    path: &std::path::Path,
     follow: bool,
 ) -> std::io::Result<(fs::Metadata, FileLinks)> {
     // One handle answers both on Windows.
@@ -553,7 +553,7 @@ pub(crate) fn metadata_and_links(
         let opened = fs::OpenOptions::new()
             .access_mode(0)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | link)
-            .open(crate::agent_state::os_path_str(path));
+            .open(crate::agent_state::os_path(path));
         match opened {
             Ok(file) => {
                 let meta = file.metadata()?;
@@ -691,7 +691,7 @@ pub extern "C" fn js_fs_stat_sync_options(path_value: f64, options_value: f64) -
         if let Some(stats) = embedded_stats(&path_str, bigint) {
             return stats;
         }
-        match metadata_and_links(&path_str, true) {
+        match metadata_and_links(path_str.as_path(), true) {
             Ok((meta, links)) => {
                 let is_file = meta.is_file();
                 let is_dir = meta.is_dir();
@@ -777,7 +777,7 @@ pub extern "C" fn js_fs_lstat_sync_options(path_value: f64, options_value: f64) 
         if let Some(stats) = embedded_stats(&path_str, bigint) {
             return stats;
         }
-        match metadata_and_links(&path_str, false) {
+        match metadata_and_links(path_str.as_path(), false) {
             Ok((meta, links)) => {
                 let ft = meta.file_type();
                 let size = meta.len();

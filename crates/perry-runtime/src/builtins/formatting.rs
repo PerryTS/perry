@@ -46,9 +46,13 @@ pub use native_object::{
 };
 mod hook_arguments;
 mod key_object;
+#[cfg(target_family = "wasm")]
+pub(crate) use hook_arguments::stylize_text;
 pub(crate) use hook_arguments::{primitive_options, settled_options};
 pub use key_object::install_key_printer;
 pub(crate) use key_object::{is_key, key_as_text};
+#[cfg(target_family = "wasm")]
+pub(crate) use settings::begin_default_lengths;
 mod primitive_format;
 pub(crate) use primitive_format::{format as format_primitives, json as format_primitive_json};
 mod settings;

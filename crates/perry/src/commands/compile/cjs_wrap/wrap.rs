@@ -1743,12 +1743,7 @@ fn wrap_form(
             source_without_hoists
         };
         for (start, end) in alias_strip_ranges.into_iter().rev() {
-            let original = &source[start..end];
-            let blanked: String = original
-                .chars()
-                .map(|c| if c == '\n' { '\n' } else { ' ' })
-                .collect();
-            s.replace_range(start..end, &blanked);
+            s.replace_range(start..end, &blanked(&source[start..end]));
         }
         s
     };
@@ -1837,18 +1832,11 @@ fn wrap_form(
     .filter(|e| body_for_iife.get(..e.stmt.1) == source.get(..e.stmt.1));
     let (body_for_iife, end_prelude) = match &end_exports {
         Some(e) => {
-            let blanked: String = source[e.window.0..e.stmt.1]
-                .chars()
-                .map(|c| {
-                    if c == '\n' {
-                        "\n".to_string()
-                    } else {
-                        " ".repeat(c.len_utf8())
-                    }
-                })
-                .collect();
             let mut body = body_for_iife;
-            body.replace_range(e.window.0..e.stmt.1, &blanked);
+            body.replace_range(
+                e.window.0..e.stmt.1,
+                &blanked(&source[e.window.0..e.stmt.1]),
+            );
             let prelude = format!(
                 "    // Rule CJS-END: the body's inert statements before its\n    // `module.exports = E;`, then E, which the record is born with.\n{}\n    const __perry_cjs_end = ({});\n",
                 &source[e.window.0..e.window.1],

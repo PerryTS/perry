@@ -361,9 +361,9 @@
     }
   },
   "crates/perry-runtime/src/pheap/mod.rs::OFF": {
-    "claim": "A lexical name collision, not a reader: a fn-local OnceLock of the PHEAP_NO_YOUNG switch; the hits are the word OFF in assertion messages. Re-audited for the page heap: OFF is still the fn-local switch. Re-audited 2027-01-01: the debugging switches got a compile-time door; OFF is still the fn-local PHEAP_NO_YOUNG switch.",
+    "claim": "A lexical name collision, not a reader: a fn-local OnceLock of the PHEAP_NO_YOUNG switch; the hits are the word OFF in assertion messages. Re-audited for the page heap: OFF is still the fn-local switch. Re-audited 2027-01-01: the debugging switches got a compile-time door; OFF is still the fn-local PHEAP_NO_YOUNG switch. PHEAP_STRESS=everyentry added fields of the heap and functions, no other OFF.",
     "source_sha256": {
-      "crates/perry-runtime/src/pheap/mod.rs": "3be0c825b9f6a851ce62ad9e2f5c58ae56ad139f8eadd99bf8a4075fd9a6ee79"
+      "crates/perry-runtime/src/pheap/mod.rs": "39ec112e35594d1cfd59aafc49fbf76e684358d5e24613ad04fff08f17bac7a2"
     }
   },
   "crates/perry-runtime/src/gc/tests/scan_service.rs::DROPS": {

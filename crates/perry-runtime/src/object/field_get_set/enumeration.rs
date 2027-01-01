@@ -169,17 +169,7 @@ pub extern "C" fn js_object_keys_value(value: f64) -> *mut ArrayHeader {
     // `length`/`name`/`prototype` and static methods are non-enumerable. Backs
     // `Object.keys(C)` / `for (k in C)` (test262 class/elements static-field-*).
     if let Some(class_id) = super::super::class_ref_id(value) {
-        // Static accessors are defined before static fields, so an
-        // enumerable one (#10480) precedes them.
-        let mut names: Vec<String> =
-            crate::object::class_value::class_static_accessor_names(class_id)
-                .into_iter()
-                .filter(|name| {
-                    crate::object::class_value::class_static_own_accessor(class_id, name)
-                        .is_some_and(|(_, enumerable, _)| enumerable)
-                })
-                .collect();
-        names.extend(super::super::class_registry::class_own_enumerable_field_names(class_id));
+        let mut names = crate::object::class_value::class_static_enumerable_names(class_id);
         super::super::descriptors::sort_property_names_ecma(&mut names);
         let arr = crate::array::js_array_alloc(names.len().max(1) as u32);
         let mut out = arr;
@@ -234,6 +224,14 @@ pub extern "C" fn js_object_keys_value(value: f64) -> *mut ArrayHeader {
                 out = crate::array::js_array_push(out, JSValue::string_ptr(key));
             }
             return out;
+        }
+        if super::super::is_es_module_namespace(value) {
+            // EnumerableOwnProperties reads every export's descriptor.
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let ns = scope.root_nanbox_f64(value);
+            super::super::namespace_create::read_namespace_bindings(value, u32::MAX);
+            let ns = JSValue::from_bits(ns.get_nanbox_f64().to_bits());
+            return object_keys_fallback(ns.as_pointer::<ObjectHeader>());
         }
         return object_keys_fallback(ptr as *const ObjectHeader);
     }

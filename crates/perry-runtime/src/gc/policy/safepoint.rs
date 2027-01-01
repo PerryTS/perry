@@ -468,7 +468,7 @@ pub(crate) fn test_sabotage_release_kind(on: bool) {
 #[cfg(test)]
 pub(crate) fn test_compiled_allocation_slow_path() {
     compiled_allocation_point();
-    super::gc_check_trigger_evaluate_from(crate::pheap::scan::from_entry);
+    super::gc_check_trigger_due();
 }
 
 /// Fixtures: is work owed to the precise safepoint on this thread?
@@ -489,7 +489,7 @@ pub(crate) fn test_owe_full_to_safepoint() {
 /// the way).
 #[cfg(test)]
 pub(crate) fn test_allocation_slow_path() {
-    super::gc_check_trigger_evaluate_from(crate::pheap::scan::from_entry);
+    super::gc_check_trigger_due();
 }
 
 /// Scan targets (`pheap::scan::any_point()`: the scan reads every frame whole
@@ -733,7 +733,7 @@ pub(crate) fn evaluate_at_external_birth() {
     if SCAN_SERVICE_SABOTAGED.with(Cell::get) {
         return;
     }
-    super::gc_check_trigger_evaluate_from(crate::pheap::scan::from_entry);
+    super::gc_check_trigger_due();
 }
 
 /// The poll of a runtime loop that allocates without returning to compiled

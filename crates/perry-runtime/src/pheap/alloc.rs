@@ -267,6 +267,13 @@ pub(super) fn verify_all_births_marked() {
     }
 }
 
+/// Give state `id` a run if it has none. Asks no trigger.
+pub(super) fn open_if_closed(id: usize) {
+    if unsafe { (*state(id)).data.is_null() } {
+        refill_slow(id);
+    }
+}
+
 fn refill_slow(id: usize) {
     let st = state(id);
     let h = heap();
@@ -287,8 +294,17 @@ fn refill_slow(id: usize) {
                     // (`finish_full` writes its TENURED). Independent of main's birth colour.
                     let birth_in_gc = h.mode != super::Mode::Idle;
                     let one_cell = birth_in_gc || h.stress_every_alloc;
-                    let e = if one_cell { s + 1 } else { e };
-                    if h.stress_every_alloc {
+                    let e = if super::SWITCHES && h.stress_every_entry && !birth_in_gc {
+                        if id < SMALL_CLASSES {
+                            h.stress_classes |= 1 << id;
+                        }
+                        e.min(s + super::stress_run_cells(h))
+                    } else if one_cell {
+                        s + 1
+                    } else {
+                        e
+                    };
+                    if h.stress_every_alloc && !h.stress_every_entry {
                         super::note_stress_run(h);
                     }
                     #[cfg(feature = "pheap-audit")]
