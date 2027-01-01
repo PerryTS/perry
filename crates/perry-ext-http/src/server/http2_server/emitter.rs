@@ -8,7 +8,10 @@ use super::*;
 use crate::server::request::{self, IncomingMessage, STREAM_TIMEOUT, create_im_once_wrapper};
 use crate::server::response::{self, ServerResponse};
 
-static METHODS: [&[u8]; 14] = [
+const NEW: &str = "newListener";
+const REMOVED: &str = "removeListener";
+
+static METHODS: [&[u8]; 15] = [
     b"on",
     b"addListener",
     b"once",
@@ -23,6 +26,7 @@ static METHODS: [&[u8]; 14] = [
     b"eventNames",
     b"emit",
     b"setMaxListeners",
+    b"getMaxListeners",
 ];
 
 /// Which record keeps the listeners of an event.
@@ -65,6 +69,18 @@ fn lists(owner: &Owner, home: i64) -> Option<&'static mut HashMap<String, Vec<i6
     }
 }
 
+/// What `setMaxListeners()` gave. Perry warns of no leak.
+fn max_listeners(handle: i64) -> Option<&'static mut f64> {
+    Some(match home(handle, "")? {
+        (Owner::Session, home) => &mut get_handle_mut::<Http2SessionHandle>(home)?.max_listeners,
+        (Owner::Stream, home) => &mut get_handle_mut::<Http2StreamHandle>(home)?.max_listeners,
+        (Owner::Request, home) => &mut get_handle_mut::<IncomingMessage>(home)?.max_listeners,
+        (Owner::Response, home) => &mut get_handle_mut::<ServerResponse>(home)?.max_listeners,
+    })
+}
+
+/// The listeners of `event` at this moment. A `once` one removes itself when it
+/// runs.
 pub(super) fn listeners_of(handle: i64, event: &str) -> Vec<i64> {
     let lists = home(handle, event).and_then(|(owner, home)| lists(&owner, home));
     let listeners = lists.and_then(|lists| lists.get(event).cloned());
@@ -77,15 +93,28 @@ pub(crate) fn method(handle: i64, name: &str) -> Option<&'static [u8]> {
     home(handle, "").map(|_| *method)
 }
 
+/// `'newListener'` or `'removeListener'`, for `listener` of `event`.
+fn announce(handle: i64, change: &str, event: &str, listener: i64) {
+    if listeners_of(handle, change).is_empty() {
+        return;
+    }
+    let scope = TransientRootScope::enter();
+    let listener = scope.root_nanbox(request::raw_listener(listener));
+    let event = string_value(event);
+    emit_now(handle, change, &[event, listener.get()]);
+}
+
 pub(crate) fn add(handle: i64, event: &str, callback: i64, once: bool, first: bool) {
+    let scope = TransientRootScope::enter();
+    let callback = scope.root_addr(callback);
+    announce(handle, NEW, event, callback.get());
     let Some((owner, home)) = home(handle, event) else {
         return;
     };
-    let scope = TransientRootScope::enter();
     let callback = scope.root_addr(if once {
-        create_im_once_wrapper(home, event, callback)
+        create_im_once_wrapper(handle, event, callback.get())
     } else {
-        callback
+        callback.get()
     });
     match owner {
         Owner::Request => {
@@ -112,14 +141,27 @@ pub(crate) fn add(handle: i64, event: &str, callback: i64, once: bool, first: bo
 /// Remove the last listener that is `callback` or its `once`; whether it was
 /// there.
 pub(crate) fn remove(handle: i64, event: &str, callback: i64) -> bool {
-    match home(handle, event) {
+    // As Node does, the last listener of an event is told as the program gave
+    // it, and any other as the caller names it.
+    let told = match listeners_of(handle, event)[..] {
+        [] => return false,
+        [only] => original(only),
+        _ => callback,
+    };
+    let scope = TransientRootScope::enter();
+    let told = scope.root_addr(told);
+    let removed = match home(handle, event) {
         // The flow of a request follows its listeners.
         Some((Owner::Request, home)) => request::remove_listener(home, event, callback),
         Some((owner, home)) => {
             lists(&owner, home).is_some_and(|lists| request::remove_from(lists, event, callback))
         }
         None => false,
+    };
+    if removed {
+        announce(handle, REMOVED, event, told.get());
     }
+    removed
 }
 
 /// The events that have a listener. Node lists them by registration, which the
@@ -166,13 +208,16 @@ pub(crate) fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option<f64> {
             this
         }
         "removeAllListeners" => {
-            let events = match named {
+            let mut events = match named {
                 Some(_) => vec![event],
                 None => names(handle),
             };
+            events.sort_by_key(|event| event == REMOVED);
             for event in events {
-                for listener in listeners_of(handle, &event) {
-                    remove(handle, &event, listener);
+                let scope = TransientRootScope::enter();
+                let listeners = scope.root_addrs(&listeners_of(handle, &event));
+                for listener in listeners.iter().rev() {
+                    remove(handle, &event, listener.get());
                 }
             }
             this
@@ -197,8 +242,11 @@ pub(crate) fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option<f64> {
         }
         "eventNames" => array_of(&names(handle), |name| string_value(name)),
         "emit" => bool_value(emit_now(handle, &event, args.get(1..).unwrap_or(&[]))),
-        // Perry warns of no leak, so there is no limit to keep.
-        "setMaxListeners" => this,
+        "setMaxListeners" => {
+            *max_listeners(handle)? = crate::client_incoming_emitter::max_listeners_arg(args);
+            this
+        }
+        "getMaxListeners" => *max_listeners(handle)?,
         _ => return None,
     })
 }
@@ -215,22 +263,6 @@ fn array_of<T>(items: &[T], value: impl Fn(&T) -> f64) -> f64 {
         .map(|item| scope.root_nanbox(value(item)))
         .collect();
     headers::array(&items)
-}
-
-/// The callbacks to run for `event`, without the `once` ones from now on.
-pub(super) fn take(handle: i64, event: &str) -> Vec<i64> {
-    let scope = TransientRootScope::enter();
-    let listeners = scope.root_addrs(&listeners_of(handle, event));
-    let targets: Vec<_> = listeners
-        .iter()
-        .map(|listener| scope.root_addr(original(listener.get())))
-        .collect();
-    for listener in &listeners {
-        if request::once_target(listener.get()).is_some() {
-            remove(handle, event, listener.get());
-        }
-    }
-    targets.iter().map(|target| target.get()).collect()
 }
 
 /// `emit()` by the program: a throw reaches it.

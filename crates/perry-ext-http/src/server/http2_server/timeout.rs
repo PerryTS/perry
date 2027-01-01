@@ -51,5 +51,5 @@ pub(crate) fn ended(handle: i64) {
             return perry_ext_net::native_transport::uncaught(error);
         }
     }
-    emit(this, &emitter::take(handle, "timeout"), || []);
+    emit(this, &emitter::listeners_of(handle, "timeout"), || []);
 }

@@ -921,7 +921,7 @@ mod tests {
             response.listeners = listener_map("finish", root);
             let mut session = http2_server::test_client_session(0);
             session.owner_agent = owner;
-            session.close_callbacks.push(root);
+            session.listeners = listener_map("close", root);
             let stream = http2_server::register_turnloop_stream_handle(0, 0, 0);
             let record = perry_ffi::get_handle_mut::<http2_server::Http2StreamHandle>(stream);
             let record = record.expect("stream");
@@ -978,7 +978,7 @@ mod tests {
                 get_handle::<Http2SecureServer>(http2).unwrap().handler,
                 get_handle::<IncomingMessage>(incoming).unwrap().listeners["data"][0],
                 get_handle::<ServerResponse>(response).unwrap().listeners["finish"][0],
-                session_record.close_callbacks[0],
+                session_record.listeners["close"][0],
                 stream_record.listeners["data"][0],
                 queued[0],
             ] {

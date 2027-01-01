@@ -335,12 +335,12 @@ pub(crate) fn on_data(conn: &mut H2Conn, h2_id: u32, bytes: Vec<u8>, end_stream:
     if is_server {
         conn.budget.memory.hold(len);
     }
-    if is_server && !conn.budget.memory.takes_data(window) {
-        conn.streams[i].kept += len;
-        // Less of the window is left, so what is due may be half of it now.
-        super::window::give_back(conn, 0, 0);
-    } else {
-        super::window::release_connection(conn, h2_id, len);
+    if super::window::is_ours(conn, h2_id, len) {
+        if is_server && !conn.budget.memory.takes_data(window) {
+            super::window::keep(conn, i, len);
+        } else {
+            super::window::give_back(conn, 0, len);
+        }
     }
     let stream = &conn.streams[i];
     if !stream.handed_out {
@@ -565,7 +565,7 @@ fn was_read(conn: &mut H2Conn, i: usize, n: u32) {
     };
     for i in all {
         let kept = std::mem::take(&mut conn.streams[i].kept);
-        super::window::release_connection(conn, conn.streams[i].h2_id, kept);
+        super::window::give_back(conn, 0, kept);
     }
 }
 
@@ -630,12 +630,11 @@ pub(crate) fn on_goaway(conn: &mut H2Conn, last_stream: u32, code: u32, opaque: 
 }
 
 pub(crate) fn on_ping(conn: &mut H2Conn, ack: bool, data: [u8; 8]) {
+    let session = conn.session_handle;
     if !ack {
         // The core already queued the echo.
-        return;
-    }
-    let session = conn.session_handle;
-    if session != 0 {
+        crate::server::http2_server::queue_turnloop_ping(session, data);
+    } else if session != 0 {
         crate::server::http2_server::complete_turnloop_ping(session, data);
     }
 }

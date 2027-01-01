@@ -79,11 +79,12 @@ pub(crate) use session::{
 pub(crate) use turnloop_glue::{
     announce_session, bind_turnloop_client_port, bind_turnloop_session, codec_error,
     complete_turnloop_ping, complete_turnloop_settings, detach_turnloop_session, error_of_session,
-    fail_server_session, mark_turnloop_client_connected, mark_turnloop_session_closed,
-    mark_turnloop_session_ended, mark_turnloop_settings_acked, mark_turnloop_stream_closed,
-    nghttp_error, queue_turnloop_goaway, queue_turnloop_identity, queue_turnloop_protocol_error,
-    queue_turnloop_remote_settings, queue_turnloop_session_blocked, queue_turnloop_session_error,
-    queue_turnloop_session_tls_error, queue_turnloop_stream_error, queue_turnloop_stream_reset,
+    fail_server_session, fail_socket_session, mark_turnloop_client_connected,
+    mark_turnloop_session_closed, mark_turnloop_session_ended, mark_turnloop_settings_acked,
+    mark_turnloop_stream_closed, nghttp_error, queue_turnloop_goaway, queue_turnloop_identity,
+    queue_turnloop_ping, queue_turnloop_protocol_error, queue_turnloop_remote_settings,
+    queue_turnloop_session_blocked, queue_turnloop_session_error, queue_turnloop_session_tls_error,
+    queue_turnloop_stream_error, queue_turnloop_stream_reset, refuse_turnloop_session,
     register_turnloop_server_session, register_turnloop_stream_handle,
     release_turnloop_session_socket, server_has_stream_listener, socket_of_session,
     turnloop_conn_of_session, turnloop_target_of_stream,
@@ -205,9 +206,8 @@ pub struct Http2SessionHandle {
     pub authority: String,
     pub local_settings: Http2SettingsState,
     pub remote_settings: Http2SettingsState,
-    pub local_window_size: i64,
     pub listeners: HashMap<String, Vec<i64>>,
-    pub close_callbacks: Vec<i64>,
+    pub(crate) max_listeners: f64,
     /// `'close'` has been emitted; a session emits it once.
     pub close_emitted: bool,
     /// The PINGs still awaiting acknowledgement, oldest first: when each was
@@ -271,6 +271,7 @@ pub struct Http2StreamHandle {
     /// The array of what `additionalHeaders()` sent, or `undefined`.
     pub(crate) sent_info_headers: f64,
     pub listeners: HashMap<String, Vec<i64>>,
+    pub(crate) max_listeners: f64,
     /// The messages the stream reads from and writes to.
     pub(crate) exchange: Option<StreamExchange>,
     /// `closed` and `destroyed` follow from it.
@@ -358,6 +359,11 @@ pub(crate) enum Http2PendingEvent {
         callback: i64,
         settings: Http2SettingsState,
         duration: f64,
+    },
+    /// The peer sent a PING, which the core answered.
+    SessionPing {
+        session_handle: i64,
+        payload: [u8; 8],
     },
     SessionPingCallback {
         session_handle: i64,
@@ -475,16 +481,19 @@ pub(crate) fn settings_value(settings: &Http2SettingsState) -> f64 {
 }
 
 pub(crate) fn session_state_value(handle: i64, session: &Http2SessionHandle) -> f64 {
-    let (last_own, last_peer) = turnloop_conn_of_session(handle)
+    use super::turnloop_h2::{conn, window};
+    let (last_own, last_peer, window) = turnloop_conn_of_session(handle)
         .and_then(|conn| {
-            super::turnloop_h2::conn::peek(conn, |conn| (conn.last_own, conn.last_peer))
+            conn::peek(conn, |conn| {
+                (conn.last_own, conn.last_peer, window::state(conn))
+            })
         })
         .unwrap_or_default();
     let first = if session.session_type == 1 { 1 } else { 2 };
     let next = if last_own == 0 { first } else { last_own + 2 };
     let json = format!(
-        "{{\"localWindowSize\":{},\"effectiveLocalWindowSize\":{},\"nextStreamID\":{},\"lastProcStreamID\":{},\"remoteWindowSize\":65535,\"outboundQueueSize\":0,\"deflateDynamicTableSize\":0,\"inflateDynamicTableSize\":0}}",
-        session.local_window_size, session.local_window_size, next, last_peer
+        "{{\"effectiveLocalWindowSize\":{},\"effectiveRecvDataLength\":{},\"nextStreamID\":{},\"localWindowSize\":{},\"lastProcStreamID\":{},\"remoteWindowSize\":65535,\"outboundQueueSize\":0,\"deflateDynamicTableSize\":0,\"inflateDynamicTableSize\":0}}",
+        window.size, window.received, next, window.left, last_peer
     );
     let text = alloc_string(&json);
     unsafe { f64::from_bits(js_json_parse(text.as_raw())) }

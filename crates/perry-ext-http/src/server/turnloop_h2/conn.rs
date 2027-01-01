@@ -74,7 +74,7 @@ use turnloop_http::http2::{self, Event, HeadersKind, Role};
 use crate::server::http2_server::{Http2PendingEvent, origin_frames, push_h2_event};
 use crate::server::http2_session_settings::Http2SettingsState;
 
-use super::budget::{PeerBudget, WaitingAcks};
+use super::budget::{PeerBudget, SettingsEntries, WaitingAcks};
 use super::stream::{self, H2Stream};
 use super::target::Target;
 use super::window;
@@ -215,6 +215,15 @@ pub(crate) struct ClientTls {
     pub(crate) custom_identity: bool,
 }
 
+/// What the options of `http2.connect()` decide.
+#[derive(Default)]
+pub(crate) struct ClientOptions {
+    pub(crate) tls: Option<ClientTls>,
+    pub(crate) settings: Http2SettingsState,
+    pub(crate) refusal: Option<(String, perry_ffi::ErrorKind)>,
+    pub(crate) entries: SettingsEntries,
+}
+
 pub(crate) struct H2Conn {
     /// A phase-C client transport id; zero for a Socket-owned server codec.
     pub(crate) id: i64,
@@ -300,6 +309,10 @@ pub(crate) struct H2Conn {
     /// finished connecting puts it on the wire **before the client preface**,
     /// and the peer answers a connection error.
     pub(crate) pending_controls: Vec<PendingControl>,
+    /// The bytes of HTTP/2 that a client got and sent.
+    pub(crate) traffic: [u64; 2],
+    /// Why the settings of a client are refused once it is connected.
+    pub(crate) refusal: Option<(String, perry_ffi::ErrorKind)>,
     /// What the peer of a server may still take.
     pub(crate) budget: PeerBudget,
     pub(crate) acks: WaitingAcks,
@@ -643,8 +656,9 @@ pub(crate) fn connect_client(
     session_handle: i64,
     host: &str,
     port: u16,
-    tls: Option<ClientTls>,
+    options: ClientOptions,
 ) -> Option<i64> {
+    let tls = options.tls;
     let id = super::next_id();
     if id == perry_ffi::INVALID_HANDLE {
         return None;
@@ -693,7 +707,7 @@ pub(crate) fn connect_client(
         // What this connection's core will actually advertise, so
         // `clamp_to_core` in `control.rs` has something truthful to clamp a
         // later `session.settings()` against.
-        settings: advertised_settings(&Http2SettingsState::default(), Role::Client),
+        settings: advertised_settings(&options.settings, Role::Client),
         preface_done: false,
         core_settings_acked: false,
         owed_settings_acks: 0,
@@ -701,7 +715,12 @@ pub(crate) fn connect_client(
         goaway_opaque: Vec::new(),
         peer_settings: None,
         pending_controls: Vec::new(),
-        budget: PeerBudget::default(),
+        traffic: [0; 2],
+        refusal: options.refusal,
+        budget: PeerBudget {
+            entries: options.entries,
+            ..Default::default()
+        },
         acks: Default::default(),
         window: Default::default(),
         broken: None,
@@ -807,6 +826,9 @@ fn on_connect(id: i64) {
             Started::Waiting
         }
     });
+    if matches!(ready, Some(Started::Ready)) && refuse_settings(id) {
+        return;
+    }
     match ready {
         Some(Started::Ready) => {
             if tl::read_start(id).is_err() {
@@ -857,6 +879,22 @@ fn on_connect(id: i64) {
         }
         None => {}
     }
+}
+
+/// As in Node, settings that `http2.connect()` cannot send end the session once
+/// it is connected. Whether they did.
+fn refuse_settings(id: i64) -> bool {
+    let refusal = with_owned(id, |c| Some((c.session_handle, c.refusal.take()?)));
+    let Some((session, (message, kind))) = refusal.flatten() else {
+        return false;
+    };
+    cancel_requests(id, Some(&message));
+    crate::server::http2_server::refuse_turnloop_session(session, || {
+        let code = "ERR_HTTP2_INVALID_SETTING_VALUE";
+        f64::from_bits(perry_ffi::error_value_with_code(&message, code, kind).bits())
+    });
+    destroy_connection(id);
+    true
 }
 
 /// What `on_connect` decided, so the TLS install happens outside the table
@@ -963,6 +1001,9 @@ fn on_data(id: i64, bytes: &[u8]) {
 ///
 /// Returns false when the connection is no longer ours.
 fn finish_handshake(id: i64, _pending: &[u8]) -> bool {
+    if refuse_settings(id) {
+        return false;
+    }
     let alpn = peek(id, |conn| {
         conn.tls_session
             .as_ref()
@@ -1039,6 +1080,7 @@ pub(super) fn feed(id: impl Into<Target>, bytes: &[u8]) {
             return false;
         }
         conn.input.extend_from_slice(bytes);
+        conn.traffic[0] += bytes.len() as u64;
         conn.core.is_some() && !conn.destroyed
     });
     if ready == Some(true) {
@@ -1075,6 +1117,15 @@ fn prescan(conn: &mut H2Conn) -> Prescan {
                 crate::server::http2_server::complete_turnloop_settings(conn.session_handle);
                 return Prescan::Consumed;
             }
+        }
+        4 if !conn.budget.entries.take(len) => {
+            conn.input.clear();
+            conn.broken = Some((
+                11,
+                "ENHANCE_YOUR_CALM",
+                "SETTINGS: too many setting entries",
+            ));
+            return Prescan::Consumed;
         }
         4 => {
             conn.peer_settings = Some(decode_settings(&conn.input[9..9 + len]));
@@ -1113,6 +1164,10 @@ fn pump(id: impl Into<Target>) {
                 return Outcome::Gone;
             }
             if prescan(conn) == Prescan::Consumed {
+                if let Some(error) = end_broken(conn) {
+                    fatal = Some(error);
+                    break;
+                }
                 continue;
             }
             let kind = peek_frame(conn).map(|frame| frame.0);
@@ -1180,9 +1235,8 @@ fn pump(id: impl Into<Target>) {
                     apply(conn, event);
                 }
             }
-            if let Some((code, name, text)) = conn.broken {
-                super::control::write_goaway(conn, code, 0, text.as_bytes());
-                fatal = Some((name, text));
+            if let Some(error) = end_broken(conn) {
+                fatal = Some(error);
                 break;
             }
             if !progressed {
@@ -1221,6 +1275,13 @@ fn pump(id: impl Into<Target>) {
         }
         _ => {}
     }
+}
+
+/// Tell the peer of a [`Broken`] connection, whose name and text this returns.
+fn end_broken(conn: &mut H2Conn) -> Option<(&'static str, &'static str)> {
+    let (code, name, text) = conn.broken?;
+    super::control::write_goaway(conn, code, 0, text.as_bytes());
+    Some((name, text))
 }
 
 pub(super) const RST_STREAM_LEN: usize = 13;
@@ -1429,6 +1490,7 @@ pub(crate) fn flush(conn: &mut H2Conn) {
         return;
     }
     let bytes = joined(std::mem::take(&mut conn.wire));
+    conn.traffic[1] += bytes.len() as u64;
     let written = if conn.secure {
         client_tls_write(conn, &bytes).is_ok()
     } else {
@@ -1934,6 +1996,8 @@ mod prescan_tests {
             goaway_opaque: Vec::new(),
             peer_settings: None,
             pending_controls: Vec::new(),
+            traffic: [0; 2],
+            refusal: None,
             budget: PeerBudget::default(),
             acks: Default::default(),
             window: Default::default(),

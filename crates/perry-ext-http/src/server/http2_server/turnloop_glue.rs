@@ -45,9 +45,8 @@ pub(crate) fn register_turnloop_server_session(
         authority: String::new(),
         local_settings,
         remote_settings: Http2SettingsState::default(),
-        local_window_size: 65_535,
         listeners: HashMap::new(),
-        close_callbacks: Vec::new(),
+        max_listeners: 10.0,
         close_emitted: false,
         ping_sent: Default::default(),
         settings_sent: Default::default(),
@@ -65,15 +64,15 @@ pub(crate) fn register_turnloop_server_session(
     session_handle
 }
 
-/// Queues the server's `'session'`: at once in plaintext, and with TLS when the
-/// handshake is done and its client taken.
+/// Queues the server's `'session'` and `'secureConnection'`: at once in
+/// plaintext, and with TLS when the handshake is done and its client taken.
 pub(crate) fn announce_session(server_handle: i64, session_handle: i64) {
-    let has_session_listener = get_handle::<Http2SecureServer>(server_handle)
-        .map(|server| {
-            crate::server::http_server::server_has_event_listener(&server.base, "session")
-        })
-        .unwrap_or(false);
-    if has_session_listener {
+    use crate::server::http_server::server_has_event_listener;
+    let is_heard = get_handle::<Http2SecureServer>(server_handle).is_some_and(|server| {
+        server_has_event_listener(&server.base, "session")
+            || !server.plaintext && server_has_event_listener(&server.base, "secureConnection")
+    });
+    if is_heard {
         push_h2_event(Http2PendingEvent::Session {
             server_handle,
             session_handle,
@@ -209,6 +208,16 @@ pub(crate) fn fail_server_session(session_handle: i64, error: impl FnOnce() -> f
     push_h2_event(Http2PendingEvent::SessionFailed { session_handle });
 }
 
+/// The socket of a server session has an error that did not come from the
+/// transport: as in Node, that destroys the session at once.
+pub(crate) fn fail_socket_session(session_handle: i64, error: f64) {
+    let is_open = get_handle::<Http2SessionHandle>(session_handle).is_some_and(|it| !it.destroyed);
+    if is_open {
+        fail_server_session(session_handle, || error);
+        super::session::destroy_streams(session_handle, Some(error), Some(2), true);
+    }
+}
+
 /// What the socket of a failed session is destroyed with.
 pub(crate) fn error_of_session(session_handle: i64) -> Option<f64> {
     let error = get_handle::<Http2SessionHandle>(session_handle)?.destroy_error;
@@ -315,11 +324,15 @@ pub(crate) fn queue_turnloop_identity(
 
 /// The peer broke the protocol: Node's `NghttpError`.
 pub(crate) fn queue_turnloop_protocol_error(session_handle: i64, code: &str) {
-    if session_handle == 0 {
-        return;
+    if session_handle != 0 {
+        refuse_turnloop_session(session_handle, || super::codec_error(code));
     }
+}
+
+/// A client session ends with the error of `reason`.
+pub(crate) fn refuse_turnloop_session(session_handle: i64, reason: impl FnOnce() -> f64) {
     mark_failed(session_handle);
-    let reason = super::codec_error(code);
+    let reason = reason();
     push_h2_event(Http2PendingEvent::ClientRefused {
         session_handle,
         reason,
@@ -376,6 +389,7 @@ pub(super) fn register_stream(session_handle: i64, peer: Option<(i64, i64)>) -> 
         sent_trailers: f64::from_bits(TAG_UNDEFINED),
         sent_info_headers: f64::from_bits(TAG_UNDEFINED),
         listeners: HashMap::new(),
+        max_listeners: 10.0,
         turnloop_conn: conn_id,
         exchange: None,
         state: Some(if client {
@@ -468,6 +482,16 @@ pub(crate) fn complete_turnloop_ping(session_handle: i64, data: [u8; 8]) {
         payload: data.to_vec(),
         duration: sent.elapsed().as_secs_f64() * 1000.0,
     });
+}
+
+/// The peer sent a PING. Nothing waits for a program that does not listen.
+pub(crate) fn queue_turnloop_ping(session_handle: i64, payload: [u8; 8]) {
+    if !emitter::listeners_of(session_handle, "ping").is_empty() {
+        push_h2_event(Http2PendingEvent::SessionPing {
+            session_handle,
+            payload,
+        });
+    }
 }
 
 /// The peer acknowledged the SETTINGS the core sent at construction.
