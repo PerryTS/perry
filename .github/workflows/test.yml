@@ -1819,7 +1819,7 @@ jobs:
           echo "::group::cargo test -p perry (integration shard $SHARD/$TOTAL_SHARDS)"
           # Cargo prints `Running tests/<target>.rs` before each binary, making
           # the currently executing integration suite explicit in live logs.
-          cargo test -p perry "${test_args[@]}"
+          cargo test --no-fail-fast -p perry "${test_args[@]}"
           echo "::endgroup::"
 
   # ---------------------------------------------------------------------------

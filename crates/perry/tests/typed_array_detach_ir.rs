@@ -11,12 +11,12 @@
 //!
 //! - The checked tier of a computed-length local passed to a function that
 //!   reads `.buffer` (and so can detach it, inside the loop) carries no
-//!   invariant length load and no checked access trusting the construction:
+//!   invariant length load and no data address taken before the loop:
 //!   the loop contains the exposing call, so the whole loop, back edge
 //!   included, runs untrusted (the bound is not a literal, so the loop is not
 //!   unrolled into straight-line code whose first read precedes the call);
 //!   its sealed twin, passed to a function that only indexes it, keeps a
-//!   native view with the invariant length load (the witness that the
+//!   native view whose address is taken once (the witness that the
 //!   assertion is not vacuous).
 //! - A literal-length module array whose `.buffer` is observed takes no
 //!   `$spec_ta*` clone; its sealed twin does.
@@ -144,12 +144,8 @@ fn count(body: &str, needle: &str) -> usize {
     body.matches(needle).count()
 }
 
-/// Checked element reads: one `pview.get.oob` block each.
-fn checked_reads(body: &str) -> usize {
-    body.lines()
-        .filter(|l| l.starts_with("pview.get.oob."))
-        .count()
-}
+/// The data address of an array computed once, before the loop that reads it.
+const RESOLVED_ONCE: &str = "; ta.resolve";
 
 #[test]
 fn a_detachable_array_has_no_invariant_length_across_the_call() {
@@ -159,9 +155,9 @@ fn a_detachable_array_has_no_invariant_length_across_the_call() {
     let exposed = function_body(&ir, "perry_fn_checked_ts__exposed")
         .unwrap_or_else(|| panic!("no exposed function in:\n{ir}"));
     // Witness: the sealed twin of the same shape is a trusted native view,
-    // whose length is an invariant load and whose reads call no runtime.
+    // whose address is taken once and whose reads call no runtime.
     assert!(
-        count(sealed, "!invariant.load") > 0 && count(sealed, "@js_typed_array_get") == 0,
+        count(sealed, RESOLVED_ONCE) > 0 && count(sealed, "@js_typed_array_get") == 0,
         "sealed twin lost its native view:\n{sealed}"
     );
     // `kill(a)` can detach `a` between two iterations: no invariant length,
@@ -172,9 +168,9 @@ fn a_detachable_array_has_no_invariant_length_across_the_call() {
         "invariant load in a function whose call can detach the array:\n{exposed}"
     );
     assert_eq!(
-        checked_reads(exposed),
+        count(exposed, RESOLVED_ONCE),
         0,
-        "checked tier trusts a detachable array:\n{exposed}"
+        "the reads trust the address of a detachable array:\n{exposed}"
     );
 }
 

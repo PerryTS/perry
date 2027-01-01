@@ -127,11 +127,14 @@ fn check_counter(disabled: bool) {
 
 /// The function `name` in `ir` (its body up to the closing brace).
 fn function<'a>(ir: &'a str, file: &str, name: &str) -> &'a str {
-    let symbol = format!("double @perry_fn_{file}_ts__{name}(");
-    let function = ir
-        .split("\ndefine ")
-        .find(|f| f.starts_with(&symbol))
-        .unwrap_or_else(|| panic!("missing function {symbol}"));
+    // The public symbol of a function with a signature entry only calls that.
+    let defined = |symbol: String| {
+        ir.split("\ndefine ")
+            .find(|f| f.lines().next().is_some_and(|l| l.contains(&symbol)))
+    };
+    let function = defined(format!("@perry_fn_{file}_ts__{name}$sig("))
+        .or_else(|| defined(format!("@perry_fn_{file}_ts__{name}(")))
+        .unwrap_or_else(|| panic!("missing function {name}"));
     function.split("\n}").next().unwrap()
 }
 

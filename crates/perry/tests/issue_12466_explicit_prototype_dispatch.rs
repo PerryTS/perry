@@ -155,17 +155,17 @@ fn instance_explicit_prototype_method_and_shape_miss_ir() {
     let binary = compile(dir.path(), GAP);
     assert_eq!(run(&binary), "104\n");
     let ir = read_ir(&dir.path().join(".perry-trace/llvm"));
-    // The program relinks a prototype (`Object.setPrototypeOf`), so the
-    // prototype-write census proves no method constant (object model step 3):
-    // the class tower keeps no compiled case and every receiver, the
-    // re-parented one included, takes the generic method site.
+    // The program relinks a prototype (`Object.setPrototypeOf`), so a compiled
+    // case holds only for a receiver whose class chain was not written: the
+    // site proves the chain's holders before the switch, and every other
+    // receiver, the re-parented one included, takes the generic method site.
     let call_at = ir
         .split("\ndefine ")
         .find(|f| f.contains("callAt") && f.contains("idispatch.generic"))
         .expect("fixture must emit the class-dispatch site");
     assert!(
-        !call_at.contains("pconst.case"),
-        "a relinking program has no prototype constants: {call_at}"
+        !call_at.contains("pconst.case") || call_at.contains("holder.word"),
+        "a compiled case of a relinking program must prove its holders: {call_at}"
     );
     assert!(
         !call_at.contains("certify") && !call_at.contains("@PERRY_PROTO_VALIDITY"),

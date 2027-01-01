@@ -123,7 +123,7 @@ fn prototype_patches_keep_lookup_first_dispatch() {
     ));
     assert_eq!(
         stdout,
-        "prototype lock locked;arg; 1\ncustom prototype custom:6; 0\n"
+        include_str!("../../../tests/parity/expected/language/class/class-field-push-proto.txt")
     );
     assert!(
         !ir.contains("fieldpush.header"),

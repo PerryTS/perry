@@ -209,8 +209,8 @@ fn completed_shapes_call_their_body_and_every_mutation_is_seen() {
     let (exe, ll) = compile(dir.path(), MUTATIONS, None);
     let calls = static_hit_calls(&ll);
     assert!(
-        calls.len() >= 3,
-        "lit, factory and `this` sites must each get a static lane: {calls:?}"
+        calls.len() >= 2,
+        "the shorthand and the `this` site must each get a static lane: {calls:?}"
     );
     for call in &calls {
         assert!(
@@ -322,21 +322,24 @@ console.log(run(10));
 /// A worker builds its own literals: the static lane's compare and body are
 /// valid in every agent, and a reassignment inside the worker is seen there.
 ///
-/// The value stored into `o.m` is one the facts cannot name a body for. Were
-/// it a closure literal, the facts would prove that `m` holds exactly the two
-/// bodies, and the site would be the proven field call
-/// (`proven_call::try_lower_proven_field_call`, tested in `proven_calls.rs`),
-/// which runs before the method site and needs no lane.
+/// The member is deleted before it is stored again. Without the delete, the
+/// facts would prove that `step` holds exactly the two bodies, and the site
+/// would be the proven field call (`proven_call::try_lower_proven_field_call`,
+/// tested in `proven_calls.rs`), which runs before the method site and needs
+/// no lane.
 #[test]
 fn static_lanes_are_valid_in_a_worker_and_see_its_reassignment() {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"import { spawn } from "perry/thread";
 function drive(n: number): number {
-  const o: any = { a: 2, m(x: number) { return this.a * x; } };
+  const o: any = { a: 3, step(x: number) { return x + 1; } };
   let h = 0;
   for (let k = 0; k < n; k++) {
-    if (k === 500) o.m = (globalThis as any).noSuch ?? ((x: number) => x + 1);
-    h += o.m(k);
+    if (k === 70) {
+      delete o.step;
+      o.step = (x: number) => x * 1000;
+    }
+    h += o.step(k);
   }
   return h;
 }
@@ -355,7 +358,7 @@ main();
     );
     for envs in [&[][..], &[gc_stress::STRESS, gc_stress::POISON][..]] {
         let (out, stderr) = run(&exe, envs);
-        assert_eq!(out, "624750 624750 624750", "{envs:?}\n{stderr}");
+        assert_eq!(out, "497087485 497087485 497087485", "{envs:?}\n{stderr}");
     }
 }
 

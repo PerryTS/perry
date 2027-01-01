@@ -110,7 +110,7 @@ fn build_and_run(file: &str) -> Built {
         .output()
         .expect("run Node oracle");
     assert_success("Node oracle", &node);
-    let stem = file.trim_end_matches(".ts").replace('.', "_");
+    let stem = file.trim_end_matches(".ts").replace(['.', '-'], "_");
     let ir = std::fs::read_to_string(dir.path().join(format!(".perry-trace/llvm/{stem}_ts.ll")))
         .or_else(|_| {
             std::fs::read_to_string(dir.path().join(format!(".perry-trace/llvm/{stem}.ll")))
@@ -144,7 +144,7 @@ fn definition<'a>(ir: &'a str, class: &str, method: &str) -> &'a str {
 
 #[test]
 fn facts_closed_targets_enter_the_early_inliner() {
-    let built = build_and_run("language/class/cls5-closed-target-inline.ts");
+    let built = build_and_run("cls5-closed-target-inline.ts");
     assert_eq!(built.perry_stdout, built.node_stdout);
     // The closed site calls `scaled`'s signature entry, the body it inlines.
     let line = definition(&built.ir, "Shape", "scaled$sig");
@@ -183,7 +183,7 @@ fn facts_closed_targets_enter_the_early_inliner() {
 
 #[test]
 fn an_unproven_site_admits_nothing_and_mutation_stays_correct() {
-    let built = build_and_run("language/class/cls5-closed-target-mutation.ts");
+    let built = build_and_run("cls5-closed-target-mutation.ts");
     assert_eq!(built.perry_stdout, built.node_stdout);
     // The program rewrites `twice` and `show` on the prototype, shadows `show`
     // on an instance and adds subclasses late: no site of theirs is proven.
@@ -201,7 +201,9 @@ fn an_unproven_site_admits_nothing_and_mutation_stays_correct() {
     }
     // No `describe` is ever written, so the facts close the last loop's
     // site over `Shape.describe` and `Tagged.describe`: the proof, not the
-    // name, admits them (where inline chains name their frames).
+    // name, admits them (where inline chains name their frames). The loop's
+    // bound is `mixed.length`: with a literal one it is unrolled into reads
+    // that may be out of bounds, whose `undefined` no set of classes covers.
     for (class, method) in [("Shape", "describe"), ("Tagged", "describe")] {
         let line = definition(&built.ir, class, method);
         assert_eq!(
