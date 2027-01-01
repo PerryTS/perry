@@ -692,6 +692,29 @@ pub extern "C" fn js_dyn_index_set(obj: f64, index: f64, value: f64) -> f64 {
     js_dyn_index_set_strict(obj, index, value, 0)
 }
 
+/// Whether a string key can be an array index: every one starts with a digit.
+/// An empty text is none either, but is left to the complete store.
+#[inline(always)]
+fn may_be_index_text(key: u64) -> bool {
+    let first = if crate::value::is_heap_string_bits(key) {
+        let s = (key & POINTER_MASK) as *const crate::StringHeader;
+        // SAFETY: a heap string word names a live flat string.
+        unsafe {
+            if s.is_null() || (*s).byte_len == 0 {
+                return true;
+            }
+            *crate::string::string_data(s)
+        }
+    } else {
+        let (len, data) = crate::value::short_string_parts(key);
+        if len == 0 {
+            return true;
+        }
+        data as u8
+    };
+    first.is_ascii_digit()
+}
+
 crate::cteval!(pure);
 /// Strictness-aware entry point for generated computed assignments. Keep the
 /// three-argument export above for runtime callers that intentionally retain
@@ -711,6 +734,24 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
     if let Some(result) = crate::object::host_mutation::assign(obj, index, value, obj, strict != 0)
     {
         return result;
+    }
+    // `o[name] = v` on an ordinary object: the store that a typed receiver's
+    // site calls. The questions below are for other receivers and for index
+    // texts: an index store into `Object.prototype` is refused there.
+    if crate::value::is_string_bits(index.to_bits())
+        && let Some(header) = crate::value::addr_class::pointer_value_header(bits)
+        && header.obj_type == crate::gc::GC_TYPE_OBJECT
+        && !may_be_index_text(index.to_bits())
+    {
+        return unsafe {
+            crate::object::property_ops::put_value::js_put_value_set_dynamic(
+                crate::object::shapes::ordinary_dir_addr(),
+                obj,
+                index,
+                value,
+                strict,
+            )
+        };
     }
     let bits = obj.to_bits();
     let jsval = JSValue::from_bits(bits);
