@@ -585,6 +585,10 @@ pub fn lower_module_full_with_class_ids(
         assign_class_fields,
         browser_code_type,
     } = options;
+    let extension = std::path::Path::new(source_file_path).extension();
+    if !extension.is_some_and(|ext| ["js", "mjs", "cjs", "jsx"].iter().any(|js| ext == *js)) {
+        crate::ir::erase_current_module_types(ast_module);
+    }
     let native_mode = crate::native_mode::check_module(ast_module, source_file_path)?;
     let _destruct_names = crate::lower_patterns::DestructNumbering::begin();
     crate::patched_builtins::begin_direct_calls(source_file_path);

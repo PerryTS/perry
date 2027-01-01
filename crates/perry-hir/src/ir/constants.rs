@@ -349,6 +349,16 @@ pub fn set_current_module_source(src: String) {
     });
 }
 
+/// Leaves the types of `module`, the parse of the installed source, out of the
+/// texts that functions and classes retain.
+pub(crate) fn erase_current_module_types(module: &swc_ecma_ast::Module) {
+    CURRENT_MODULE_SOURCE.with(|c| {
+        if let Some(source) = c.borrow_mut().as_mut() {
+            source.erase_types(module);
+        }
+    });
+}
+
 /// #503: clear the source-text thread-local.
 pub fn clear_current_module_source() {
     CURRENT_MODULE_SOURCE.with(|c| *c.borrow_mut() = None);
@@ -402,6 +412,7 @@ pub fn current_module_source_slice(lo: u32, hi: u32) -> Option<String> {
 }
 
 /// A retained source range that stays valid after lowering clears its buffer.
+/// A modifier, type parameter or cast that was erased at an end is no part of it.
 pub fn current_module_source_range(lo: u32, hi: u32) -> Option<super::SourceText> {
     CURRENT_MODULE_SOURCE.with(|cell| {
         let borrowed = cell.borrow();
@@ -410,6 +421,10 @@ pub fn current_module_source_range(lo: u32, hi: u32) -> Option<super::SourceText
         let start = lo.saturating_sub(1) as usize;
         let end = hi.saturating_sub(1) as usize;
         if start <= end && end <= src.len() {
+            let text = src.shared_source().get(start..end)?;
+            let blank = |c: char| c.is_whitespace() || matches!(c, ';' | '\u{feff}');
+            let start = end - text.trim_start_matches(blank).len();
+            let end = start + text.trim_matches(blank).len();
             super::SourceText::shared(std::sync::Arc::clone(src.shared_source()), start..end)
         } else {
             None

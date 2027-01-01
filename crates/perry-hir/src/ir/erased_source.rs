@@ -1,0 +1,486 @@
+//! The text of a TypeScript module without its types: the source that
+//! `Function.prototype.toString` slices (ECMA-262 20.2.3.5).
+//!
+//! Types become blanks of the same length in bytes and in UTF-16 units, as
+//! Node's type stripping leaves them, so every span still names its text.
+//! Syntax with a meaning at run time (an enum, a parameter property) stays.
+
+use swc_common::{BytePos, Span, Spanned};
+use swc_ecma_ast as ast;
+use swc_ecma_visit::{Visit, VisitWith};
+
+/// The erased text, or `None` for a module that has no types.
+pub(super) fn erased(source: &str, module: &ast::Module) -> Option<String> {
+    let mut eraser = Eraser {
+        source: source.as_bytes(),
+        blanks: Vec::new(),
+        written: Vec::new(),
+    };
+    module.visit_with(&mut eraser);
+    let Eraser {
+        blanks, written, ..
+    } = eraser;
+    if blanks.is_empty() {
+        return None;
+    }
+    let mut text = source.as_bytes().to_vec();
+    for (start, end) in blanks {
+        let Some(old) = source.get(start..end) else {
+            continue;
+        };
+        for (at, c) in old.char_indices() {
+            let blank = match c {
+                '\n' | '\r' | '\u{2028}' | '\u{2029}' => continue,
+                _ => match c.len_utf8() {
+                    1 => " ",
+                    2 => "\u{a0}",
+                    3 => "\u{2002}",
+                    _ => " \u{feff}",
+                },
+            };
+            text[start + at..start + at + blank.len()].copy_from_slice(blank.as_bytes());
+        }
+    }
+    for (at, byte) in written {
+        if text[at] == b' ' {
+            text[at] = byte;
+        }
+    }
+    String::from_utf8(text).ok()
+}
+
+/// The words before the name of a class member that TypeScript erases.
+const MODIFIERS: [&[u8]; 7] = [
+    b"public",
+    b"private",
+    b"protected",
+    b"readonly",
+    b"override",
+    b"abstract",
+    b"declare",
+];
+
+struct Eraser<'s> {
+    source: &'s [u8],
+    /// Byte ranges that become blanks.
+    blanks: Vec<(usize, usize)>,
+    /// Bytes that take the place of a blank.
+    written: Vec<(usize, u8)>,
+}
+
+/// The 0-based offset of a span end. A made node has no place in the text.
+fn offset(at: BytePos) -> Option<usize> {
+    (at.0 as usize).checked_sub(1)
+}
+
+impl Eraser<'_> {
+    fn blank(&mut self, start: usize, end: usize) {
+        if start < end && end <= self.source.len() {
+            self.blanks.push((start, end));
+        }
+    }
+
+    fn blank_span(&mut self, span: Span) {
+        if let (Some(start), Some(end)) = (offset(span.lo), offset(span.hi)) {
+            self.blank(start, end);
+        }
+    }
+
+    /// The first offset from `at` on that is neither a space nor a comment.
+    fn token(&self, mut at: usize) -> usize {
+        loop {
+            let rest = self.source.get(at..).unwrap_or_default();
+            at += match rest {
+                [b'/', b'/', ..] => rest.iter().position(|b| *b == b'\n').unwrap_or(rest.len()),
+                [b'/', b'*', ..] => rest
+                    .windows(2)
+                    .skip(2)
+                    .position(|pair| pair == b"*/")
+                    .map_or(rest.len(), |end| end + 4),
+                [b, ..] if b.is_ascii_whitespace() => 1,
+                _ => return at,
+            };
+        }
+    }
+
+    /// Blanks the `?` or `!` that stands after the name that ends at `end`.
+    fn mark_after(&mut self, end: BytePos) {
+        let Some(at) = offset(end).map(|end| self.token(end)) else {
+            return;
+        };
+        if matches!(self.source.get(at), Some(b'?' | b'!')) {
+            self.blank(at, at + 1);
+        }
+    }
+
+    /// Where a line that starts with the next token would continue the one
+    /// that ends before `start`, a `;` keeps them apart.
+    fn keep_apart(&mut self, start: usize, next: usize) {
+        let before = self.source[..start].trim_ascii_end().last();
+        if !matches!(before, None | Some(b';' | b'{' | b'}'))
+            && self
+                .source
+                .get(next)
+                .is_some_and(|byte| b"([`+-/*".contains(byte))
+        {
+            self.written.push((start, b';'));
+        }
+    }
+
+    /// A statement or class member that is only a type.
+    fn erase_whole(&mut self, span: Span) {
+        let (Some(start), Some(end)) = (offset(span.lo), offset(span.hi)) else {
+            return;
+        };
+        self.blank(start, end);
+        self.keep_apart(start, self.token(end));
+    }
+
+    /// ` as T` or ` satisfies T` after an expression.
+    fn erase_cast(&mut self, expr: Span, whole: Span) {
+        let (Some(start), Some(end)) = (offset(expr.hi), offset(whole.hi)) else {
+            return;
+        };
+        self.blank(start, end);
+        let next = self.token(end);
+        let gap = self.source.get(end..next).unwrap_or_default();
+        if gap.contains(&b'\n') && matches!(self.source.get(next), Some(b'(' | b'[' | b'`')) {
+            self.written.push((self.token(start), b';'));
+        }
+    }
+
+    /// The modifiers between the start of a class member and its name.
+    /// A `;` takes the place of the first where the line before could go on into
+    /// the member: the name is computed or the method is a generator.
+    fn modifiers(&mut self, node: &ast::ClassMember, decorators: &[ast::Decorator], key: Span) {
+        let member = node.span();
+        let start = decorators.last().map_or(member.lo, |last| last.span.hi);
+        let (Some(start), Some(key)) = (offset(start), offset(key.lo)) else {
+            return;
+        };
+        let mut first = None;
+        let mut at = self.token(start);
+        while at < key {
+            let rest = &self.source[at..];
+            let letters = rest.iter().take_while(|byte| byte.is_ascii_alphabetic());
+            let length = letters.count();
+            if MODIFIERS.contains(&&rest[..length]) {
+                self.blank(at, at + length);
+                first.get_or_insert(at);
+            }
+            at = self.token(at + length.max(1));
+        }
+        use ast::ClassMember as M;
+        let (is_static, generator) = match node {
+            M::Method(member) => (member.is_static, member.function.is_generator),
+            M::PrivateMethod(member) => (member.is_static, member.function.is_generator),
+            M::ClassProp(member) => (member.is_static, false),
+            _ => (false, false),
+        };
+        let open = !is_static && (generator || self.source.get(key) == Some(&b'['));
+        if let Some(first) = first.filter(|_| open) {
+            self.written.push((first, b';'));
+        }
+    }
+
+    /// The `?` between an object or array pattern and its type.
+    fn pattern_mark(&mut self, optional: bool, span: Span, ty: Option<&ast::TsTypeAnn>) {
+        let end = ty.map_or(span.hi, |ty| ty.span.lo);
+        if let (true, Some(end)) = (optional, offset(end)) {
+            self.word_before(end, b"?");
+        }
+    }
+
+    /// Blanks `word` where it is what stands before `end`.
+    fn word_before(&mut self, end: usize, word: &[u8]) -> Option<usize> {
+        let before = self.source.get(..end)?.trim_ascii_end();
+        let start = before.strip_suffix(word)?.len();
+        self.blank(start, start + word.len());
+        Some(start)
+    }
+}
+
+/// Where a name ends: the span of a binding can reach over its type.
+fn name_end(name: &ast::Ident) -> BytePos {
+    name.span
+        .hi
+        .min(name.span.lo + BytePos(name.sym.len() as u32))
+}
+
+impl Visit for Eraser<'_> {
+    fn visit_ts_type_ann(&mut self, node: &ast::TsTypeAnn) {
+        self.blank_span(node.span);
+    }
+
+    fn visit_ts_type_param_decl(&mut self, node: &ast::TsTypeParamDecl) {
+        self.blank_span(node.span);
+    }
+
+    fn visit_ts_type_param_instantiation(&mut self, node: &ast::TsTypeParamInstantiation) {
+        self.blank_span(node.span);
+    }
+
+    fn visit_ts_as_expr(&mut self, node: &ast::TsAsExpr) {
+        node.expr.visit_with(self);
+        self.erase_cast(node.expr.span(), node.span);
+    }
+
+    fn visit_ts_const_assertion(&mut self, node: &ast::TsConstAssertion) {
+        node.expr.visit_with(self);
+        self.erase_cast(node.expr.span(), node.span);
+    }
+
+    fn visit_ts_satisfies_expr(&mut self, node: &ast::TsSatisfiesExpr) {
+        node.expr.visit_with(self);
+        self.erase_cast(node.expr.span(), node.span);
+    }
+
+    fn visit_ts_non_null_expr(&mut self, node: &ast::TsNonNullExpr) {
+        node.expr.visit_with(self);
+        self.blank_span(Span::new(node.expr.span().hi, node.span.hi));
+    }
+
+    fn visit_ts_type_assertion(&mut self, node: &ast::TsTypeAssertion) {
+        self.blank_span(Span::new(node.span.lo, node.expr.span().lo));
+        node.expr.visit_with(self);
+    }
+
+    fn visit_binding_ident(&mut self, node: &ast::BindingIdent) {
+        if node.id.optional {
+            self.mark_after(name_end(&node.id));
+        }
+        node.type_ann.visit_with(self);
+    }
+
+    fn visit_object_pat(&mut self, node: &ast::ObjectPat) {
+        self.pattern_mark(node.optional, node.span, node.type_ann.as_deref());
+        node.visit_children_with(self);
+    }
+
+    fn visit_array_pat(&mut self, node: &ast::ArrayPat) {
+        self.pattern_mark(node.optional, node.span, node.type_ann.as_deref());
+        node.visit_children_with(self);
+    }
+
+    fn visit_var_declarator(&mut self, node: &ast::VarDeclarator) {
+        if let (true, ast::Pat::Ident(name)) = (node.definite, &node.name) {
+            self.mark_after(name_end(&name.id));
+        }
+        node.visit_children_with(self);
+    }
+
+    fn visit_ts_this_param(&mut self, node: &ast::TsThisParam) {
+        let (Some(start), Some(end)) = (offset(node.span.lo), offset(node.span.hi)) else {
+            return;
+        };
+        let next = self.token(end);
+        let comma = self.source.get(next) == Some(&b',');
+        self.blank(start, if comma { next + 1 } else { end });
+    }
+
+    fn visit_arrow_expr(&mut self, node: &ast::ArrowExpr) {
+        node.visit_children_with(self);
+        // `=>` has to stand on the line of the `)` before it.
+        if let Some(ty) = &node.return_type
+            && let (Some(start), Some(end)) = (offset(ty.span.lo), offset(ty.span.hi))
+            && self
+                .source
+                .get(start..end)
+                .is_some_and(|ty| ty.contains(&b'\n'))
+            && self.word_before(start, b")").is_some()
+        {
+            self.written.push((end - 1, b')'));
+        }
+    }
+
+    fn visit_decl(&mut self, node: &ast::Decl) {
+        let is_type = match node {
+            ast::Decl::TsInterface(_) | ast::Decl::TsTypeAlias(_) => true,
+            ast::Decl::Fn(function) => function.declare || function.function.body.is_none(),
+            ast::Decl::Class(class) => class.declare,
+            ast::Decl::Var(var) => var.declare,
+            ast::Decl::TsEnum(node) => node.declare,
+            ast::Decl::TsModule(node) => node.declare,
+            ast::Decl::Using(_) => false,
+        };
+        if is_type {
+            self.erase_whole(node.span());
+        } else {
+            node.visit_children_with(self);
+        }
+    }
+
+    fn visit_class(&mut self, node: &ast::Class) {
+        if node.is_abstract {
+            // The span of a statement starts at `abstract`, that of an exported
+            // class at `class`.
+            offset(node.span.lo).and_then(|start| {
+                self.word_before(start + b"abstract".len(), b"abstract")
+                    .or_else(|| self.word_before(start, b"abstract"))
+            });
+        }
+        if let (Some(first), Some(last)) = (node.implements.first(), node.implements.last())
+            && let (Some(start), Some(end)) = (offset(first.span.lo), offset(last.span.hi))
+            && self.word_before(start, b"implements").is_some()
+        {
+            self.blank(start, end);
+        }
+        node.visit_children_with(self);
+    }
+
+    fn visit_class_member(&mut self, node: &ast::ClassMember) {
+        use ast::ClassMember as M;
+        let is_type = match node {
+            M::Constructor(member) => member.body.is_none(),
+            M::Method(member) => member.function.body.is_none(),
+            M::PrivateMethod(member) => member.function.body.is_none(),
+            M::ClassProp(member) => member.declare || member.is_abstract,
+            M::AutoAccessor(member) => member.is_abstract,
+            M::TsIndexSignature(_) => true,
+            M::PrivateProp(_) | M::StaticBlock(_) | M::Empty(_) => false,
+        };
+        if is_type {
+            return self.erase_whole(node.span());
+        }
+        let (key, decorators, marked): (Span, &[ast::Decorator], bool) = match node {
+            M::Constructor(member) => (member.key.span(), &[], false),
+            M::Method(member) => (
+                member.key.span(),
+                &member.function.decorators,
+                member.is_optional,
+            ),
+            M::PrivateMethod(member) => (
+                member.key.span,
+                &member.function.decorators,
+                member.is_optional,
+            ),
+            M::ClassProp(member) => (
+                member.key.span(),
+                &member.decorators,
+                member.is_optional || member.definite,
+            ),
+            M::PrivateProp(member) => (
+                member.key.span,
+                &member.decorators,
+                member.is_optional || member.definite,
+            ),
+            M::AutoAccessor(member) => (member.key.span(), &member.decorators, member.definite),
+            M::TsIndexSignature(_) | M::StaticBlock(_) | M::Empty(_) => {
+                return node.visit_children_with(self);
+            }
+        };
+        self.modifiers(node, decorators, key);
+        if marked {
+            self.mark_after(key.hi);
+        }
+        node.visit_children_with(self);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    fn erased(source: &str) -> String {
+        let module = perry_parser::parse_typescript(source, "erased.ts").expect("parse");
+        super::erased(source, &module).unwrap_or_else(|| source.to_string())
+    }
+
+    /// Each text beside what Node's `stripTypeScriptTypes` makes of it.
+    #[test]
+    fn types_become_blanks_as_node_leaves_them() {
+        for (source, text) in [
+            (
+                r#"class P<T> extends Q<T> implements A, B<T> { private readonly x: number = 1; y?: string; z!: T; static override async m?(a?: T): Promise<void> {} }"#,
+                r#"class P    extends Q                       {                  x         = 1; y         ; z    ; static          async m (a    )                {} }"#,
+            ),
+            (
+                r#"function f(this: X, a: number, b?: string): asserts a is 1 { return b! as any; }"#,
+                r#"function f(         a        , b         )                 { return b        ; }"#,
+            ),
+            (
+                r#"const g = <T,>(a: T, { b }: { b: T } = {} as any): T => a satisfies T;"#,
+                r#"const g =     (a   , { b }           = {}       )    => a            ;"#,
+            ),
+            (
+                "const h = async <T,>(a: Map<string, T[]>): Promise<T> => a.get(\"\u{e9}\")!;",
+                "const h = async     (a                  )             => a.get(\"\u{e9}\") ;",
+            ),
+            (
+                r#"abstract class C { abstract a: number; declare b: string; [k: string]: any; abstract m(): void; n(): void; n(x?: any) {} protected get v(): number { return 1; } }"#,
+                r#"         class C {                                                                                         n(x      ) {}           get v()         { return 1; } }"#,
+            ),
+            (
+                r#"class D { x = 1 as number
+  ["y"] = 1
+  public ["z"] = 2
+  private *w() {} }"#,
+                r#"class D { x = 1 ;        
+  ["y"] = 1
+  ;      ["z"] = 2
+  ;       *w() {} }"#,
+            ),
+            (
+                r#"function k() { let a = b as T
+  (c)()
+  type Q = 1
+  c.at(0) }"#,
+                r#"function k() { let a = b ;   
+  (c)()
+            
+  c.at(0) }"#,
+            ),
+            (
+                r#"const l = (a: number): {
+  b: number
+} => ({ b: a });"#,
+                r#"const l = (a            
+           
+) => ({ b: a });"#,
+            ),
+            (
+                "function o(x: \"\u{f1}\u{6f22}\u{1f600}\", /* keep */ y /* k */ ? : number) { interface I { a: 1 } return new Map<string, I>(), fn<I>(x), tag<I>`a`; }",
+                "function o(x   \u{a0}\u{2002} \u{feff} , /* keep */ y /* k */           ) {                      return new Map           (), fn   (x), tag   `a`; }",
+            ),
+            (
+                r#"function p(a: string): void; function p(a: any) { for (const b of a as any[]) { let c!: number; } }"#,
+                r#"                             function p(a     ) { for (const b of a         ) { let c         ; } }"#,
+            ),
+            (
+                r#"class E { #a: number = 1; private static readonly b = 2; declare; readonly; static public = 3; accessor c: number = 1; private async *d() {} }"#,
+                r#"class E { #a         = 1;         static          b = 2; declare; readonly; static public = 3; accessor c         = 1; ;       async *d() {}         static *e() {} ;       get [1]() { return 1; } }"#,
+            ),
+            (
+                r#"const q = { m<T>(this: Foo, a: T): T { return a; }, get r(): number { return 1; } };"#,
+                r#"const q = { m   (           a   )    { return a; }, get r()         { return 1; } };"#,
+            ),
+            (
+                r#"try { a() } catch (e: unknown) { (e as Error).message; x = y as T; }"#,
+                r#"try { a() } catch (e         ) { (e         ).message; x = y     ; }"#,
+            ),
+            (
+                r#"abstract class F extends G.H<number> { constructor(a: string); constructor(a?: any) { super(a!) } }"#,
+                r#"         class F extends G.H         {                         constructor(a      ) { super(a ) } }"#,
+            ),
+            (
+                r#"const m = ((a, b: number, ...rest: string[]) => <const,>(x?: [number]) => { return (x!)[0]!.y!; }) as unknown as F;"#,
+                r#"const m = ((a, b        , ...rest          ) =>         (x           ) => { return (x )[0] .y ; })                ;"#,
+            ),
+        ] {
+            assert_eq!(erased(source), text);
+            assert_eq!(erased(source).len(), source.len());
+        }
+    }
+
+    /// Node joins these two lines into one call.
+    #[test]
+    fn a_type_between_two_lines_keeps_them_apart() {
+        let source = "function f() { a\n type Q = 1;\n (b)() }";
+        assert_eq!(erased(source), "function f() { a\n ;          \n (b)() }");
+    }
+
+    #[test]
+    fn a_text_without_types_is_not_copied() {
+        let source = "function f(a) { return a ? [a] : {}; }";
+        let module = perry_parser::parse_typescript(source, "erased.ts").expect("parse");
+        assert!(super::erased(source, &module).is_none());
+    }
+}

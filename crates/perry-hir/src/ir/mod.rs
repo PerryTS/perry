@@ -18,6 +18,7 @@ pub use native_function_source::{
 };
 mod constants;
 mod decl;
+mod erased_source;
 mod export_names;
 pub use export_names::{default_import_binds_namespace, module_exports_name};
 mod expr;
@@ -30,6 +31,7 @@ mod tool;
 mod widget;
 
 // ---- constants.rs ----
+pub(crate) use constants::erase_current_module_types;
 pub use constants::{
     ClassId, EnumId, EnvDefine, InterfaceId, ModuleInitKind, ModuleKind, NATIVE_MODULES,
     NODE_BUILTIN_MODULES, PosixCredentialKind, TYPED_ARRAY_KIND_BIGINT64,

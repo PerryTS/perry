@@ -34,6 +34,8 @@ impl Checkpoint {
 
 pub(super) struct IndexedModuleSource {
     source: std::sync::Arc<String>,
+    /// The same text without types, of a module that has any.
+    erased: Option<std::sync::Arc<String>>,
     checkpoints: Option<Vec<Checkpoint>>,
 }
 
@@ -49,13 +51,18 @@ impl IndexedModuleSource {
         let checkpoints = Self::index(&source);
         Self {
             source: std::sync::Arc::new(source),
+            erased: None,
             checkpoints,
         }
     }
 
     /// The retained buffer that `SourceText` views of this module share.
     pub(super) fn shared_source(&self) -> &std::sync::Arc<String> {
-        &self.source
+        self.erased.as_ref().unwrap_or(&self.source)
+    }
+
+    pub(super) fn erase_types(&mut self, module: &swc_ecma_ast::Module) {
+        self.erased = super::erased_source::erased(&self.source, module).map(std::sync::Arc::new);
     }
 
     fn index(source: &str) -> Option<Vec<Checkpoint>> {
