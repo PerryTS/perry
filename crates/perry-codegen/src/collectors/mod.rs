@@ -42,7 +42,9 @@ pub(crate) mod life_claims;
 mod literal_method_home;
 mod local_refs;
 mod loop_bounded_i32;
-pub(crate) use loop_bounded_i32::{collect_written_locals, with_set_fallback_local};
+pub(crate) use loop_bounded_i32::{
+    REASSOC_LIMIT, byte_receiver, collect_written_locals, with_set_fallback_local,
+};
 mod loop_pushed_arrays;
 #[cfg(test)]
 mod loop_pushed_arrays_tests;

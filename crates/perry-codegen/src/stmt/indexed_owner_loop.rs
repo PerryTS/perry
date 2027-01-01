@@ -84,6 +84,8 @@ struct Plan {
     unreached: bool,
     /// R-REGION-SUM: scalars held as exact i64 sums, with their interval.
     sums: BTreeMap<u32, (f64, f64)>,
+    /// Scalars whose additions of bytes may be reordered ([`sum::byte_sums`]).
+    byte_sums: BTreeSet<u32>,
     /// R-REGION-BISECT: the body has one step, so no two accesses of an
     /// iteration share their varying terms ([`window::linear_address`]).
     single_step: bool,
@@ -164,21 +166,6 @@ impl Plan {
         let root = self.receiver(ctx, object, site)?;
         self.plain_lanes.insert(root);
         Some((root, index))
-    }
-
-    /// `e` reads a view the region admits only with byte elements; the type
-    /// of the binding alone would not prove that.
-    fn reads_byte(&self, e: &Expr) -> bool {
-        let (Expr::Uint8ArrayGet { array: view, .. } | Expr::BufferIndexGet { buffer: view, .. }) =
-            e
-        else {
-            return false;
-        };
-        let Expr::LocalGet(id) = view.as_ref() else {
-            return false;
-        };
-        let root = self.aliases.get(id).unwrap_or(id);
-        matches!(self.arrays.get(root), Some(1 | 8))
     }
 
     fn string_read<'a>(&mut self, ctx: &FnCtx<'_>, e: &'a Expr) -> Option<(u32, &'a Expr)> {
@@ -1373,8 +1360,8 @@ fn numeric(
             let r = r.f64(ctx);
             let value = match op {
                 BinaryOp::Add
-                    if (p.reads_byte(left) || p.reads_byte(right))
-                        && crate::expr::binary::reduction_add_is_reassociable(ctx, left, right) =>
+                    if crate::expr::binary::byte_sum_add(ctx, left, right)
+                        .is_some_and(|acc| p.byte_sums.contains(&acc)) =>
                 {
                     ctx.block().fadd_reassoc(&l, &r)
                 }

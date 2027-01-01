@@ -83,12 +83,12 @@ pub(crate) struct RepresentationFacts {
     /// (`stmt/loops.rs::lower_overflow_exit_for`). Lowering them any other way
     /// would store a wrapped value.
     pub overflow_exit_counters: HashSet<u32>,
-    /// #9363: accumulators whose `acc = acc + <byte read>` chain provably
-    /// stays below 2^53, so the update's `fadd` may carry `reassoc` and the
-    /// reduction can be split into parallel partial sums. Same trip-count
-    /// proof as `loop_bounded_i32_locals`, weaker conclusion — it changes no
-    /// storage decision, only an FMF flag. See `collectors/loop_bounded_i32.rs`.
-    pub reassociable_f64_accumulators: HashSet<u32>,
+    /// #9363: accumulators whose `acc = acc + <byte read>` chain stays exact
+    /// while the receivers listed with each hold bytes, so the update's `fadd`
+    /// may carry `reassoc` and the reduction can be split into parallel partial
+    /// sums. It changes no storage decision, only an FMF flag. See
+    /// `collectors/loop_bounded_i32.rs`.
+    pub reassociable_f64_accumulators: HashMap<u32, HashSet<Option<u32>>>,
     /// The intervals and integer constants behind `loop_bounded_i32_locals`,
     /// for a consumer that needs the numbers rather than the verdict:
     /// `concat_site_cache.rs` gives a `"literal" + value` site a per-site
@@ -290,7 +290,7 @@ impl TypeFacts {
         &self.representation.overflow_exit_counters
     }
 
-    pub(crate) fn reassociable_f64_accumulators(&self) -> &HashSet<u32> {
+    pub(crate) fn reassociable_f64_accumulators(&self) -> &HashMap<u32, HashSet<Option<u32>>> {
         &self.representation.reassociable_f64_accumulators
     }
 

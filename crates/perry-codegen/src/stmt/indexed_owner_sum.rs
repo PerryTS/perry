@@ -328,3 +328,58 @@ pub(super) fn add(
         max,
     })
 }
+
+/// The scalars of the region whose `acc += bytes[i]` may be reordered, a sum
+/// of integers that stays exact (`collectors/loop_bounded_i32.rs`). That bound
+/// takes a declaration for the array's kind, so every byte read of the region
+/// must be of an array it admits as bytes, and [`admit_byte_sums`] tests what
+/// the reads before the region left in `acc`. A region without an entry test
+/// (`proof_only`) keeps the sums that need none.
+pub(super) fn byte_sums(
+    ctx: &FnCtx<'_>,
+    p: &Plan,
+    body: &[Stmt],
+    proof_only: bool,
+) -> BTreeSet<u32> {
+    let mut bytes = true;
+    perry_hir::tdz_check::for_each_stmts_expr(body, &mut |e| {
+        if let Some(Expr::LocalGet(id)) = crate::collectors::byte_receiver(e) {
+            let kind = p.arrays.get(p.aliases.get(id).unwrap_or(id));
+            bytes &= kind.is_some_and(|k| crate::expr::typed_element::is_unsigned_byte(*k));
+        }
+    });
+    let bounded = ctx.native_facts.reassociable_f64_accumulators();
+    p.writes
+        .union(&p.carried)
+        .filter(|id| bytes && bounded.contains_key(id))
+        .filter(|id| !proof_only || crate::expr::binary::byte_sum_is_proven(ctx, **id))
+        .copied()
+        .collect()
+}
+
+/// Each of [`byte_sums`] enters the region as an integer that what the region
+/// adds keeps below 2^53, or the original loop runs.
+pub(super) fn admit_byte_sums(
+    ctx: &mut FnCtx<'_>,
+    p: &Plan,
+    values: &BTreeMap<u32, Number>,
+    slow: &str,
+) {
+    for id in &p.byte_sums {
+        let Some(start) = values.get(id) else {
+            continue;
+        };
+        if crate::expr::binary::byte_sum_is_proven(ctx, *id) {
+            continue;
+        }
+        let v = start.f64(ctx);
+        let limit = crate::nanbox::double_literal(crate::collectors::REASSOC_LIMIT as f64);
+        let blk = ctx.block();
+        let size = blk.call(DOUBLE, "llvm.fabs.f64", &[(DOUBLE, &v)]);
+        let small = blk.fcmp("ole", &size, &limit);
+        let floor = blk.call(DOUBLE, "llvm.floor.f64", &[(DOUBLE, &v)]);
+        let whole = blk.fcmp("oeq", &floor, &v);
+        let exact = blk.and(I1, &small, &whole);
+        branch_guard(ctx, &exact, slow);
+    }
+}
