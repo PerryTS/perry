@@ -1,4 +1,5 @@
 use super::rsa_cipher::{self, RsaOptions, rsa_arguments};
+use super::rsa_pss::{ASYM_RSA_PSS, PssParams, pss_pem};
 use super::*;
 
 /// Create HMAC-SHA256
@@ -374,6 +375,11 @@ pub(crate) unsafe extern "C-unwind" fn js_crypto_verify_async(
     f64::from_bits(JSValue::undefined().bits())
 }
 
+const NOT_FOR_RSA_PSS: KeyRefusal = (
+    "error:1C8000B2:Provider routines::operation not supported for this keytype",
+    "ERR_OSSL_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE",
+);
+
 unsafe fn rsa_public_arguments(
     key: f64,
     buffer: f64,
@@ -382,6 +388,7 @@ unsafe fn rsa_public_arguments(
     let (pem, buffer, options) = rsa_arguments(key, buffer, KeyArg::PUBLIC, false, padding);
     match public_pem_from_text(&pem).and_then(|pem| PublicKeyMaterial::parse(&pem)) {
         Some(PublicKeyMaterial::Rsa(key)) => Ok((key, buffer, options)),
+        Some(PublicKeyMaterial::RsaPss(_)) => Err(NOT_FOR_RSA_PSS),
         Some(_) => Err(NOT_FOR_THIS_KEY),
         None => Err(public_key_refusal(&pem)),
     }
@@ -397,6 +404,7 @@ unsafe fn rsa_private_arguments(
     let pem = private_pem_or_surrogate(pem);
     match PrivateKeyMaterial::parse(&pem) {
         Some(PrivateKeyMaterial::Rsa(key)) => Ok((key, buffer, options)),
+        Some(PrivateKeyMaterial::RsaPss(_)) => Err(NOT_FOR_RSA_PSS),
         Some(_) => Err(NOT_FOR_THIS_KEY),
         None => Err(key_refusal(&pem)),
     }
@@ -627,11 +635,22 @@ unsafe fn generate_key_pair(
             }
             None => {
                 let (bits, exponent) = rsa_keygen_options(options.get_nanbox_f64());
+                let pss = (key_type == "rsa-pss").then(|| PssParams::from_options(&options));
                 let key = generate_rsa_key(bits, exponent)?;
                 let public = rsa_public_key_to_pem(&RsaPublicKey::from(&key));
                 let private =
                     rsa::pkcs8::EncodePrivateKey::to_pkcs8_pem(&key, pkcs8::LineEnding::LF);
-                (public, private.ok().map(|pem| pem.to_string()), 1)
+                let private = private.ok().map(|pem| pem.to_string());
+                match pss {
+                    None => (public, private, 1),
+                    Some(params) => {
+                        let text = |pem: Option<String>| {
+                            let pem = Zeroizing::new(pem?);
+                            pss_pem(&pem, params.as_ref()).map(|pem| pem.to_string())
+                        };
+                        (text(public), text(private), ASYM_RSA_PSS)
+                    }
+                }
             }
         },
     };

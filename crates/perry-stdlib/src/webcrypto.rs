@@ -31,7 +31,10 @@ mod rooting_tests;
 
 // Private imports keep sibling modules able to share `pub(super)` helpers.
 use self::{aes::*, hmac::*, jwk::*, key_object::*, pq::*, util::*};
-pub(crate) use self::{jwk::js_webcrypto_import_key, key_object::key_object_jwk};
+pub(crate) use self::{
+    jwk::js_webcrypto_import_key,
+    key_object::{crypto_key_object, key_object_jwk},
+};
 
 // Public re-exports preserve the parent module surface for FFI entry points.
 pub use self::encapsulation::*;
@@ -129,6 +132,8 @@ pub(crate) unsafe extern "C" fn js_webcrypto_native_dispatch(
         "setRsaKeyAlgorithmFields" if args_len >= 2 => {
             js_webcrypto_set_rsa_key_algorithm_fields(arg(0), arg(1))
         }
+        // Internal bridge for `asymmetricKeyDetails` of an RSA key.
+        "setRsaKeyDetails" if args_len >= 2 => js_webcrypto_set_rsa_key_details(arg(0), arg(1)),
         "supports" if args_len >= 2 => js_webcrypto_supports(arg(0), arg(1), arg(2)),
         "encapsulateBits" => promise_to_value(js_webcrypto_encapsulate_bits(args_ptr, args_len)),
         "decapsulateBits" => promise_to_value(js_webcrypto_decapsulate_bits(args_ptr, args_len)),

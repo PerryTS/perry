@@ -135,8 +135,7 @@ unsafe fn normalize(algorithm: &RuntimeHandle<'_>) -> Import {
             if algo == KeyAlgo::Hmac {
                 import.hash = required_hash(algorithm, "HmacImportParams");
             }
-            let length = member(algorithm, "length");
-            import.length = length.map(|length| enforce_range_u32(length, "length"));
+            import.length = length_member(algorithm);
         }
         Family::Rsa(_) => import.hash = required_hash(algorithm, "RsaHashedImportParams"),
         Family::Ecdsa | Family::Ecdh => {
@@ -155,18 +154,28 @@ fn is_key_derivation(algo: KeyAlgo) -> bool {
     )
 }
 
-/// Throws unless a secret key of `size` bytes suits the algorithm.
-unsafe fn check_secret_length(algo: KeyAlgo, size: usize, length: Option<u32>) {
+/// The `length` of an import algorithm, the object `algorithm`.
+pub(super) unsafe fn length_member(algorithm: &RuntimeHandle<'_>) -> Option<u32> {
+    member(algorithm, "length").map(|length| enforce_range_u32(length, "length"))
+}
+
+/// Why a secret key of `size` bytes does not suit the algorithm: the name and
+/// message of a DOMException.
+pub(super) fn secret_length_refusal(
+    algo: KeyAlgo,
+    size: usize,
+    length: Option<u32>,
+) -> Option<(&'static str, &'static str)> {
     let bits = size as u64 * 8;
     let given = length.map_or(bits, u64::from);
     let fits = match algo {
         KeyAlgo::Hmac if size == 0 => {
-            throw_dom("DataError", "Zero-length key is not supported");
+            return Some(("DataError", "Zero-length key is not supported"));
         }
         KeyAlgo::Hmac => given <= bits && given + 8 > bits,
         KeyAlgo::Kmac128 | KeyAlgo::Kmac256 => {
             if given < 32 || given % 8 != 0 {
-                throw_dom("NotSupportedError", "Invalid key length");
+                return Some(("NotSupportedError", "Invalid key length"));
             }
             given == bits
         }
@@ -174,9 +183,7 @@ unsafe fn check_secret_length(algo: KeyAlgo, size: usize, length: Option<u32>) {
         _ if is_key_derivation(algo) => true,
         _ => matches!(size, 16 | 24 | 32),
     };
-    if !fits {
-        throw_dom("DataError", "Invalid key length");
-    }
+    (!fits).then_some(("DataError", "Invalid key length"))
 }
 
 unsafe fn check_usages(import: &Import, algo: KeyAlgo, kind: KeyKind, usages: u32) {
@@ -207,7 +214,9 @@ unsafe fn from_secret(key: f64, import: &Import, extractable: bool, usages: u32)
     }
     check_usages(import, algo, KeyKind::Secret, usages);
     let size = perry_runtime::key_object::secret_key_size(key).unwrap_or(0);
-    check_secret_length(algo, size, import.length);
+    if let Some((name, message)) = secret_length_refusal(algo, size, import.length) {
+        throw_dom(name, message);
+    }
     check_not_empty(usages, "secret");
     let mut bytes = perry_runtime::key_object::secret_key_bytes(key).unwrap_or_default();
     let mat = CryptoKeyMaterial::new(algo, import.hash, KeyKind::Secret, extractable, usages);
