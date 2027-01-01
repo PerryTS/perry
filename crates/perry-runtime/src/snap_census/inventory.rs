@@ -190,7 +190,7 @@ fn class(v: u64, c: &Ctx) -> &'static str {
     if within(crate::arena::snap_reservation_bounds()) {
         return "heap";
     }
-    if a >= 0x10000 && a < (1 << 47) {
+    if a >= 0x10000 && a < crate::value::addr_class::HEAP_ADDR_END as usize {
         return "malloc";
     }
     "scalar"
@@ -409,7 +409,7 @@ fn decode(bits: u64, cells: &[LiveCell], images: &[(usize, usize); 3]) -> Target
     if a >= lo && a < hi {
         return Target::NoCell;
     }
-    if a >= 0x10000 && a < (1 << 47) {
+    if a >= 0x10000 && a < crate::value::addr_class::HEAP_ADDR_END as usize {
         return Target::Untracked;
     }
     Target::Other
