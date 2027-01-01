@@ -1,0 +1,1 @@
+Three unit tests of the garbage collector no longer end with an access violation on Windows. They read the shape record of an object after it was retired, and Windows has then taken the page away. No program is affected.
