@@ -649,7 +649,9 @@ fn the_region_of_a_named_loop_carries_its_name() {
     let latches: Vec<_> = text.lines().filter(|l| l.contains("!llvm.loop")).collect();
     assert!(!latches.is_empty(), "{text}");
     assert!(
-        latches.iter().all(|l| l.contains("label %indexed.owner.exit")),
+        latches
+            .iter()
+            .all(|l| l.contains("label %indexed.owner.exit")),
         "{text}"
     );
 }
