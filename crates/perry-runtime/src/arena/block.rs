@@ -742,6 +742,11 @@ const _: () = {
 
 impl Drop for Arena {
     fn drop(&mut self) {
+        // Windows ends the other threads before the locals of the last one
+        // drop: a lock that one of them held is never free again.
+        if cfg!(windows) && super::thread_exit::process_ends() {
+            return;
+        }
         // Runtime-owned payloads can now be in the last unsynchronized Eden
         // burst. Materialize its high-water before the finalizer walks. This
         // POD const TLS has no destructor; do not resolve ARENA or the hot TLS

@@ -164,12 +164,27 @@ mod tests {
     }
 }
 
-/// Is this the end of the process's main thread?
+/// Is this the end of the process's main thread? On Windows: is the process
+/// ending, whichever thread asks. A thread that ends by itself gets `false`.
 pub(super) fn process_ends() -> bool {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     return unsafe { libc::syscall(libc::SYS_gettid) == libc::c_long::from(libc::getpid()) };
     #[cfg(target_vendor = "apple")]
     return unsafe { libc::pthread_main_np() != 0 };
-    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+    #[cfg(windows)]
+    {
+        #[link(name = "ntdll")]
+        unsafe extern "system" {
+            fn RtlDllShutdownInProgress() -> u8;
+        }
+        // SAFETY: no arguments, reads a flag of the process.
+        return unsafe { RtlDllShutdownInProgress() != 0 };
+    }
+    #[cfg(not(any(
+        windows,
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple"
+    )))]
     false
 }
