@@ -514,11 +514,74 @@ pub(crate) fn tape_route_eligible(len: usize, bytes: &[u8]) -> bool {
     }
 }
 
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+/// x86-64 Linux: the parse with the collection its caller's garbage asks for run
+/// in front of it (rule R-ENTRY-ORIGIN, `pheap::scan::from_compiled`). Reached
+/// only by the tail call in [`js_json_parse`], whose frame is gone: the stack
+/// pointer and the callee-saved registers are the caller's. They are recorded
+/// before any frame of the runtime exists, so the collection reads the caller
+/// and not what earlier calls left below it. The record is popped before the
+/// parse runs.
+#[unsafe(naked)]
+unsafe extern "C" fn parse_after_collection(text_ptr: *const StringHeader) -> JSValue {
+    core::arch::naked_asm!(
+        ".cfi_startproc",
+        // `ScanOrigin`: rsp, then rbx, rbp, r12..r15.
+        "push r15",
+        ".cfi_adjust_cfa_offset 8",
+        "push r14",
+        ".cfi_adjust_cfa_offset 8",
+        "push r13",
+        ".cfi_adjust_cfa_offset 8",
+        "push r12",
+        ".cfi_adjust_cfa_offset 8",
+        "push rbp",
+        ".cfi_adjust_cfa_offset 8",
+        "push rbx",
+        ".cfi_adjust_cfa_offset 8",
+        "lea rax, [rsp + 56]",
+        "push rax",
+        ".cfi_adjust_cfa_offset 8",
+        "mov rsi, rsp",
+        "call {collect}",
+        "add rsp, 56",
+        ".cfi_adjust_cfa_offset -56",
+        "mov rdi, rax",
+        "jmp {parse}",
+        ".cfi_endproc",
+        collect = sym collect_before_parse,
+        parse = sym parse_entered,
+    )
+}
+
+/// Run what is due with the caller's frame as the scan origin. The text is all
+/// this entry holds, and a parse root keeps it.
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+unsafe extern "C" fn collect_before_parse(
+    text_ptr: *const StringHeader,
+    origin: &crate::pheap::scan::ScanOrigin,
+) -> *const StringHeader {
+    let text_root = parse_root_push(JSValue::string_ptr(text_ptr as *mut StringHeader));
+    crate::gc::gc_collect_before_parse_of(origin);
+    let text_ptr = parse_root_get(text_root).as_string_ptr();
+    parse_root_restore(text_root);
+    text_ptr
+}
+
 crate::cteval!(pure);
 /// # Safety
 /// `text_ptr` must be null or live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_json_parse(text_ptr: *const StringHeader) -> JSValue {
+    #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+    if !text_ptr.is_null() && crate::gc::gc_due_before_parse() {
+        become parse_after_collection(text_ptr);
+    }
+    parse_entered(text_ptr)
+}
+
+#[inline]
+unsafe extern "C" fn parse_entered(text_ptr: *const StringHeader) -> JSValue {
     if text_ptr.is_null() {
         throw_syntax_error("Unexpected end of JSON input");
     }

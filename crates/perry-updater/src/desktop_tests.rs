@@ -981,4 +981,12 @@ fn a_program_that_is_open_for_writing_starts_once_it_is_closed() {
     });
     assert!(perry_updater_relaunch(make_str(target.to_str().unwrap())) > 0.0);
     closed.join().unwrap();
+    // The folder goes only after the program that runs in it.
+    for _ in 0..200 {
+        if std::fs::remove_file(&target).is_ok() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("the relaunched program did not end");
 }

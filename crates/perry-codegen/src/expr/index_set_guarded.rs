@@ -162,7 +162,6 @@ pub(super) fn emit_array_store_kind_value(
         v
     };
     ctx.current_block = cold_idx;
-    super::store_census::bump(ctx, super::store_census::ELEM_STORE_F64_COLD);
     let cold_value = {
         // The note (the header write comes first: it clears both F64 bits
         // unless the value is a Number), the kind re-read and the conversion,
@@ -261,7 +260,6 @@ fn number_arm(
         blk.cond_br(&both, &num_label, &general_label);
     }
     ctx.current_block = num_idx;
-    super::store_census::bump(ctx, super::store_census::ELEM_STORE_INBOUNDS);
     let value_bits = {
         let blk = ctx.block();
         let stored = if int_value {
@@ -668,7 +666,6 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     } else {
         None
     };
-    super::store_census::bump(ctx, super::store_census::ELEM_STORE_INBOUNDS);
     // #7715 B3: the barrier is emitted separately, behind an inline live test
     // of the stored VALUE and then of the parent array's generation, so the
     // store emitter is told not to emit it. It lands between the kind note and
@@ -848,7 +845,6 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
             // GC_STORE_AUDIT(POINTER_FREE): the length word is an integer.
             blk.store(I32, &next, &arr_ptr);
         }
-        super::store_census::bump(ctx, super::store_census::ELEM_STORE_APPEND);
         ctx.block().br(&stored_label);
         ctx.current_block = stored_idx;
     }
@@ -860,8 +856,6 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     ctx.block().br(&merge_label);
 
     ctx.current_block = slow_idx;
-    super::store_census::bump(ctx, super::store_census::ELEM_STORE_GUARD_MISS);
-    super::store_census::bump(ctx, super::store_census::ELEM_STORE_FALLBACK);
     let kept = fallback(ctx)?;
     let slow_end = ctx.current_block_label();
     let returns = !ctx.block().is_terminated();

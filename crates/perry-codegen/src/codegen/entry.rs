@@ -817,9 +817,6 @@ pub(super) fn compile_module_entry(
             if let Some(fixture) = realm_fixture.as_ref() {
                 crate::codegen::realm_image::emit_test_fixture_install(blk, fixture);
             }
-            if crate::expr::store_census::enabled() {
-                blk.call_void("perry_store_census_arm", &[]);
-            }
             // DECISIONS 217: the runtime's [[Set]] funnels check a copied or
             // converted `"__proto__"` key unless the flag is on.
             if !crate::expr::proto_key_guard::allowed() {

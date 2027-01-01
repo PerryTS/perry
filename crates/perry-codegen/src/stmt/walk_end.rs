@@ -14,6 +14,11 @@
 //! every step: the end of that loop is marked instead. Until then the frame may
 //! keep the source of the pattern's last run.
 //!
+//! A call to a runtime entry that begins with a collection, before it holds
+//! anything but its arguments, has a mark directly in front of it (rule
+//! R-COLLECT-FIRST, [`collects_first`]): the collection reads the frame that
+//! asked for it, and the result of a loop's last step is dead there.
+//!
 //! wasm keeps locals outside the memory the scan reads and has its own scheme,
 //! so it gets no mark.
 
@@ -149,6 +154,12 @@ fn mark(ctx: &mut FnCtx<'_>) {
             "call void asm sideeffect \"${{:comment}} {MARK}\", \"{clobbers}\"() \"gc-leaf-function\""
         ));
     }
+}
+
+/// In front of the call of a runtime entry that begins with a collection
+/// (`JSON.parse`): the frame keeps no dead word over it.
+pub(crate) fn collects_first(ctx: &mut FnCtx<'_>) {
+    mark(ctx);
 }
 
 /// An array pattern has bound its names.

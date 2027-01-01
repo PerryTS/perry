@@ -1760,6 +1760,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             // the heap), so it also fixes the #214 SIGSEGV that a bare
             // `unbox_to_i64` of an SSO short-string caused.
             let s_handle = blk.call(I64, "js_json_text_to_string", &[(DOUBLE, &s_box)]);
+            crate::stmt::walk_end::collects_first(ctx);
+            let blk = ctx.block();
             let result_i64 = blk.call(I64, "js_json_parse", &[(I64, &s_handle)]);
             Ok(blk.bitcast_i64_to_double(&result_i64))
         }
@@ -1826,7 +1828,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     blk.emit_raw(format!("{} = ptrtoint ptr @{} to i64", ptr_reg, gname));
                     let len_lit = format!("{}", bytes_len);
                     let fc_lit = format!("{}", field_count);
-                    blk.call(
+                    crate::stmt::walk_end::collects_first(ctx);
+                    ctx.block().call(
                         I64,
                         "js_json_parse_typed_array",
                         &[
@@ -1839,7 +1842,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                 }
                 _ => {
                     // Fall through to generic parse for unhandled shapes.
-                    blk.call(I64, "js_json_parse", &[(I64, &s_handle)])
+                    crate::stmt::walk_end::collects_first(ctx);
+                    ctx.block().call(I64, "js_json_parse", &[(I64, &s_handle)])
                 }
             };
             let blk = ctx.block();

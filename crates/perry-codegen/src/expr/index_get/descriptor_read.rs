@@ -124,7 +124,6 @@ fn lower_read(ctx: &mut FnCtx<'_>, e: &Expr, receiver: u32, numeric: bool) -> Re
     if ctx.receiver_descriptors.cold_arm_refreshes().is_err() {
         return lower_slow(ctx, e, numeric);
     }
-    crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_READ_OTHER_TIER);
     // The index first: inert and ender-free, so the base is unchanged by it.
     let idx = crate::expr::lower_expr(ctx, index)?;
     let check = ctx.new_block("dread.revalidate");

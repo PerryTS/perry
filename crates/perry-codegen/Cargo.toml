@@ -96,6 +96,7 @@ perry-codegen = { path = ".", features = ["testing"] }
 perry-diagnostics.workspace = true
 perry-parser.workspace = true
 perry-transform.workspace = true
+tempfile.workspace = true
 # The direct-object tests read the map sections of emitted objects.
 object = { version = "0.41", default-features = false, features = ["read", "std"] }
 

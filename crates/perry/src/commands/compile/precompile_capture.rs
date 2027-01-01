@@ -70,8 +70,12 @@ fn run_capture(args: &CompileArgs, format: OutputFormat) -> Result<HashMap<(Stri
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp_bin =
-        std::env::temp_dir().join(format!("perry_precompile_{}_{}", std::process::id(), stamp));
+    // The linker adds `.exe` on Windows, and `cleanup` needs the real name.
+    let tmp_bin = std::env::temp_dir().join(format!(
+        "perry_precompile_{}_{stamp}{}",
+        std::process::id(),
+        std::env::consts::EXE_SUFFIX
+    ));
 
     // Stage 1a — compile the entry in capture mode.
     let compile = Command::new(&exe)

@@ -28,12 +28,6 @@ extern "C" fn note_readable(_closure: *const ClosureHeader, _this: crate::closur
 
 const DEFERRED_INPUT: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ012345abcdefghijklmnopqrstuvwxyz6789+-";
 
-fn deferred_test_dir(subject: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("perry-deferred-{subject}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 fn wait_for_deferred(promise: f64) -> i32 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let promise = scope.root_nanbox_f64(promise);
@@ -74,9 +68,9 @@ fn public_deferred_case(preparation: u8, auto_close: bool) {
     let _global = crate::gc::global_side_table_test_lock();
     EVENTS.with(|events| events.borrow_mut().clear());
     READABLE_READY.with(|ready| ready.set(false));
-    let dir = deferred_test_dir("readable");
-    let input = dir.join("input.txt");
-    let output = dir.join("output.txt");
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.txt");
+    let output = dir.path().join("output.txt");
     std::fs::write(&input, DEFERRED_INPUT).unwrap();
     let scope = crate::gc::RuntimeHandleScope::new();
     let path = scope.root_nanbox_f64(string_value(input.to_str().unwrap().as_bytes()));
@@ -201,7 +195,8 @@ fn public_deferred_write_file_buffered_owned() {
 #[test]
 fn public_deferred_write_file_direct_data_remains_deferred() {
     let _global = crate::gc::global_side_table_test_lock();
-    let output = deferred_test_dir("direct").join("output.txt");
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("output.txt");
     let scope = crate::gc::RuntimeHandleScope::new();
     let path = scope.root_nanbox_f64(string_value(output.to_str().unwrap().as_bytes()));
     let data = scope.root_nanbox_f64(string_value(b"direct bytes"));
@@ -218,9 +213,9 @@ fn public_deferred_write_file_direct_data_remains_deferred() {
 #[test]
 fn public_deferred_write_file_keeps_destination_fd_open() {
     let _global = crate::gc::global_side_table_test_lock();
-    let dir = deferred_test_dir("destination-fd");
-    let input = dir.join("input.txt");
-    let output = dir.join("output.txt");
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.txt");
+    let output = dir.path().join("output.txt");
     std::fs::write(&input, DEFERRED_INPUT).unwrap();
     let scope = crate::gc::RuntimeHandleScope::new();
     let input = scope.root_nanbox_f64(string_value(input.to_str().unwrap().as_bytes()));
@@ -257,9 +252,9 @@ fn public_deferred_write_file_keeps_destination_fd_open() {
 fn public_deferred_write_file_rejection_keeps_destination_fd_and_closes_source() {
     let _global = crate::gc::global_side_table_test_lock();
     EVENTS.with(|events| events.borrow_mut().clear());
-    let dir = deferred_test_dir("write-error");
-    let input = dir.join("input.txt");
-    let output = dir.join("output.txt");
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.txt");
+    let output = dir.path().join("output.txt");
     std::fs::write(&input, DEFERRED_INPUT).unwrap();
     std::fs::write(&output, b"unchanged").unwrap();
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -335,9 +330,9 @@ fn public_deferred_write_file_callback_waits_for_source_end() {
     let _global = crate::gc::global_side_table_test_lock();
     EVENTS.with(|events| events.borrow_mut().clear());
     DEFERRED_CALLBACK.with(|callback| callback.set(None));
-    let dir = deferred_test_dir("callback");
-    let input = dir.join("input.txt");
-    let output = dir.join("output.txt");
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.txt");
+    let output = dir.path().join("output.txt");
     std::fs::write(&input, DEFERRED_INPUT).unwrap();
     let scope = crate::gc::RuntimeHandleScope::new();
     let input = scope.root_nanbox_f64(string_value(input.to_str().unwrap().as_bytes()));
@@ -378,9 +373,9 @@ fn public_deferred_write_file_callback_waits_for_source_end() {
 fn public_deferred_write_file_retains_path_until_terminal_unlink() {
     let _global = crate::gc::global_side_table_test_lock();
     EVENTS.with(|events| events.borrow_mut().clear());
-    let dir = deferred_test_dir("unlink-order");
-    let input = dir.join("input.txt");
-    let output = dir.join("output.txt");
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.txt");
+    let output = dir.path().join("output.txt");
     std::fs::write(&input, DEFERRED_INPUT).unwrap();
     let scope = crate::gc::RuntimeHandleScope::new();
     let input = scope.root_nanbox_f64(string_value(input.to_str().unwrap().as_bytes()));
@@ -491,8 +486,8 @@ fn pipe_read_stream_waits_for_its_writer_on_the_pool() {
 #[test]
 fn a_closed_read_stream_leaves_no_record() {
     let _global = crate::gc::global_side_table_test_lock();
-    let dir = deferred_test_dir("record");
-    let input = dir.join("input.txt");
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.txt");
     std::fs::write(&input, DEFERRED_INPUT).unwrap();
     let records = || STREAM_REGISTRY.with(|registry| registry.borrow().len());
     let before = records();

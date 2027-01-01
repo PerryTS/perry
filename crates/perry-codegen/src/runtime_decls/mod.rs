@@ -41,8 +41,6 @@ pub(crate) use strings_part2::declare_phase_b_strings_part2;
 pub fn declare_phase1(module: &mut LlModule) {
     // GC / runtime bootstrap.
     module.declare_function("js_gc_init_with_layouts", VOID, &[PTR]);
-    // `PERRY_STORE_CENSUS` builds only (`expr/store_census.rs`).
-    module.declare_function("perry_store_census_arm", VOID, &[]);
     // DECISIONS 217 prototype-pollution guard (`expr/proto_key_guard.rs`).
     module.declare_function("js_proto_key_guard_arm", VOID, &[]);
     module.declare_function("js_process_note_foreign_code", VOID, &[]);

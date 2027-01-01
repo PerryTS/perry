@@ -62,7 +62,7 @@ class Repo(unittest.TestCase):
     """A scratch repository plus the environment the runner reads."""
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="parity-runner-test-"))
+        self.tmp = Path(parity.own_temp_dir("parity-runner-test-"))
         self.root = make_repo(self.tmp)
         env = {
             "PERRY_BIN": str(write_script(self.root / "bin/perry", FIXTURES / "fake_perry.py")),
@@ -1046,6 +1046,16 @@ class TemporaryFiles(Repo):
         size = beat.stat().st_size
         time.sleep(0.5)
         self.assertEqual(beat.stat().st_size, size)
+
+    def test_the_folder_of_a_killed_run_goes_with_the_next_run(self):
+        ended = subprocess.Popen([sys.executable, "-c", ""])
+        ended.wait()
+        with mock.patch.object(parity.tempfile, "tempdir", str(self.tmp)):
+            killed, live, other = (write(self.tmp / name / "file").parent for name in (
+                f"perry-parity-{ended.pid}-a", f"perry-parity-{os.getppid()}-a", "perry-parity-fzs4-2rz"))
+            with parity.scratch_dir() as scratch:
+                self.assertIn(f"perry-parity-{os.getpid()}-", scratch)
+                self.assertEqual([path.exists() for path in (killed, live, other)], [False, True, True])
 
     def test_a_folder_that_stays_is_named(self):
         with mock.patch.object(parity.shutil, "rmtree"), mock.patch("sys.stderr", io.StringIO()) as err:

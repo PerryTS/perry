@@ -592,3 +592,4 @@ perry-wasm-host-native = { path = "../perry-wasm-host-native" }
 # `cfg(test)` covers only the library's own unit tests. The same mechanism
 # as every other crate whose tests link the runtime.
 perry-runtime = { path = ".", features = ["test-layout-descriptors"] }
+tempfile.workspace = true

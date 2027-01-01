@@ -73,6 +73,12 @@ fn loads(expr: &Expr) -> bool {
         {
             return true;
         }
+        // `import.meta.require(name)`: its call site arms no hook.
+        Expr::DynamicImport {
+            synchronous: true,
+            paths,
+            ..
+        } if paths.is_empty() => return true,
         Expr::Closure { body, .. } if super::stmts_any_expr(body, &mut loads) => return true,
         expr if whole_module(expr) => return true,
         _ => {}
@@ -133,6 +139,7 @@ mod tests {
             "export { createRequire } from 'node:module';",
             "import { getBuiltinModule } from 'node:process'; const g = [getBuiltinModule]; g[0]('fs');",
             "export { getBuiltinModule } from 'node:process';",
+            "import.meta.require(process.argv[2]);",
         ] {
             assert!(found(source), "{source}");
         }
@@ -149,6 +156,7 @@ mod tests {
             "import { cwd } from 'node:process'; const f = [cwd]; f[0]();",
             "class A { _load(i: number) { return i; } } new A()._load(1);",
             "export { isBuiltin } from 'node:module';",
+            "import.meta.require('fs').existsSync('/a');",
             "console.log(1);",
         ] {
             assert!(!found(source), "{source}");

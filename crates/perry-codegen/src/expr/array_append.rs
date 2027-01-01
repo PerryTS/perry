@@ -221,7 +221,6 @@ pub(super) fn try_lower(
                 ctx.block().cond_br(&admitted, &fast, &slow);
             }
             ctx.current_block = fast_idx;
-            super::store_census::bump(ctx, super::store_census::ELEM_STORE_APPEND);
             if scalar {
                 // A construction-proven number cannot carry a child. Keep a
                 // pointer-free declaration; every other precise scan kind

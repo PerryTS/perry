@@ -48,13 +48,12 @@ const RUST_ALLOCATOR_SYMBOL_PARTS: &[&str] = &[
 /// `perry` invocations are safe.
 pub(crate) fn strip_tmp_base() -> &'static Path {
     static BASE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    static SWEEP: std::sync::Once = std::sync::Once::new();
     let base = BASE
         .get_or_init(|| std::env::temp_dir().join(format!("perry_strip_{}", std::process::id())));
     // Re-created on every call: [`StripTmpGuard`] removes the directory when a
     // compile ends, and a long-lived process (`perry dev`) compiles again.
     std::fs::create_dir_all(base).ok();
-    SWEEP.call_once(sweep_dead_strip_dirs);
+    sweep_dead_temp_dirs_once();
     base.as_path()
 }
 
@@ -77,18 +76,27 @@ impl Drop for StripTmpGuard {
     }
 }
 
-/// Remove `perry_strip_<pid>` directories whose PID is no longer live.
-/// Best-effort throughout; never removes this process's own directory.
-fn sweep_dead_strip_dirs() {
-    let tmp = std::env::temp_dir();
+/// One sweep per process: [`sweep_dead_temp_dirs`].
+pub(crate) fn sweep_dead_temp_dirs_once() {
+    static SWEEP: std::sync::Once = std::sync::Once::new();
+    SWEEP.call_once(|| sweep_dead_temp_dirs(&std::env::temp_dir()));
+}
+
+/// Remove `perry_strip_<pid>` and `perry-objs-<pid>-<nanos>` directories in `tmp` whose
+/// PID is no longer live. Best-effort throughout; never removes this process's
+/// own directory.
+fn sweep_dead_temp_dirs(tmp: &Path) {
     let me = std::process::id();
-    let Ok(entries) = std::fs::read_dir(&tmp) else {
+    let Ok(entries) = std::fs::read_dir(tmp) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        let Some(pid) = name.strip_prefix("perry_strip_") else {
+        let Some(pid) = name.strip_prefix("perry_strip_").or_else(|| {
+            let staged = name.strip_prefix(super::object_staging::STAGING_PREFIX)?;
+            staged.split('-').next()
+        }) else {
             continue;
         };
         let Ok(pid) = pid.parse::<u32>() else {

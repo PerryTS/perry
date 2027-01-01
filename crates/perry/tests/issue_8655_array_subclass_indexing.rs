@@ -29,7 +29,8 @@ fn compile(dir: &Path, source: &str, keep_ir: bool) -> (PathBuf, String) {
         .arg(&output)
         .env("PERRY_NO_CACHE", "1");
     if keep_ir {
-        cmd.env("PERRY_LLVM_KEEP_IR", "1");
+        cmd.env("PERRY_LLVM_KEEP_IR", "1")
+            .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, dir)));
     }
     let compile = cmd.output().expect("run perry compile");
     assert!(

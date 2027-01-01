@@ -396,3 +396,184 @@ fn leaves_the_record_alone(asm: &str) {
         "{asm}"
     );
 }
+
+/// A call behind the mark may throw into a handler of the same function. What
+/// only the handler reads, in a register or in a slot, is live at the mark; the
+/// result of the loop's last step is not.
+#[test]
+fn a_mark_leaves_the_words_of_a_handler_alone() {
+    let one = words_of_a_handler(1);
+    assert!(one.iter().all(|word| word.starts_with('%')), "{one:?}");
+    let many = words_of_a_handler(12);
+    assert!(many.iter().any(|word| word.contains("(%rbp)")), "{many:?}");
+}
+
+/// The words a handler reads `values` values from, none of them emptied at a
+/// mark in front of the call that throws.
+fn words_of_a_handler(values: usize) -> BTreeSet<String> {
+    let each = |line: &dyn Fn(usize) -> String| (0..values).map(line).collect::<String>();
+    let made = each(&|i| format!("  %h{i} = call i64 @make()\n"));
+    let read = each(&|i| format!("  call void @handled(i64 %h{i})\n"));
+    let ir = format!(
+        r#"
+declare i64 @make()
+declare i64 @parse(i64)
+declare void @step(i64)
+declare void @handled(i64)
+declare i32 @perry_eh_personality(...)
+define i64 @walk() "frame-pointer"="non-leaf" personality ptr @perry_eh_personality {{
+entry:
+{made}  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %parsed ]
+  MARK
+  %tree = invoke i64 @parse(i64 %i) to label %parsed unwind label %pad
+parsed:
+  call void @step(i64 %tree)
+  call void @step(i64 %tree)
+  %next = add i64 %i, 1
+  %more = icmp ult i64 %next, 1000
+  br i1 %more, label %loop, label %exit
+exit:
+  ret i64 0
+pad:
+  %caught = landingpad {{ ptr, i32 }} catch ptr null
+{read}  ret i64 1
+}}
+"#
+    );
+    let asm = linux(&ir);
+    let lines = instructions(&asm);
+    let behind = until(&asm, "parse");
+    // `xorl %ebx, %ebx` and `movsd %xmm0, -48(%rbp)`, as the operand a read names.
+    let mut emptied: BTreeSet<String> = stored(&behind)
+        .iter()
+        .map(|at| format!("{at}(%rbp)"))
+        .collect();
+    emptied.extend(behind.iter().filter_map(|l| {
+        let reg = l.strip_prefix("xorl %")?.split_once(", ")?.0;
+        Some(match reg.strip_suffix('d') {
+            Some(numbered) => format!("%{numbered}"),
+            None => format!("%r{}", reg.strip_prefix('e')?),
+        })
+    }));
+    // `movq %rbx, %rdi` or `movq -48(%rbp), %rdi` in front of `callq handled`.
+    let handler: BTreeSet<String> = lines
+        .windows(2)
+        .filter(|l| l[1].starts_with("callq handled"))
+        .map(|l| {
+            l[0].strip_prefix("movq ")
+                .and_then(|l| l.strip_suffix(", %rdi"))
+                .unwrap_or_else(|| panic!("{}\n{asm}", l[0]))
+                .to_string()
+        })
+        .collect();
+    assert_eq!(handler.len(), values, "{asm}");
+    assert!(!emptied.is_empty(), "the last result is emptied\n{asm}");
+    assert!(
+        emptied.is_disjoint(&handler),
+        "{emptied:?} {handler:?}\n{asm}"
+    );
+    handler
+}
+
+/// The lines between the mark and the call of `name` behind it.
+fn until(asm: &str, name: &str) -> Vec<String> {
+    let lines = instructions(asm);
+    let mark = lines
+        .iter()
+        .position(|l| l.contains(crate::stmt::walk_end::MARK))
+        .expect("a mark");
+    let behind = &lines[mark + 1..];
+    let call = behind
+        .iter()
+        .position(|l| l.starts_with("callq") && l.contains(name))
+        .expect("the call");
+    behind[..call].to_vec()
+}
+
+/// Two values that do not live together may share a spill slot, and the wider
+/// one sizes it. A store of the narrow one is no read of the slot: the result
+/// of the last step is emptied there.
+#[test]
+fn a_mark_empties_a_narrow_word_in_a_wide_slot() {
+    let asm = linux(SHARED);
+    let lines = instructions(&asm);
+    let spilled = |from: &str| -> BTreeSet<String> {
+        lines
+            .iter()
+            .filter_map(|l| l.strip_prefix(from)?.split_once("(%rbp)"))
+            .map(|(at, _)| at.to_string())
+            .collect()
+    };
+    let shared: BTreeSet<i64> = spilled("movq %rax, ")
+        .intersection(&spilled("movaps %xmm0, "))
+        .map(|at| at.parse().unwrap())
+        .collect();
+    assert!(!shared.is_empty(), "the values share a slot\n{asm}");
+    let emptied = stored(&until(&asm, "parse"));
+    assert!(
+        emptied.is_superset(&shared),
+        "{emptied:?} {shared:?}\n{asm}"
+    );
+}
+
+/// The registers are taken, so both values are spilled.
+const SHARED: &str = r#"
+declare i64 @parse()
+declare void @step(i64)
+declare <2 x double> @wide()
+declare void @show(<2 x double>)
+define void @walk() "frame-pointer"="non-leaf" {
+entry:
+  br label %loop
+loop:
+  MARK
+  %tree = call i64 @parse()
+  call void @step(i64 %tree)
+  call void asm sideeffect "", "~{rbx},~{r12},~{r13},~{r14},~{r15},~{dirflag},~{fpsr},~{flags}"()
+  call void @step(i64 %tree)
+  %again = load volatile i1, ptr @flag
+  br i1 %again, label %loop, label %behind
+behind:
+  %pair = call <2 x double> @wide()
+  call void @step(i64 0)
+  call void @show(<2 x double> %pair)
+  call void @show(<2 x double> %pair)
+  ret void
+}
+@flag = external global i1
+"#;
+
+/// A reload folded into its user may read from the middle of the slot, and its
+/// memory operand still names the start. The word it reads stays.
+#[test]
+fn a_mark_leaves_the_word_of_a_displaced_reload_alone() {
+    let asm = linux(DISPLACED);
+    let lines = instructions(&asm);
+    let slot: i64 = lines
+        .iter()
+        .find_map(|l| l.strip_prefix("movaps %xmm0, ")?.split_once("(%rbp)"))
+        .unwrap_or_else(|| panic!("a spill\n{asm}"))
+        .0
+        .parse()
+        .unwrap();
+    let read = format!("movlps {}(%rbp), ", slot + 8);
+    assert!(lines.iter().any(|l| l.starts_with(&read)), "{read}\n{asm}");
+    let emptied = stored(&until(&asm, "other"));
+    assert!(!emptied.contains(&(slot + 8)), "{emptied:?}\n{asm}");
+}
+
+const DISPLACED: &str = r#"
+declare <4 x float> @wide()
+declare <4 x float> @other()
+declare void @show(<4 x float>)
+define void @walk() "frame-pointer"="non-leaf" {
+  %kept = call <4 x float> @wide()
+  MARK
+  %low = call <4 x float> @other()
+  %both = shufflevector <4 x float> %low, <4 x float> %kept, <4 x i32> <i32 6, i32 7, i32 2, i32 3>
+  call void @show(<4 x float> %both)
+  ret void
+}
+"#;

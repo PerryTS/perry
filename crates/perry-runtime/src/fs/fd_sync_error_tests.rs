@@ -17,11 +17,13 @@ fn undefined() -> f64 {
 }
 
 /// Open a scratch file for writing: Windows flushes no read-only handle.
-fn open_scratch(name: &str) -> i32 {
-    let path = std::env::temp_dir().join(format!("perry-fd-sync-{}-{name}", std::process::id()));
+fn open_scratch() -> (tempfile::TempDir, i32) {
+    let dir = tempfile::tempdir().expect("scratch folder");
+    let path = dir.path().join("data");
     std::fs::write(&path, b"data").expect("scratch file");
     let path_text = path.to_string_lossy().into_owned();
-    unsafe { fs_open_sync_result(boxed(&path_text), boxed("r+")) }.expect("scratch file opens")
+    let fd = unsafe { fs_open_sync_result(boxed(&path_text), boxed("r+")) };
+    (dir, fd.expect("scratch file opens"))
 }
 
 fn inject(errno: i32) {
@@ -42,7 +44,7 @@ fn assert_eio(err: f64, syscall: &str) {
 #[test]
 fn fsync_result_reports_the_injected_eio() {
     let _global = crate::gc::global_side_table_test_lock();
-    let fd = open_scratch("fsync");
+    let (_dir, fd) = open_scratch();
     inject(EIO);
     let err = unsafe { fsync_result(fd) }.expect_err("fsync must fail with EIO");
     assert_eio(err.value(), "fsync");
@@ -53,7 +55,7 @@ fn fsync_result_reports_the_injected_eio() {
 #[test]
 fn fdatasync_result_reports_the_injected_eio() {
     let _global = crate::gc::global_side_table_test_lock();
-    let fd = open_scratch("fdatasync");
+    let (_dir, fd) = open_scratch();
     inject(EIO);
     let err = unsafe { fdatasync_result(fd) }.expect_err("fdatasync must fail with EIO");
     assert_eio(err.value(), "fdatasync");
@@ -67,7 +69,7 @@ fn unregistered_fd_is_a_no_op_without_a_syscall() {
     assert!(unsafe { fsync_result(-1) }.is_ok());
     assert!(unsafe { fdatasync_result(-1) }.is_ok());
     // Neither call reached the syscall, so the injected fault is still armed.
-    let fd = open_scratch("unregistered");
+    let (_dir, fd) = open_scratch();
     assert!(unsafe { fsync_result(fd) }.is_err());
     js_fs_close_sync(fd as f64);
 }
@@ -117,7 +119,7 @@ fn a_requested_sync_runs_on_the_pool_and_survives_a_close() {
     let _global = crate::gc::global_side_table_test_lock();
     let _agent = OwnAgent::enter();
     for data_only in [false, true] {
-        let fd = open_scratch("request");
+        let (_dir, fd) = open_scratch();
         let before = crate::turnloop_pool::outstanding();
         let answer = request(fd, data_only);
         assert_eq!(crate::turnloop_pool::outstanding(), before + 1);
@@ -133,7 +135,7 @@ fn a_requested_sync_reports_the_injected_eio() {
     let _global = crate::gc::global_side_table_test_lock();
     let _agent = OwnAgent::enter();
     for (data_only, syscall) in [(false, "fsync"), (true, "fdatasync")] {
-        let fd = open_scratch("request-eio");
+        let (_dir, fd) = open_scratch();
         inject(EIO);
         let answer = request(fd, data_only);
         wait_for(&answer);

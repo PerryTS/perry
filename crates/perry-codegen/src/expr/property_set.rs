@@ -194,7 +194,6 @@ pub(crate) fn try_lower_proven_setter(
         if nullable {
             emit_nullish_store_test(ctx, object, property, &recv_box, &val_double, strict);
         }
-        super::store_census::bump(ctx, super::store_census::CFIELD_SETTER);
         if crate::verify_facts::enabled() {
             super::wpfacts_access::witness_proven_accessor(
                 ctx, &recv_box, property, &fn_name, true,
@@ -271,7 +270,6 @@ pub(crate) fn lower_runtime_property_set_by_name(
     // for sloppy.
     assignment_strict: bool,
 ) -> Result<String> {
-    super::store_census::bump(ctx, super::store_census::BY_NAME_RUNTIME);
     if !assignment_strict {
         return lower_put_value_property_set_by_name(ctx, object, property, value, false);
     }
@@ -352,7 +350,6 @@ fn lower_static_key_store(
     value: &Expr,
     assignment_strict: bool,
 ) -> Result<String> {
-    super::store_census::bump(ctx, super::store_census::BY_NAME_PUT_VALUE);
     let value_is_scalar = expr_produces_non_pointer_bits_by_construction(ctx, value)
         || super::i32_fast_path::is_known_i32_range(ctx, value);
     // Object model step 2c: a constructor key's store in a run of the
@@ -1125,7 +1122,6 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                         object,
                         value,
                         |ctx, recv_box, val_double| {
-                            super::store_census::bump(ctx, super::store_census::CFIELD_SETTER);
                             let (_, kept) = super::helpers::store_keeping_value(
                                 ctx,
                                 &val_double,
@@ -1297,7 +1293,6 @@ fn emit_proven_class_field_store(
         if wpf.is_none() {
             ctx.note_ptr_shape_consumed(object, "ptr_shape_set");
         }
-        super::store_census::bump(ctx, super::store_census::CFIELD_SHAPE_PROVEN);
         let header_skip = crate::target_layout::object_slot_base_bytes(
             ctx.target_triple,
             crate::target_layout::class_instance_form(class_name),

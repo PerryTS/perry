@@ -268,3 +268,75 @@ fn json_construction_growth_mixed_layouts_and_errors_leave_a_walkable_heap() {
         }
     }
 }
+
+/// A batch takes its cells from the page every other young birth of the size
+/// takes them from: one cursor, each cell once, and null when the page is full.
+#[test]
+fn json_construction_batch_bumps_the_open_page() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    const SIZE: usize = 200;
+    let zeroed = |raw: *mut u8| {
+        unsafe { std::ptr::write_bytes(raw, 0, SIZE) };
+        raw as usize
+    };
+    let birth = || zeroed(crate::arena::arena_alloc_gc(SIZE, 8, GC_TYPE_STRING));
+    let _suppressed = crate::gc::GcSuppressScope::new();
+    let mut batch = unsafe { crate::arena::ConstructionBatch::new() }.expect("no cycle is open");
+    let first = birth();
+    let mut cells = vec![first];
+    loop {
+        let raw = unsafe { batch.try_alloc(SIZE, GC_TYPE_STRING) };
+        if raw.is_null() {
+            break;
+        }
+        cells.push(zeroed(raw));
+        // An ordinary birth between two of the batch moves the same cursor.
+        if cells.len() == 3 {
+            cells.push(birth());
+        }
+        assert!(
+            cells.len() <= crate::pheap::PAGE / SIZE,
+            "a page holds no more"
+        );
+    }
+    assert!(cells.len() > 4, "the batch served {} cells", cells.len());
+    for &cell in &cells {
+        assert!(crate::pheap::is_cell_start(cell - GC_HEADER_SIZE));
+        assert!(matches!(
+            cell_generation(cell),
+            Some(crate::pheap::Gen::New)
+        ));
+        assert_eq!(cell / crate::pheap::PAGE, first / crate::pheap::PAGE);
+    }
+    cells.sort_unstable();
+    cells.dedup();
+    assert!(
+        cells.len() > 4
+            && cells
+                .windows(2)
+                .all(|w| w[1] - w[0] >= SIZE + GC_HEADER_SIZE)
+    );
+}
+
+/// An old parent of more than a page remembers each slot with a young child:
+/// the record of one slot says nothing about the others of its page.
+#[test]
+fn json_construction_old_parent_remembers_each_young_slot() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    const SLOTS: usize = 2048;
+    let children: Vec<usize> = (0..3)
+        .map(|_| unsafe { alloc_nursery_test_object(0).0 as usize })
+        .collect();
+    let (arr, elements) = unsafe { alloc_old_test_array(SLOTS as u32) };
+    unsafe {
+        for (i, &child) in children.iter().enumerate() {
+            *elements.add(300 + 2 * i) = ptr_bits(child);
+        }
+        let _suppressed = crate::gc::GcSuppressScope::new();
+        let batch = crate::arena::ConstructionBatch::new().expect("no cycle is open");
+        batch.finish_json_slots(arr.cast(), elements, SLOTS);
+    }
+    assert_remembered_parent_keeps(arr as usize, children, "finish_json_slots");
+}

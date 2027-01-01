@@ -42,8 +42,8 @@ use std::cell::UnsafeCell;
 use crate::gc::{GC_FLAG_ARENA, GC_FLAG_HAS_SURVIVED, GC_FLAG_TENURED};
 
 pub use alloc::{
-    alloc_old, alloc_small, next_run_of_page, refill, refill_quiet, retire_all, state_of,
-    try_alloc_small,
+    OpenRuns, alloc_old, alloc_small, next_run_of_page, refill, refill_quiet, retire_all, state_id,
+    state_of, try_alloc_small,
 };
 pub use classes::{CLASS_WORDS, MAX_SMALL_BYTES, PAGE, SMALL_CLASSES, cell_bytes, class_of};
 pub use large::alloc_large;

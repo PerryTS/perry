@@ -171,6 +171,8 @@ pub(in crate::gc) use parse_pressure::{
     tiny_parse_generational_collection_due, tiny_parse_pressure_due,
 };
 use parse_pressure::{diag_tiny_parse_forced_collection, tiny_parse_in_use_trigger_for_mode};
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+pub(crate) use parse_pressure::{gc_collect_before_parse_of, gc_due_before_parse};
 pub use parse_pressure::{
     gc_collect_pending_suppressed_parse, gc_schedule_parse_boundary_collection_if_pressure,
     gc_schedule_tiny_parse_boundary_collection_if_pressure,
