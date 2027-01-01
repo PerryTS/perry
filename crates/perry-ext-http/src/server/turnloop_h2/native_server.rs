@@ -371,6 +371,7 @@ unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64
             with_session(session, |codec| {
                 conn::start_core(codec);
             });
+            crate::server::http2_server::origin_frames::announce(server_handle, session);
             start_idle_timeout(server_handle, session, socket);
         }
         listen_for_close(session, socket, false);
@@ -509,6 +510,7 @@ unsafe extern "C" fn secure_ready(closure: *const RawClosureHeader, _: JsThis) -
             if let Some(server) = with_codec(&socket, |codec| codec.server_handle) {
                 start_idle_timeout(server, session, &socket);
                 crate::server::http2_server::announce_session(server, session);
+                crate::server::http2_server::origin_frames::announce(server, session);
             }
             conn::flush_id(Target::Session(session));
         }

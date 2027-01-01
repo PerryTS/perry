@@ -2,6 +2,7 @@
 //! server, the events of the same names of a client.
 
 use super::*;
+use crate::server::response::header_values;
 use crate::server::turnloop_h2::control::send_extension;
 use perry_ffi::{ErrorKind, JsValue, get_handle, throw_with_code};
 
@@ -48,9 +49,8 @@ fn origin_of(value: f64) -> Option<String> {
         .flatten()
 }
 
-/// `session.origin(...origins)`.
-pub(super) fn send_origin(handle: i64, args: &[f64]) {
-    check_open(handle);
+/// The ORIGIN frame that names `origins`, empty when there are none.
+fn origin_payload(args: &[f64]) -> Vec<u8> {
     let mut payload = Vec::new();
     let mut length = 0;
     let scope = perry_ffi::TransientRootScope::enter();
@@ -74,8 +74,161 @@ pub(super) fn send_origin(handle: i64, args: &[f64]) {
         }
         push_text(&mut payload, &origin);
     }
-    if let Some(conn) = turnloop_conn_of_session(handle).filter(|_| !args.is_empty()) {
-        send_extension(conn, ORIGIN, 0, &payload);
+    payload
+}
+
+/// `session.origin(...origins)`.
+pub(super) fn send_origin(handle: i64, args: &[f64]) {
+    check_open(handle);
+    send_payload(handle, &origin_payload(args));
+}
+
+fn send_payload(handle: i64, payload: &[u8]) {
+    if let Some(conn) = turnloop_conn_of_session(handle).filter(|_| !payload.is_empty()) {
+        send_extension(conn, ORIGIN, 0, payload);
+    }
+}
+
+/// `options.origins` of a server: the frame that each of its sessions sends.
+pub(super) fn server_origins(options: f64) -> Vec<u8> {
+    let options = JsValue::from_bits(options.to_bits());
+    let origins = perry_ffi::object_field_by_name(options, "origins");
+    if !header_values::is_array(f64::from_bits(origins.bits())) {
+        return Vec::new();
+    }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let origins = scope.root_nanbox(f64::from_bits(origins.bits()));
+    let count = header_values::array_len(origins.get());
+    let held: Vec<_> = (0..count)
+        .map(|index| scope.root_nanbox(header_values::array_get(origins.get(), index)))
+        .collect();
+    let args: Vec<f64> = held.iter().map(|origin| origin.get()).collect();
+    origin_payload(&args)
+}
+
+/// A session of `server` is open.
+pub(crate) fn announce(server: i64, session: i64) {
+    if let Some(server) = get_handle::<Http2SecureServer>(server) {
+        send_payload(session, &server.origins);
+    }
+}
+
+/// `session.originSet`: what the server of a TLS connection answers for.
+#[derive(Default)]
+pub(crate) struct OriginSet {
+    /// The name that a client asked its server for, `None` for an address.
+    pub(super) server_name: Option<String>,
+    /// `maxOriginSetSize`, `None` for Node's 128.
+    pub(super) most: Option<f64>,
+    /// `None` until something needs it.
+    origins: Option<Vec<String>>,
+}
+
+impl OriginSet {
+    pub(super) fn of_client(server_name: &str, most: Option<f64>) -> Self {
+        let is_address = server_name.parse::<std::net::IpAddr>().is_ok();
+        Self {
+            server_name: (!is_address && !server_name.is_empty()).then(|| server_name.to_string()),
+            most,
+            origins: None,
+        }
+    }
+
+    /// Adds `received` as Node does, `Err` with the limit once it is passed.
+    fn add(&mut self, received: &[String]) -> Result<(), f64> {
+        let most = self.most.unwrap_or(128.0);
+        let origins = self.origins.get_or_insert_default();
+        for origin in received {
+            if origins.len() as f64 >= most {
+                return Err(most);
+            }
+            if !origins.contains(origin) {
+                origins.push(origin.clone());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `options.maxOriginSetSize` of a client.
+pub(super) fn most_origins(options: f64) -> Option<f64> {
+    let name = "options.maxOriginSetSize";
+    let value = JsValue::from_bits(options.to_bits());
+    let value = perry_ffi::object_field_by_name(value, "maxOriginSetSize");
+    if value.is_undefined() || value.is_null() {
+        return None;
+    }
+    if !value.is_number() {
+        server_stream::throw_invalid_type(name, "of type number", f64::from_bits(value.bits()));
+    }
+    let most = value.to_number();
+    if !(most >= 0.0) {
+        crate::agent::throw_out_of_range(name, ">= 0", most);
+    }
+    Some(most)
+}
+
+/// The set of a session, with the origin of its connection in it. `None` for
+/// one that is not open or not encrypted.
+fn origin_set(handle: i64) -> Option<&'static mut OriginSet> {
+    let open =
+        |session: &Http2SessionHandle| session.encrypted && session.connected && !session.destroyed;
+    let session = get_handle::<Http2SessionHandle>(handle).filter(|session| open(session))?;
+    if session.origins.origins.is_none() {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let socket = scope.root_nanbox(dispatch::session_socket(handle));
+        // SAFETY: a live socket, or the object that stands for it.
+        let read = |name: &'static [u8]| {
+            let value = unsafe { perry_ffi::runtime_get(socket.get(), name) };
+            JsValue::from_bits(value.to_bits())
+        };
+        let host = read(b"servername").to_owned_string().unwrap_or_else(|| {
+            let address = read(b"remoteAddress").to_owned_string().unwrap_or_default();
+            match address.contains(':') {
+                true => format!("[{address}]"),
+                false => address,
+            }
+        });
+        let port = read(b"remotePort");
+        let port = match port.is_number() {
+            true => format!(":{}", port.to_number()),
+            false => String::new(),
+        };
+        let own = url::Url::parse(&format!("https://{host}{port}"))
+            .map(|url| url.origin().ascii_serialization());
+        let session = get_handle_mut::<Http2SessionHandle>(handle)?;
+        session.origins.origins = Some(own.into_iter().collect());
+    }
+    get_handle_mut::<Http2SessionHandle>(handle).map(|session| &mut session.origins)
+}
+
+/// `session.originSet`.
+pub(super) fn origin_set_value(handle: i64) -> f64 {
+    let origins = origin_set(handle).and_then(|set| set.origins.clone());
+    origins.map_or(f64::from_bits(TAG_UNDEFINED), |origins| {
+        header_values::key_array(&origins)
+    })
+}
+
+/// A 421 response: the server does not answer for the origin of the request.
+pub(super) fn misdirected(stream: i64) {
+    let Some(session) = get_handle::<Http2StreamHandle>(stream).map(|s| s.session_handle) else {
+        return;
+    };
+    if origin_set(session).is_none() {
+        return;
+    }
+    let sent = JsValue::from_bits(server_stream::sent_headers(stream).to_bits());
+    let scope = perry_ffi::TransientRootScope::enter();
+    let sent = scope.root_nanbox(f64::from_bits(sent.bits()));
+    let field = |name| {
+        let sent = JsValue::from_bits(sent.get().to_bits());
+        perry_ffi::object_field_by_name(sent, name).to_owned_string()
+    };
+    let origin = field(":scheme").zip(field(":authority"));
+    let origin = origin.map(|(scheme, authority)| format!("{scheme}://{authority}"));
+    if let Some(origins) = origin_set(session).and_then(|set| set.origins.as_mut()) {
+        origins.retain(|known| Some(known) != origin.as_ref());
     }
 }
 
@@ -185,18 +338,23 @@ pub(crate) fn decode(kind: u8, stream: u32, payload: &[u8]) -> Option<Received> 
 }
 
 pub(super) fn emit_received(handle: i64, received: &Received) {
-    let Some(session) = get_handle::<Http2SessionHandle>(handle) else {
+    if get_handle::<Http2SessionHandle>(handle).is_none_or(|session| session.destroyed) {
         return;
-    };
+    }
     let owner = handle_to_pointer_f64(handle);
     match received {
         Received::Origin(origins) => {
             // Node believes only a server that proved who it is.
-            if session.encrypted {
+            if let Some(set) = origin_set(handle) {
+                if let Err(most) = set.add(origins) {
+                    let message = format!(
+                        "The server sent more ORIGIN frames than the allowed number of {most}"
+                    );
+                    let error = server_stream::stream_error(&message, "ERR_HTTP2_TOO_MANY_ORIGINS");
+                    return session::destroy_with(handle, &[error]);
+                }
                 let listeners = super::emitter::listeners_of(handle, "origin");
-                emit(owner, &listeners, || {
-                    [crate::server::response::header_values::key_array(origins)]
-                });
+                emit(owner, &listeners, || [header_values::key_array(origins)]);
             }
         }
         Received::Altsvc {
@@ -218,6 +376,31 @@ pub(super) fn emit_received(handle: i64, received: &Received) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_fills_the_origin_set_up_to_its_limit() {
+        let mut set = OriginSet::of_client("a.test", Some(3.0));
+        let names = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| name.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            set.add(&names(&[
+                "https://a.test",
+                "https://b.test",
+                "https://b.test"
+            ])),
+            Ok(())
+        );
+        assert_eq!(
+            set.add(&names(&["https://c.test", "https://d.test"])),
+            Err(3.0)
+        );
+        assert_eq!(set.origins.map(|origins| origins.len()), Some(3));
+        assert!(OriginSet::of_client("::1", None).server_name.is_none());
+    }
 
     #[test]
     fn a_frame_that_its_stream_does_not_allow_is_ignored() {

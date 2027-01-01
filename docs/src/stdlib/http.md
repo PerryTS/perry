@@ -100,7 +100,8 @@ Fastify:
   heard it, where Node.js returns `true`.
 - The headers of an `http2` server and client have no `http2.sensitiveHeaders`, and those that a program
   marks with it are sent as ordinary ones.
-- An `http2` server sends ORIGIN frames with `session.origin()`; it has no `origins` option.
+- An invalid entry of the `origins` option of an `http2` server throws when the server
+  is made, not when the first client connects.
 - An `http2` server also takes its address from `listen({ port, hostname })`, where Node.js listens
   on every address.
 

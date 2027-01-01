@@ -7,6 +7,10 @@ const cases: [string, any][] = [
   ["blockList", { blockList: {} }],
   ["typeOfService string", { typeOfService: "1" }],
   ["typeOfService range", { typeOfService: 256 }],
+  ["typeOfService Infinity", { typeOfService: Infinity }],
+  ["typeOfService -Infinity", { typeOfService: -Infinity }],
+  ["typeOfService NaN", { typeOfService: NaN }],
+  ["typeOfService large", { typeOfService: 2 ** 40 }],
 ];
 
 for (const [label, options] of cases) {
@@ -14,7 +18,7 @@ for (const [label, options] of cases) {
     new Socket(options).destroy();
     console.log(label, "OK");
   } catch (error: any) {
-    console.log(label, error.name, error.code);
+    console.log(label, error.name, error.code, label.startsWith("type") ? error.message : "");
   }
 }
 

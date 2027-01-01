@@ -322,6 +322,7 @@ fn is_h2_session_member(name: &str) -> bool {
             | "closed"
             | "destroyed"
             | "alpnProtocol"
+            | "originSet"
             | "pendingSettingsAck"
             | "localSettings"
             | "remoteSettings"

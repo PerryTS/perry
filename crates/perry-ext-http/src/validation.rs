@@ -10,7 +10,7 @@
 //! `ERR_OUT_OF_RANGE`). Throwing unwinds through the codegen call site back
 //! to the JS `try` / `assert.throws` frame.
 
-use perry_ffi::{ErrorKind, throw_with_code};
+use perry_ffi::{ErrorKind, JsValue, throw_with_code};
 
 /// Node HTTP token bytes (RFC 7230 `tchar`, mirrored from
 /// `lib/_http_common.js` `tokenRegExp`). Used for both method names and
@@ -66,8 +66,20 @@ pub(crate) fn validate_client_options(
             ErrorKind::TypeError,
         );
     }
-    if obj.get("timeout").is_some_and(|v| !v.is_number()) {
-        refuse("timeout", "timeout", "of type number");
+    // `opts` is a JSON copy, where a number that is not finite is null.
+    let number = |option: &'static str| {
+        obj.get(option)?;
+        let value = JsValue::from_bits(read(option).to_bits());
+        if !value.is_number() {
+            refuse(option, option, "of type number");
+        }
+        Some(value.to_number())
+    };
+    if let Some(timeout) = number("timeout")
+        && !(timeout >= 0.0 && timeout.is_finite())
+    {
+        let range = "a non-negative finite number";
+        crate::agent::throw_out_of_range("timeout", range, timeout);
     }
     let signal = read("signal");
     if crate::server::response_payload::truthy(signal) && !crate::client_abort::is_signal(signal) {
@@ -88,16 +100,13 @@ pub(crate) fn validate_client_options(
         }
         Some(_) => refuse("options.method", "method", "of type string"),
     }
-    if let Some(size) = obj.get("maxHeaderSize") {
-        let Some(number) = size.as_f64() else {
-            refuse("maxHeaderSize", "maxHeaderSize", "of type number")
-        };
-        if number.fract() != 0.0 {
-            crate::agent::throw_out_of_range("maxHeaderSize", "an integer", number);
+    if let Some(size) = number("maxHeaderSize") {
+        if size.fract() != 0.0 || !size.is_finite() {
+            crate::agent::throw_out_of_range("maxHeaderSize", "an integer", size);
         }
-        if !(0.0..=MAX_SAFE_INTEGER).contains(&number) {
+        if !(0.0..=MAX_SAFE_INTEGER).contains(&size) {
             let range = ">= 0 && <= 9007199254740991";
-            crate::agent::throw_out_of_range("maxHeaderSize", range, number);
+            crate::agent::throw_out_of_range("maxHeaderSize", range, size);
         }
     }
     for (name, option) in [

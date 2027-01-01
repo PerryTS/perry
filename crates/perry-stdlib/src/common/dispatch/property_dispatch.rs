@@ -362,6 +362,7 @@ unsafe fn prop_http_server(handle: i64, property_name: &str) -> Option<f64> {
                 | "closed"
                 | "destroyed"
                 | "alpnProtocol"
+                | "originSet"
                 | "pendingSettingsAck"
                 | "localSettings"
                 | "remoteSettings"

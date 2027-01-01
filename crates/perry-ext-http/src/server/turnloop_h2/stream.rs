@@ -817,6 +817,7 @@ pub(crate) fn h2_send_response(conn_id: impl Into<Target>, h2_id: u32, shape: Re
         pump_stream(conn, i);
         flush(conn);
     });
+    maybe_drain(conn_id);
 }
 
 /// A 1xx head, which no head may precede; whether it was sent.
@@ -861,7 +862,7 @@ pub(crate) fn h2_begin_stream(
     defer_head: bool,
 ) -> bool {
     let conn_id = conn_id.into();
-    super::conn::with_owned(conn_id, |conn| {
+    let sent = super::conn::with_owned(conn_id, |conn| {
         let Some(i) = index_of(conn, h2_id) else {
             return false;
         };
@@ -882,8 +883,9 @@ pub(crate) fn h2_begin_stream(
             flush(conn);
         }
         true
-    })
-    .unwrap_or(false)
+    });
+    maybe_drain(conn_id);
+    sent.unwrap_or(false)
 }
 
 /// A streaming `res.write(chunk)`. `None` means the stream is gone;
@@ -942,6 +944,7 @@ pub(crate) fn h2_finish_body(
         open_pending(conn);
         flush(conn);
     });
+    maybe_drain(conn_id);
 }
 
 fn trailer_fields(trailers: &[(String, String)]) -> Vec<Header> {

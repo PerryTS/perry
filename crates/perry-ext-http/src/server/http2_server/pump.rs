@@ -582,6 +582,9 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
                     &headers,
                 );
             }
+            if event == "response" && headers.iter().any(|(n, v)| n == ":status" && v == "421") {
+                super::origin_frames::misdirected(stream_handle);
+            }
             client_stream::on_headers(stream_handle, event, &headers, flags)
         }
         Http2PendingEvent::StreamData {
@@ -789,6 +792,7 @@ mod tests {
             identity_callback: 0,
             turnloop_conn: 0,
             destroy_error: f64::from_bits(TAG_UNDEFINED),
+            origins: Default::default(),
         }
     }
 

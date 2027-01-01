@@ -175,6 +175,8 @@ pub struct Http2SecureServer {
     pub allow_http1: bool,
     /// What one peer may do and hold.
     pub(crate) budget: crate::server::turnloop_h2::budget::PeerBudget,
+    /// The ORIGIN frame of `options.origins`, empty for none.
+    pub(crate) origins: Vec<u8>,
 }
 
 pub struct Http2SessionHandle {
@@ -226,6 +228,7 @@ pub struct Http2SessionHandle {
     pub turnloop_conn: i64,
     /// What `destroy()` was given, due with `'close'`, or `undefined`.
     pub(crate) destroy_error: f64,
+    pub(crate) origins: origin_frames::OriginSet,
 }
 
 /// The compat pair a server stream reads its body from and answers through.
@@ -595,7 +598,7 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
         let handler = scope.root_addr(handler);
         server_stream::assert_object("options", opts_f64);
         let opts = scope.root_nanbox(perry_ext_net::own_options(opts_f64));
-        let (settings, allow_http1, budget) = turnloop_listen::server_options(opts.get());
+        let (settings, allow_http1, budget, origins) = turnloop_listen::server_options(opts.get());
         let mut alpn = vec![b"h2".to_vec()];
         if allow_http1 {
             alpn.push(b"http/1.1".to_vec());
@@ -626,6 +629,7 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
             settings,
             allow_http1,
             budget,
+            origins,
         })
     }
 }
@@ -653,7 +657,7 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
         let scope = perry_ffi::TransientRootScope::enter();
         let handler = scope.root_addr(handler);
         server_stream::assert_object("options", options);
-        let (settings, allow_http1, budget) = turnloop_listen::server_options(options);
+        let (settings, allow_http1, budget, origins) = turnloop_listen::server_options(options);
         let handler = handler.get();
         register_handle(Http2SecureServer {
             handler,
@@ -664,6 +668,7 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
             settings,
             allow_http1,
             budget,
+            origins,
         })
     }
 }

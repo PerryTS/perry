@@ -307,6 +307,7 @@ fn an_http2_server_keeps_the_limits_of_its_http1_connections() {
         settings: Default::default(),
         allow_http1: true,
         budget: Default::default(),
+        origins: Vec::new(),
     });
     assert!(set_http1_limit(server, "maxRequestsPerSocket", 2.0));
     assert!(set_http1_limit(server, "keepAliveTimeout", 7_000.0));

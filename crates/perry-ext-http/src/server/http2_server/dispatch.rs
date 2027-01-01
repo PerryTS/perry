@@ -181,6 +181,7 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_property(
                     }
                 })
                 .unwrap_or(undef),
+            "originSet" => super::origin_frames::origin_set_value(handle),
             "pendingSettingsAck" => bool_value(
                 get_handle::<Http2SessionHandle>(handle)
                     .map(|s| s.pending_settings_ack)
@@ -227,6 +228,8 @@ fn client_socket(handle: i64) -> f64 {
     });
     if session.encrypted && session.connected {
         socket["alpnProtocol"] = session.alpn_protocol.as_str().into();
+        let name = session.origins.server_name.as_deref();
+        socket["servername"] = name.map_or(false.into(), Into::into);
     }
     let id = session.turnloop_conn;
     for (side, end) in [

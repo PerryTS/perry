@@ -147,22 +147,29 @@ pub(super) fn listen_posted(server_handle: i64, target: &H2Target, closes: Optio
     }
 }
 
-/// `options.settings`, `options.allowHTTP1` and the limits of one peer on
+/// `options.settings`, `options.allowHTTP1`, `options.origins` and the limits of one peer on
 /// `createServer` / `createSecureServer`, read once at construction because the
 /// options object is not kept until `listen()`.
 ///
 /// `settings` merges over the RFC 9113 defaults the same way
 /// `session.settings()` merges.
-pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, PeerBudget) {
+pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, PeerBudget, Vec<u8>) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let opts = scope.root_nanbox(opts);
     let mut settings = Http2SettingsState::default();
     let mut allow_http1 = false;
     let mut budget = PeerBudget::default();
-    let value = perry_ffi::JsValue::from_bits(opts.to_bits());
+    let mut origins = Vec::new();
+    if perry_ffi::JsValue::from_bits(opts.get().to_bits()).is_pointer() {
+        origins = super::origin_frames::server_origins(opts.get());
+    }
+    let value = perry_ffi::JsValue::from_bits(opts.get().to_bits());
     if value.is_pointer() {
         let settings = perry_ffi::object_field_by_name(value, "settings");
         let settings = f64::from_bits(settings.bits());
         super::server_stream::assert_object("options.settings", settings);
     }
+    let value = perry_ffi::JsValue::from_bits(opts.get().to_bits());
     if value.is_pointer()
         && let Some(json) = perry_ffi::json_stringify(value)
         && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json)
@@ -184,7 +191,7 @@ pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, PeerBudget
         let refusals = number("maxSessionRejectedStreams").map_or(100, |n| n as u32);
         budget.memory = SessionMemory::new(megabytes, refusals);
     }
-    (settings, allow_http1, budget)
+    (settings, allow_http1, budget, origins)
 }
 
 #[cfg(test)]

@@ -49,6 +49,34 @@ fn refuse_value(name: &str, problem: &str, value: f64) -> ! {
     )
 }
 
+/// `perry_runtime::validators::format_range_received` for a crate that links
+/// `perry-ffi` rather than the runtime: Node's `ERR_OUT_OF_RANGE` clause groups
+/// an integer beyond 2^32 with `_` and keeps the sign of `-0`.
+pub fn format_received_number(n: f64) -> String {
+    if n.is_nan() {
+        return "NaN".to_string();
+    }
+    if n.is_infinite() {
+        return if n < 0.0 { "-Infinity" } else { "Infinity" }.to_string();
+    }
+    if n == 0.0 && n.is_sign_negative() {
+        return "-0".to_string();
+    }
+    let text = format!("{n}");
+    if n.fract() != 0.0 || n.abs() <= 4_294_967_296.0 || n.abs() >= 1e21 {
+        return text;
+    }
+    let (sign, digits) = text.split_at(usize::from(n < 0.0));
+    let mut grouped = String::from(sign);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            grouped.push('_');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
 /// Node's `validateInt32`.
 pub(crate) fn int32(name: &str, value: f64, min: i32, max: i32) -> i32 {
     let number = match boxed(value).is_number() {
@@ -64,7 +92,8 @@ pub(crate) fn int32(name: &str, value: f64, min: i32, max: i32) -> i32 {
     };
     throw_with_code(
         &format!(
-            "The value of \"{name}\" is out of range. It must be {expected}. Received {number}"
+            "The value of \"{name}\" is out of range. It must be {expected}. Received {}",
+            format_received_number(number)
         ),
         "ERR_OUT_OF_RANGE",
         ErrorKind::RangeError,

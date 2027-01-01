@@ -20,6 +20,7 @@
 //! and the well-known-flip build (this crate) expose the same surface.
 
 use crate::ensure_gc_scanner_registered;
+pub(crate) use perry_ext_net::format_received_number;
 use perry_ffi::{
     ErrorKind, GcRootVisitor, Handle, JsString, JsValue, ObjectHeader, RawClosureHeader,
     StringHeader, alloc_string, get_handle, get_handle_mut, iter_handles_of_mut, register_handle,
@@ -196,34 +197,6 @@ pub(crate) fn throw_out_of_range(name: &str, bound: &str, received: f64) -> ! {
         name, bound, received_str
     );
     perry_ffi::throw_with_code(&message, "ERR_OUT_OF_RANGE", ErrorKind::RangeError)
-}
-
-/// `perry_runtime::validators::format_range_received` for a crate that links
-/// `perry-ffi` rather than the runtime: Node's `ERR_OUT_OF_RANGE` clause groups
-/// an integer beyond 2^32 with `_` and keeps the sign of `-0`.
-pub(crate) fn format_received_number(n: f64) -> String {
-    if n.is_nan() {
-        return "NaN".to_string();
-    }
-    if n.is_infinite() {
-        return if n < 0.0 { "-Infinity" } else { "Infinity" }.to_string();
-    }
-    if n == 0.0 && n.is_sign_negative() {
-        return "-0".to_string();
-    }
-    let text = format!("{n}");
-    if n.fract() != 0.0 || n.abs() <= 4_294_967_296.0 || n.abs() >= 1e21 {
-        return text;
-    }
-    let (sign, digits) = text.split_at(usize::from(n < 0.0));
-    let mut grouped = String::from(sign);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
-            grouped.push('_');
-        }
-        grouped.push(digit);
-    }
-    grouped
 }
 
 /// Validate that a `> 0` numeric option (e.g. `maxSockets`) is sane.
