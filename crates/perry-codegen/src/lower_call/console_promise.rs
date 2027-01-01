@@ -1406,7 +1406,9 @@ pub fn try_lower_native_method_str_dispatch(
             // #11910: arguments that can run code see the method read first.
             // `call`/`apply` whose arguments can run code read their member
             // before them and call the value read.
+            // So does code that runs once: two calls of the runtime.
             if (crate::expr::method_site::args_may_observe_lookup(ctx, args)
+                || crate::verify_facts::in_cold_body()
                 || crate::expr::method_site::is_function_member_key(property))
                 && crate::expr::method_site::method_site_enabled(ctx, property, args.len())
             {

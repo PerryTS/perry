@@ -174,6 +174,7 @@ fn lower(
             }
             None => (Repr::Ptr, "0".to_string()),
         };
+        let _in_loop = crate::verify_facts::in_loop(ctx.func);
         let out = std::cell::OnceCell::<String>::new();
         rooting::with_rooted_accumulator(
             ctx,
