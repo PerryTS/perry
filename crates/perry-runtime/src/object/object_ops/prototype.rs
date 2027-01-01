@@ -966,7 +966,9 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                 // by name and then the constructor's `prototype`, on every
                 // `instanceof` hop.
                 if crate::gc_type_is_object!((*gc).obj_type)
-                    && ((*obj).class_id == 0 || super::super::shapes::object_is_plain_record(obj))
+                    && ((*obj).class_id == 0
+                        || super::super::shapes::object_is_plain_record(obj)
+                        || super::super::shapes::store_kind::receiver_has_plain_elements(obj))
                     && let Some(proto) = default_link_prototype(obj)
                 {
                     return proto;
