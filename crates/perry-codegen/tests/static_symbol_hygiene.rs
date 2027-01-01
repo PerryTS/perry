@@ -207,6 +207,7 @@ fn duplicate_static_module() -> Module {
         class_source_text: std::collections::HashMap::new(),
         async_generator_funcs: std::collections::HashSet::new(),
         local_source_spans: std::collections::HashMap::new(),
+        mixed_class_locals: std::collections::HashSet::new(),
         gen_param_prologue_len: std::collections::HashMap::new(),
         class_family_syntax: None,
     }
@@ -267,6 +268,7 @@ fn class_with_instance_and_static_method() -> Module {
         class_source_text: std::collections::HashMap::new(),
         async_generator_funcs: std::collections::HashSet::new(),
         local_source_spans: std::collections::HashMap::new(),
+        mixed_class_locals: std::collections::HashSet::new(),
         gen_param_prologue_len: std::collections::HashMap::new(),
         class_family_syntax: None,
     }
