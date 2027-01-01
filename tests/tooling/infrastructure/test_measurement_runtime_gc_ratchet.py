@@ -83,7 +83,7 @@ class MeasurementRuntimeTests(unittest.TestCase):
 
     def test_missing_or_invalid_memory_measurements_still_fail(self):
         for metric, value in (("heap_used_bytes", None), ("heap_used_bytes", -1),
-                              ("heap_total_bytes", -1), ("rss_bytes", 0)):
+                              ("heap_total_bytes", None), ("heap_total_bytes", -1), ("rss_bytes", 0)):
             with self.subTest(metric=metric, value=value):
                 old = self.config["metrics"].pop(metric)
                 if value is not None:

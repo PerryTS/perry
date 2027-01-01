@@ -632,7 +632,8 @@ def measure(
                     if emitted[metric] < minimum:
                         raise RatchetError(f"{name}: probe emitted invalid {metric}")
                     samples[metric].append(float(emitted[metric]))
-                # `js_arena_stats` promises this; it is what a reader stuck at 0 breaks.
+                # `js_arena_stats` promises this. A total stuck at 0 breaks it on every
+                # probe that still holds data at the end.
                 if emitted["heap_total_bytes"] < emitted["heap_used_bytes"]:
                     raise RatchetError(f"{name}: probe emitted a heap total below its used bytes")
                 samples["peak_rss_bytes"].append(float(run["peak_rss_bytes"]))
