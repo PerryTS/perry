@@ -44,7 +44,7 @@ fn lower_fill_u32(ctx: &mut FnCtx<'_>, view: &Expr, value: &Expr) -> Result<Stri
         return lower_fill_u32_fallback(ctx, view, value);
     }
 
-    let bytes = load_view_bytes(ctx, &proven.slot);
+    let bytes = load_view_bytes(ctx, &proven)?;
     if is_zero_literal(value) {
         ctx.block().call_void(
             "llvm.memset.p0.i64",
@@ -89,8 +89,8 @@ fn lower_copy(ctx: &mut FnCtx<'_>, dst: &Expr, src: &Expr) -> Result<String> {
         return lower_copy_fallback(ctx, dst, src);
     };
 
-    let dst_bytes = load_view_bytes(ctx, &dst_proven.slot);
-    let src_bytes = load_view_bytes(ctx, &src_proven.slot);
+    let dst_bytes = load_view_bytes(ctx, &dst_proven)?;
+    let src_bytes = load_view_bytes(ctx, &src_proven)?;
     let copy_len = {
         let blk = ctx.block();
         let use_dst = blk.icmp_ult(I64, &dst_bytes.byte_len_i64, &src_bytes.byte_len_i64);
@@ -245,7 +245,9 @@ fn is_native_memory_typed_view(ty: Option<&HirType>) -> bool {
     )
 }
 
-fn load_view_bytes(ctx: &mut FnCtx<'_>, view: &BufferViewSlot) -> ViewBytes {
+fn load_view_bytes(ctx: &mut FnCtx<'_>, proven: &ProvenView) -> Result<ViewBytes> {
+    let view = &proven.slot;
+    super::require_arena_alive(ctx, proven.local_id, view)?;
     let blk = ctx.block();
     let data_ptr = blk.load(PTR, &view.data_slot);
     let len_i32 = if let Some(length_slot) = view.length_slot.as_ref() {
@@ -268,11 +270,11 @@ fn load_view_bytes(ctx: &mut FnCtx<'_>, view: &BufferViewSlot) -> ViewBytes {
     } else {
         blk.mul(I64, &len_i64, &view.element_width_bytes.to_string())
     };
-    ViewBytes {
+    Ok(ViewBytes {
         data_ptr,
         len_i32,
         byte_len_i64,
-    }
+    })
 }
 
 fn record_bulk_view(

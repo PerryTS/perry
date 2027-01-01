@@ -41,7 +41,8 @@
 //! length never change, but `dispose()` frees the bytes, possibly behind a call
 //! or on a loop's back edge, where no compile-time state sees it. So `ok` also
 //! tests the DETACHED bit of the owner, after the operands ran: a disposed
-//! arena takes the exit, which throws.
+//! arena takes the exit, which throws. An access with a proven integer key and
+//! the bulk operations make the same test ([`require_arena_alive`]).
 //!
 //! ## Value semantics
 //!
@@ -103,7 +104,7 @@ fn guarded_view_for(
 
 /// `object` is a local view of a NativeArena that nothing recorded a hazard
 /// for (an escape, an alias, a disposal). Only the guarded tier may use it: the
-/// other proven tiers do not test for disposal.
+/// other tiers of this family do not test for disposal.
 pub(crate) fn arena_view_receiver(
     ctx: &FnCtx<'_>,
     object: &Expr,
@@ -122,22 +123,66 @@ pub(crate) fn arena_view_receiver(
     .then(|| (*id, view.clone()))
 }
 
+/// For an arena view, whether its arena is not disposed now.
+fn arena_alive(
+    ctx: &mut FnCtx<'_>,
+    view: &crate::native_value::BufferViewSlot,
+) -> Option<String> {
+    let native = view.native_owned.as_ref()?;
+    // The header is no element of any view. Saying so lets LLVM move this test
+    // out of a loop that stores elements and calls nothing.
+    let apart = view.scope_idx.map_or_else(String::new, |scope| {
+        format!(", !alias.scope !{0}, !noalias !{0}", scope + 1)
+    });
+    let blk = ctx.block();
+    let owner = blk.load(I64, &native.owner_slot);
+    let header_addr = blk.sub(I64, &owner, &crate::runtime_abi::GC_HEADER_SIZE.to_string());
+    let header_ptr = blk.inttoptr(I64, &header_addr);
+    let header = blk.fresh_reg();
+    blk.emit_raw(format!("{header} = load i64, ptr {header_ptr}{apart}"));
+    let detached = u64::from(crate::runtime_abi::BYTES_DETACHED) << 16;
+    let detached = blk.and(I64, &header, &detached.to_string());
+    Some(blk.icmp_eq(I64, &detached, "0"))
+}
+
 /// `ok`, and for an arena view also that its arena is not disposed.
 fn and_arena_alive(
     ctx: &mut FnCtx<'_>,
     view: &crate::native_value::BufferViewSlot,
     ok: String,
 ) -> String {
-    let Some(native) = view.native_owned.as_ref() else {
-        return ok;
+    match arena_alive(ctx, view) {
+        Some(alive) => ctx.block().and(I1, &ok, &alive),
+        None => ok,
+    }
+}
+
+/// Go on only while the arena of `view` is not disposed; otherwise throw what
+/// the runtime access of local `id` throws. Every native access of an arena
+/// view that has no runtime arm of its own calls this, after its operands ran.
+pub(crate) fn require_arena_alive(
+    ctx: &mut FnCtx<'_>,
+    id: u32,
+    view: &crate::native_value::BufferViewSlot,
+) -> Result<()> {
+    let Some(alive) = arena_alive(ctx, view) else {
+        return Ok(());
     };
-    let blk = ctx.block();
-    let owner = blk.load(I64, &native.owner_slot);
-    let header = super::byte_cell::header_word(blk, &owner);
-    let detached = u64::from(crate::runtime_abi::BYTES_DETACHED) << 16;
-    let detached = blk.and(I64, &header, &detached.to_string());
-    let alive = blk.icmp_eq(I64, &detached, "0");
-    blk.and(I1, &ok, &alive)
+    let alive_idx = ctx.new_block("arena.alive");
+    let disposed_idx = ctx.new_cold_block("arena.disposed");
+    let alive_label = ctx.block_label(alive_idx);
+    let disposed_label = ctx.block_label(disposed_idx);
+    ctx.block().cond_br(&alive, &alive_label, &disposed_label);
+    ctx.current_block = disposed_idx;
+    let view_box = crate::expr::lower_expr(ctx, &Expr::LocalGet(id))?;
+    ctx.block().call(
+        DOUBLE,
+        "js_dyn_index_get",
+        &[(DOUBLE, &view_box), (DOUBLE, "0.0")],
+    );
+    ctx.block().unreachable();
+    ctx.current_block = alive_idx;
+    Ok(())
 }
 
 /// Emit the exact in-bounds index test on `idx_d` (any JS value as a double)

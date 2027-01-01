@@ -458,7 +458,8 @@ pub(crate) fn lower_buffer_access_proof(
     }))
 }
 
-/// Emit the bounds check and element pointer of a proven native buffer access.
+/// Emit the bounds check and element pointer of a proven native buffer access,
+/// and before them, for an arena view, the test that its arena is not disposed.
 ///
 /// The bounds proof that admitted this access (`lower_buffer_access_proof`) is
 /// a fact about the JS index value: loop-guard, counter-range and interval
@@ -481,7 +482,8 @@ pub(crate) fn emit_buffer_access_pointer(
     proof: &BufferAccessProof,
     spec: BufferAccessSpec,
     oob: OutOfBoundsArm,
-) -> BufferAccessEmission {
+) -> Result<BufferAccessEmission> {
+    super::require_arena_alive(ctx, proof.buffer_local_id, &proof.view)?;
     let blk = ctx.block();
     let data_ptr = blk.load(PTR, &proof.view.data_slot);
     let len_i32 = if let Some(length_slot) = proof.view.length_slot.as_ref() {
@@ -512,13 +514,13 @@ pub(crate) fn emit_buffer_access_pointer(
         } else {
             String::new()
         };
-        return BufferAccessEmission {
+        return Ok(BufferAccessEmission {
             data_ptr,
             len_i32,
             elem_ptr,
             alias_metadata,
             skip_join: None,
-        };
+        });
     }
     let len_i64 = match (&proof.view.length_source, proof.view.length_fixed) {
         (Some(crate::native_value::LengthSource::Constant(len)), true) => len.to_string(),
@@ -566,13 +568,13 @@ pub(crate) fn emit_buffer_access_pointer(
     } else {
         String::new()
     };
-    BufferAccessEmission {
+    Ok(BufferAccessEmission {
         data_ptr,
         len_i32,
         elem_ptr,
         alias_metadata,
         skip_join,
-    }
+    })
 }
 
 /// Close the in-bounds arm of an [`OutOfBoundsArm::Skip`] access: branch to
@@ -634,7 +636,7 @@ pub(crate) fn lower_buffer_load(
     let Some(proof) = lower_buffer_access_proof(ctx, buffer_expr, index_expr, spec)? else {
         return Ok(None);
     };
-    let emission = emit_buffer_access_pointer(ctx, &proof, spec, OutOfBoundsArm::Abort);
+    let emission = emit_buffer_access_pointer(ctx, &proof, spec, OutOfBoundsArm::Abort)?;
     let byte_val = ctx.block().fresh_reg();
     ctx.block().emit_raw(format!(
         "{} = load i8, ptr {}{}",
@@ -737,7 +739,7 @@ pub(crate) fn lower_buffer_store(
         let v = lower_expr(ctx, value_expr)?;
         (ctx.toint32_wrap(&v), Some(v))
     };
-    let emission = emit_buffer_access_pointer(ctx, &proof, spec, OutOfBoundsArm::Skip);
+    let emission = emit_buffer_access_pointer(ctx, &proof, spec, OutOfBoundsArm::Skip)?;
     let byte_val = ctx.block().trunc(I32, &val_i32, I8);
     ctx.block().emit_raw(format!(
         "store i8 {}, ptr {}{}",
@@ -844,7 +846,7 @@ pub(crate) fn lower_typed_array_load(
     let Some(proof) = lower_buffer_access_proof(ctx, array_expr, index_expr, spec)? else {
         return Ok(None);
     };
-    let emission = emit_buffer_access_pointer(ctx, &proof, spec, OutOfBoundsArm::Abort);
+    let emission = emit_buffer_access_pointer(ctx, &proof, spec, OutOfBoundsArm::Abort)?;
     let result = {
         let blk = ctx.block();
         macro_rules! load_raw {
@@ -1004,7 +1006,7 @@ pub(crate) fn lower_typed_array_store(
     } else {
         lower_expr_native(ctx, value_expr, expected)?
     };
-    let emission = emit_buffer_access_pointer(ctx, &proof, spec, OutOfBoundsArm::Skip);
+    let emission = emit_buffer_access_pointer(ctx, &proof, spec, OutOfBoundsArm::Skip)?;
     let stored = match proof.view.elem {
         BufferElem::I8 | BufferElem::U8 => {
             let byte = ctx.block().trunc(I32, &result.value, I8);
