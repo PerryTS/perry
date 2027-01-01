@@ -235,6 +235,7 @@ mod for_of_array_arm;
 mod for_of_next_argument;
 mod for_of_yield;
 mod forin_array_keys;
+mod forin_enum;
 mod forin_inst;
 mod forin_key_string;
 mod forin_recursion_fold;

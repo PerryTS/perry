@@ -49,14 +49,16 @@ impl Model {
             let s = c.origin.unwrap_or(t);
             let covered = match from {
                 None => self.enum_subject(t),
-                Some(f) => t != TOP && self.enum_link(f, t),
+                Some(f) => t != TOP && self.enum_link(f, t) && !self.index_keys(t),
             };
             if !covered {
                 let v = self.forin_copy_link_read(s, t, c);
                 self.forin_copy_any(o, v, site, c);
-                // Index keys leave an array's enumeration open. Its own
-                // named fields and its prototype still supply concrete keys.
-                if !self.enum_obj(t) && !self.is_elem_array(t) {
+                // Index keys leave the enumeration of an array or a typed
+                // array open, as the subject or as a link of its chain
+                // (14.7.5.9). Its own named fields and its prototype still
+                // supply concrete keys.
+                if !self.enum_obj(t) && !self.is_elem_array(t) && !self.enum_typed_array(t) {
                     continue;
                 }
             }
@@ -105,6 +107,19 @@ impl Model {
             let up = self.proto_node(t);
             self.cons(up, Cons::enum_key_store(o, w, site, Some(t), Some(c)));
         }
+    }
+
+    /// The own enumerable keys of `t` include indices whose values are its
+    /// elements (ECMA-262 10.4.2, 10.4.4, 10.4.5.7): an Array, an arguments
+    /// object or a typed array.
+    fn index_keys(&self, t: Tok) -> bool {
+        self.enum_typed_array(t)
+            || self.tmpl_of(t).is_some_and(|tm| {
+                matches!(
+                    self.tmpls[tm as usize].kind,
+                    TmplKind::Arr { .. } | TmplKind::Args { .. }
+                )
+            })
     }
 
     /// The copy on `site` stores `v`, a read of any key, under any key of `o`.
@@ -350,11 +365,7 @@ impl Model {
     /// R-FORIN-OWN-GET: a subject whose own fields describe its own keys
     /// (the subjects the enumerable read of `idx_load_from` covers).
     fn forin_own_subject(&self, t: Tok) -> bool {
-        t != TOP
-            && (self.enum_free(t)
-                || self.enum_obj(t)
-                || builtins::enum_free_instance(self, t)
-                || builtins::enum_free_buffer(self, t))
+        self.enum_own_covered(t)
     }
 
     /// FORIN-SAMEKEY: the read `S[k]` (`Cons::IdxLoad`) of link `t` alone,

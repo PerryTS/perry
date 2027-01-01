@@ -3060,6 +3060,18 @@ pub struct Model {
     /// read once its keys stop being the walk's (`enum_lost_widen`).
     pub enum_lost_reads: FxHashMap<Tok, Vec<EnumFiled>>,
     pub enum_lost_seen: crate::pts::FxHashSet<(Tok, EnumFiled)>,
+    /// R-FORIN-ENUM: the enumerable reads `(of, key, dst)` that reached
+    /// built-in object `t`, and the keys of `t` a definition may have made
+    /// enumerable (`None`: any key): each pair is read once
+    /// (`Model::enum_member_defined`).
+    pub enum_member_reads: FxHashMap<Tok, Vec<(Tok, Key, NodeId)>>,
+    pub enum_member_keys: FxHashMap<Tok, Vec<Option<Atom>>>,
+    pub enum_member_seen: crate::pts::FxHashSet<(Tok, Tok, Key, NodeId)>,
+    /// Wrong-fact control `forinmember`: such a key is not read.
+    pub enum_member_sabotage: bool,
+    /// Wrong-fact control `forinkeys`: an enumerable read has no key the
+    /// program wrote.
+    pub enum_keys_sabotage: bool,
     pub enum_lost_keys: crate::pts::FxHashSet<(Tok, EnumFiled, Atom)>,
     /// Calls the runtime makes for a protocol (ToPrimitive, iteration …).
     pub protocol_calls: crate::pts::FxHashSet<CallId>,
