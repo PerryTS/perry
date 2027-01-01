@@ -1006,6 +1006,11 @@ pub(super) unsafe fn alloc_old_test_object(
     // before publishing that id, as the production plain-record allocator does.
     crate::object::shapes::store_kind::premark_plain_ordinary(obj);
     (*obj).parent_class_id = shape_id.0;
+    if shape_id.0 != 0 {
+        // The marker never reads a cell born old in its cycle: without the note the
+        // cycle retires the row this live object names.
+        crate::object::shapes::note_carrier_born_old(shape_id);
+    }
     (*obj).meta = std::ptr::null_mut();
     let fields =
         (obj as *mut u8).add(std::mem::size_of::<crate::object::ObjectHeader>()) as *mut u64;

@@ -238,18 +238,19 @@ fn test_dead_owner_descriptor_entries_pruned_on_full_gc() {
         crate::object::AccessorDescriptor { get: 0, set: 0 },
     );
     assert!(crate::object::get_property_attrs(addr, "frozenKey").is_some());
+    assert!(crate::object::get_accessor_descriptor(addr, "acc").is_some());
+    let shape = unsafe { crate::object::shapes::object_shape_stamp(obj) };
+    assert!(!crate::object::shapes::shape_is_retired(shape));
 
     // No roots: the owner is dead at the full trace.
     full_gc_with_no_block_persistence();
 
+    // Both descriptors live in the owner's shape. Ask the table for it, not the dead
+    // owner: its shape row may be on a page that Windows no longer lets anyone read.
+    assert!(!crate::pheap::is_cell_start(addr - GC_HEADER_SIZE));
     assert!(
-        crate::object::get_property_attrs(addr, "frozenKey").is_none(),
-        "dead owner's PROPERTY_DESCRIPTORS entry must be pruned (a fresh \
-         object at the recycled address would inherit `writable:false`)"
-    );
-    assert!(
-        crate::object::get_accessor_descriptor(addr, "acc").is_none(),
-        "dead owner's ACCESSOR_DESCRIPTORS entry must be pruned"
+        crate::object::shapes::shape_is_retired(shape),
+        "the dead owner's shape, which holds its descriptors, must be retired"
     );
 }
 
