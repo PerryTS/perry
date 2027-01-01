@@ -396,17 +396,6 @@ pub extern "C" fn js_put_value_set(
         stored
     };
     if !ok && strict != 0 {
-        // `ordinary_set_with_receiver` above may have evaluated a deferred
-        // namespace and moved the heap; read the key back through its handle
-        // rather than the pre-set local.
-        let key_name = key_to_rust_string(property_key_handle.get_nanbox_f64())
-            .unwrap_or_else(|| "property".to_string());
-        let receiver = receiver_handle.get_nanbox_f64();
-        if let Some(class_name) = getter_only_accessor_owner_name(receiver, &key_name) {
-            crate::collection_iter::throw_type_error(&format!(
-                "Cannot set property {key_name} of #<{class_name}> which has only a getter"
-            ));
-        }
         crate::error::throw_refused_write(
             receiver_handle.get_nanbox_f64(),
             property_key_handle.get_nanbox_f64(),
@@ -435,41 +424,6 @@ pub(crate) fn class_instance_display_name(receiver: f64) -> Option<String> {
         return None;
     }
     crate::object::class_name_for_id(class_id)
-}
-
-/// For a refused strict write: when the key resolves on `receiver`'s chain to
-/// an accessor with no setter, the receiver's constructor name for node's
-/// "which has only a getter" message. Cold (only on a throw).
-#[cold]
-fn getter_only_accessor_owner_name(receiver: f64, key: &str) -> Option<String> {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let cur = scope.root_nanbox_f64(receiver);
-    for _ in 0..64 {
-        let v = cur.get_nanbox_f64();
-        let js = crate::JSValue::from_bits(v.to_bits());
-        if !js.is_pointer() {
-            return None;
-        }
-        let addr = js.as_pointer::<u8>() as usize;
-        if let Some(acc) = crate::object::get_accessor_descriptor(addr, key) {
-            if acc.set != 0 {
-                return None;
-            }
-            let recv = crate::JSValue::from_bits(receiver.to_bits());
-            let class_id =
-                crate::object::object_member_class_id(recv.as_pointer::<crate::ObjectHeader>());
-            return Some(
-                crate::object::class_name_for_id(class_id)
-                    .or_else(|| inherited_constructor_name(receiver))
-                    .unwrap_or_else(|| "Object".to_string()),
-            );
-        }
-        if crate::object::get_property_attrs(addr, key).is_some() {
-            return None;
-        }
-        cur.set_nanbox_f64(crate::object::js_object_get_prototype_of(v));
-    }
-    None
 }
 
 /// The `name` of the function a receiver's chain holds as its data

@@ -57,8 +57,9 @@ impl<'a> Gen<'a> {
                 self.m.ta_birth_input.insert(tm, v);
             }
         }
+        let elem = self.m.typed_array_birth_prim(t);
         let fa = self.m.field_any(t);
-        self.m.add_prim(fa, prim::NUM | prim::BIGINT);
+        self.m.add_prim(fa, elem);
         n
     }
 

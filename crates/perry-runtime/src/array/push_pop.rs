@@ -83,8 +83,8 @@ crate::cteval!(pure);
 /// then takes its complete push.
 ///
 /// Never collects, never runs JavaScript, never throws: the caller's value and
-/// receiver registers stay valid across the call. Its class is
-/// `AllocOnly`.
+/// receiver registers stay valid across the call. Its class is `Leaf` (at most
+/// `AllocOnly`): the birth may take a slice of the marker, never a collection.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_grow_for_push(arr: *mut ArrayHeader) -> *mut ArrayHeader {
     let Some(header) = (unsafe { value::addr_class::try_read_gc_header(arr as usize) }) else {

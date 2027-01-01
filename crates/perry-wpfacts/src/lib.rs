@@ -848,6 +848,8 @@ fn generate<'a>(
     g.m.stopown_sabotage = cfg.sabotage.as_deref() == Some("stopown");
     g.m.stopvisit_sabotage = cfg.sabotage.as_deref() == Some("stopvisit");
     g.m.forininst_sabotage = cfg.sabotage.as_deref() == Some("forininst");
+    g.m.enum_member_sabotage = cfg.sabotage.as_deref() == Some("forinmember");
+    g.m.enum_keys_sabotage = cfg.sabotage.as_deref() == Some("forinkeys");
     g.m.enumdefine_sabotage = cfg.sabotage.as_deref() == Some("enumdefine");
     g.m.namesdefine_sabotage = cfg.sabotage.as_deref() == Some("namesdefine");
     g.m.nsinherit_sabotage = cfg.sabotage.as_deref() == Some("nsinherit");

@@ -191,6 +191,29 @@ pub(crate) fn satb_log_value(bits: u64) {
     }
 }
 
+/// [`satb_log_value`] for a handle id that native code gives the program. The caller may hold
+/// a lock of the id's registry, so nothing is offered to the provider here: a full chunk goes
+/// to the marker of the page heap, which keeps the id.
+pub(crate) fn satb_log_id(bits: u64) {
+    use crate::pheap::cmark;
+    // Armed: this thread has a heap, and its own cycle marks. An exact trace arms the log
+    // too, but the program does not run beside it: only a provider boxes an id then, its
+    // own, in the drain that offers it, and the drain would never come to an end.
+    if !SATB_ARMED_HERE.with(std::cell::Cell::get)
+        || !cmark::marking()
+        || cmark::sabotaged(cmark::SAB_NOWEAKLOG)
+    {
+        return;
+    }
+    SATB_LOG.with(|log| unsafe {
+        let log = &mut *log.get();
+        log.push(bits);
+        if log.len() >= SATB_CHUNK {
+            cmark::hand_over(log, true);
+        }
+    });
+}
+
 /// Shade every logged word of this thread and empty the log. Returns the
 /// number of words drained. The shade is the store barrier's
 /// (`incremental_mark_barrier_value`): marked words are skipped, white ones

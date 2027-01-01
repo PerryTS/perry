@@ -307,7 +307,7 @@ fn remove_abort_listener(signal: f64, listener: f64) {
 }
 
 fn stat_snapshot(path: &str) -> Option<StatSnapshot> {
-    let (meta, links) = metadata_and_links(path, true).ok()?;
+    let (meta, links) = metadata_and_links(path.as_ref(), true).ok()?;
     let ft = meta.file_type();
     #[cfg(unix)]
     let mode = meta.permissions().mode();

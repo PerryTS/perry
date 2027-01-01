@@ -650,20 +650,10 @@ fn read_file_open_options(options_value: f64) -> fs::OpenOptions {
             if js_string_value(given).is_some_and(|text| text.is_empty()) {
                 return open_options_from_flag_str("r").0;
             }
-            check_flag(given);
+            require_open_flag(given);
             open_options_from_flags(given).0
         }
         None => open_options_from_flag_str(&file_options_flag(options_value, "r")).0,
-    }
-}
-
-/// Node's `stringToFlags` for a `flag` option that is present: one of its
-/// strings or an integer.
-fn check_flag(flag: f64) {
-    if crate::value::JSValue::from_bits(flag.to_bits()).is_number() {
-        crate::validators::validate_int32(flag, "flags", i32::MIN, i32::MAX);
-    } else if !js_string_value(flag).is_some_and(|text| is_open_flag(&text)) {
-        crate::validators::throw_invalid_arg_value_inspected("flags", "is invalid", flag)
     }
 }
 
@@ -1482,20 +1472,35 @@ fn open_file_for_write(
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options_value);
     let mode = write_mode_from_options(options.get_nanbox_f64());
-    let given = |name: &[u8]| {
-        unsafe { options_field_value(options.get_nanbox_f64(), name) }
-            .map(|flag| f64::from_bits(flag.bits()))
-            .filter(|flag| crate::value::js_is_truthy(*flag) != 0)
-    };
-    let (mut open, _) = match given(b"flag").or_else(|| given(b"flags")) {
+    let (mut open, _) = match given_flag(options.get_nanbox_f64()) {
         Some(flag) => {
-            check_flag(flag);
+            require_open_flag(flag);
             open_options_from_flags(flag)
         }
         None => open_options_from_flag_str(default_flag),
     };
     apply_open_mode(&mut open, mode);
     fs::open_with(&mut open, path)
+}
+
+/// The `flag` option of a whole-file operation; a falsy one is the default.
+pub(crate) fn given_flag(options_value: f64) -> Option<f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options_value);
+    let given = |name: &[u8]| {
+        unsafe { options_field_value(options.get_nanbox_f64(), name) }
+            .map(|flag| f64::from_bits(flag.bits()))
+            .filter(|flag| crate::value::js_is_truthy(*flag) != 0)
+    };
+    given(b"flag").or_else(|| given(b"flags"))
+}
+
+/// Throws, as node's `stringToFlags`, for a flag `open` does not know.
+pub(crate) fn require_open_flag(flag: f64) {
+    if js_string_value(flag).is_some_and(|text| !is_open_flag(&text)) {
+        crate::validators::throw_invalid_arg_value_inspected("flags", "is invalid", flag);
+    }
+    checked_flag(flag, "r");
 }
 
 /// The strings node's `stringToFlags` knows.

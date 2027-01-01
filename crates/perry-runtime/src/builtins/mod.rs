@@ -125,6 +125,8 @@ pub(crate) use deep_equal::{Mode as DeepEqualMode, deep_equal};
 mod formatting;
 mod function_definition;
 pub(crate) use formatting::custom_inspect_params;
+#[cfg(target_family = "wasm")]
+pub(crate) use formatting::{begin_default_lengths, stylize_text};
 pub(crate) use formatting::{
     format_primitive_json, inspect_table_cell, install_json_format, retire_inspect_runs,
     retire_inspect_settings, rooted_array, scan_inspect_runs_mut,

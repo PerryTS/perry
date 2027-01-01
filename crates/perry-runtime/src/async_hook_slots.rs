@@ -876,6 +876,13 @@ pub(crate) mod resource_state {
     pub fn get(id: u64) -> Option<*mut ResourceState> {
         GET.get().and_then(|f| f(id))
     }
+    /// Does `id` name a state cell? Asked by the walk of a promise's slots, which a birth
+    /// reaches through a slice of the marker: a direct call, where [`get`] makes one the table
+    /// of runtime effects cannot follow. Without the installer there is no such cell.
+    #[inline]
+    pub fn is_state(id: u64) -> bool {
+        GET.get().is_some() && crate::async_hooks::resource_state::get(id).is_some()
+    }
 
     static SCAN_TOKEN: Hook<fn(&mut u64, &mut crate::gc::RuntimeRootVisitor<'_>)> = Hook::empty();
     #[inline]

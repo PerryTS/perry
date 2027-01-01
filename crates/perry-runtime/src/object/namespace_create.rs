@@ -26,6 +26,63 @@ pub(crate) unsafe fn module_namespace_own_property_descriptor(
     super::descriptors::build_data_descriptor(f64::from_bits(value.bits()), true, true, false)
 }
 
+/// The own string keys of module namespace `ns`, in order.
+fn namespace_keys(ns: f64) -> *mut crate::array::ArrayHeader {
+    js_object_keys(JSValue::from_bits(ns.to_bits()).as_pointer::<ObjectHeader>())
+}
+
+/// [[GetOwnProperty]] of the first `limit` exports of module namespace `ns`
+/// (10.4.6.5): a binding that is not initialized throws its ReferenceError.
+/// Answers the name of the first export.
+pub(crate) fn read_namespace_bindings(ns: f64, limit: u32) -> Option<String> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let ns = scope.root_nanbox_f64(ns);
+    let keys = scope.root_raw_mut_ptr(namespace_keys(ns.get_nanbox_f64()));
+    let key_at = |i| {
+        keys.with_mut_ptr::<crate::array::ArrayHeader, _>(|keys| {
+            crate::array::js_array_get_f64(keys, i)
+        })
+    };
+    let count = keys
+        .with_mut_ptr::<crate::array::ArrayHeader, _>(|keys| crate::array::js_array_length(keys));
+    for i in 0..count.min(limit) {
+        js_object_get_own_property_descriptor(ns.get_nanbox_f64(), key_at(i));
+    }
+    (count != 0).then(|| unsafe { object_ops::describe_value_for_type_error(key_at(0)) })
+}
+
+/// [[DefineOwnProperty]] of a module namespace for a string key (10.4.6.6):
+/// true when the definition changes nothing about the export.
+pub(crate) unsafe fn define_namespace_property(
+    scope: &crate::gc::RuntimeHandleScope,
+    ns: &crate::gc::RuntimeHandle<'_>,
+    key: &crate::gc::RuntimeHandle<'_>,
+    descriptor: &object_ops::DescView<'_>,
+) -> bool {
+    use object_ops::{DESC_GET, DESC_SET, DESC_VALUE};
+    let current = js_object_get_own_property_descriptor(ns.get_nanbox_f64(), key.get_nanbox_f64());
+    if current.to_bits() == crate::value::TAG_UNDEFINED
+        || descriptor.flag(b"configurable") == Some(true)
+        || descriptor.flag(b"enumerable") == Some(false)
+        || descriptor.has(DESC_GET)
+        || descriptor.has(DESC_SET)
+        || descriptor.flag(b"writable") == Some(false)
+    {
+        return false;
+    }
+    if !descriptor.has(DESC_VALUE) {
+        return true;
+    }
+    let current = scope.root_nanbox_f64(current);
+    let value = crate::value::js_get_property(
+        current.get_nanbox_f64(),
+        b"value".as_ptr() as i64,
+        b"value".len() as i64,
+    );
+    let given = f64::from_bits(descriptor.read(DESC_VALUE).bits());
+    js_object_is(given, value).to_bits() == crate::value::TAG_TRUE
+}
+
 /// Apply the host-defined invariants shared by static and dynamic module
 /// namespace objects.
 #[unsafe(no_mangle)]

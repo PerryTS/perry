@@ -655,9 +655,7 @@ pub fn dispatch_string_decoder_property(handle: i64, property: &str) -> f64 {
                     "end" => b"end",
                     _ => b"text",
                 };
-                let this_f64 = f64::from_bits(
-                    perry_runtime::value::HANDLE_TAG | ((handle as u64) & 0x0000_FFFF_FFFF_FFFF),
-                );
+                let this_f64 = perry_runtime::value::js_nanbox_handle(handle as i64);
                 unsafe extern "C" {
                     fn js_class_method_bind(
                         instance: f64,

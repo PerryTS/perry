@@ -136,6 +136,9 @@ pub(crate) extern "C" fn thunk_fs_promises_readFile(
     // #10452: the Buffer form used to resolve `undefined` for a missing file.
     promise_from_result_value(|| unsafe {
         let options = crate::fs::validate::validate_string_or_object_options("options", options);
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        let [path, _, options, _] =
+            crate::fs::with_checked_flag([path, undefined, options, undefined]);
         let text_encoding = crate::fs::read_file_encoding(options);
         crate::fs::read_file_value_result(path, options, text_encoding.as_deref())
             .map_err(|error| error.value())

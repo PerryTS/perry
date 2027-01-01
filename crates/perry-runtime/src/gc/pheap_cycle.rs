@@ -91,6 +91,7 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
     super::noroots::collection_ended();
     crate::pheap::verify_after_collection();
     let live = crate::pheap::used_bytes();
+    crate::pheap::reopen_runs();
     PagedFullStats {
         freed_bytes: before.saturating_sub(live) as u64,
         live_bytes: live as u64,
@@ -499,6 +500,7 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
     crate::pheap::return_surplus(super::tenuring::scavenge_nursery_cap_effective_bytes());
     super::give_back::settle();
     let live = crate::pheap::used_bytes();
+    crate::pheap::reopen_runs();
     PagedFullStats {
         freed_bytes: before.saturating_sub(live) as u64,
         live_bytes: live as u64,

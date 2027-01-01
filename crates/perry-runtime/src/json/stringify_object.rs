@@ -752,6 +752,7 @@ pub(super) unsafe fn stringify_object_walk(
             keys_stale = true;
             if let Some(gv) = getter_value {
                 field_bits = gv.to_bits();
+                has_closure_field = true;
             }
         }
         let mut field_val = f64::from_bits(field_bits);

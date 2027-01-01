@@ -694,7 +694,7 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
     # The generic walk is two halves: the row a function names, and the slots of
     # the cell itself with the row an object names.
     generic = function_body(layout_visit, "visit_gc_layout_slot_descriptors_generic")
-    for callee in ("visit_closure_row", "visit_gc_layout_own_slots"):
+    for callee in ("closure_row_slots", "visit_gc_layout_own_slots"):
         require_code(generic, rf"\b{callee}\s*(?:::<[^>]*>\s*)?\(",
                      f"generic layout walk reaches {callee}")
     # The marker of a cycle reads rows through its own walk. It must give a row's
@@ -709,8 +709,8 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
     for body_name, body in (
         ("visit_gc_layout_own_slots",
          function_body(layout_visit, "visit_gc_layout_own_slots")),
-        ("visit_closure_row",
-         function_body(layout_visit, "visit_closure_row")),
+        ("closure_row_slots",
+         function_body(layout_visit, "closure_row_slots")),
         ("for_each_row_word",
          function_body(cmark_rows, "for_each_row_word")),
         ("visit_object_layout_slots",
@@ -1381,7 +1381,7 @@ def run_sabotage_selftests(sources: dict[str, str], baseline: dict[str, object])
 
     for path, name in (
         ("crates/perry-runtime/src/gc/layout_slot_visit.rs", "visit_gc_layout_own_slots"),
-        ("crates/perry-runtime/src/gc/layout_slot_visit.rs", "visit_closure_row"),
+        ("crates/perry-runtime/src/gc/layout_slot_visit.rs", "closure_row_slots"),
         ("crates/perry-runtime/src/object/shapes_cmark.rs", "for_each_row_word"),
         ("crates/perry-runtime/src/gc/layout_slot_visit.rs", "visit_object_layout_slots"),
     ):
@@ -1408,7 +1408,7 @@ def run_sabotage_selftests(sources: dict[str, str], baseline: dict[str, object])
 
     for path, name, call in (
         ("crates/perry-runtime/src/gc/layout_slot_visit.rs",
-         "visit_gc_layout_slot_descriptors_generic", "visit_closure_row("),
+         "visit_gc_layout_slot_descriptors_generic", "closure_row_slots("),
         ("crates/perry-runtime/src/gc/layout_slot_visit.rs",
          "visit_gc_layout_slot_descriptors_generic", "visit_gc_layout_own_slots::"),
         ("crates/perry-runtime/src/object/shapes_cmark.rs", "cmark_row_words", "note_full_trace_carrier("),
