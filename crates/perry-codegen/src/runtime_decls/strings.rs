@@ -2025,6 +2025,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // Universal `.toString(encoding)` dispatch — branches on
     // is_registered_buffer at runtime, falls back to js_jsvalue_to_string.
     module.declare_function("js_value_to_string_with_encoding", I64, &[DOUBLE, I32]);
+    module.declare_function("js_builtin_to_string_arg", DOUBLE, &[DOUBLE, DOUBLE]);
     // Buffer-encoding OR number/bigint-radix dispatch (#2864): the string arg
     // is ambiguous, so pass both the pre-parsed encoding tag and the raw arg.
     module.declare_function(

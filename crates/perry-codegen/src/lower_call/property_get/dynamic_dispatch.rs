@@ -1577,9 +1577,10 @@ fn lower_instance_method_call(
                     })
                 })
                 .collect();
-            // Only a family with a static holder proof enters the new
-            // pre-argument selection. Native-parent and unsupported wide
-            // prototypes keep their existing tower and argument lowering.
+            // Only a family with a static holder proof enters the
+            // pre-argument selection. An instance of a class that extends a
+            // built-in cell takes the split site; other native-parent and
+            // unsupported wide prototypes keep the tower.
             let family_method_proof =
                 crate::codegen::static_prototype::chain(ctx, &class_name, property).is_some();
             let observes_lookup =
@@ -1599,7 +1600,7 @@ fn lower_instance_method_call(
             // it. The guarded direct path below tests after evaluating args;
             // use the existing split lookup/call when there is no preselected
             // constant body. This also preserves accessor/Proxy side effects.
-            if family_method_proof
+            if (family_method_proof || read_first::extends_builtin_cell(ctx, &class_name))
                 && !constant_static
                 && !fallback_fn.starts_with("perry_static_")
                 && crate::expr::method_site::method_site_enabled(ctx, property, args.len())

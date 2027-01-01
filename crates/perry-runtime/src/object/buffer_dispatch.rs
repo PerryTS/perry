@@ -711,6 +711,23 @@ pub unsafe fn dispatch_buffer_method(
     call_buffer_method(addr, &key, method_name, args_ptr, args_len)
 }
 
+/// The builtin `name` of the Buffer or `Uint8Array` at `addr`, for an array body
+/// that compiled code enters: the member was the builtin when it was read, and an
+/// argument may have replaced it since. Any other byte cell has its own member.
+///
+/// # Safety
+/// As [`dispatch_buffer_method`].
+pub(crate) unsafe fn call_read_buffer_builtin(addr: usize, name: &str, args: &[f64]) -> f64 {
+    if !crate::object::typed_array_proto_thunks::is_typed_array_buffer(addr) {
+        return dispatch_buffer_method(addr, name, args.as_ptr(), args.len());
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let _kept = scope.root_nanbox_f64(f64::from_bits(JSValue::pointer(addr as *mut u8).bits()));
+    let _buffer = unsafe { scope.hold_buffer(args.as_ptr(), args.len()) };
+    crate::typedarray_hook_slots::uint8_codec()(addr, name, scope.root_args(args), false)
+        .unwrap_or_else(|| throw_missing(name))
+}
+
 /// The TypeError of a builtin method `name` that has no body.
 pub(crate) fn throw_missing(name: &str) -> ! {
     throw_member_not_a_function(&MethodKey::bytes(name.as_bytes()), "", name)

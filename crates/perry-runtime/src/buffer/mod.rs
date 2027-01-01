@@ -165,7 +165,7 @@ pub use encode::{StringTooLong, decode_bytes_to_string, utf8_string_or_too_long_
 pub(crate) use encode::{buf_bytes_to_utf8_string, try_utf8_string};
 pub use encode::{
     buffer_to_array, js_buffer_length, js_buffer_print, js_buffer_to_string,
-    js_buffer_to_string_range, js_value_to_string_with_encoding,
+    js_buffer_to_string_range, js_builtin_to_string_arg, js_value_to_string_with_encoding,
     js_value_to_string_with_encoding_or_radix,
 };
 
