@@ -2,7 +2,7 @@
 //!
 //! The host keeps an `externref`'s payload out of the collector's sight, so a
 //! payload is an index into this table and never the value itself: the root
-//! scanner visits the table, which keeps the value alive and follows a move.
+//! scanner visits the table, which keeps the value alive.
 //! Each crossing takes an entry. While no wasm call is active, a collection, or
 //! a call once entries have piled up, frees those that no wasm table or global
 //! holds.
@@ -196,10 +196,9 @@ mod tests {
     }
 
     #[test]
-    fn a_payload_names_its_value_after_a_collection_moves_it() {
+    fn a_payload_names_its_value_after_a_collection() {
         let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         crate::gc::gc_register_mutable_root_scanner(scan_externref_roots);
 
@@ -209,8 +208,12 @@ mod tests {
         let payload = to_externref(before);
         crate::gc::js_gc_collect();
         let after = from_externref(payload);
-        assert_ne!(after.to_bits(), before.to_bits(), "the array moved");
-        let array = JSValue::from_bits(after.to_bits()).as_pointer::<crate::array::ArrayHeader>();
+        let address = |value: f64| JSValue::from_bits(value.to_bits()).as_pointer::<u8>() as usize;
+        assert!(
+            crate::gc::kept_in_place(address(after), address(before)),
+            "the array keeps its cell, and a collection reached it"
+        );
+        let array = address(after) as *const crate::array::ArrayHeader;
         assert_eq!(crate::array::js_array_get_f64(array, 0), 7.0);
     }
 }

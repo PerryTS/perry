@@ -47,7 +47,7 @@ fn defer_old_reclaim_to_precise_safepoint() -> bool {
 /// limit first; the same slack and valve as an owed old reclaim (the open full
 /// IS the reclaim, so nothing new is owed). False: drain here.
 pub(super) fn defer_open_full_limit_to_precise_safepoint() -> bool {
-    if !gc_moving_loop_polls_enabled() || !defer_within_slack() {
+    if !gc_moving_loop_polls_enabled() || crate::pheap::scan::any_point() || !defer_within_slack() {
         return false;
     }
     arm_precise_safepoint();
@@ -81,9 +81,13 @@ fn defer_within_slack() -> bool {
 #[cold]
 #[inline(never)]
 pub(super) fn old_reclaim_at_allocation_point() {
-    if gc_moving_loop_polls_enabled() && defer_old_reclaim_to_precise_safepoint() {
+    if gc_moving_loop_polls_enabled()
+        && !crate::pheap::scan::any_point()
+        && defer_old_reclaim_to_precise_safepoint()
+    {
         return;
     }
+    let whole = GC_OLD_RECLAIM_VALVE_TEST_OVERRIDE.with(|forced| forced.replace(false));
     let _reentry = OldReclaimReentryGuard::enter();
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
     GC_OLD_RECLAIM_DEFER_BASE.with(|base| base.set(None));
@@ -93,14 +97,23 @@ pub(super) fn old_reclaim_at_allocation_point() {
     let _scan = super::roots::ManualGcScanGuard::force_full_scan(
         super::ConservativeScanSite::OldReclaimAllocPoint,
     );
-    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes))
+    if whole {
+        // What the test asked for: the trace, not the start of a cycle whose end has it.
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+            GcTriggerKind::Emergency,
+        ))
         .emit_after_current();
+    } else {
+        gc_collect_old_reclaim(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes))
+            .emit_after_current();
+    }
     probe.end(0, super::diag_sites::ChargeKind::SyncFull);
 }
 
 /// Test-only control surface for separately compiled extension-crate tests
 /// (#11873): the next allocation point that finds an old reclaim owed runs it
-/// there, through the valve, instead of deferring it to the next safepoint.
+/// there, through the valve, instead of deferring it to the next safepoint, and
+/// to the end of its trace, instead of starting a marking cycle there.
 /// For tests of native code that must survive a full trace inside one of its
 /// own allocations; thread-local and consumed by that allocation point.
 #[doc(hidden)]
@@ -175,23 +188,6 @@ const OLD_RECLAIM_GROWTH_DIVISOR: usize = 2;
 /// two-predicates-collapse family).
 pub(in crate::gc) fn gc_old_reclaim_growth_band_bytes(baseline: usize) -> usize {
     let band = gc_old_gen_reclaim_growth_dyn_bytes().max(baseline / OLD_RECLAIM_GROWTH_DIVISOR);
-    // Survival-adaptive, the same signal and the same multiplier the
-    // arena-growth escalation uses (`MAJOR_PACING_RETAINING_GROWTH_MULTIPLIER`).
-    //
-    // `credit_promoted_bytes_to_old_baseline` already exempts old-gen growth
-    // that a minor PROVED live, but a large object is allocated straight into
-    // old-gen and never passes through promotion, so its bytes are uncredited
-    // growth even when they are the program's live data. On `retain.ts` that is
-    // the element array itself: with the arena-growth escalation correctly
-    // declining, this band became the binding constraint and fired a 452 ms
-    // full that reclaimed 7.6% — the same futile-full shape one trigger over,
-    // reached by the same route. While the young generation is not dying, old
-    // growth is priced as live here too.
-    let band = if GC_MAJOR_PACING_RETAINING.with(|c| c.get()) {
-        band.saturating_mul(MAJOR_PACING_RETAINING_GROWTH_MULTIPLIER)
-    } else {
-        band
-    };
     // #10928: the adaptive input. `update_old_reclaim_backoff` shifts this left
     // once per old-reclaim full that freed less than
     // `MAJOR_PACING_PRODUCTIVE_YIELD_PCT` of the live set it traced, and resets
@@ -217,9 +213,8 @@ pub(in crate::gc) fn gc_old_reclaim_growth_band_bytes(baseline: usize) -> usize 
 
 /// #10928: the single live old-reclaim pacing rule.
 ///
-/// It is one proportional rule with two adaptive inputs: the productivity of the
-/// preceding old-reclaim full, and whether the young generation is retaining
-/// (`GC_MAJOR_PACING_RETAINING`). There is no absolute first-crossing arm (#7937): every
+/// It is one proportional rule with one adaptive input: the productivity of the
+/// preceding old-reclaim full. There is no absolute first-crossing arm (#7937): every
 /// reclaim resets the baseline below its threshold, so such an arm re-arms and fires
 /// again on the next ~18 MiB of growth.
 #[inline]
@@ -233,6 +228,181 @@ pub(in crate::gc) fn old_reclaim_pressure_due(old_in_use: usize, baseline: usize
         note_old_reclaim_cycle_started();
     }
     due
+}
+
+/// R-ONE-TRACE: do the bytes a young collection is expected to promote
+/// (`pheap::expected_old_bytes`), on top of the old bytes, make an old reclaim
+/// due? The full right after that young collection would trace every one of
+/// its survivors again, so the full runs in its place. The reading, the band
+/// and the pricing are the growth arm's own.
+pub(in crate::gc) fn survivors_make_full_due() -> bool {
+    crate::pheap::expected_old_bytes().is_some_and(|expected| {
+        let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.get());
+        old_reclaim_pressure_due(
+            old_reclaim_in_use_bytes().saturating_add(expected),
+            baseline,
+        )
+    })
+}
+
+/// cmark: the reading of the old-reclaim trigger, external bytes included.
+#[cfg(test)]
+pub(crate) fn cmark_old_bytes() -> usize {
+    old_reclaim_in_use_bytes()
+}
+/// cmark: the external bytes held now, whoever owns them.
+pub(crate) fn cmark_external_bytes() -> usize {
+    external_side_live_bytes()
+}
+
+/// R-CYCLE-BAND: is it time to start a marking cycle, so that it ends within
+/// the band an old reclaim is due at?
+pub(super) fn cycle_start_due(old_in_use: usize, baseline: usize) -> bool {
+    cycle_start_due_with(old_in_use, 0, baseline)
+}
+
+/// [`cycle_start_due`] before a young collection that is `expected` to promote so
+/// many bytes.
+fn cycle_start_due_with(old_in_use: usize, expected: usize, baseline: usize) -> bool {
+    let due = crate::pheap::cmark::start_due(
+        old_in_use.saturating_add(expected).saturating_sub(baseline),
+        expected,
+        old_reclaim_open_bytes(baseline),
+    );
+    if due {
+        note_old_reclaim_cycle_started();
+    }
+    due
+}
+
+/// R-OLD-ROOM: how many bytes the old reading may rise by, from `old_in_use`, before the
+/// old rungs of the ladder can be due. All of them answered no just now. Each term is a
+/// lower bound, and holds until a collection, a [`TriggerInput`] or one of the events of
+/// `trigger_watermark` moves what it is made of:
+/// * in an open cycle no old rung is asked until its marking ends (`cmark::try_finish`);
+/// * the growth arm is due one band past the baseline;
+/// * a cycle starts before that (`cmark::start_room`), once the last one is swept
+///   (`pheap::sweep::pages`);
+/// * the byte pacing asks for mature growth of its own (`allocation_pacing::old_room`).
+pub(super) fn old_room(old_in_use: usize, baseline: usize) -> usize {
+    use crate::pheap::cmark;
+    if crate::pheap::sabotage_oldroom() || cmark::phase() != cmark::Phase::Idle {
+        return usize::MAX;
+    }
+    let band = old_reclaim_open_bytes(baseline);
+    let growth = baseline.saturating_add(band).saturating_sub(old_in_use);
+    let start = if cmark::on() && !crate::pheap::sweep::pending() {
+        cmark::start_room(old_in_use.saturating_sub(baseline), band)
+    } else {
+        usize::MAX
+    };
+    growth
+        .min(start)
+        .min(super::allocation_pacing::old_room(old_in_use))
+}
+
+/// `PHEAP_VERIFY`, at a birth into the old reading that did not ask: the rungs it can
+/// move are not due. Nothing is priced or sampled here.
+#[cold]
+#[inline(never)]
+pub(super) fn verify_quiet() {
+    use crate::pheap::cmark;
+    if cmark::phase() != cmark::Phase::Idle {
+        return;
+    }
+    let old = old_reclaim_in_use_bytes();
+    let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
+    let band = old_reclaim_open_bytes(baseline);
+    assert!(
+        !old_reclaim_pressure_due_inner(old, baseline),
+        "pheap verify: (i) an old reclaim is due and the birth did not ask: {old} over {baseline}"
+    );
+    assert!(
+        crate::pheap::sweep::pending() || !cmark::start_due(old.saturating_sub(baseline), 0, band),
+        "pheap verify: (i) a cycle is due and the birth did not ask: {old} over {baseline}"
+    );
+    if crate::pheap::young_window_floor().is_some() && gc_moving_loop_polls_enabled() {
+        let (young, window) = (
+            crate::arena::copying_from_space_in_use_bytes(),
+            super::scavenge_nursery_cap_dueness_bytes(),
+        );
+        assert!(
+            young < window,
+            "pheap verify: (i) a young collection is due and the birth did not ask: {young} of {window}"
+        );
+    }
+}
+
+/// R-START-AHEAD: can the young collection that is about to run make a cycle due?
+/// What it promotes is what R-ONE-TRACE expects ([`survivors_make_full_due`]), so
+/// the cycle starts in the place where the full would run with the marker off. Asked
+/// after it, the start would take a second young collection over an empty window,
+/// which traces every survivor again.
+pub(in crate::gc) fn promotions_make_start_due() -> bool {
+    if crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_NOSTARTAHEAD) {
+        return false;
+    }
+    let expected = crate::pheap::expected_old_bytes().unwrap_or_else(crate::pheap::survivor_bytes);
+    let baseline = || GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
+    // The last cycle's sweep is finished here, where the start would finish it
+    // after a second young collection, and before the new cycle is priced.
+    if crate::pheap::sweep::pending() {
+        let grown = old_reclaim_in_use_bytes()
+            .saturating_add(expected)
+            .saturating_sub(baseline());
+        let band = old_reclaim_open_bytes(baseline());
+        if !crate::pheap::cmark::start_due(grown, expected, band) {
+            return false;
+        }
+        super::super::pheap_cycle::finish_pending_sweep();
+    }
+    cycle_start_due_with(old_reclaim_in_use_bytes(), expected, baseline())
+}
+
+/// cmark: the band a cycle that starts now is measured in.
+///
+/// R-ROOM-BAND: that of the baseline, the one its start is judged by
+/// ([`cycle_start_due`]), as long as the reading is inside it. The bytes held then are
+/// the baseline and the garbage since; a room measured in them grows with the garbage,
+/// and three of them no longer fit into the band.
+/// Past it, that of the bytes the cycle starts on: the baseline's would be a few pages
+/// beside them where one young collection promoted many times what the last cycle kept,
+/// and the whole heap would be marked by the next births.
+pub(crate) fn cmark_band() -> usize {
+    use crate::pheap::cmark::{S2_BANDOFALL, sabotaged2};
+    let in_use = old_reclaim_in_use_bytes();
+    let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
+    if old_reclaim_pressure_due_inner(in_use, baseline) || sabotaged2(S2_BANDOFALL) {
+        old_reclaim_open_bytes(in_use)
+    } else {
+        old_reclaim_open_bytes(baseline)
+    }
+}
+
+/// R-DUE-WINDOW: would `again` more old bytes, what the survivors held now are expected
+/// to leave, make an old reclaim due? The next collection is that full then, whatever is
+/// born until it runs. A question only: nothing is priced.
+pub(crate) fn survivors_alone_make_full_due(again: usize) -> bool {
+    let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
+    old_reclaim_pressure_due_inner(old_reclaim_in_use_bytes().saturating_add(again), baseline)
+}
+
+/// The sweep after a marking cycle released `bytes` external bytes of a dead
+/// owner. The end of the cycle could not know them dead, so its baseline holds
+/// them: they leave it here. They are no debt either (`_DRAINED_SINCE_FULL`):
+/// the full they were held for is this one.
+pub(in crate::gc) fn note_swept_external(bytes: usize) {
+    GC_EXTERNAL_SIDE_DRAINED_SINCE_FULL.with(|c| c.set(c.get().saturating_sub(bytes)));
+    GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|c| c.set(c.get().saturating_sub(bytes)));
+    GC_UNSWEPT_POST_BYTES.with(|c| c.set(c.get().map(|post| post.saturating_sub(bytes))));
+    super::allocation_pacing::note_swept_external(bytes);
+}
+
+/// The sweep after a marking cycle is over: price the cycle.
+pub(in crate::gc) fn note_cycle_swept() {
+    if let Some(post) = GC_UNSWEPT_POST_BYTES.with(Cell::take) {
+        update_old_reclaim_backoff(post);
+    }
 }
 
 /// The pure predicate: no pacing side effect, so the debt arithmetic and the
@@ -275,8 +445,13 @@ fn old_reclaim_priced_in_use_bytes() -> usize {
 /// Price the full that just finished against the band that scheduled it.
 /// The census holds the `born_old` bytes born while it ran; what it reclaimed
 /// is judged without them (R-BASELINE-MARKED).
-fn price_finished_old_reclaim_full(born_old: usize) {
-    update_old_reclaim_backoff(old_reclaim_priced_in_use_bytes().saturating_sub(born_old));
+fn price_finished_old_reclaim_full(born: usize) {
+    let post = old_reclaim_priced_in_use_bytes().saturating_sub(born);
+    if crate::pheap::sweep::pending() {
+        GC_UNSWEPT_POST_BYTES.with(|c| c.set(Some(post)));
+        return;
+    }
+    update_old_reclaim_backoff(post);
 }
 
 /// Cap on the old-reclaim backoff, deliberately tighter than
@@ -383,23 +558,9 @@ pub(in crate::gc) fn maybe_schedule_old_reclaim_after_copied_minor() {
     }
 }
 
-/// #7902: a traced cycle contradicted the predictor that admitted `bytes` of
-/// untraced (assumed-live) promotion, so schedule the old-gen reclaim that can
-/// actually decide their liveness.
-///
-/// Nothing else will: the traced cycle measures only its own young generation,
-/// so it can neither identify nor reclaim a cohort the preceding untraced
-/// cycles already moved into old-gen. Left alone the bytes sit there until
-/// growth pressure fires — which it may not, because a phase-changed program's
-/// heap has stopped growing.
-pub(in crate::gc) fn request_old_reclaim_for_untraced_promotions(bytes: usize) {
-    if bytes == 0 {
-        return;
-    }
-    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
-}
-
-pub(in crate::gc) fn finish_full_old_reclaim_baseline(born_old: usize) {
+/// `born_external`: the same for external bytes, which a marking cycle's
+/// program goes on allocating.
+pub(in crate::gc) fn finish_full_old_reclaim_baseline(born_old: usize, born_external: usize) {
     // Medium-parse pacing (2026-09-14): the full this baseline records is the
     // collection the drained bytes were being held for, so the debt is paid
     // here — before the baseline is read, or the baseline would carry it into
@@ -413,27 +574,21 @@ pub(in crate::gc) fn finish_full_old_reclaim_baseline(born_old: usize) {
     // snapshot held and its mark kept. The old bytes born while it ran are
     // live (allocate-black, above TAMS) but are growth toward the next band.
     // A synchronous full has no mutator window: `born_old` is 0.
-    let baseline = old_in_use.saturating_sub(born_old);
+    let baseline = old_in_use.saturating_sub(born_old.saturating_add(born_external));
     GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(baseline));
     if born_old != 0 && super::super::telemetry::gc_log_enabled() {
         eprintln!(
             "[gc-log] kind=baseline occupancy={old_in_use} born_old={born_old} baseline={baseline}"
         );
     }
-    // #10182: this full verified everything old; the promoted cohort starts over.
-    super::promoted_cohort::note_full_finished(old_in_use);
     // Price escalation against old objects on both sides of the full:
     // R-BASELINE-MARKED for the growth arm's baseline and yield too.
     let post_old = pacing_old_in_use_bytes().saturating_sub(born_old);
     GC_LAST_FULL_OLD_IN_USE_BYTES.with(|bytes| bytes.set(post_old));
     update_major_pacing_backoff(post_old);
     // #10928: and price THIS full against the old-reclaim band that scheduled it.
-    price_finished_old_reclaim_full(born_old);
+    price_finished_old_reclaim_full(born_old.saturating_add(born_external));
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
     super::rearm_owed_handle_collection();
     GC_OLD_RECLAIM_DEFER_BASE.with(|base| base.set(None));
-    // #7742: the dead bytes that whole-block promotion parked in old-gen are
-    // exactly what this collection just reclaimed, so the running budget that
-    // caps them starts over.
-    super::note_full_collection_reclaimed_old_gen();
 }

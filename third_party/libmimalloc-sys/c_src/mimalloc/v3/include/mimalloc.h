@@ -187,6 +187,9 @@ typedef void (mi_cdecl mi_error_fun)(int err, void* arg);
 mi_decl_export void mi_register_error(mi_error_fun* fun, void* arg);
 
 mi_decl_export void mi_collect(bool force)      mi_attr_noexcept;
+mi_decl_export void mi_collect_thread(bool force) mi_attr_noexcept;   // Perry
+mi_decl_export bool mi_arenas_purge(bool force, size_t max_slices) mi_attr_noexcept;   // Perry
+mi_decl_export void mi_arenas_purge_after_fork(void) mi_attr_noexcept;   // Perry
 mi_decl_export int  mi_version(void)            mi_attr_noexcept;
 mi_decl_export void mi_options_print(void)      mi_attr_noexcept;
 mi_decl_export void mi_process_info_print(void) mi_attr_noexcept;

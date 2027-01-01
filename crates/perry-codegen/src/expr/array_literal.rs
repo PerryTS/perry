@@ -17,7 +17,7 @@ use perry_hir::Expr;
 
 use super::{
     FnCtx, emit_jsvalue_slot_store_on_block, expr_produces_non_pointer_bits_by_construction,
-    load_inline_arena_state, nanbox_pointer_inline,
+    nanbox_pointer_inline,
 };
 use crate::rooting;
 use crate::type_analysis::is_numeric_expr;
@@ -243,12 +243,13 @@ pub(crate) fn emit_array_birth<'f>(
         // multiple of 8, every prior alloc rounds offset to 8, and blocks
         // start 8-aligned, so no align-up step is needed.
         let arena = crate::target_layout::inline_arena_layout(ctx.target_triple);
-        let state_ptr = load_inline_arena_state(ctx);
+        let state_ptr = crate::expr::load_arena_state_for(ctx, total_size);
+        let bump = crate::expr::arena_bump_bytes(total_size).to_string();
         let blk = ctx.block();
         let (offset_field_ptr, offset_val) =
             super::inline_birth::arena_load(blk, &arena, &state_ptr, arena.offset);
         let aligned_off = offset_val.clone();
-        let new_offset = blk.add(I64, &aligned_off, &total_size_str);
+        let new_offset = blk.add(I64, &aligned_off, &bump);
         let (_, size_val) = super::inline_birth::arena_load(blk, &arena, &state_ptr, arena.limit);
         let fits = blk.icmp_ule(I64, &new_offset, &size_val);
 

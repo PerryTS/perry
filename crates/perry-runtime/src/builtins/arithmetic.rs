@@ -887,16 +887,24 @@ mod rel_numeric_fastpath_tests {
             "\u{10000}",
             "\u{e000}",
         ];
+        let mut values_keep = crate::gc::RootedSlice::new();
         let mut values = Vec::new();
         for word in words {
             let heap = crate::string::js_string_from_bytes(word.as_ptr(), word.len() as u32);
             values.push((
                 word,
-                scope.root_nanbox_f64(crate::value::js_nanbox_string(heap as i64)),
+                scope
+                    .root_nanbox_f64(crate::value::js_nanbox_string(heap as i64))
+                    .held(&mut values_keep),
             ));
             if word.len() <= crate::value::SHORT_STRING_MAX_LEN {
                 let short = crate::value::JSValue::try_short_string(word.as_bytes()).unwrap();
-                values.push((word, scope.root_nanbox_f64(f64::from_bits(short.bits()))));
+                values.push((
+                    word,
+                    scope
+                        .root_nanbox_f64(f64::from_bits(short.bits()))
+                        .held(&mut values_keep),
+                ));
             }
         }
         for (a, av) in &values {

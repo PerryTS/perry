@@ -135,8 +135,10 @@ pub extern "C-unwind" fn js_buffer_member_builtin(
     argc: i32,
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    scope.root_nanbox_f64(recv);
-    let args = scope.root_args(&[a0, a1, a2][..argc as usize]);
+    let _receiver = scope.root_nanbox_f64(recv);
+    // The operands stay in this frame, where the collector finds them.
+    let operands = [a0, a1, a2];
+    let args = scope.root_args(&operands[..argc as usize]);
     let addr = (recv.to_bits() & crate::value::POINTER_MASK) as usize;
     // SAFETY: the lookup half proved `recv` a Buffer, and byte cells stay.
     unsafe {

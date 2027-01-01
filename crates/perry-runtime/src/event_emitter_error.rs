@@ -36,7 +36,14 @@ pub fn throw_unhandled_error_event(args: &[f64]) -> ! {
     let first = args.first().copied().unwrap_or(undefined);
 
     // `arg instanceof Error` → rethrow the original value untouched.
-    if crate::error::is_error_instance(first) {
+    // The test can run a `Symbol.hasInstance` of the program. The scope ends
+    // before the throw, which does not return.
+    let is_error = {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let first = scope.root_nanbox_f64(first);
+        crate::error::is_error_instance(first.get_nanbox_f64())
+    };
+    if is_error {
         // emit receives program payloads and runtime-built errors; this slice does not map a rest element to its caller.
         crate::exception::throw_open(first);
     }

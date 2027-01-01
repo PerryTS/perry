@@ -119,9 +119,7 @@ keepalive-anchors = []
 alloc-mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
 
 # GC diagnostic instruments (binary size): the heap census (`PERRY_GC_CENSUS`),
-# the from-space quarantine (`PERRY_GC_PROTECT_FROMSPACE`), the seeded
-# collection schedule (`PERRY_GC_SCHEDULE_SEED`), the from-space scan
-# (`PERRY_GC_FROMSPACE_SCAN`), allocation-site sampling
+# the seeded collection schedule (`PERRY_GC_SCHEDULE_SEED`), allocation-site sampling
 # (`PERRY_ALLOC_SITE_SAMPLE`), and the mark verifier
 # (`PERRY_GC_VERIFY_MARK`, #10572). ~210 KB that
 # no shipped program needs. (`PERRY_GC_VERIFY_EVACUATION` is NOT here: CI
@@ -135,9 +133,9 @@ alloc-mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
 # knobs is set at run time — an instrument that silently did nothing would
 # turn every gate that relies on it green (CLAUDE.md "gate unable to fail").
 gc-instruments = []
-# The streams tests' moving-collection points (`arena::gc_collect_minor_poisoning_from_space`)
-# poison the from-space they retire, in debug and release test builds alike and
-# whatever `PERRY_GC_PROTECT_FROMSPACE` says. Enable ONLY from [dev-dependencies].
+# The collections of `gc::testing::rooted_only`, which read no stack word: the
+# runtime lists its live handles for them, a cost no shipped build may carry.
+# For test crates. Enable ONLY from [dev-dependencies].
 gc-test-hooks = []
 # wpfacts contract build (`PERRY_CHECK_CONTRACTS=1` at compile time): check
 # every dynamic operation against the program's `.perry_facts` claims and
@@ -164,6 +162,11 @@ hot-diag = []
 # build. Enable it to attribute native-heap bytes to call sites; see the
 # module docs.
 alloc-census = []
+# `PHEAP_AUDIT` (`pheap::audit`): after each mark, does a word on the Rust heap
+# or in a static name a heap object that is about to be freed? OFF by default,
+# never in a shipping build: it replaces the `#[global_allocator]` with one
+# that lists every block and its allocation chain. x86-64 Linux with glibc.
+pheap-audit = []
 # DIAGNOSTIC ONLY — never in `default`, never in a shipping build.
 #
 # Builds mimalloc in secure + debug mode to hunt heap corruption that is
@@ -575,6 +578,10 @@ socket2 = { workspace = true, features = ["all"] }
 
 # The engine's custody and lease ABI uses 64-bit native pointers. The
 # renderer supplies the engine in production. Library tests link it here.
+[[example]]
+name = "pheap_wasm"
+required-features = ["wasm-image-selftest", "test-layout-descriptors"]
+
 [target.'cfg(all(not(target_family = "wasm"), target_pointer_width = "64"))'.dev-dependencies]
 perry-wasm-host-native = { path = "../perry-wasm-host-native" }
 

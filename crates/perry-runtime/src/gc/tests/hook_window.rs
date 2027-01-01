@@ -1,5 +1,5 @@
 //! `HookWindow`: nothing collects inside, and what was asked for inside runs at
-//! the next precise safepoint instead of at the close.
+//! the next allocation or safepoint instead of at the close.
 
 use super::super::*;
 use super::support::*;
@@ -79,6 +79,55 @@ fn a_throw_closes_the_window_before_it_is_raised_again() {
     assert_eq!(outcome.err().map(|error| error.value()), Some(7.0));
     assert_eq!(finished.get(), 1);
     assert!(!gc_root_lock_held(), "a window left open stops collection");
+}
+
+/// Scan targets: compiled code holds no poll, so a program that reaches no
+/// microtask boundary gets the collection at its next evaluated allocation.
+#[test]
+fn an_owed_collection_runs_at_the_next_allocation_where_the_scan_reads_every_frame() {
+    let _isolation = GcTestIsolationGuard::new();
+    crate::pheap::scan::test_force_scan();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    crate::gc::set_safepoint_pending(false);
+    let before = gc_total_collection_count();
+
+    {
+        let _window = HookWindow::open();
+        js_gc_collect();
+        policy::test_allocation_slow_path();
+        assert_eq!(gc_total_collection_count(), before, "inside the window");
+    }
+    assert_eq!(gc_total_collection_count(), before, "at its close");
+    policy::test_allocation_slow_path();
+    let after = gc_total_collection_count();
+    assert!(after > before, "the owed collection must run");
+    assert!(!armed());
+    policy::test_allocation_slow_path();
+    assert_eq!(gc_total_collection_count(), after, "it is owed once");
+}
+
+/// Where the scan cannot read the runtime's frames (wasm) an allocation does
+/// not run it: the next point in compiled code does.
+#[test]
+fn an_owed_collection_waits_for_compiled_code_where_the_scan_cannot_run() {
+    let _isolation = GcTestIsolationGuard::new();
+    crate::pheap::scan::test_force_scan();
+    let _wasm = crate::gc::roots::ConservativeScanEffectiveTestGuard::set(false);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    crate::gc::set_safepoint_pending(false);
+    let before = gc_total_collection_count();
+
+    {
+        let _window = HookWindow::open();
+        js_gc_collect();
+        policy::test_compiled_allocation_slow_path();
+    }
+    policy::test_allocation_slow_path();
+    assert_eq!(gc_total_collection_count(), before);
+    assert!(armed(), "still owed");
+    policy::test_compiled_allocation_slow_path();
+    assert!(gc_total_collection_count() > before);
+    assert!(!armed());
 }
 
 /// Jobs and ticks without a loop reach no other safepoint before the queue is

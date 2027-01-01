@@ -114,7 +114,13 @@ fn hard_read_failure_is_not_published_as_a_partial_string() {
 
 #[test]
 fn native_file_output_has_gc_owned_lifetime() {
+    crate::pheap::scan::test_force_scan();
     let _global = crate::gc::global_side_table_test_lock();
+    // A test thread has no root scanners (no `gc_init`),
+    // so the handle below was decorative: the string was never marked and
+    // main's sweep only left its block mapped. The page heap unmaps a dead
+    // large run, so the root has to be real.
+    crate::gc::register_runtime_handle_root_scanner_for_tests();
     let path = std::env::temp_dir().join(format!("JFS-native-string-{}", std::process::id()));
     let bytes = "\u{feff}é🙂".repeat(20000);
     std::fs::write(&path, bytes.as_bytes()).unwrap();

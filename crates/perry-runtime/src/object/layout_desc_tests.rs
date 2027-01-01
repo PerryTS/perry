@@ -40,6 +40,7 @@ fn static_layout_real_abi_and_dynamic_atom_identity() {
 
 #[test]
 fn static_layout_zero_slots_expand_without_an_inline_floor() {
+    crate::pheap::scan::test_force_scan();
     crate::gc::initialize_runtime_fixture();
     let scope = crate::gc::RuntimeHandleScope::new();
     let prototype = scope.root_raw_mut_ptr(js_object_alloc_plain(1));

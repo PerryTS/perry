@@ -75,6 +75,7 @@ static CURRENT_MODS: AtomicU32 = AtomicU32::new(0);
 /// Register a key-down handler for a widget. `handle == 0` is reserved — use
 /// [`app_set_on_key_down`] for app-level capture.
 pub fn set_on_key_down(handle: i64, callback: f64) {
+    crate::ensure_gc_scanner_registered();
     if handle == 0 {
         APP_KEY_DOWN_CB.with(|c| c.set(callback));
     } else {
@@ -86,6 +87,7 @@ pub fn set_on_key_down(handle: i64, callback: f64) {
 }
 
 pub fn set_on_key_up(handle: i64, callback: f64) {
+    crate::ensure_gc_scanner_registered();
     if handle == 0 {
         APP_KEY_UP_CB.with(|c| c.set(callback));
     } else {

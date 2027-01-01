@@ -19,11 +19,10 @@ fn json_inline_object_parse_allocates_only_fresh_output_without_suppression() {
         crate::json::test_json_parse_direct(input);
     }
     let _state = ParseStateGuard::new();
-    let before = crate::arena::arena_in_use_bytes();
+    let before = crate::gc::tests::support::count_cells(|_, _| true);
     let roots = RuntimeHandleScope::active_len_for_tests();
     let collections = gc_collection_count();
     let mut previous = 0usize;
-    let mut allocated = 0usize;
     for i in 0..1000 {
         let value = unsafe {
             if i % 2 == 0 {
@@ -37,7 +36,6 @@ fn json_inline_object_parse_allocates_only_fresh_output_without_suppression() {
         previous = object as usize;
         unsafe {
             let header = (object as *const u8).sub(GC_HEADER_SIZE) as *const GcHeader;
-            allocated += (*header).size as usize;
             assert_eq!((*header).obj_type, GC_TYPE_OBJECT);
             assert_ne!((*header)._reserved & OBJ_FLAG_PLAIN_ORDINARY, 0);
             assert_eq!(crate::object::object_live_slot_count(object), 3);
@@ -50,7 +48,11 @@ fn json_inline_object_parse_allocates_only_fresh_output_without_suppression() {
             assert!((*fields.add(2)).is_short_string());
         }
     }
-    assert_eq!(crate::arena::arena_in_use_bytes() - before, allocated);
+    assert_eq!(
+        crate::gc::tests::support::count_cells(|_, _| true) - before,
+        1000,
+        "one new cell per parse: the output object and nothing else"
+    );
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
     assert_eq!(gc_collection_count(), collections);
     assert_eq!(GC_PRE_SUPPRESS_BYTES.with(|c| c.get()), 123);
@@ -64,9 +66,6 @@ fn json_inline_object_parse_roots_keys_and_returns_movable_output() {
         let _guard = CopyingNurseryTestGuard::new(0);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
         let _state = ParseStateGuard::new();
-        let _evacuation = ForcedEvacuationTestGuard::on();
-        let _protection =
-            crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
         register_runtime_handle_root_scanner_for_tests();
         gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
         let scope = RuntimeHandleScope::new();
@@ -88,9 +87,12 @@ fn json_inline_object_parse_roots_keys_and_returns_movable_output() {
                 crate::json::js_json_parse(input)
             }
         });
-        assert_ne!(
-            input_address,
-            input.with_const_ptr(|input: *const crate::StringHeader| input as usize)
+        assert!(
+            crate::gc::kept_in_place(
+                input.with_const_ptr(|input: *const crate::StringHeader| input as usize),
+                input_address
+            ),
+            "page heap: the pressure collection inside the parse reached the rooted input"
         );
         assert!(!GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING.with(|c| c.get()));
         let output_address = value.as_pointer::<crate::ObjectHeader>() as usize;
@@ -98,7 +100,10 @@ fn json_inline_object_parse_roots_keys_and_returns_movable_output() {
         let _ = gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
         let moved = crate::JSValue::from_bits(output.get_nanbox_f64().to_bits())
             .as_pointer::<crate::ObjectHeader>();
-        assert_ne!(output_address, moved as usize);
+        assert!(
+            crate::gc::kept_in_place(output_address, moved as usize),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         unsafe {
             let keys = crate::object::object_keys(moved).arr();
             assert_eq!((*keys).length, 2);
@@ -123,9 +128,6 @@ fn json_repeated_string_cache_survives_source_evacuation() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     crate::json::test_clear_parse_roots();
@@ -142,10 +144,12 @@ fn json_repeated_string_cache_survives_source_evacuation() {
     let first = scope.root_string_ptr(first.as_string_ptr());
 
     let _ = gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
-    assert_ne!(
-        input_before,
-        input.with_const_ptr(|input: *const crate::StringHeader| input as usize),
-        "the test must exercise cache-key rewriting"
+    assert!(
+        crate::gc::kept_in_place(
+            input_before,
+            input.with_const_ptr(|input: *const crate::StringHeader| input as usize)
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     let second = input.with_const_ptr(|input| unsafe { crate::json::js_json_parse(input) });
@@ -167,9 +171,6 @@ fn json_small_object_template_survives_evacuation() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     crate::json::test_clear_parse_roots();
@@ -201,10 +202,12 @@ fn json_small_object_template_survives_evacuation() {
     );
 
     let _ = gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
-    assert_ne!(
-        input_before,
-        input.with_const_ptr(|input: *const crate::StringHeader| input as usize),
-        "the test must exercise template-key rewriting"
+    assert!(
+        crate::gc::kept_in_place(
+            input_before,
+            input.with_const_ptr(|input: *const crate::StringHeader| input as usize)
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(
         input.with_const_ptr(|input| {
@@ -227,9 +230,6 @@ fn json_parse_reuse_cache_alone_marks_and_rewrites_every_pointer_slot() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     crate::json::test_clear_parse_roots();
@@ -290,7 +290,10 @@ fn json_parse_reuse_cache_alone_marks_and_rewrites_every_pointer_slot() {
 
     let after = crate::json::test_root_scanner_slot_addresses();
     for (index, (&old, &new)) in before.iter().zip(&after).enumerate() {
-        assert_ne!(old, new, "cache-only slot {index} must be evacuated");
+        assert!(
+            crate::gc::kept_in_place(old, new),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_ne!(
             crate::arena::classify_heap_generation(new),
             crate::arena::HeapGeneration::Unknown,
@@ -368,9 +371,6 @@ fn assert_inline_keys_move(fallible: bool, pending: bool) {
     let _guard = CopyingNurseryTestGuard::new(0);
     let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _state = ParseStateGuard::new();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     crate::json::test_clear_parse_roots();
@@ -411,7 +411,8 @@ fn assert_inline_keys_move(fallible: bool, pending: bool) {
         GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING.with(|c| c.set(true));
     } else {
         super::runtime_roots::force_next_general_arena_alloc_slow();
-        triggers.make_arena_trigger_due();
+        crate::gc::testing::poison();
+        arm_birth_collection(&triggers);
         GC_TRIGGER_ARMED.with(|c| c.set(true));
     }
     let value = input.with_const_ptr(|input| unsafe {
@@ -424,9 +425,9 @@ fn assert_inline_keys_move(fallible: bool, pending: bool) {
     assert!(gc_collection_count() > before);
     let object = value.as_pointer::<crate::ObjectHeader>();
     let moved_keys = unsafe { crate::object::object_keys(object).arr() };
-    assert_ne!(
-        keys_address, moved_keys as usize,
-        "canonical array must move"
+    assert!(
+        crate::gc::kept_in_place(keys_address, moved_keys as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let output = scope.root_nanbox_u64(value.bits());
     crate::json::test_clear_parse_roots();
@@ -509,11 +510,10 @@ fn json_empty_parse_allocates_only_fresh_output_without_suppression() {
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _state = ParseStateGuard::new();
     let input = crate::js_string_from_bytes(b"{}".as_ptr(), 2);
-    let before = crate::arena::arena_in_use_bytes();
+    let before = crate::gc::tests::support::count_cells(|_, _| true);
     let roots = RuntimeHandleScope::active_len_for_tests();
     let collections = gc_collection_count();
     let mut previous = 0;
-    let mut allocated = 0;
     for i in 0..1000 {
         let value = unsafe {
             if i % 2 == 0 {
@@ -528,7 +528,6 @@ fn json_empty_parse_allocates_only_fresh_output_without_suppression() {
         previous = object as usize;
         unsafe {
             let header = (object as *const u8).sub(GC_HEADER_SIZE) as *const GcHeader;
-            allocated += (*header).size as usize;
             assert_eq!((*header).obj_type, GC_TYPE_OBJECT);
             assert_ne!((*header)._reserved & OBJ_FLAG_PLAIN_ORDINARY, 0);
             assert_eq!((*object).class_id, 0);
@@ -537,7 +536,11 @@ fn json_empty_parse_allocates_only_fresh_output_without_suppression() {
             assert_eq!(crate::object::object_live_slot_count(object), 0);
         }
     }
-    assert_eq!(crate::arena::arena_in_use_bytes() - before, allocated);
+    assert_eq!(
+        crate::gc::tests::support::count_cells(|_, _| true) - before,
+        1000,
+        "one new cell per parse: the output object and nothing else"
+    );
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
     assert_eq!(gc_collection_count(), collections);
     assert_eq!(GC_PRE_SUPPRESS_BYTES.with(|c| c.get()), 123);
@@ -559,9 +562,6 @@ fn assert_empty_parse_moves_input_and_output(fallible: bool) {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _state = ParseStateGuard::new();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let text = b" \t{\n}\r ";
@@ -578,10 +578,12 @@ fn assert_empty_parse_moves_input_and_output(fallible: bool) {
             crate::json::js_json_parse(input)
         }
     });
-    assert_ne!(
-        input.with_const_ptr(|input: *const crate::StringHeader| input as usize),
-        address,
-        "input must actually move"
+    assert!(
+        crate::gc::kept_in_place(
+            input.with_const_ptr(|input: *const crate::StringHeader| input as usize),
+            address
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(!GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING.with(|c| c.get()));
     let output = scope.root_nanbox_u64(value.bits());
@@ -590,7 +592,10 @@ fn assert_empty_parse_moves_input_and_output(fallible: bool) {
     let moved = crate::JSValue::from_bits(output.get_nanbox_f64().to_bits())
         .as_pointer::<crate::object::ObjectHeader>()
         as *mut crate::object::ObjectHeader;
-    assert_ne!(moved as usize, output_address, "output must actually move");
+    assert!(
+        crate::gc::kept_in_place(moved as usize, output_address),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     unsafe {
         assert!(crate::object::object_keys(moved).arr().is_null());
         assert_eq!(crate::object::object_live_slot_count(moved), 0);
@@ -648,9 +653,6 @@ fn assert_container_input_survives_collection(fallible: bool, array: bool, pendi
     let _guard = CopyingNurseryTestGuard::new(0);
     let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _state = ParseStateGuard::new();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let text = if array {
@@ -683,10 +685,12 @@ fn assert_container_input_survives_collection(fallible: bool, array: bool, pendi
     });
     let output = scope.root_nanbox_u64(value.bits());
     assert!(gc_collection_count() > before, "entry hook must collect");
-    assert_ne!(
-        input.with_const_ptr(|input: *const crate::StringHeader| input as usize),
-        before_address,
-        "the input must actually move"
+    assert!(
+        crate::gc::kept_in_place(
+            input.with_const_ptr(|input: *const crate::StringHeader| input as usize),
+            before_address
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(!GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING.with(|c| c.get()));
     // Keep this assertion about the parse's input lifetime, independently of

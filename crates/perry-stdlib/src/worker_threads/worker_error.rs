@@ -114,7 +114,7 @@ pub(super) fn worker_error_message(thrown: f64) -> WorkerErrorMessage {
     let scope = RuntimeHandleScope::new();
     let thrown = scope.root_nanbox_f64(thrown);
     perry_runtime::exception::catch_js_throw(|| {
-        properties::project(&thrown, &scope, &mut Vec::new())
+        properties::project(&thrown, &scope, &mut perry_runtime::gc::RootedSlice::new())
     })
     .ok()
     .and_then(Result::ok)

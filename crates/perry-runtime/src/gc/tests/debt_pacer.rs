@@ -11,235 +11,6 @@ fn live_test_string(bytes: &'static [u8]) -> usize {
     crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32) as usize
 }
 
-#[test]
-fn arena_threshold_debt_starts_bounded_assist_without_monolithic_collection() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    reset_old_reclaim_pressure();
-
-    let live = live_test_string(b"arena_debt_live");
-    js_shadow_slot_set(0, string_bits(live));
-    for _ in 0..(GC_MUTATOR_ASSIST_WORK_UNITS * 4) {
-        let _ = young_leaf();
-    }
-    trigger_guard.make_arena_trigger_due();
-
-    let before = gc_collection_count();
-    gc_check_trigger();
-
-    let mut status = JsGcStepResult::default();
-    assert_eq!(js_gc_step_status(&mut status), JS_GC_STEP_STATUS_ACTIVE);
-    assert_eq!(status.collection_kind, GcCollectionKind::Minor.ffi_code());
-    assert_eq!(status.trigger_kind, GcTriggerKind::ArenaBytes.ffi_code());
-    assert_eq!(status.active, 1);
-    assert_eq!(status.completed, 0);
-    assert!(status.arena_debt_bytes > 0);
-    assert_eq!(
-        gc_collection_count(),
-        before,
-        "arena pressure should not complete a synchronous collection"
-    );
-
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
-    assert!(gc_collection_count() > before);
-    let live_after = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::StringHeader;
-    unsafe {
-        assert_string_bytes(live_after, b"arena_debt_live");
-    }
-    assert!(
-        GC_NEXT_TRIGGER_BYTES.with(|trigger| trigger.get()) > crate::arena::arena_total_bytes(),
-        "completed arena debt cycle should rebaseline the heap goal"
-    );
-}
-
-#[test]
-fn malloc_threshold_debt_reclaims_dead_churn_after_host_drain() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    reset_old_reclaim_pressure();
-
-    let live_malloc = gc_malloc(
-        std::mem::size_of::<crate::closure::ClosureHeader>(),
-        GC_TYPE_CLOSURE,
-    );
-    unsafe {
-        init_test_closure(live_malloc);
-    }
-    js_shadow_slot_set(0, ptr_bits(live_malloc as usize));
-
-    let churn_headers = allocate_dead_malloc_churn_headers(128);
-    assert_eq!(
-        tracked_malloc_headers_matching(&churn_headers),
-        churn_headers.len()
-    );
-    let malloc_count = malloc_object_count();
-    GC_NEXT_MALLOC_TRIGGER.with(|trigger| trigger.set(malloc_count.saturating_sub(1)));
-
-    let before = gc_collection_count();
-    gc_check_trigger();
-
-    let mut status = JsGcStepResult::default();
-    assert_eq!(js_gc_step_status(&mut status), JS_GC_STEP_STATUS_ACTIVE);
-    assert_eq!(status.collection_kind, GcCollectionKind::Minor.ffi_code());
-    assert_eq!(status.trigger_kind, GcTriggerKind::MallocCount.ffi_code());
-    assert!(status.malloc_debt_objects > 0);
-    assert_eq!(
-        gc_collection_count(),
-        before,
-        "malloc pressure should be assisted, not synchronously collected"
-    );
-
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
-    assert!(
-        malloc_user_ptr_tracked(live_malloc),
-        "live malloc root should survive the completed debt cycle"
-    );
-    assert_eq!(
-        tracked_malloc_headers_matching(&churn_headers),
-        0,
-        "dead malloc churn should be reclaimed once debt is drained"
-    );
-
-    let survivors_after = malloc_object_count();
-    let malloc_step_after = GC_MALLOC_COUNT_STEP.with(|step| step.get());
-    assert_eq!(
-        GC_NEXT_MALLOC_TRIGGER.with(|trigger| trigger.get()),
-        survivors_after + malloc_step_after
-    );
-}
-
-#[test]
-fn active_cycle_gc_check_trigger_calls_pay_bounded_assist_work() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    reset_old_reclaim_pressure();
-
-    let live = live_test_string(b"active_assist_live");
-    js_shadow_slot_set(0, string_bits(live));
-    for _ in 0..(GC_MUTATOR_ASSIST_WORK_UNITS * 8) {
-        let _ = young_leaf();
-    }
-    trigger_guard.make_arena_trigger_due();
-
-    let before = gc_collection_count();
-    gc_check_trigger();
-    let mut status = JsGcStepResult::default();
-    assert_eq!(js_gc_step_status(&mut status), JS_GC_STEP_STATUS_ACTIVE);
-
-    gc_check_trigger();
-    assert_eq!(js_gc_step_status(&mut status), JS_GC_STEP_STATUS_ACTIVE);
-    assert_eq!(status.trigger_kind, GcTriggerKind::ArenaBytes.ffi_code());
-    assert_eq!(
-        gc_collection_count(),
-        before,
-        "active-cycle assists must not start a nested synchronous collection"
-    );
-
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
-    assert!(gc_collection_count() > before);
-    let live_after = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::StringHeader;
-    unsafe {
-        assert_string_bytes(live_after, b"active_assist_live");
-    }
-}
-
-/// #6180: allocation-side mutator assists must drive the *entire* budgeted
-/// cycle to completion — through `AtomicFinalize`, `Sweep`, and `Reclaim` —
-/// using only the slice of work performed from `gc_check_trigger` (the
-/// allocator), never a host safepoint (`js_gc_step_work_units`).
-///
-/// The assist path must not bail at the first non-mark phase: a pure compute loop
-/// that never reached the event pump would start a cycle, advance it to
-/// `AtomicFinalize`, and park there forever, with the incremental mark barrier
-/// enabled and nothing swept, so resident memory would grow without bound. This
-/// proves dead malloc churn is reclaimed and the live root survives, entirely from
-/// allocation-side assists.
-///
-/// Host-driven incremental sweep/reclaim *slicing* (partial-progress pauses) is
-/// covered separately in `incremental_sweep_reclaim.rs`.
-#[test]
-fn allocation_assists_complete_finalize_sweep_and_reclaim() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    reset_old_reclaim_pressure();
-
-    let live_malloc = gc_malloc(
-        std::mem::size_of::<crate::closure::ClosureHeader>(),
-        GC_TYPE_CLOSURE,
-    );
-    unsafe {
-        init_test_closure(live_malloc);
-    }
-    js_shadow_slot_set(0, ptr_bits(live_malloc as usize));
-
-    let churn_headers = allocate_dead_malloc_churn_headers(128);
-    assert_eq!(
-        tracked_malloc_headers_matching(&churn_headers),
-        churn_headers.len()
-    );
-    for _ in 0..(GC_MUTATOR_ASSIST_WORK_UNITS * 4) {
-        let _ = young_leaf();
-    }
-    GC_NEXT_MALLOC_TRIGGER.with(|trigger| trigger.set(malloc_object_count().saturating_sub(1)));
-
-    let before = gc_collection_count();
-    gc_check_trigger();
-
-    // Drive the active budgeted cycle using ONLY allocation-side assists: every
-    // `gc_check_trigger()` performs one bounded assist step, and we observe the
-    // phase after each. We never call `js_gc_step_work_units` (the host path).
-    let mut status = JsGcStepResult::default();
-    let mut reached_finalize = false;
-    let mut reached_sweep = false;
-    let mut reached_reclaim = false;
-    let mut completed = false;
-    for _ in 0..500_000 {
-        gc_check_trigger();
-        js_gc_step_status(&mut status);
-        if status.phase == GcCyclePhase::AtomicFinalize.ffi_code() {
-            reached_finalize = true;
-        } else if status.phase == GcCyclePhase::Sweep.ffi_code() {
-            reached_sweep = true;
-        } else if status.phase == GcCyclePhase::Reclaim.ffi_code() {
-            reached_reclaim = true;
-        }
-        if gc_collection_count() > before {
-            completed = true;
-            break;
-        }
-    }
-
-    assert!(
-        completed,
-        "allocation-side assists alone must drive the budgeted cycle to completion (#6180 parking hole)"
-    );
-    assert!(
-        reached_sweep && reached_reclaim,
-        "assists must advance through atomic finalize, sweep, and reclaim \
-         (finalize={reached_finalize} sweep={reached_sweep} reclaim={reached_reclaim})"
-    );
-    assert_eq!(
-        tracked_malloc_headers_matching(&churn_headers),
-        0,
-        "assist-driven sweep must reclaim dead malloc churn"
-    );
-    assert!(
-        malloc_user_ptr_tracked(live_malloc),
-        "live malloc root must survive the assist-driven cycle"
-    );
-    let live_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_eq!(
-        live_after, live_malloc as usize,
-        "live root must remain reachable via the shadow slot after assists drain the cycle"
-    );
-}
 fn noop_copy_only_root_scanner(_visit: &mut dyn FnMut(f64)) {}
 
 /// Regression: the direct synchronous minor — taken whenever synchronous-only
@@ -366,7 +137,7 @@ fn direct_malloc_minor_rebaselines_trigger_above_survivors() {
 /// from the last collection, and a run of `MallocCount` minors walked the
 /// arena total across a threshold that nothing had refreshed. (The asymmetry
 /// in the OTHER direction is correct and is pinned by
-/// `test_gc_check_trigger_copied_minor_without_malloc_sweep_preserves_malloc_trigger`:
+/// `a_young_collection_without_a_malloc_sweep_keeps_the_malloc_trigger`:
 /// an arena minor that skipped the malloc sweep must not move the malloc
 /// trigger.)
 ///
@@ -621,147 +392,6 @@ fn mutator_assist_work_units_scale_with_debt() {
     );
 }
 
-/// The measured #6180 Stage-2 failure mode: with a FIXED 256-unit assist
-/// budget, a large-debt cycle crawls — a 10M-allocation benchmark completed
-/// ZERO collections while the synchronous default completed 7, and RSS grew
-/// 6-22× unbounded. With debt-scaled assists the same shape must finish in a
-/// bounded number of allocation-side calls: the heap below needs hundreds of
-/// thousands of work units, which 300 fixed-256 assists (76.8k units) cannot
-/// supply but 300 debt-scaled assists comfortably can.
-#[test]
-fn debt_scaled_assists_cannot_be_outrun_by_allocation() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    reset_old_reclaim_pressure();
-
-    let live = live_test_string(b"debt_pacing_live");
-    js_shadow_slot_set(0, string_bits(live));
-
-    // A heap big enough that fixed-256 assists could not finish the cycle
-    // within this test's call budget (see doc comment).
-    for _ in 0..150_000 {
-        let _ = young_leaf();
-    }
-
-    // Simulate the collector having fallen far behind: several MB of debt.
-    let total = crate::arena::arena_total_bytes();
-    let debt = (total / 2).max(1);
-    GC_NEXT_TRIGGER_BYTES.with(|trigger| trigger.set(total - debt));
-    assert!(
-        gc_mutator_assist_scaled_work_units() > GC_MUTATOR_ASSIST_WORK_UNITS * 10,
-        "large debt must scale the assist budget well past the base"
-    );
-
-    // Drive the cycle with allocation-side assists ONLY (never a host step),
-    // while the mutator keeps allocating between calls.
-    let before = gc_collection_count();
-    let mut calls = 0usize;
-    while gc_collection_count() == before {
-        for _ in 0..8 {
-            let _ = young_leaf();
-        }
-        gc_check_trigger();
-        calls += 1;
-        assert!(
-            calls <= 300,
-            "debt-scaled assists must complete the cycle before allocation \
-             outruns collection (still incomplete after {calls} calls)"
-        );
-    }
-
-    let live_after = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::StringHeader;
-    unsafe {
-        assert_string_bytes(live_after, b"debt_pacing_live");
-    }
-}
-
-/// Allocate-black lifecycle: runtime-path allocations made while a budgeted
-/// cycle is in flight are born MARKED (from the FIRST build slice, not just
-/// the barrier window), and birth flags reset once the cycle completes.
-#[test]
-fn budgeted_cycle_allocations_are_born_marked_for_the_whole_cycle() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    reset_old_reclaim_pressure();
-
-    let live = live_test_string(b"birth_flags_live");
-    js_shadow_slot_set(0, string_bits(live));
-    for _ in 0..(GC_MUTATOR_ASSIST_WORK_UNITS * 4) {
-        let _ = young_leaf();
-    }
-    trigger_guard.make_arena_trigger_due();
-
-    // Start the budgeted cycle; it parks in BuildValidPointerSet after one
-    // bounded assist — BEFORE the mark barrier enables.
-    gc_check_trigger();
-    let mut status = JsGcStepResult::default();
-    assert_eq!(js_gc_step_status(&mut status), JS_GC_STEP_STATUS_ACTIVE);
-
-    let mid_cycle = young_leaf();
-    let header = unsafe { header_from_user_ptr(mid_cycle as *const u8) };
-    assert!(
-        unsafe { crate::gc::mark_state::flags(header) } & GC_FLAG_MARKED != 0,
-        "allocation during an active budgeted cycle must be born marked \
-         (raw-installed runtime buffers would otherwise be swept live)"
-    );
-
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
-    let post_cycle = young_leaf();
-    let post_header = unsafe { header_from_user_ptr(post_cycle as *const u8) };
-    assert_eq!(
-        unsafe { crate::gc::mark_state::flags(post_header) } & GC_FLAG_MARKED,
-        0,
-        "birth flags must reset once the cycle completes"
-    );
-}
-
-/// Manual `gc()` landing while a budgeted cycle is parked mid-phase must
-/// drain that cycle to completion FIRST: two cycles share GC_FLAG_MARKED,
-/// the mark-seed queue, and the barrier TLS, so the synchronous full's sweep
-/// would erase the parked cycle's marks and its later sweep would free live
-/// objects (measured as the #6224 stress SIGSEGV).
-#[test]
-fn manual_gc_drains_parked_budgeted_cycle_first() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    reset_old_reclaim_pressure();
-
-    let live = live_test_string(b"drain_first_live");
-    js_shadow_slot_set(0, string_bits(live));
-    for _ in 0..(GC_MUTATOR_ASSIST_WORK_UNITS * 4) {
-        let _ = young_leaf();
-    }
-    trigger_guard.make_arena_trigger_due();
-
-    gc_check_trigger();
-    let mut status = JsGcStepResult::default();
-    assert_eq!(
-        js_gc_step_status(&mut status),
-        JS_GC_STEP_STATUS_ACTIVE,
-        "budgeted cycle should be parked mid-phase before the manual gc"
-    );
-
-    let before = gc_collection_count();
-    js_gc_collect();
-
-    assert!(
-        !gc_budgeted_cycle_active(),
-        "manual gc must leave no parked budgeted cycle behind"
-    );
-    assert!(
-        gc_collection_count() >= before + 2,
-        "both the drained budgeted cycle and the manual full must complete"
-    );
-    let live_after = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::StringHeader;
-    unsafe {
-        assert_string_bytes(live_after, b"drain_first_live");
-    }
-}
-
 /// #6228: array growth installs a PERMANENT forwarding stub at the old
 /// address; a stale pre-growth pointer held as the ONLY reference (the
 /// deforestation pass manufactures exactly this for direct calls) must keep
@@ -776,15 +406,16 @@ fn forwarded_array_stub_propagates_liveness_to_grown_array() {
     // for; the new default's behaviour is asserted by the probe matrix.
     let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
     let _guard = CopyingNurseryTestGuard::new(1);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     reset_old_reclaim_pressure();
 
     let arr = crate::array::js_array_alloc(4);
     let pre_growth = arr as usize;
+    let mut grown = arr;
     // Push past capacity: js_array_grow reallocates and installs the
     // forwarding stub at `pre_growth`.
     for i in 0..64 {
-        crate::array::js_array_push(
+        grown = crate::array::js_array_push(
             pre_growth as *mut crate::array::ArrayHeader,
             crate::JSValue::number(i as f64),
         );
@@ -798,10 +429,15 @@ fn forwarded_array_stub_propagates_liveness_to_grown_array() {
     // The stale pre-growth pointer is the ONLY root.
     js_shadow_slot_set(0, ptr_bits(pre_growth));
 
-    trigger_guard.make_arena_trigger_due();
-    gc_check_trigger();
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
+    assert_ne!(
+        grown as usize, pre_growth,
+        "premise: the array grew elsewhere"
+    );
+    full_collection_precise();
+    assert!(
+        collection_reached(grown as usize),
+        "the grown array is reached through the stub alone"
+    );
 
     // Reads through the stale pointer must still see the full array.
     let live = pre_growth as *const crate::array::ArrayHeader;
@@ -809,104 +445,45 @@ fn forwarded_array_stub_propagates_liveness_to_grown_array() {
     assert_eq!(crate::array::js_array_get_f64_unchecked(live, 63), 63.0);
 }
 
-/// A minor sweep must retain EVERY array-growth forwarding stub, marked or
-/// not. Growth stubs are PERMANENT (#6228 above: stale pre-growth pointers
-/// keep resolving for reads; references to them are never rewritten), and a
-/// minor treats old-gen parents as black leaves — their slots are visited
-/// only via remembered-set dirty pages. A stale pre-growth pointer held in an
-/// old parent whose page is not dirty (a long-lived Map's entries buffer that
-/// hasn't been written since) therefore never marks the stub, so "unmarked"
-/// does NOT imply "unreferenced". The pre-fix sweep freed such stubs once
-/// their block left the recent-allocation window; reads through the stale
-/// pointer then returned reused-memory garbage (observed in a large
-/// esbuild-bundled TUI app: a render cell-cache Map value's `.length` read
-/// back as a heap pointer, aborting every frame). Only a full trace — which
-/// visits every live parent — may reclaim stubs by mark.
-///
-/// Drives `IncrementalSweepState` directly, exactly as `cycle.rs::step_sweep`
-/// constructs it for a minor (`retain_all_forwarded_stubs = true`), with the
-/// stub deliberately UNMARKED and aged out of the recent-allocation window —
-/// the precise pre-fix reclaim conditions.
+/// Growth stubs are PERMANENT for a young collection: a stale pre-growth
+/// pointer held only by an old parent keeps the stub, and through it the live
+/// array, however many young collections pass without a new store into that
+/// parent. (A minor once freed such a stub as unmarked, and a cached value's
+/// `.length` read back as a heap pointer.) The parent took the reference while
+/// the array was young, so it is on the remembered list until the stub is old.
 #[test]
-fn minor_sweep_retains_window_expired_growth_stub() {
-    let _heap_change = crate::gc::heap_generation::HeapChange::begin(
-        crate::gc::heap_generation::HeapChangeKind::Sweep,
-    );
-    // #7056: this exercises the BUDGETED/incremental stepper, which the
-    // shipped default now bypasses — scavenge defers alloc-point
-    // collections to a precise safepoint instead of starting a cycle here.
-    // Pin legacy pacing so the test keeps asserting the path it was written
-    // for; the new default's behaviour is asserted by the probe matrix.
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+fn a_growth_stub_that_only_an_old_parent_names_survives_young_collections() {
     let _guard = CopyingNurseryTestGuard::new(1);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _ = &trigger_guard;
-    reset_old_reclaim_pressure();
-    clear_marks();
-    clear_mark_seeds();
-
-    let arr = crate::array::js_array_alloc(4);
-    let pre_growth = arr as usize;
-    // Push past capacity: js_array_grow reallocates and installs the
-    // forwarding stub at `pre_growth`.
-    for i in 0..64 {
-        crate::array::js_array_push(
-            pre_growth as *mut crate::array::ArrayHeader,
-            crate::JSValue::number(i as f64),
-        );
-    }
-    let stub_header = unsafe { header_from_user_ptr(pre_growth as *const u8) };
-    assert!(
-        unsafe { (*stub_header).gc_flags } & GC_FLAG_FORWARDED != 0,
-        "growth past capacity must leave a forwarding stub at the old address"
-    );
-    // Mark the grown TARGET (a live survivor); leave the STUB unmarked, as a
-    // minor does when the only reference sits in an old black-leaf parent
-    // slot on a non-dirty page.
-    let target = unsafe { forwarding_address(stub_header) as usize };
-    unsafe {
-        crate::gc::mark_state::set_marked(header_from_user_ptr(target as *const u8));
-    }
-    js_shadow_slot_set(0, ptr_bits(target));
-
-    // Age the stub's block out of the recent-allocation window
-    // (`general_block_in_recent_window` keeps `current - 4 ..= current`):
-    // raw arena churn marches the current block index forward.
-    // Small allocations advance the GENERAL bump blocks (large ones are
-    // routed to dedicated blocks and would leave `current` untouched).
-    let general_before = crate::arena::general_block_count();
-    for _ in 0..8 * crate::arena::BLOCK_SIZE / (4 * 1024) {
-        let filler = crate::arena::arena_alloc_gc(4 * 1024, 8, GC_TYPE_STRING);
-        std::hint::black_box(filler);
-    }
-    assert!(
-        crate::arena::general_block_count() >= general_before + 6,
-        "filler churn must advance the general allocation window past the stub's block"
-    );
-
-    // Minor-shaped sweep, exactly as cycle.rs builds it (age-bump minor,
-    // no old-block reclaim, retain_all_forwarded_stubs = true).
-    let mut sweep = IncrementalSweepState::new(true, false, None, false, true);
-    for _ in 0..5_000_000 {
-        if sweep.step(1024) {
-            break;
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let (parent, elements) = unsafe { alloc_old_test_array(4) };
+    js_shadow_slot_set(0, ptr_bits(parent as usize));
+    let grown_twice = |listed: bool| {
+        let arr = crate::array::js_array_alloc(4) as usize;
+        if listed {
+            unsafe { *elements = ptr_bits(arr) };
+            runtime_write_barrier_slot(parent as usize, elements as usize, ptr_bits(arr));
         }
+        for i in 0..64 {
+            crate::array::js_array_push(arr as *mut _, crate::JSValue::number(f64::from(i)));
+        }
+        let stub = unsafe { header_from_user_ptr(arr as *const u8) };
+        assert_ne!(
+            unsafe { (*stub).gc_flags } & GC_FLAG_FORWARDED,
+            0,
+            "growth past capacity must leave a forwarding stub at the old address"
+        );
+        arr
+    };
+    let stale = grown_twice(true);
+    let twin = grown_twice(false);
+    for _ in 0..4 {
+        assert_young_collection(&collect_minor_trace(GcTriggerKind::Direct));
+        assert_eq!(cell_generation(twin), None, "a stub nothing names is freed");
+        assert!(collection_reached(stale), "the old parent keeps the stub");
+        let live = stale as *const crate::array::ArrayHeader;
+        assert_eq!(crate::array::js_array_length(live), 64);
+        assert_eq!(crate::array::js_array_get_f64_unchecked(live, 63), 63.0);
     }
-    let stats = sweep.stats();
-    assert!(
-        stats.retained_forwarded_stub_objects >= 1,
-        "minor sweep must report the retained stub"
-    );
-
-    // The stub must have survived: the header still forwards, and reads
-    // through the stale pre-growth pointer still see the grown array.
-    assert!(
-        unsafe { (*stub_header).gc_flags } & GC_FLAG_FORWARDED != 0,
-        "minor sweep reclaimed a window-expired growth stub it cannot prove unreferenced"
-    );
-    let live = pre_growth as *const crate::array::ArrayHeader;
-    assert_eq!(crate::array::js_array_length(live), 64);
-    assert_eq!(crate::array::js_array_get_f64_unchecked(live, 63), 63.0);
 }
 
 /// #6950: the pacing path must measure allocation debt against the SAME

@@ -40,6 +40,7 @@ pub mod facts;
 mod file_source;
 pub use file_source::FileSource;
 pub mod layouts;
+pub mod pheap_classes;
 pub mod shape_record;
 pub mod snap_image;
 pub mod snap_image_read;
@@ -365,6 +366,8 @@ pub const AGENT_PTR_STACK_LIMIT: usize = 2;
 /// `tls_hot::HotTls::agent_ptrs` (Apple aarch64 TSD path; LP64): the first
 /// inline value, behind fixed-size fields only.
 pub const HOT_TLS_AGENT_PTRS_OFFSET: usize = 104;
+/// `tls_hot::HotTls::pheap_states` (Apple aarch64 TSD path; LP64).
+pub const HOT_TLS_PHEAP_STATES_OFFSET: usize = 72;
 
 /// `closure::ClosureHeader` (LP64): the u32 capture count at 0, the ShapeId
 /// at 4 (the same word as `ObjectHeader`), the function's
@@ -1600,8 +1603,8 @@ mod call_entry_layout_tests {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WasmEhCheckpoint {
     pub handles: u64,
-    pub shadow_frame_top: u64,
-    pub shadow_len: u64,
+    /// The birth number of the next self-naming list (`gc/roots/held_list.rs`).
+    pub held_lists: u64,
     pub async_context: u64,
     pub temp_roots: u64,
     pub pump: u64,

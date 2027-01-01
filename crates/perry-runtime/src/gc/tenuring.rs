@@ -174,7 +174,7 @@ const _: () = assert!(GC_TENURING_SURVIVALS_MAX <= GC_MAX_PROMOTION_AGE + 1);
 /// nothing about lifetime.
 ///
 /// Measured on the compiled claude-code TUI, 4 streamed turns in one process,
-/// both arms from one binary via `PERRY_GC_TENURING_SURVIVALS` (3300-char):
+/// both arms from one binary (3300-char):
 ///
 /// | | adaptive | pinned S=2 |
 /// |---|---|---|
@@ -254,7 +254,7 @@ const NURSERY_CAP_SCALE_UNIT: u8 = 4;
 ///
 /// Only the effective nursery cap starts low. Everything else that is sized
 /// from the base cap — the survivor target ([`desired_survivor_bytes`]), the
-/// promoted-cohort floor, the allocation-census seed point, the JSON-leaf
+/// promoted-cohort floor, the JSON-leaf
 /// routing gate — keeps the 16 MB base, because each of them measures a
 /// LIFETIME or a volume in bytes allocated, which a smaller Eden must not
 /// shorten. Measured before that decoupling (everything keyed on one 4 MB
@@ -431,18 +431,6 @@ impl FixedCostClock {
         }
     }
 
-    /// Work that is neither minor nor program ran after the last reading
-    /// closed: the next mutator interval starts at `now`.
-    fn mutator_restarted(self, now: u64) -> Self {
-        match self.last_end_ns {
-            Some(_) => FixedCostClock {
-                last_end_ns: Some(now),
-                ..self
-            },
-            None => self,
-        }
-    }
-
     /// The reading of the minor in progress finishing at `now`:
     /// `(fixed_ns, minor_ns, mutator_ns)`. Fixed is the minor's time less its
     /// survivor drains and its page returns.
@@ -503,15 +491,9 @@ crate::perry_thread_local! {
     static CAP_PHASE_CYCLES: Cell<CapPhaseCycles> = const { Cell::new(CapPhaseCycles::START) };
     /// #7929: mean size of the objects the last copying minor moved. Seeded at
     /// the calibration reference so a process with no completed copying minor
-    /// paces exactly as it did before the object denomination existed — until
-    /// #8122's allocation census (below) replaces the seed with a measurement
-    /// of THIS program's objects, halfway to the first cap.
+    /// paces exactly as it did before the object denomination existed.
     static MEAN_SURVIVING_OBJECT_BYTES: super::TriggerInput<usize> =
         const { super::TriggerInput::new(NURSERY_CAP_REFERENCE_OBJECT_BYTES) };
-    /// #8122: has ANY census — the collector's survivor census or the one-time
-    /// allocation census — replaced the seed? Once true the allocation probe
-    /// never runs again (its walk is paid at most once per process).
-    static OBJECT_CENSUS_SEEDED: super::TriggerInput<bool> = const { super::TriggerInput::new(false) };
 }
 
 #[cfg(test)]
@@ -520,74 +502,6 @@ thread_local! {
     /// promotion age. This is thread-local for the same reason as the adaptive
     /// state: runtime tests share one process and may run on different threads.
     static TENURING_SURVIVALS_TEST_OVERRIDE: Cell<Option<u8>> = const { Cell::new(None) };
-    /// Scoped occupancy-ceiling override, the test form of
-    /// `PERRY_GC_TENURING_SURVIVALS_MAX`.
-    static OCCUPANCY_MAX_TEST_OVERRIDE: Cell<Option<u8>> = const { Cell::new(None) };
-}
-
-/// The survivals threshold the next copying minor should promote at:
-/// `next_age >= tenuring_survivals()` tenures. In `1..=4`; 4 is the
-/// original fixed policy, 1 promotes every live nursery object on first
-/// copy. Diagnostic pins accept 0 (also promotes on the first copy) through
-/// `GC_MAX_PROMOTION_AGE`; larger u8 pins saturate with one process warning.
-pub(super) fn tenuring_survivals() -> u8 {
-    #[cfg(test)]
-    if let Some(forced) = TENURING_SURVIVALS_TEST_OVERRIDE.with(Cell::get) {
-        return forced;
-    }
-    if let Some(forced) = tenuring_survivals_override() {
-        return forced;
-    }
-    TENURING_SURVIVALS.with(Cell::get)
-}
-
-/// An immutable per-minor promotion decision. A pending nursery-growth sample
-/// must be rated before its pointer-bearing parents become old roots: promoting
-/// them while measuring their first round makes their later-dead remembered
-/// edges retain arbitrary amounts of new Eden data. One extra young round keeps
-/// those parents collectible until the sample reaches the controller. Leaf
-/// objects cannot retain a younger graph and keep the ordinary threshold.
-#[derive(Clone, Copy)]
-pub(super) struct PromotionPolicy {
-    survivals: u8,
-    parent_probe: bool,
-}
-
-impl PromotionPolicy {
-    pub(super) fn snapshot() -> Self {
-        #[cfg(test)]
-        let pinned = TENURING_SURVIVALS_TEST_OVERRIDE.with(Cell::get).is_some();
-        #[cfg(not(test))]
-        let pinned = false;
-        let pinned = pinned || tenuring_survivals_override().is_some();
-        Self {
-            survivals: tenuring_survivals(),
-            parent_probe: !pinned
-                && !PROMOTE_LOCK.with(Cell::get)
-                && !SURVIVOR_ROUND_MEASURED.with(Cell::get)
-                && PREV_COPIED_BYTES.with(Cell::get) != 0
-                && CAP_GROW_STREAK.with(Cell::get) != 0,
-        }
-    }
-
-    pub(super) fn survivals(self) -> u8 {
-        self.survivals
-    }
-
-    pub(super) fn parent_probe_active(self) -> bool {
-        self.parent_probe
-    }
-
-    #[inline]
-    pub(super) fn for_type(self, obj_type: u8) -> u8 {
-        if self.parent_probe && gc_type_info(obj_type).is_none_or(|info| !info.pointer_free) {
-            // The usual floor produces a first-round sample; one further age
-            // keeps its parents young until that sample can guide a later GC.
-            self.survivals.max(OCCUPANCY_MIN_SURVIVALS + 1)
-        } else {
-            self.survivals
-        }
-    }
 }
 
 /// Pin the promotion age for a threshold-sensitive test on this thread.
@@ -611,76 +525,14 @@ impl Drop for TenuringSurvivalsTestGuard {
     }
 }
 
-/// `PERRY_GC_TENURING_SURVIVALS=<u8>` pins the promotion age, overriding the
-/// adaptive threshold (#7432). Effective range 0..=3; larger u8 values
-/// saturate to `GC_MAX_PROMOTION_AGE` with one stderr warning per process.
-/// Diagnostic only; unset means adaptive.
-///
-/// # Why (#7803)
-///
-/// Three independent measurements say this bug gets LESS likely as collections
-/// get denser — paced ~30-50%, interpreter safepoints on 2/8 vs 6/8, unpaced
-/// (9.4x the cycles) passing. That is backwards for a value held unrooted
-/// across a collection point, and it is what four separate rooting fixes
-/// failing to move the rate looks like.
-///
-/// `moved_objects` explains it: 892k unpaced against 862k paced, despite 9.4x
-/// the cycles. The extra collections are not relocating MORE, they are
-/// promoting the same objects SOONER — and an old-gen object is not moved by a
-/// minor. So denser collections mean fewer relocations per object.
-///
-/// If the defect needs an object RELOCATED while a stale reference to it
-/// exists, this knob tests it directly instead of through the schedule:
-///
-///   `=1`   promote on the first minor  -> fewest relocations -> predicts the
-///          failure disappears;
-///   `=3`   promote on the third minor -> up to two survivor relocations.
-///
-/// Historical `=255` experiments disabled promotion by age. Those pins now
-/// saturate to 3 so every young age remains representable in the header.
-///
-/// Pair it with `PERRY_GC_SCHEDULE_ALLOC_KB=0`, which pins the schedule
-/// exactly (63,941 safepoints, reproduced to the digit), so a change in
-/// outcome at a fixed seed is attributable to this knob and nothing else.
-fn tenuring_survivals_override() -> Option<u8> {
-    use std::sync::OnceLock;
-    static OVERRIDE: OnceLock<Option<u8>> = OnceLock::new();
-    *crate::once_init::get_or_init(&OVERRIDE, || {
-        std::env::var("PERRY_GC_TENURING_SURVIVALS")
-            .ok()
-            .and_then(|v| v.trim().parse::<u8>().ok())
-            .map(|pin| {
-                let effective = saturated_tenuring_pin(pin);
-                if effective != pin {
-                    eprintln!(
-                        "[gc] PERRY_GC_TENURING_SURVIVALS={pin} exceeds {GC_MAX_PROMOTION_AGE}; using {effective}"
-                    );
-                }
-                effective
-            })
-    })
-}
-
-/// Shared bound for diagnostic pins; the adaptive loop retains its existing
-/// compare-before-store fourth-survival endpoint.
-#[inline]
-pub(super) fn saturated_tenuring_pin(pin: u8) -> u8 {
-    pin.min(GC_MAX_PROMOTION_AGE)
-}
-
 /// The ceiling the occupancy rule may raise the threshold to:
 /// [`OCCUPANCY_MAX_SURVIVALS`] unless `PERRY_GC_TENURING_SURVIVALS_MAX=<u8>`
 /// is set (read once per process). Values outside
 /// `OCCUPANCY_MIN_SURVIVALS..=GC_TENURING_SURVIVALS_MAX` are clamped with one
 /// stderr warning; `=4` restores the previous 2 -> 3 -> 4 climb. It bounds the
 /// occupancy rule only: the survival-rate lock, the sweep seed and the unlock
-/// step are unaffected, and `PERRY_GC_TENURING_SURVIVALS` still pins S for
-/// every minor regardless of this ceiling.
+/// step are unaffected.
 fn occupancy_max_survivals() -> u8 {
-    #[cfg(test)]
-    if let Some(forced) = OCCUPANCY_MAX_TEST_OVERRIDE.with(Cell::get) {
-        return forced;
-    }
     use std::sync::OnceLock;
     static CEILING: OnceLock<u8> = OnceLock::new();
     *crate::once_init::get_or_init(&CEILING, || {
@@ -706,33 +558,6 @@ fn clamped_occupancy_max(max: u8) -> u8 {
     max.clamp(OCCUPANCY_MIN_SURVIVALS, GC_TENURING_SURVIVALS_MAX)
 }
 
-/// Set the occupancy ceiling for a test on this thread (the test form of
-/// `PERRY_GC_TENURING_SURVIVALS_MAX`, same clamp). Restores on drop.
-#[cfg(test)]
-pub(super) fn set_occupancy_max_for_test(max: u8) -> OccupancyMaxTestGuard {
-    OccupancyMaxTestGuard(
-        OCCUPANCY_MAX_TEST_OVERRIDE.with(|cell| cell.replace(Some(clamped_occupancy_max(max)))),
-    )
-}
-
-#[cfg(test)]
-pub(super) struct OccupancyMaxTestGuard(Option<u8>);
-
-#[cfg(test)]
-impl Drop for OccupancyMaxTestGuard {
-    fn drop(&mut self) {
-        OCCUPANCY_MAX_TEST_OVERRIDE.with(|cell| cell.set(self.0));
-    }
-}
-
-#[cfg(test)]
-pub(super) fn set_env_pin_for_test(pin: u8) -> TenuringSurvivalsTestGuard {
-    TenuringSurvivalsTestGuard(
-        TENURING_SURVIVALS_TEST_OVERRIDE
-            .with(|cell| cell.replace(Some(saturated_tenuring_pin(pin)))),
-    )
-}
-
 /// The effective scavenge nursery cap: the configured base
 /// (`PERRY_GC_SCAVENGE_NURSERY_MB`, default 16 MB) times the influx-driven
 /// scale. A fixed cap sets collection frequency independently of how much
@@ -755,6 +580,12 @@ pub(super) fn set_env_pin_for_test(pin: u8) -> TenuringSurvivalsTestGuard {
 /// (gcstress bursts: 124 MB nursery, 310 ms minors at 410 MB old-gen). The
 /// ladder bounds a minor's work (at most `base x 4`), whatever old-gen holds.
 pub(super) fn scavenge_nursery_cap_effective_bytes() -> usize {
+    // The page heap's own rule (`pheap::young_window_bytes`, R-YOUNG-TRACE).
+    if crate::pheap::ALL_CELLS_PAGED {
+        if let Some(bytes) = crate::pheap::young_window_bytes() {
+            return bytes;
+        }
+    }
     ladder_nursery_cap_bytes()
 }
 
@@ -859,7 +690,6 @@ pub(super) fn note_surviving_object_census(moved_bytes: usize, moved_objects: us
     if mean == 0 {
         return;
     }
-    OBJECT_CENSUS_SEEDED.with(|seeded| seeded.set(true));
     let previous = MEAN_SURVIVING_OBJECT_BYTES.with(|c| c.replace(mean));
     if previous != mean && crate::gc::diagnostic_hooks::enabled() {
         eprintln!(
@@ -870,94 +700,6 @@ pub(super) fn note_surviving_object_census(moved_bytes: usize, moved_objects: us
             nursery_cap_object_scale_permille(mean),
             ladder_nursery_cap_bytes()
         );
-    }
-}
-
-/// #8122: seed the object denomination from an ALLOCATION census, once, before
-/// the first copying minor exists to measure survivors.
-///
-/// # Why
-///
-/// The constant band is denominated in objects (#7929) only once a copying
-/// minor has reported what it moved. Until then `MEAN_SURVIVING_OBJECT_BYTES`
-/// holds the 72 B calibration reference, so the FIRST minor fires on the raw
-/// 16 MB byte band whatever the program's objects actually weigh: for a 56 B
-/// object that is 300k objects, for a 48 B one 350k, against the 233k the band
-/// was calibrated to buy. That first minor is also the one that has to TRACE
-/// (no survival estimate exists yet, so it cannot promote untraced), and a
-/// traced in-place-promotion cycle costs ~1,600 instructions per object.
-/// Measured on `deeplist`/`retain1` when the two-field object went 56 → 48 B:
-/// the whole +8–9% instruction regression was those extra first-cycle objects;
-/// the mutator with no collection at all was byte-identical.
-///
-/// # What it does
-///
-/// Halfway to the configured base cap (8 MB of from-space by default) — a
-/// point every program that will ever reach the cap passes exactly once — hop
-/// the young generation's headers (`arena::young_allocation_census`, ~1M
-/// instructions for 8 MB of small objects, paid ONCE per process) and install
-/// `bytes / objects` as the mean. The first minor is then object-denominated
-/// like every later one, and a smaller representation no longer buys the
-/// collector a bigger first trace. The one-sided clamp still applies: a mean
-/// above the reference leaves the 16 MB band untouched, so an array-dominated
-/// allocation stream cannot raise the cap. The collector's survivor census
-/// overwrites this seed at the first minor, so steady state is unchanged.
-///
-/// Returns without walking when the base cap is not yet half full, when a
-/// census (either kind) already exists, or when the nursery is empty.
-/// Has the object denomination been seeded, by an allocation census or by a
-/// copying minor's survivor census? Once true it stays true for the process
-/// (tests reset it).
-#[inline]
-pub(super) fn object_census_seeded() -> bool {
-    OBJECT_CENSUS_SEEDED.with(TriggerInput::get)
-}
-
-/// The young-generation occupancy at which the one-time allocation census is
-/// taken: halfway to the base cap. Shared with the trigger watermark (#10698),
-/// which must not let a fast-path answer carry past the reading that seeds.
-pub(super) fn object_census_seed_point_bytes() -> usize {
-    super::policy::gc_scavenge_nursery_cap_bytes() / 2
-}
-
-pub(super) fn maybe_seed_object_census_from_allocation(from_space_in_use_bytes: usize) {
-    if OBJECT_CENSUS_SEEDED.with(TriggerInput::get) {
-        return;
-    }
-    if from_space_in_use_bytes < object_census_seed_point_bytes() {
-        return;
-    }
-    // Take the walk at most once even if it yields nothing (an empty or
-    // header-less nursery): the flag is the bound on its cost.
-    OBJECT_CENSUS_SEEDED.with(|seeded| seeded.set(true));
-    let (bytes, objects) = crate::arena::young_allocation_census();
-    if objects == 0 {
-        return;
-    }
-    let mean = bytes / objects;
-    if mean == 0 {
-        return;
-    }
-    let previous = MEAN_SURVIVING_OBJECT_BYTES.with(|c| c.replace(mean));
-    if crate::gc::diagnostic_hooks::enabled() {
-        // Through `raw_stderr`, not `eprintln!`: this runs inside the
-        // nursery-cap probe of a no-collect birth, under helpers that must
-        // not collect (`js_array_grow_for_push`).
-        crate::raw_stderr::Line::new()
-            .str("[gc-tenuring] nursery cap object denomination: allocation census seeded mean_object_bytes ")
-            .dec(previous as u64)
-            .str(" -> ")
-            .dec(mean as u64)
-            .str(" (")
-            .dec(objects as u64)
-            .str(" objects / ")
-            .dec(bytes as u64)
-            .str(" B in from-space; scale ")
-            .dec(nursery_cap_object_scale_permille(mean) as u64)
-            .str(" permille, band ")
-            .dec(ladder_nursery_cap_bytes() as u64)
-            .str(" B)")
-            .emit();
     }
 }
 
@@ -978,17 +720,6 @@ pub(super) fn desired_survivor_bytes() -> usize {
 
 fn desired_survivor_bytes_at_cap(cap: usize) -> usize {
     cap.max(gc_scavenge_nursery_cap_bytes()) / 16
-}
-
-/// Fresh allocation needed for one complete Eden lifetime observation.
-/// Ordinary survivors already consume part of the nursery's trigger budget.
-/// Credit that occupancy only up to its target: excessive carryover must not
-/// turn a short allocation interval into another quiet lifetime sample.
-pub(super) fn eden_allocation_window_bytes(cap: usize, survivor_bytes: usize) -> usize {
-    let survivor_budget =
-        desired_survivor_bytes_at_cap(cap).min(cap / usize::from(OCCUPANCY_MIN_SURVIVALS));
-    cap.saturating_sub(survivor_bytes.min(survivor_budget))
-        .max(1)
 }
 
 /// The effective influx-driven cap at the floor of the ladder, before the
@@ -1453,9 +1184,24 @@ pub(super) fn thread_cpu_ns() -> Option<u64> {
     None
 }
 
+/// Does anything complete a fixed-cost reading on this thread? Only
+/// [`note_minor_fixed_cost`] reads the clock, and it has two callers: the
+/// copying minor (`copying.rs`), which runs only when `pheap::full_only()` is
+/// off, and the page heap's young collection under the inherited rule
+/// (`pheap_cycle::feed_nursery_policy_inner`, which returns before the call
+/// when `pheap::young_window_bytes()` is `Some`). Without a reader the begin
+/// and drain readings of a minor are not taken (three `clock_gettime` per
+/// young collection).
+pub(super) fn fixed_cost_has_reader() -> bool {
+    !crate::pheap::full_only() || crate::pheap::young_rule_inherited()
+}
+
 /// A minor collection begins on this thread (copying or not; only a copying
 /// minor completes the reading).
 pub(super) fn fixed_cost_minor_begin() {
+    if !fixed_cost_has_reader() {
+        return;
+    }
     let begin_ns = thread_cpu_ns();
     FIXED_COST_CLOCK.with(|c| {
         c.set(FixedCostClock {
@@ -1483,20 +1229,15 @@ pub(super) fn fixed_cost_note_page_return() {
     }
 }
 
-/// A copying minor's reading has closed and the collector then advised pooled
-/// blocks back to the kernel (their reuse window expired). That time is
-/// neither the minor's nor the program's: the next mutator interval starts
-/// now. Call it only when pages were returned.
-pub(super) fn fixed_cost_restart_mutator() {
-    if let Some(now) = thread_cpu_ns() {
-        FIXED_COST_CLOCK.with(|c| c.set(c.get().mutator_restarted(now)));
-    }
-}
-
 /// The copying minor's worklist drain ran from `started` (a [`thread_cpu_ns`]
 /// reading) until now: survivor work, not fixed cost.
 pub(super) fn note_fixed_cost_drain(started: Option<u64>) {
-    if let (Some(started), Some(now)) = (started, thread_cpu_ns()) {
+    // No start, no reading: the clock is not asked (the tuple below asked it
+    // before looking at `started`).
+    let Some(started) = started else {
+        return;
+    };
+    if let (Some(started), Some(now)) = (Some(started), thread_cpu_ns()) {
         FIXED_COST_CLOCK.with(|c| {
             let mut clock = c.get();
             clock.drain_ns = clock.drain_ns.saturating_add(now.saturating_sub(started));
@@ -1806,9 +1547,6 @@ pub(super) fn seed_promote_lock_from_sweep(eden_live_bytes: usize, eden_dead_byt
             "[gc-tenuring] sweep-seed eden_live_bytes={eden_live_bytes} eden_dead_bytes={eden_dead_bytes} live_pct={pct} desired={desired} seeds={seeds} already_locked={already_locked}"
         );
     }
-    // P2 (GCPROMO1): the same census measures the young generation's
-    // survival for the in-place promotion predictor and the retaining latch.
-    super::note_sweep_measured_young_survival(eden_live_bytes, eden_dead_bytes);
     if already_locked || !seeds {
         return;
     }
@@ -1819,22 +1557,6 @@ pub(super) fn seed_promote_lock_from_sweep(eden_live_bytes: usize, eden_dead_byt
     // PREV_COPIED_BYTES is deliberately untouched: it is the survival-rate
     // lock's denominator, owned by the copying path.
     set_survivals(current, 1, eden_live_bytes, "sweep-seed");
-}
-
-/// Called from the collector's existing diagnostic block, with no extra
-/// diagnostic check or state reads on the disabled path.
-pub(super) fn report_nursery_policy(eden_live_bytes: usize) {
-    eprintln!(
-        "[gc-nursery-policy] next_scale={} next_cap={} influx={eden_live_bytes} mean={} grow_streak={} shrink_streak={} promote_locked={} next_survivals={} fixed_cost_scale={}",
-        NURSERY_CAP_SCALE.with(TriggerInput::get),
-        scavenge_nursery_cap_effective_bytes(),
-        MEAN_SURVIVING_OBJECT_BYTES.with(TriggerInput::get),
-        CAP_GROW_STREAK.with(Cell::get),
-        CAP_SHRINK_STREAK.with(Cell::get),
-        PROMOTE_LOCK.with(Cell::get),
-        TENURING_SURVIVALS.with(Cell::get),
-        FIXED_COST_SCALE.with(TriggerInput::get),
-    );
 }
 
 fn diag_fixed_cost_scale(
@@ -1929,14 +1651,6 @@ pub(super) fn reset_for_test() {
     FIXED_COST_DIAL.with(|d| d.set(FixedCostDial::START));
     FIXED_COST_CLOCK.with(|c| c.set(FixedCostClock::START));
     MEAN_SURVIVING_OBJECT_BYTES.with(|s| s.set(NURSERY_CAP_REFERENCE_OBJECT_BYTES));
-    OBJECT_CENSUS_SEEDED.with(|s| s.set(false));
-}
-
-/// Test-only view of the seed flag (#8122): has any census replaced the
-/// calibration seed yet?
-#[cfg(test)]
-pub(super) fn object_census_seeded_for_test() -> bool {
-    OBJECT_CENSUS_SEEDED.with(TriggerInput::get)
 }
 
 #[cfg(test)]

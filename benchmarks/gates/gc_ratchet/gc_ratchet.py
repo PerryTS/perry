@@ -1,61 +1,33 @@
 #!/usr/bin/env python3
-"""GC performance/RSS ratchet: measurement, pinned artifact, and regression gate.
+"""GC ratchet: measurement, pinned baseline and regression check.
 
-This harness freezes the observable behaviour of the *current* evacuating minor
-collector so that a later change cannot quietly regress it. It exists because a
-large GC architecture campaign (replacing shadow-stack precise roots with a
-conservative stack scan plus per-object pinning) is about to start, and the
-whole point of that campaign is that the gate decides, not argument.
+A Perry-against-Perry gate over retention, collection counts and memory. It is not the public
+benchmark baseline (``benchmarks/public_baseline.py``), which has its own artifact and gate.
 
-METRIC FAMILIES AND WHY THEY ARE SEPARATED
-------------------------------------------
-Measured on the pinned quiet host, 3 independent sessions x 7 repeats:
-
+METRIC FAMILIES
+---------------
 ``retention``  ``heap_used_bytes``, ``heap_total_bytes``
-    Read from ``process.memoryUsage()`` after an explicit full ``gc()``.
-    Observed spread: **0.000%** — bit-identical across all 21 runs of all 8
-    probes. For a deterministic program these are a pure function of the
-    allocation sequence and collector policy, independent of CPU speed, core
-    count, and machine load.
+    From ``process.memoryUsage()`` after the probe's own ``gc()``. On native targets the roots
+    include a conservative scan of the stack, so a stale word can keep an object one collection
+    longer than the program needs it.
 
-    ★ **Deterministic is not the same as semantic (#7559).** An explicit
-    ``gc()`` is the one site in Perry that *forces* the conservative
-    native-stack scan (``ManualGcScanGuard``, #4977; production resolves to
-    ``SkipDisabled``), so this reading is taken under a root set nothing else in
-    the language uses, and it includes whatever the native stack happened to
-    look like a heap pointer to. ``js_arena_stats`` then sums each block's
-    **bump-pointer offset**, and a block cannot be reset while it holds one
-    marked object — so one stale stack word costs a whole 1 MiB nursery block.
-    Measured across the 74 commits between the 2026-08-05 pin and v0.5.1321:
-    the precise (scan-off) retention was byte-identical on 10 of 12 probes and
-    fell on the other two, while this number moved on five, always by whole
-    blocks. ``05_closure_capture``'s +16.44% breach was precisely that: precise
-    retention 5,329,880 at *both* endpoints, false-root residue 1 -> 2 blocks.
-    Run ``gc_ratchet.py classify`` before treating a retention row as a
-    collector regression.
-
-``gc``  ``minor_cycles``, ``copied_objects``, ``copied_bytes``,
-        ``promoted_objects``, ``promoted_bytes``, ``freed_bytes``, ``step_cycles``
-    Parsed from ``PERRY_GC_DIAG=1`` output in a separate, untimed pass.
-    Observed spread: **0.000%**. This is the evacuating minor's own accounting,
-    and it is the family that most directly answers "did the collector change
-    what it does?" — pinning collapses ``copied_objects``, over-retention
-    depresses ``freed_bytes`` and inflates ``promoted_bytes``.
+``gc``  ``young_cycles``, ``full_cycles``, ``freed_bytes``
+    From the ``[gc-log]`` line of each collection (``PERRY_GC_LOG=1``), in a separate untimed
+    pass of the same binary.
 
 ``memory``  ``rss_bytes``, ``peak_rss_bytes``
-    Observed spread: <=0.41% across sessions. Host-allocator dependent, so
-    comparable only within one platform *and* one machine class.
+    Host-allocator dependent: comparable only on one platform and machine class.
 
 ``timing``  ``wall_ms``
-    Observed spread: <=0.75% on medians on the quiet host, but that number does
-    not transfer to a shared CI runner, where neighbour noise dominates. Gated
-    only on the pinned host.
+    Gated only on the pinned host.
+
+The bands are in ``tolerances.json``; the pinned numbers in ``baseline/gc-ratchet-v1.json``.
+While that file does not exist, ``check`` fails and says that the baseline is missing.
 
 TRANSPORT
 ---------
-Probes print ``probe:``/``checksum:`` lines on stdout, which are diffed
-byte-for-byte against the pinned Node oracle, and ``#gcmetric key=value`` lines
-on stderr, which are Perry-only.
+Probes print ``probe:``/``checksum:`` lines on stdout, which are compared byte for byte with the
+Node oracle, and ``#gcmetric key=value`` lines on stderr, which only Perry prints.
 """
 
 from __future__ import annotations
@@ -86,38 +58,19 @@ DEFAULT_ARTIFACT = HERE / "baseline" / "gc-ratchet-v1.json"
 DEFAULT_TOLERANCES = HERE / "tolerances.json"
 
 GCMETRIC_RE = re.compile(r"^#gcmetric\s+([a-z0-9_]+)=(-?[0-9]+)\s*$")
-COPY_MINOR_RE = re.compile(r"^\[gc-copy-minor\]\s+ran\s+(.*)$")
-SCAN_FALLBACK_RE = re.compile(
-    r"^\[gc-scan-fallback\]\s+site=(\w+)\s+automatic=(true|false)\s+count=(\d+)\s*$"
-)
-GC_STEP_PREFIX = "[gc-step]"
+GC_LOG_RE = re.compile(r"^\[gc-log\] kind=(\S+) .*?\bfreed=([0-9]+)\b")
+GC_LOG_KINDS = {"minor": "young_cycles", "full": "full_cycles"}
 
 #: A probe may declare the collector configuration it is a probe *of*, as
 #: ``// gc-ratchet-env: KEY=VALUE`` comment lines in its own source. See
 #: ``probe_run_env``.
 PROBE_ENV_RE = re.compile(r"^//\s*gc-ratchet-env:\s*([A-Za-z_][A-Za-z0-9_]*)=(\S+)\s*$")
 
-#: Env names a probe may not declare, because the harness itself sets them and
-#: a probe that also set them would be silently fighting the measurement rather
-#: than describing itself. ``PERRY_CONSERVATIVE_STACK_SCAN`` is the axis
-#: ``classify`` sweeps; ``PERRY_GC_DIAG`` is what separates the traced pass from
-#: the timed one.
-RESERVED_PROBE_ENV = frozenset(("PERRY_CONSERVATIVE_STACK_SCAN", "PERRY_GC_DIAG"))
-
-#: Runtime knob that turns the conservative native-stack scan off. See
-#: ``classify`` for why this harness cares.
-SCAN_MODE_ENV = "PERRY_CONSERVATIVE_STACK_SCAN"
+#: Env names a probe may not declare: the harness sets them itself.
+RESERVED_PROBE_ENV = frozenset(("PERRY_GC_LOG",))
 
 RETENTION_METRICS = ("heap_used_bytes", "heap_total_bytes")
-GC_METRICS = (
-    "minor_cycles",
-    "step_cycles",
-    "copied_objects",
-    "copied_bytes",
-    "promoted_objects",
-    "promoted_bytes",
-    "freed_bytes",
-)
+GC_METRICS = ("young_cycles", "full_cycles", "freed_bytes")
 MEMORY_METRICS = ("rss_bytes", "peak_rss_bytes")
 TIMING_METRICS = ("wall_ms",)
 
@@ -251,7 +204,7 @@ def utc_now() -> str:
 def platform_key() -> str:
     """Coarse identity of the measurement environment.
 
-    Retention and evacuation accounting are arch/OS sensitive in principle
+    Retention and collection counts are arch/OS sensitive in principle
     (allocation granularity, page size, pointer-sized side tables), so a
     comparison across platform keys is refused unless explicitly relaxed.
     Deliberately coarse: neither CPU model nor core count belongs here, because
@@ -450,52 +403,19 @@ def parse_gcmetrics(stderr: str) -> dict[str, int]:
     return metrics
 
 
-def parse_gc_diag(stderr: str) -> dict[str, int]:
-    """Aggregate ``PERRY_GC_DIAG=1`` output into deterministic counters.
-
-    ``[gc-copy-minor] ran copied_objects=.. copied_bytes=.. promoted_objects=..
-    promoted_bytes=.. freed_bytes=..`` is the evacuating minor's own accounting;
-    ``[gc-step]`` marks a completed collection step. Both are pure ``eprintln!``
-    diagnostics: enabling them was verified not to change ``heap_used_bytes``,
-    so the traced pass observes the same collector the untraced pass measures.
-    """
-    counters: collections.Counter[str] = collections.Counter()
+def parse_gc_log(stderr: str) -> dict[str, int]:
+    """The collections of one ``PERRY_GC_LOG=1`` run: how many of each kind, and bytes freed."""
+    counters = dict.fromkeys(GC_METRICS, 0)
     for line in stderr.splitlines():
-        match = COPY_MINOR_RE.match(line)
-        if match:
-            counters["minor_cycles"] += 1
-            for pair in match.group(1).split():
-                if "=" not in pair:
-                    continue
-                key, _, value = pair.partition("=")
-                try:
-                    counters[key] += int(value)
-                except ValueError:
-                    continue
-        elif line.startswith(GC_STEP_PREFIX):
-            counters["step_cycles"] += 1
-    return {metric: int(counters.get(metric, 0)) for metric in GC_METRICS}
-
-
-def parse_scan_fallbacks(stderr: str) -> dict[str, dict[str, Any]]:
-    """Which conservative native-stack scans a traced run actually performed.
-
-    ``[gc-scan-fallback] site=<name> automatic=<bool> count=<n>`` is printed
-    once per scan, with ``count`` running per site, so the largest ``count`` for
-    a site is how often it fired. ``automatic`` separates the scans a program
-    pays for without asking (allocation-point old-gen reclaim, the nursery-churn
-    slack valve, emergency reclaim) from the ones user code requested by calling
-    ``gc()`` — which is the distinction ``classify`` exists to surface.
-    """
-    sites: dict[str, dict[str, Any]] = {}
-    for line in stderr.splitlines():
-        match = SCAN_FALLBACK_RE.match(line.strip())
+        match = GC_LOG_RE.match(line)
         if not match:
             continue
-        name, automatic, count = match.group(1), match.group(2) == "true", int(match.group(3))
-        entry = sites.setdefault(name, {"automatic": automatic, "count": 0})
-        entry["count"] = max(entry["count"], count)
-    return sites
+        kind = GC_LOG_KINDS.get(match.group(1))
+        if kind is None:
+            raise RatchetError(f"unknown collection kind in {line!r}")
+        counters[kind] += 1
+        counters["freed_bytes"] += int(match.group(2))
+    return counters
 
 
 def distribution(values: Sequence[float]) -> dict[str, Any]:
@@ -571,10 +491,7 @@ def probe_run_env(source: Path) -> dict[str, str]:
     * A name outside ``PERRY_*`` — a probe declares collector configuration, not
       ``PATH`` or ``DYLD_*``. The probe set is reviewed as workloads; it must not
       become a way to change the process the harness runs.
-    * ``PERRY_CONSERVATIVE_STACK_SCAN`` / ``PERRY_GC_DIAG`` — the harness sets
-      both (the first is ``classify``'s axis, the second separates the traced
-      pass from the timed one). A probe that also set them would silently
-      contradict the measurement instead of describing itself.
+    * ``PERRY_GC_LOG``: the harness sets it, to separate the counted pass from the timed one.
     * A repeated key — two directives disagreeing about one variable has no
       defensible reading, and picking the last would make the losing line look
       effective.
@@ -626,19 +543,9 @@ def _with_probe_env(
     return merged
 
 
-def compile_probe(
-    perry: Path, source: Path, out_dir: Path, *, instruments: bool = False
-) -> Path:
-    binary = out_dir / (source.stem + ("-trace" if instruments else ""))
+def compile_probe(perry: Path, source: Path, out_dir: Path) -> Path:
+    binary = out_dir / source.stem
     env = dict(os.environ)
-    if instruments:
-        env["PERRY_GC_INSTRUMENTS"] = "1"
-        # The traced executable is run under PERRY_GC_DIAG=1, and its
-        # `[gc-…]` lines come from the diagnostic collector body, which a
-        # binary installs from its first collection only when PERRY_GC_DIAG is
-        # also set while compiling (`gc_collector_diagnostics_requested`).
-        # Without it every GC counter reads zero.
-        env["PERRY_GC_DIAG"] = "1"
     completed = subprocess.run(
         [str(perry), source.name, "-o", str(binary)],
         cwd=str(source.parent),
@@ -732,36 +639,23 @@ def measure(
             if len(set(stdouts)) != 1:
                 raise RatchetError(f"{name}: probe stdout is not deterministic across repeats")
 
-            # Separate traced pass. PERRY_GC_DIAG writes one line per collection
-            # phase, which perturbs wall time, so it must not share a pass with
-            # the timing samples. Keep both traced runs, including disagreement.
-            # `check` owns the gating policy (and documented probe overrides),
-            # so it rejects disagreement in every counter that remains gated.
-            # Aborting here would bypass those overrides and discard all later
-            # probes before the gate could report their results (#9790).
-            # Instruments are chosen at link time. Keep timing/retention on
-            # the ordinary runtime and build the traced executable separately.
-            trace_binary = compile_probe(perry, source, out_dir, instruments=True)
+            # A separate pass: one log line per collection perturbs wall time. Keep both
+            # runs, including a disagreement; `check` owns the gating policy.
             traced = []
             for _ in range(2):
                 run = run_once(
-                    [str(trace_binary)],
-                    extra_env=_with_probe_env(probe_env, {"PERRY_GC_DIAG": "1"}),
+                    [str(binary)],
+                    extra_env=_with_probe_env(probe_env, {"PERRY_GC_LOG": "1"}),
                 )
                 if run["returncode"] != 0:
                     raise RatchetError(
                         f"{name}: traced probe exited {run['returncode']}\n{run['stderr']}"
                     )
                 if run["stdout"] != stdouts[0]:
-                    raise RatchetError(f"{name}: traced probe differs from ordinary runtime")
-                traced.append(parse_gc_diag(run["stderr"]))
-            # Deliberately NOT rejecting minor_cycles == 0 here. A collector that
-            # has stopped running copying minors at all is the single largest
-            # regression this ratchet exists to catch, and it must surface as a
-            # REGRESSION row against the baseline's cycle count, not as a harness
-            # error that misdiagnoses it as "your probe is too small". The
-            # can't-pin-a-probe-that-never-collects rule lives in
-            # validate_artifact, where it belongs: pinning time, not measure time.
+                    raise RatchetError(f"{name}: traced probe printed other output")
+                traced.append(parse_gc_log(run["stderr"]))
+            # No collection at all is not rejected here: against the baseline it must show as
+            # a REGRESSION row. `validate_artifact` refuses to pin such a probe.
 
             metrics = {metric: distribution(samples[metric]) for metric in SAMPLED_METRICS}
             for metric in GC_METRICS:
@@ -797,186 +691,6 @@ def measure(
 
 
 # ---------------------------------------------------------------------------
-# Classifying a retention breach (#7559)
-# ---------------------------------------------------------------------------
-
-
-def classify(
-    *, perry: Path, probes_dir: Path, repeats: int = 3, warmup: int = 1
-) -> dict[str, Any]:
-    """Split each probe's retention into real retention and false-root residue.
-
-    WHY THIS EXISTS
-    ---------------
-    ``heap_used_bytes`` is read from ``process.memoryUsage()`` immediately after
-    the probe's own explicit ``gc()``. Until ``#7558`` an explicit ``gc()`` was
-    the one place in Perry that *forced* the conservative native-stack scan
-    (``#4977``'s ``ManualGcScanGuard``; the production default is ``Auto``,
-    which skips it). Every probe's headline retention number was therefore
-    measured under a root set nothing else in the language used, and it included
-    whatever the native stack happened to look like a heap pointer to at that
-    instant.
-
-    ``#7558`` removed that force, so the expected reading on every row is now
-    ``excess 0`` and this command has become a *check* as well as a split: a
-    non-zero ``excess`` means either a forced scan came back at ``gc()`` or an
-    automatic site started firing on that workload, and ``scan_fallback_sites``
-    names which. The two arms still differ in general, because
-    ``PERRY_CONSERVATIVE_STACK_SCAN=off`` also disables the remaining
-    (automatic, and ``perry/gc`` ``minor()``) sites.
-
-    That residue is not small and it is not proportional. ``js_arena_stats``
-    sums each arena block's **bump-pointer offset**, and a block cannot be reset
-    while it holds one marked object, so a single stale stack word costs a whole
-    1 MiB nursery block. Measured on ``05_closure_capture`` (#7559): the false
-    residue moved 1 MiB across a 74-commit window in which the same probe's
-    precise retention was byte-identical — 5,329,880 at both endpoints — which
-    is a +16.44% "regression" with every collector counter at +0.00%.
-
-    So: ``conservative`` is what the gate compares, ``precise`` is what the
-    collector actually retained, and ``excess`` is the difference. A retention
-    breach whose ``excess`` moved and whose ``precise`` did not is a false-root
-    artifact, not a collector regression.
-
-    WHAT IT ASSERTS
-    ---------------
-    Turning the scan off must not change what a probe computes. If it does, the
-    scan was load-bearing for that probe's correctness and its precise number is
-    not evidence about anything — so a stdout difference is an error, not a row.
-
-    The *precise* reading must additionally be bit-identical across repeats: it
-    is the number this tool asks the reader to believe, so a run-to-run spread
-    in it is an error rather than a row. The *conservative* reading is allowed
-    to vary and its spread is reported instead — on ``12_large_live_set`` that
-    spread is the whole reason #7554 had to stop gating the cell, and hiding it
-    behind an exception would remove the evidence.
-    """
-    if repeats < 1:
-        raise RatchetError("classify needs at least one repeat per scan mode")
-
-    sources = probe_sources(probes_dir)
-    rows: list[dict[str, Any]] = []
-    with tempfile.TemporaryDirectory(prefix="gc-ratchet-classify-") as tmp:
-        out_dir = Path(tmp)
-        for source in sources:
-            name = source.stem
-            binary = compile_probe(perry, source, out_dir)
-            probe_env = probe_run_env(source)
-            for _ in range(warmup):
-                run_once([str(binary)], extra_env=_with_probe_env(probe_env))
-
-            modes: dict[str, list[dict[str, int]]] = {}
-            stdouts: dict[str, str] = {}
-            for label, env in (("conservative", None), ("precise", {SCAN_MODE_ENV: "off"})):
-                seen: list[dict[str, int]] = []
-                for _ in range(repeats):
-                    run = run_once([str(binary)], extra_env=_with_probe_env(probe_env, env))
-                    if run["returncode"] != 0:
-                        raise RatchetError(
-                            f"{name}: probe exited {run['returncode']} with "
-                            f"{SCAN_MODE_ENV}={'off' if env else '<default>'}\n{run['stderr']}"
-                        )
-                    emitted = parse_gcmetrics(run["stderr"])
-                    for metric in RETENTION_METRICS:
-                        minimum = 0 if metric == "heap_used_bytes" else 1
-                        if metric not in emitted or emitted[metric] < minimum:
-                            raise RatchetError(f"{name}: probe emitted no valid {metric} ({label})")
-                    seen.append({metric: emitted[metric] for metric in RETENTION_METRICS})
-                    stdouts.setdefault(label, run["stdout"])
-                modes[label] = seen
-
-            precise_samples = [sample["heap_used_bytes"] for sample in modes["precise"]]
-            if len(set(precise_samples)) != 1:
-                raise RatchetError(
-                    f"{name}: precise retention is not bit-identical across {repeats} runs "
-                    f"({precise_samples}); it is the number this tool asks the reader to "
-                    f"believe, so it may not be reported as a spread"
-                )
-
-            if stdouts["conservative"] != stdouts["precise"]:
-                raise RatchetError(
-                    f"{name}: probe output changes when the conservative stack scan is "
-                    f"disabled, so the scan is load-bearing for this probe and its precise "
-                    f"retention is not evidence about the collector"
-                )
-
-            trace_binary = compile_probe(perry, source, out_dir, instruments=True)
-            traced = run_once(
-                [str(trace_binary)],
-                extra_env=_with_probe_env(probe_env, {"PERRY_GC_DIAG": "1"}),
-            )
-            if traced["returncode"] != 0:
-                raise RatchetError(
-                    f"{name}: traced probe exited {traced['returncode']}\n{traced['stderr']}"
-                )
-            if traced["stdout"] != stdouts["conservative"]:
-                raise RatchetError(f"{name}: traced probe differs from ordinary runtime")
-            sites = parse_scan_fallbacks(traced["stderr"])
-            conservative_samples = [sample["heap_used_bytes"] for sample in modes["conservative"]]
-            conservative = int(statistics.median(conservative_samples))
-            precise = precise_samples[0]
-            rows.append(
-                {
-                    "probe": name,
-                    "run_env": dict(probe_env),
-                    "heap_used_bytes": conservative,
-                    "heap_used_samples": conservative_samples,
-                    "heap_used_spread_bytes": max(conservative_samples) - min(conservative_samples),
-                    "heap_used_precise_bytes": precise,
-                    "false_root_excess_bytes": conservative - precise,
-                    "false_root_excess_pct": _clean(
-                        100.0 * (conservative - precise) / conservative if conservative else 0.0
-                    ),
-                    "heap_total_bytes": modes["conservative"][0]["heap_total_bytes"],
-                    "heap_total_precise_bytes": modes["precise"][0]["heap_total_bytes"],
-                    "scan_fallback_sites": sites,
-                    "automatic_scan_sites": sorted(
-                        site for site, entry in sites.items() if entry["automatic"]
-                    ),
-                }
-            )
-
-    return {
-        "schema_version": SCHEMA_VERSION,
-        "kind": "gc-ratchet-classification",
-        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "platform": platform_key(),
-        "host": host_description(),
-        "run_config": {"repeats": repeats, "warmup": warmup, "scan_mode_env": SCAN_MODE_ENV},
-        "probes": rows,
-    }
-
-
-def render_classification(payload: Mapping[str, Any]) -> str:
-    lines = [
-        "## GC ratchet retention classification",
-        "",
-        "`conservative` is what `heap_used_bytes` gates on: measured after the probe's",
-        f"own `gc()`, which forces the conservative native-stack scan. `precise` is the",
-        f"same reading with `{SCAN_MODE_ENV}=off`, i.e. the retention the",
-        "collector's own roots account for. `excess` is false-root residue, and it is",
-        "quantised to whole arena blocks because `heap_used_bytes` sums block offsets:",
-        "one stale stack word pins a whole 1 MiB nursery block.",
-        "",
-        "| Probe | conservative | spread | precise | excess | excess % | scan sites |",
-        "|-------|-------------:|-------:|--------:|-------:|---------:|------------|",
-    ]
-    for row in payload["probes"]:
-        sites = ", ".join(
-            f"{site}×{entry['count']}{'' if entry['automatic'] else ' (explicit gc())'}"
-            for site, entry in sorted(row["scan_fallback_sites"].items())
-        )
-        lines.append(
-            f"| `{row['probe']}` | {row['heap_used_bytes']:,} | "
-            f"{row['heap_used_spread_bytes']:,} | "
-            f"{row['heap_used_precise_bytes']:,} | {row['false_root_excess_bytes']:,} | "
-            f"{row['false_root_excess_pct']:.2f}% | {sites or 'none'} |"
-        )
-    lines.append("")
-    return "\n".join(lines)
-
-
-# ---------------------------------------------------------------------------
 # Tolerances
 # ---------------------------------------------------------------------------
 
@@ -992,7 +706,7 @@ class Tolerance:
 
     ``direction`` is ``"increase"`` when only growth is a regression (retention,
     memory, time) and ``"either"`` when any drift is one. ``"either"`` is
-    correct for the evacuation counters: they are a behavioural fingerprint of
+    correct for the collection counters: they are a behavioural fingerprint of
     the collector, not a score, so a collector that suddenly copies fewer
     objects has changed and must be re-pinned deliberately rather than silently
     congratulated.
@@ -1274,7 +988,7 @@ def _validate_probe_overrides(
     """Cross-check the override set against the probes it claims to describe.
 
     Two rules, both aimed at the same rot. An override that matches nothing is a
-    failure, not a no-op — the same rule ``scripts/gc/gc_root_dominance_allowlist.json``
+    failure, not a no-op — the same rule ``scripts/gc/gc_root_dominance_check.py``
     carries, so deleting a probe (or fixing the non-determinism and renaming it)
     forces the exclusion to be revisited instead of outliving its reason. And an
     override set that covers every probe for a metric has achieved, one cell at a
@@ -1633,11 +1347,11 @@ def inspect_artifact(artifact: Mapping[str, Any]) -> list[ArtifactDefect]:
                 f"(status={entry.get('correctness', {}).get('status')!r}), so this probe's "
                 "rows are not evidence about the collector",
             )
-        if metrics["minor_cycles"]["median"] < 1:
+        if metrics["young_cycles"]["median"] + metrics["full_cycles"]["median"] < 1:
             probe_defect(
                 name,
-                "baseline pinned a probe that ran no minor collection, so there is no "
-                "evacuating-minor behaviour here to ratchet against",
+                "baseline pinned a probe that ran no collection, so there is no collector "
+                "behaviour here to ratchet against",
             )
 
         # The bit-identity rule, enforced at PINNING time rather than only in
@@ -1816,66 +1530,15 @@ def evaluate(
             reason = correctness.get("reason") or "no correctness report"
             failures.append(f"{name}: correctness was not verified against the Node oracle ({reason})")
 
-        # Liveness, asserted rather than inferred from the bands. A ratchet over
-        # the evacuating minor is meaningless if the evacuating minor did not
-        # run, and the tolerance arithmetic cannot be relied on to notice: six
-        # of the twelve probes pin `minor_cycles` at 1, where the allowance
-        # floor is also 1, so a collapse from 1 to 0 is `delta == -allowance`
-        # and scores "ok". A probe that stopped collecting would have been
-        # reported as passing — CLAUDE.md's fourth failure mode (the gate runs
-        # but its subject never did) sitting inside the gate meant to close it.
-        #
-        # ★ #7558: the second probe is `copied_objects + promoted_objects`, not
-        # `copied_objects`. Both counters are parsed from the SAME
-        # `[gc-copy-minor] ran` line — they are the evacuating minor's own
-        # accounting of where it put each survivor (survivor space vs old-gen),
-        # so their sum is "objects the copying minor MOVED" and either one alone
-        # is a destination, not a liveness signal.
-        #
-        # This is not a loosening. `copied_objects` keeps its own two-sided 5%
-        # band, so a workload that stops copying and starts promoting is still a
-        # -100% REGRESSION row on the fingerprint; what changes is only that it
-        # is no longer *also* reported as "the collector did not run". #7558 hit
-        # exactly that: removing explicit `gc()`'s conservative scan re-enabled
-        # the adaptive-tenuring seed on `gc()`-driven workloads (the seed
-        # deliberately refuses input from a conservatively-scanned cycle —
-        # `gc/tenuring.rs`), `tenuring_survivals` fell 4 -> 1 on two probes, and
-        # every survivor went straight to old-gen. `copied_objects` 5,823 -> 0
-        # with `promoted_objects` 0 -> 6,077 is a copying minor that moved MORE,
-        # not one that stopped.
-        #
-        # It also removes a hole the re-pin would otherwise have opened: pinning
-        # `copied_objects = 0` on those two probes would make the old rule's
-        # `base > 0` guard permanently false there, i.e. a liveness assertion
-        # that can no longer fail on the probes that most recently exercised it.
-        moved = {
-            key: (
-                float(entry["metrics"]["copied_objects"]["median"])
-                + float(entry["metrics"]["promoted_objects"]["median"])
-            )
-            for key, entry in (("base", base_entry), ("cur", cur_entry))
-        }
-        for metric, what, base_value, cur_value in (
-            (
-                "minor_cycles",
-                "ran no minor collection",
-                float(base_entry["metrics"]["minor_cycles"]["median"]),
-                float(cur_entry["metrics"]["minor_cycles"]["median"]),
-            ),
-            (
-                "copied_objects+promoted_objects",
-                "evacuated nothing (the copying minor moved no object, to survivor "
-                "space or to old-gen)",
-                moved["base"],
-                moved["cur"],
-            ),
-        ):
-            if base_value > 0 and cur_value <= 0:
+        # Liveness, asserted rather than inferred from the bands: with a small count the
+        # allowance floor is as large as the count, so a collapse to 0 would score "ok".
+        for metric, kind in (("young_cycles", "young"), ("full_cycles", "full")):
+            base_value = float(base_entry["metrics"][metric]["median"])
+            if base_value > 0 and float(cur_entry["metrics"][metric]["median"]) <= 0:
                 failures.append(
-                    f"{name}: {what} in this run ({metric} "
-                    f"{base_value:,.0f} -> 0). The baseline it is "
-                    "being compared against measures a collector that did; there is nothing "
-                    "here to compare."
+                    f"{name}: ran no {kind} collection in this run ({metric} "
+                    f"{base_value:,.0f} -> 0). The baseline it is compared against measures a "
+                    "collector that did; there is nothing here to compare."
                 )
 
         for metric in ALL_METRICS:
@@ -2099,23 +1762,6 @@ def cmd_measure(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_classify(args: argparse.Namespace) -> int:
-    perry = Path(args.perry).resolve()
-    if not perry.exists():
-        raise RatchetError(f"perry binary not found at {perry}")
-    payload = classify(
-        perry=perry,
-        probes_dir=Path(args.probes_dir).resolve(),
-        repeats=args.repeats,
-        warmup=args.warmup,
-    )
-    if args.output:
-        _write(Path(args.output), payload)
-        print(f"gc-ratchet: wrote classification to {args.output}")
-    print(render_classification(payload))
-    return 0
-
-
 def cmd_assemble(args: argparse.Namespace) -> int:
     artifact = assemble(
         measurement=_load(Path(args.measurement)),
@@ -2130,7 +1776,23 @@ def cmd_assemble(args: argparse.Namespace) -> int:
     return 0
 
 
+def missing_baseline(artifact: Path) -> str:
+    return (
+        f"MISSING BASELINE: {portable_path(artifact)} does not exist, so nothing is compared. "
+        "Record it on the runner class that gates (benchmarks/gates/gc_ratchet/README.md)."
+    )
+
+
 def cmd_check(args: argparse.Namespace) -> int:
+    if not Path(args.artifact).exists():
+        message = missing_baseline(Path(args.artifact))
+        print(f"::error::{message}")
+        print(f"gc-ratchet: {message}", file=sys.stderr)
+        summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary_path:
+            with open(summary_path, "a", encoding="utf-8") as handle:
+                handle.write(f"\n**gc-ratchet FAILED.** {message}\n")
+        return 1
     baseline = _load(Path(args.artifact))
     current = _load(Path(args.current))
     rows, failures = evaluate(
@@ -2186,6 +1848,11 @@ def cmd_validate(args: argparse.Namespace) -> int:
     asserts exactly that coupling, one planted defect at a time — without it,
     this flag would be indistinguishable from suppression.
     """
+    if not Path(args.artifact).exists():
+        # The structural preflight runs before the measurement that a first baseline is
+        # assembled from, so it reports and goes on; `check` then fails.
+        print(f"::warning::{missing_baseline(Path(args.artifact))}")
+        return 0 if args.scope == "structural" else 1
     artifact = _load(Path(args.artifact))
     defects = inspect_artifact(artifact)
     fatal = [defect for defect in defects if defect.fatal]
@@ -2224,17 +1891,6 @@ def build_parser() -> argparse.ArgumentParser:
     measure_cmd.add_argument("--node", default=None)
     measure_cmd.add_argument("--output", required=True)
     measure_cmd.set_defaults(func=cmd_measure)
-
-    classify_cmd = sub.add_parser(
-        "classify",
-        help="split each probe's retention into real retention and false-root residue",
-    )
-    classify_cmd.add_argument("--perry", required=True)
-    classify_cmd.add_argument("--probes-dir", default=str(PROBES_DIR))
-    classify_cmd.add_argument("--repeats", type=int, default=3)
-    classify_cmd.add_argument("--warmup", type=int, default=1)
-    classify_cmd.add_argument("--output", default=None)
-    classify_cmd.set_defaults(func=cmd_classify)
 
     assemble_cmd = sub.add_parser("assemble", help="build the pinned baseline artifact")
     assemble_cmd.add_argument("--measurement", required=True)

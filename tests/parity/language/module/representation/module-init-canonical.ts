@@ -1,3 +1,4 @@
+// parity-gc: stress
 // Gap test: representation-selection in a MODULE-INIT body (#7109).
 //
 // Correctness net for lifting the entry-context gate. Every candidate here is
@@ -27,8 +28,8 @@
 //   node --version   # must equal "v$(tr -d 'v \n' < .node-version)"
 //   node --experimental-strip-types module-init-canonical.ts
 //
-// Also run the compiled binary under PERRY_CANONICAL_I32_LOCALS=0,
-// PERRY_CANONICAL_STR_LOCALS=0 and PERRY_GC_FORCE_EVACUATE=1 — all four must
+// Also run the compiled binary under PERRY_CANONICAL_I32_LOCALS=0
+// and PERRY_CANONICAL_STR_LOCALS=0 — all three must
 // agree with the oracle byte-for-byte.
 
 // ── 1. canonical i32 / u32 at top level ───────────────────────────────────

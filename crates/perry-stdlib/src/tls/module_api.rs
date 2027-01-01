@@ -90,6 +90,7 @@ unsafe fn make_altname_error(reason: String, host: &str, cert: f64) -> f64 {
         message.as_ptr(),
         message.len() as u32,
     ));
+    let mut fields_keep = perry_runtime::gc::RootedSlice::new();
     let fields = [
         ("code", "ERR_TLS_CERT_ALTNAME_INVALID"),
         ("reason", reason.as_str()),
@@ -98,11 +99,15 @@ unsafe fn make_altname_error(reason: String, host: &str, cert: f64) -> f64 {
     .into_iter()
     .map(|(name, value)| {
         (
-            scope.root_string_ptr(perry_runtime::string::js_string_from_bytes(
-                name.as_ptr(),
-                name.len() as u32,
-            )),
-            scope.root_nanbox_f64(super::nanbox_str(value)),
+            scope
+                .root_string_ptr(perry_runtime::string::js_string_from_bytes(
+                    name.as_ptr(),
+                    name.len() as u32,
+                ))
+                .held(&mut fields_keep),
+            scope
+                .root_nanbox_f64(super::nanbox_str(value))
+                .held(&mut fields_keep),
         )
     })
     .collect::<Vec<_>>();

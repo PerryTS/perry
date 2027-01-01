@@ -49,7 +49,7 @@ thread_local! {
     static NOW_PLAYING: Cell<i64> = const { Cell::new(0) };
 }
 
-perry_ui::media_player!(PLAYERS);
+perry_ui::media_player!(PLAYERS, crate::gc::ensure_registered);
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 

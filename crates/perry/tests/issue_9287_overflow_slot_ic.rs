@@ -23,6 +23,9 @@
 //! computes a raw inline address from the slot word (a wild load if the bit
 //! ever reached it).
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -217,7 +220,8 @@ console.log(o["f5"] + " " + o["f0"]);
         ),
         &[
             ("PERRY_GC_HEAP_LIMIT", "8"),
-            ("PERRY_GC_FORCE_EVACUATE", "1"),
+            gc_stress::STRESS,
+            gc_stress::POISON,
         ],
     );
     assert_eq!(out, "str_1 0");

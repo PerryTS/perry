@@ -4,12 +4,12 @@
 //! ordinary final-shape object path instead of a synthetic builder IIFE. The
 //! controls below cover the source-ordered forms that must retain the IIFE.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Once;
-
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
 
 /// Keep the forced-moving arm independent of ambient developer/CI settings.
 /// Some inputs affect code generation, so normalize the runtime build,
@@ -20,8 +20,8 @@ const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GC_SCAVENGE_NURSERY_MB",
     "PERRY_GC_MOVING_SAFEPOINT",
     "PERRY_GC_MOVING_LOOP_POLLS",
-    "PERRY_GC_FORCE_EVACUATE",
-    "PERRY_GC_VERIFY_EVACUATION",
+    "PHEAP_STRESS",
+    "PHEAP_POISON",
     "PERRY_CONSERVATIVE_STACK_SCAN",
     "PERRY_WRITE_BARRIERS",
     "PERRY_GC_INCREMENTAL",
@@ -91,9 +91,7 @@ fn run_fixture(binary: &Path, force_evacuation: bool) -> Output {
     let mut command = Command::new(binary);
     remove_gc_env_overrides(&mut command);
     if force_evacuation {
-        command
-            .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .envs(gc_verify::RUN_ENV);
+        command.envs(gc_stress::ENV);
     }
     command.output().expect("run method-literal fixture")
 }
@@ -158,7 +156,6 @@ console.log(
         .arg("--no-auto-optimize")
         .env("PERRY_RUNTIME_DIR", runtime_dir());
     remove_gc_env_overrides(&mut compile_command);
-    compile_command.envs(gc_verify::COMPILE_ENV);
     let compile = compile_command
         .output()
         .expect("compile method-literal fixture");
@@ -178,7 +175,7 @@ console.log(
             String::from_utf8_lossy(&run.stderr)
         );
         if force_evacuation {
-            gc_verify::assert_verified(&String::from_utf8_lossy(&run.stderr), "forced evacuation");
+            gc_stress::assert_ran(&String::from_utf8_lossy(&run.stderr), "forced evacuation");
         }
         assert_eq!(
             String::from_utf8_lossy(&run.stdout),

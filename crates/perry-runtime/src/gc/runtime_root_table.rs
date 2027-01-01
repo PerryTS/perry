@@ -184,14 +184,7 @@ const S3A: &[MutableRootScannerEntry] = &[
 ];
 const S4A: &[MutableRootScannerEntry] = &[
     entry!(crate::weakref::scan_pending_finalization_jobs_roots_mut),
-    // #6182: keep the weak-holder registry's stored holder ADDRESSES current
-    // across evacuation. Metadata-only (non-rooting) — it rewrites forwarded
-    // addresses in rewrite phases and emits nothing during mark, so it never
-    // keeps a dead holder alive. Copied-minor liveness/prune is driven by
-    // `process_weak_targets_from_registry`; this covers full-cycle currency.
-    entry!(crate::weakref::scan_weak_holders_roots_mut),
     entry!(crate::string::scan_property_atoms),
-    entry!(ephemeron::scan_ephemeron_seeds_roots_mut),
     // Issue #841: GC roots for the per-(submodule, export) function
     // singletons + per-submodule namespace stub objects allocated by
     // `node_submodules.rs`. Without this scanner the next GC cycle
@@ -372,8 +365,6 @@ const OBJECT_SCANNERS: &[&str] = &[
     "crate::builtins::scan_console_log_singleton_roots_mut",
     "crate::builtins::scan_inspect_runs_mut",
     "crate::weakref::scan_pending_finalization_jobs_roots_mut",
-    "crate::weakref::scan_weak_holders_roots_mut",
-    "ephemeron::scan_ephemeron_seeds_roots_mut",
     "crate::node_submodules::scan_node_submodule_singleton_roots_mut",
     "crate::promise::scan_iter_result_root_mut",
     "crate::promise::scan_async_step_thunk_cache_mut",

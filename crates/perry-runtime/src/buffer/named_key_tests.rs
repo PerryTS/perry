@@ -7,7 +7,7 @@ thread_local! {
     static COLLECT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The seam behind the mint of a key's atom: one moving minor, when armed.
+/// The seam behind the mint of a key's atom: one young collection, when armed.
 pub(super) fn after_the_mint() {
     if COLLECT.with(|armed| armed.replace(false)) {
         crate::gc::gc_collect_minor();
@@ -119,22 +119,12 @@ fn an_own_value_that_becomes_an_accessor_declines() {
     assert_eq!(get(buf, "third"), Some(1.0));
 }
 
-/// A collection where `try_put` mints the atom moves the key and the value.
+/// A collection where `try_put` mints the atom keeps the key and the value.
 /// The caller goes on with the operands it gets back, whether the name was
 /// stored or is left to the complete `[[Set]]`.
 #[test]
 fn the_operands_survive_a_collection_at_the_mint() {
-    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
-    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
-    let _poison =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
-    crate::gc::register_runtime_handle_root_scanner_for_tests();
-    crate::gc::register_realm_prototype_scanners_for_tests();
-    crate::gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
-    crate::gc::gc_register_mutable_root_scanner(
-        crate::object::scan_native_callable_export_roots_mut,
-    );
+    crate::gc::testing::poison();
 
     // A name in the bag's layout sends every other name to the complete path.
     for (listed, name) in [(false, "minted while stored"), (true, "minted while left")] {
@@ -175,11 +165,10 @@ fn the_operands_survive_a_collection_at_the_mint() {
                 assert_eq!(result, if listed { Err(now) } else { Ok(now.2) }, "{name}");
             }
             assert!(!COLLECT.with(|armed| armed.get()), "{name}: no mint");
-            assert_ne!(raw_key.to_bits(), key.get_nanbox_u64(), "the key moved");
-            assert_ne!(
-                raw_value.to_bits(),
-                value.get_nanbox_u64(),
-                "the value moved"
+            assert_eq!(
+                (raw_key.to_bits(), raw_value.to_bits()),
+                (key.get_nanbox_u64(), value.get_nanbox_u64()),
+                "{name}: a cell stays where it is"
             );
         }
     }

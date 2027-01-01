@@ -48,7 +48,7 @@ pub fn callback_at(owner: f64, family: &NativePayloadFamily, index: u32) -> f64 
 /// The caller roots pointer arguments until the JS call.
 #[inline]
 pub unsafe fn callback_from_link(link: OwnerLink, index: u32) -> f64 {
-    callback_slot(link.0 as *mut NativeHandleHeader, index)
+    callback_slot(link.cell(), index)
 }
 
 /// Call the callback at `index` of the owner `link` names: the whole JS side
@@ -63,7 +63,7 @@ pub unsafe fn callback_from_link(link: OwnerLink, index: u32) -> f64 {
 #[inline]
 pub unsafe fn call_callback(link: OwnerLink, index: u32, args: &[f64]) -> Result<f64, CallRefused> {
     link_owner(link).ok_or(CallRefused)?;
-    let cell = link.0 as *mut NativeHandleHeader;
+    let cell = link.cell();
     if (*cell).flags & PENDING != 0 && !pending_sabotage() {
         return Err(CallRefused);
     }

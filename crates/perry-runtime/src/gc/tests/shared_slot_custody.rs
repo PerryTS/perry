@@ -59,8 +59,8 @@ fn full_mark_does_not_remember_one_shared_keys_word_for_every_carrier() {
             .unwrap();
         let mut shared_words = 0;
         let mut sticky = StickyRememberedSet::default();
-        let valid = build_valid_pointer_set();
-        let mut worklist = Vec::new();
+        let valid = ValidPointerSet::new();
+        let mut worklist = TraceList::new();
         for header in headers {
             visit_gc_rewrite_slots::<{ cfg!(test) }>(header, |slot| {
                 if slot.slot == keys_slot {
@@ -68,6 +68,7 @@ fn full_mark_does_not_remember_one_shared_keys_word_for_every_carrier() {
                 }
             });
             mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(
+                &mark::TraceFacts::read(),
                 header,
                 &valid,
                 &mut worklist,
@@ -128,13 +129,12 @@ fn old_same_shape_graph_survives_copying_minors_and_full_cycles_without_external
             }
             for _ in 0..2 {
                 let before: Vec<_> = old_values.iter().map(|(slot, _)| **slot).collect();
-                let trace = collect_minor_trace(GcTriggerKind::Direct);
-                assert!(
-                    trace.copying_nursery.copied_objects > 0,
-                    "a real copying minor is required"
-                );
+                collect_minor_trace(GcTriggerKind::Direct);
                 for ((slot, _), before) in old_values.iter().zip(before) {
-                    assert_ne!(**slot, before, "the ordinary field edge must actually move");
+                    assert!(
+                        crate::gc::kept_in_place(**slot, before),
+                        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+                    );
                     assert_string_bytes(
                         (**slot & POINTER_MASK) as *const crate::StringHeader,
                         expected,
@@ -171,7 +171,7 @@ fn old_same_shape_graph_survives_copying_minors_and_full_cycles_without_external
                     >= *restore + full_trace.phase_us["remembered_set_clear"],
                 "reclaim must include clear and restore, even on the synchronous full path"
             );
-            let valid = build_valid_pointer_set();
+            let valid = heap_objects();
             let descriptor = shapes::test_descriptor_for_retained_word(LayoutWord(id))
                 .expect("live shape after full");
             assert!(

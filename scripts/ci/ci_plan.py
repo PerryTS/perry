@@ -169,7 +169,6 @@ SUITES: dict[str, Suite] = {
     "wasi-hosts": Suite("test.yml"),
     "windows-parity-snapshots": Suite("test.yml"),
     "gc-ratchet": Suite("gc.yml", "7 */6 * * *", True, EXTENDED),
-    "gc-moving-witnesses": Suite("gc.yml", "12 */6 * * *", True, EXTENDED),
     "gc-root-dominance": Suite("gc.yml", "17 */6 * * *", True, EXTENDED),
     "gc-native-roots": Suite("gc.yml", "37 */6 * * *", True, EXTENDED),
     "gc-ptr-shape-off-witness": Suite("gc.yml", "47 */6 * * *", True, EXTENDED),

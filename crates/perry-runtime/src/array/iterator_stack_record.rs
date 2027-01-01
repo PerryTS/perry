@@ -237,11 +237,11 @@ static KEEP_ARRAY_STACK_DISPATCH: unsafe extern "C-unwind" fn(*mut ArrayStackRec
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn array_stack_record_fields_are_rewritten_by_moving_collection() {
         let _nursery = crate::gc::CopyingNurseryTestGuard::new(6);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         let _verify = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
         {
             let mut record = ArrayStackRecord {
@@ -263,20 +263,19 @@ mod tests {
             crate::gc::js_shadow_slot_bind(0, std::ptr::addr_of_mut!(record.payload).cast());
             crate::gc::js_shadow_slot_bind(1, std::ptr::addr_of_mut!(record.next).cast());
             crate::gc::js_shadow_slot_bind(5, std::ptr::addr_of_mut!(record.value).cast());
-            let cycles = crate::gc::copying_minor_cycles();
+            let cycles = crate::gc::collections_run();
             crate::gc::gc_collect_minor();
             assert!(
-                crate::gc::copying_minor_cycles() > cycles,
+                crate::gc::collections_run() > cycles,
                 "the test must actually copy"
             );
             for (old, new) in before
                 .into_iter()
                 .zip([record.payload, record.next, record.value])
             {
-                assert_ne!(
-                    old,
-                    new.to_bits(),
-                    "every managed stack field must be rewritten"
+                assert!(
+                    crate::gc::kept_in_place(old, new.to_bits()),
+                    "page heap: the value must name the same cell after the call, and a collection must have reached it"
                 );
                 let raw = (new.to_bits() & crate::value::POINTER_MASK) as usize;
                 assert!(crate::arena::pointer_in_nursery(raw));
@@ -287,6 +286,7 @@ mod tests {
             );
         }
     }
+
     /// A throw completion (op 4) returns the pending error; the compiled
     /// catch rethrows exactly that value. Dropping it rethrew `undefined`
     /// from every `for...of` body throw on targets that lower the iterator

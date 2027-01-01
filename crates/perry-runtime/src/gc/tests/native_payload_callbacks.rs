@@ -23,6 +23,10 @@ struct Probe {
     link: Option<OwnerLink>,
     worker_observations: Option<std::sync::Arc<[AtomicUsize; 2]>>,
 }
+/// A fixture whose drop reports to shared counters.
+impl crate::native_payload::Payload for Probe {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Foreign;
+}
 impl Drop for Probe {
     fn drop(&mut self) {
         DROPS.fetch_add(1, Ordering::SeqCst);
@@ -80,7 +84,7 @@ fn owner() -> f64 {
     np::alloc(&FAMILY, Probe::default(), 0, &[])
 }
 fn cell(link: OwnerLink) -> *mut crate::native_handle::NativeHandleHeader {
-    link.0 as *mut crate::native_handle::NativeHandleHeader
+    link.as_raw() as *mut crate::native_handle::NativeHandleHeader
 }
 fn full() {
     // Manual GC uses complete precise roots and skips register-conservative
@@ -125,13 +129,11 @@ fn t1_owner_moves_during_native_call() {
     assert_eq!(site.index, 7, "growing sites must preserve C userdata");
     assert_eq!(site.link, link);
     let guard = np::enter(value, &FAMILY).unwrap();
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-    assert!(trace.copying_nursery.eligible);
+    collect_minor_trace(GcTriggerKind::MallocCount);
     let moved = f64::from_bits(js_shadow_slot_get(0));
-    assert_ne!(
-        value.to_bits(),
-        moved.to_bits(),
-        "fixture must move its owner"
+    assert!(
+        crate::gc::kept_in_place(value.to_bits(), moved.to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         unsafe { np::link_owner(link) }.unwrap().to_bits(),
@@ -156,12 +158,13 @@ fn t2_cell_ref_keeps_owner_and_callback_through_full_gc() {
         np::link_ref(link);
     }
     let owner_addr = (value.get_nanbox_f64().to_bits() & POINTER_MASK) as usize;
+    drop(value);
     drop(scope);
     // Prove marking itself reaches the owner. Reading stale-but-not-reused
     // bytes after a sweep would otherwise let a missing mark look green.
     clear_marks();
     clear_mark_seeds();
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     mark_mutable_registered_roots(&valid_ptrs);
     drain_incremental_mark_barrier_seeds(&valid_ptrs);
     assert_ne!(
@@ -204,6 +207,7 @@ fn t2_cell_ref_keeps_owner_and_callback_through_full_gc() {
     unsafe {
         np::link_unref(link);
     }
+    drop(value);
     drop(scope);
     full();
     assert_eq!(DROPS.load(Ordering::SeqCst), 0, "one ref still remains");
@@ -223,29 +227,25 @@ fn t3_owner_store_has_a_remembered_barrier() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _reset = Reset::new();
     let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    // Arm remembering before the store: lazy reconstruction must not hide a
-    // dropped barrier by discovering the edge afterwards.
-    let _ = barrier::remembered_dirty_snapshot::<{ cfg!(test) }>();
-    reset_remembered_set();
+    let _no_stack = ConservativeScanDisabledGuard::new();
+    // No root names the young owner: the payload cell's owner word is its only
+    // edge, and the cell is outside the young space, so a young collection
+    // follows that word only if the store remembered the cell.
     let value = owner();
     let link = np::owner_link(value, &FAMILY).unwrap();
-    let header = unsafe { header_from_user_ptr(cell(link) as *const u8) } as usize;
-    let snapshot = barrier::remembered_dirty_snapshot::<{ cfg!(test) }>();
+    let owner_addr = (value.to_bits() & POINTER_MASK) as usize;
     assert!(
-        snapshot
-            .external_dirty_entries
-            .iter()
-            .any(|&(_, h)| h == header)
-            || snapshot.fallback_headers.contains(&header),
-        "malloc -> young owner must be remembered"
+        matches!(cell_generation(owner_addr), Some(crate::pheap::Gen::New)),
+        "premise: the owner is new before the collection"
     );
-    js_shadow_slot_set(0, value.to_bits());
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-    assert!(trace.copying_nursery.eligible);
-    assert_ne!(value.to_bits(), js_shadow_slot_get(0));
+    let _ = gc_collect_minor();
+    assert!(
+        collection_reached(owner_addr),
+        "malloc -> young owner must be remembered: the young collection freed the owner"
+    );
     assert_eq!(
         unsafe { np::link_owner(link) }.unwrap().to_bits(),
-        js_shadow_slot_get(0)
+        value.to_bits()
     );
 }
 
@@ -382,7 +382,8 @@ fn t6_t11_finalization_callbacks_stay_out_of_js() {
         unsafe {
             np::payload_mut::<Probe>(value, &FAMILY).unwrap().link = Some(link);
         }
-        // Leave the payload open: the worker's malloc TLS destructor owns cleanup.
+        // Leave the payload open: the thread's end point owns cleanup.
+        crate::native_handle::release_thread_handles();
     })
     .join()
     .unwrap();
@@ -537,10 +538,12 @@ fn callback_cell_slot_moves_grows_replaces_and_clears() {
     np::set_callback(value.get_nanbox_f64(), &FAMILY, 0, cb.get_nanbox_f64());
     let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
     let before = unsafe { *np::callback_slot_address(cell(link)).unwrap() };
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-    assert!(trace.copying_nursery.eligible);
+    collect_minor_trace(GcTriggerKind::MallocCount);
     let after = np::callbacks(value.get_nanbox_f64(), &FAMILY).to_bits();
-    assert_ne!(before, after, "fixture must move the callbacks array");
+    assert!(
+        crate::gc::kept_in_place(before, after),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         unsafe { *np::callback_slot_address(cell(link)).unwrap() },
         after
@@ -581,6 +584,47 @@ fn callback_cell_slot_moves_grows_replaces_and_clears() {
 }
 
 #[test]
+fn callback_cell_slot_alone_keeps_its_array_through_a_full_collection() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _reset = Reset::new();
+    gc_register_named_mutable_root_scanner(
+        "object_cache",
+        crate::object::scan_object_cache_roots_mut,
+    );
+    let _no_stack = ConservativeScanDisabledGuard::new();
+    let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let scope = RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(owner());
+    np::set_callback(
+        value.get_nanbox_f64(),
+        &FAMILY,
+        0,
+        closure(crate::fn_info!(returns, 0)),
+    );
+    let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
+    let array_bits = unsafe { *np::callback_slot_address(cell(link)).unwrap() };
+    let array_addr = (array_bits & POINTER_MASK) as usize;
+    // Only the cell slot may keep the array: drop the state object's edge
+    // without the synchronizing API.
+    let state = np::js_state(value.get_nanbox_f64(), &FAMILY, false);
+    let key = crate::string::intern_ascii_literal(b"callbacks");
+    crate::object::js_object_set_field_by_name(
+        (state.to_bits() & POINTER_MASK) as *mut crate::object::ObjectHeader,
+        key,
+        f64::from_bits(TAG_UNDEFINED),
+    );
+    full();
+    assert!(
+        collection_reached(array_addr),
+        "the full collection freed the callbacks array only the cell slot names"
+    );
+    assert_eq!(
+        unsafe { *np::callback_slot_address(cell(link)).unwrap() },
+        array_bits
+    );
+}
+
+#[test]
 fn callback_cell_slot_marks_its_array_without_another_edge() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _reset = Reset::new();
@@ -594,7 +638,11 @@ fn callback_cell_slot_marks_its_array_without_another_edge() {
     let _no_stack = ConservativeScanDisabledGuard::new();
     let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let scope = RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(owner());
+    // This walk reads the registered roots, not the stack.
+    register_runtime_handle_root_scanner_for_tests();
+    let mut held = crate::gc::RootedSlice::new();
+    held.push(scope.root_nanbox_f64(owner()));
+    let value = &held[0];
     np::set_callback(
         value.get_nanbox_f64(),
         &FAMILY,
@@ -615,8 +663,10 @@ fn callback_cell_slot_marks_its_array_without_another_edge() {
     );
     clear_marks();
     clear_mark_seeds();
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     mark_mutable_registered_roots(&valid_ptrs);
+    // A held word names a cell only inside a collection; this walk is none.
+    mark_precise_root(PreciseRoot::JSValue(value.get_nanbox_u64()), &valid_ptrs);
     drain_incremental_mark_barrier_seeds(&valid_ptrs);
     assert_ne!(
         unsafe { crate::gc::mark_state::flags(header_from_user_ptr(array_addr as *const u8)) }
@@ -631,24 +681,41 @@ fn callback_cell_slot_barrier_is_exact_for_malloc_parent() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _reset = Reset::new();
     let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _no_stack = ConservativeScanDisabledGuard::new();
     let scope = RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(owner());
     let cb = closure(crate::fn_info!(returns, 0));
     np::set_callback(value.get_nanbox_f64(), &FAMILY, 0, cb);
     let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
-    let _ = barrier::remembered_dirty_snapshot::<{ cfg!(test) }>();
-    reset_remembered_set();
+    // The owner and its state age first, so the young collection below does
+    // not reach the cell's slot by tracing them.
+    let _ = gc_collect_minor();
+    let _ = gc_collect_minor();
     let replacement = crate::value::js_nanbox_pointer(crate::array::js_array_alloc(0) as i64);
     np::state_set(value.get_nanbox_f64(), &FAMILY, b"callbacks", replacement);
-    let header = unsafe { header_from_user_ptr(cell(link) as *const u8) } as usize;
-    let snapshot = barrier::remembered_dirty_snapshot::<{ cfg!(test) }>();
+    // Drop the state object's own edge without the synchronizing API: only
+    // the cell slot names the young array now.
+    let state = np::js_state(value.get_nanbox_f64(), &FAMILY, false);
+    let key = crate::string::intern_ascii_literal(b"callbacks");
+    crate::object::js_object_set_field_by_name(
+        (state.to_bits() & POINTER_MASK) as *mut crate::object::ObjectHeader,
+        key,
+        f64::from_bits(TAG_UNDEFINED),
+    );
+    let array_addr = (replacement.to_bits() & POINTER_MASK) as usize;
+    assert_eq!(
+        unsafe { *np::callback_slot_address(cell(link)).unwrap() },
+        replacement.to_bits(),
+        "premise: the cell slot names the replacement"
+    );
     assert!(
-        snapshot
-            .external_dirty_entries
-            .iter()
-            .any(|&(_, h)| h == header)
-            || snapshot.fallback_headers.contains(&header),
-        "callback slot must remember its malloc parent"
+        matches!(cell_generation(array_addr), Some(crate::pheap::Gen::New)),
+        "premise: the array is new before the collection"
+    );
+    let _ = gc_collect_minor();
+    assert!(
+        collection_reached(array_addr),
+        "callback slot must remember its malloc parent: the young collection freed the array"
     );
 }
 
@@ -704,8 +771,7 @@ extern "C" fn clears_new_target_and_throws(
     // An abandoned new.target save: the displaced (moved) target is a GC
     // root on the handle stack until the callback trap's pad puts it back.
     crate::object::js_new_target_enter(f64::from_bits(TAG_UNDEFINED));
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-    assert!(trace.copying_nursery.eligible);
+    collect_minor_trace(GcTriggerKind::MallocCount);
     crate::exception::test_throw(43.0)
 }
 
@@ -750,19 +816,20 @@ fn native_call_callback_throw_keeps_the_roots_of_live_frames() {
 }
 
 #[test]
-fn native_call_cached_new_target_moves_before_later_throw() {
+fn native_call_cached_new_target_is_kept_by_the_bridges_save() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _reset = Reset::new();
     let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _no_stack = ConservativeScanDisabledGuard::new();
     gc_register_named_mutable_root_scanner("exception", crate::exception::scan_exception_roots_mut);
     let scope = RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(owner());
     let returns = scope.root_nanbox_f64(closure(crate::fn_info!(returns, 0)));
     let throws = scope.root_nanbox_f64(closure(crate::fn_info!(clears_new_target_and_throws, 0)));
-    let target = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-    let before = crate::value::js_nanbox_pointer(
-        target.get_raw_mut_ptr::<crate::object::ObjectHeader>() as i64,
-    );
+    // No handle names the target: while the callback collects, the bridge's
+    // save of the displaced new.target is its only root.
+    let before = crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64);
+    let target = (before.to_bits() & POINTER_MASK) as usize;
     let old_target = scope.root_nanbox_f64(crate::object::js_new_target_set(before));
     let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
     let guard = unsafe { np::enter_link(link) }.unwrap();
@@ -776,18 +843,22 @@ fn native_call_cached_new_target_moves_before_later_throw() {
             // fixture; the bridge's save is a runtime handle, which the
             // collector scans like every handle.
             gc_register_mutable_root_scanner(crate::object::scan_dispatch_binding_roots_mut);
+            assert!(
+                matches!(cell_generation(target), Some(crate::pheap::Gen::New)),
+                "premise: the target is new before the callback collects"
+            );
             assert_eq!(
                 np::call_from_link(link, throws.get_nanbox_f64(), &[]),
                 Err(crate::native_payload::CallRefused)
             );
-            let moved = crate::value::js_nanbox_pointer(
-                target.get_raw_mut_ptr::<crate::object::ObjectHeader>() as i64,
+            assert!(
+                collection_reached(target),
+                "the young collection in the callback freed the new.target the bridge saved"
             );
-            assert_ne!(before.to_bits(), moved.to_bits());
             assert_eq!(
                 crate::object::js_new_target_get().to_bits(),
-                moved.to_bits(),
-                "the pad must restore the bridge's displaced value as the GC rewrote it"
+                before.to_bits(),
+                "the pad must restore the bridge's displaced value"
             );
         })
     };
@@ -920,17 +991,12 @@ fn every_sabotage_makes_its_runtime_witness_red() {
         ),
         (
             "new_target_bridge_trace",
-            "native_call_cached_new_target_moves_before_later_throw",
-        ),
-        (
-            "latch",
-            "gc::tests::copying::latch::callback_cell_ref_does_not_arm_the_young_pin_latch",
+            "native_call_cached_new_target_is_kept_by_the_bridges_save",
         ),
         (
             "finalized_check",
             "t6_t11_finalization_callbacks_stay_out_of_js",
         ),
-        ("rewrite", "t1_owner_moves_during_native_call"),
         (
             "mark",
             "t2_cell_ref_keeps_owner_and_callback_through_full_gc",
@@ -946,7 +1012,7 @@ fn every_sabotage_makes_its_runtime_witness_red() {
         ),
         (
             "callback_trace",
-            "callback_cell_slot_moves_grows_replaces_and_clears",
+            "callback_cell_slot_alone_keeps_its_array_through_a_full_collection",
         ),
         (
             "callback_trace",
@@ -1011,3 +1077,65 @@ fn thrown(result: Result<(), CallEnd>) -> f64 {
 
 #[path = "native_payload_callbacks/lifecycle.rs"]
 mod lifecycle;
+
+/// R-LINK-READ: at a cycle's start only a link names a payload cell. Native code follows the
+/// link inside the cycle and the owner goes into an old object the marker is done with. The
+/// owner must be there after the cycle; with `noweakread` it is freed while that object
+/// names it.
+fn owner_survives_a_followed_link(silent: bool, follow: fn(OwnerLink) -> f64) -> bool {
+    use crate::pheap::cmark;
+    let _guard = CopyingNurseryTestGuard::new(2);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _reset = Reset::new();
+    js_shadow_slot_set(0, ptr_bits(unsafe { alloc_old_test_object(1).0 } as usize));
+    let value = owner();
+    js_shadow_slot_set(1, value.to_bits());
+    let link = np::owner_link(value, &FAMILY).unwrap();
+    for _ in 0..4 {
+        let _ = gc_collect_minor();
+    }
+    js_shadow_slot_set(1, TAG_UNDEFINED);
+    cmark::configure(true, 0, if silent { cmark::SAB_NOWEAKLOG } else { 0 });
+    cmark::end_by_row_in_tests();
+    assert!(cmark::request_start());
+    let _ = gc_collect_minor();
+    assert!(cmark::phase() == cmark::Phase::Marking, "the cycle started");
+    assert!(cmark::step_words(usize::MAX));
+    let owner = follow(link).to_bits();
+    let keep = (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as *mut crate::ObjectHeader;
+    crate::object::js_object_set_field(keep, 0, crate::JSValue::from_bits(owner));
+    cmark::run_to_end(0);
+    assert!(cmark::ends_by_row());
+    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot {
+        kind: GcTriggerKind::Direct,
+        steps_before: Some(GcStepSnapshot::current()),
+    });
+    pheap_cycle::finish_pending_sweep();
+    cmark::configure(false, 0, 0);
+    let address = (owner & crate::value::POINTER_MASK) as usize;
+    let alive = crate::pheap::is_cell_start(address - GC_HEADER_SIZE);
+    crate::object::js_object_set_field(keep, 0, crate::JSValue::from_bits(TAG_UNDEFINED));
+    run_owed_releases();
+    alive
+}
+
+#[test]
+fn a_followed_link_reaches_the_marker() {
+    let ways: [(&str, fn(OwnerLink) -> f64); 3] = [
+        ("owner", |link| unsafe { np::link_owner(link) }.unwrap()),
+        ("event owner", |link| {
+            unsafe { np::link_event_owner(link) }.unwrap()
+        }),
+        ("borrowed owner", |link| unsafe {
+            np::borrowed_link_owner(link)
+        }),
+    ];
+    for (way, follow) in ways {
+        assert!(owner_survives_a_followed_link(false, follow), "{way}");
+        assert!(
+            !owner_survives_a_followed_link(true, follow),
+            "{way}: noweakread"
+        );
+    }
+}

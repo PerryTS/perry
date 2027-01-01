@@ -2,9 +2,6 @@
 //   docs pages (docs/src/container/)
 // docs: docs/src/container/overview.md
 // platforms: macos, linux
-// Windows excluded: this complete-file example uses try/catch, which the
-// default Windows RS4GC pipeline intentionally refuses until WinEH funclet
-// statepoints are supported (#7354).
 // run: false
 // requires: auto-optimize
 

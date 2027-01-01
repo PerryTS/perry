@@ -12,9 +12,8 @@ use std::sync::Arc;
 use crate::block::{FpFlags, LlBlock, RegCounter};
 use crate::types::LlvmType;
 
-/// Precise GC roots lowered onto the native frame (statepoints / RS4GC,
-/// #7173 / #7174). A sibling file only because of the 2,000-line cap.
-mod precise_roots;
+/// The text pass of a scan target: bound homes become `i64` locals.
+mod value_homes;
 
 /// The parsed form of a function's text the passes of [`TextFinish`] share.
 pub(crate) mod ir_line;
@@ -23,15 +22,6 @@ pub(crate) mod ir_line;
 mod entry_allocas;
 
 mod proof_dominance;
-
-#[cfg(test)]
-pub(crate) use precise_roots::ROOT_BOX;
-#[cfg(any(test, feature = "testing"))]
-pub(crate) use precise_roots::root_box_operand;
-pub(crate) use precise_roots::{
-    check_root_boxes_left, lower_root_boxes_text, root_box, root_boxes_left_text,
-};
-use precise_roots::{lower_precise_roots_to_native_stack, retype_landing_pads_for_statepoints};
 
 /// The intrinsic [`LlFunction::entry_tls_address`] calls, for a thread-local
 /// global in address space 0.
@@ -256,6 +246,12 @@ pub struct LlFunction {
     /// function-wide, then appends `"  %r<N> = alloca <ty>"` to this list.
     /// `to_ir()` prepends the list to entry-block instructions in order.
     entry_allocas: Vec<String>,
+    /// Iterator record payload homes lowered so far, in order. A `catch` of
+    /// this function clears the ones its own `try` body entered: a throw
+    /// skips the record's release (`stmt::try_stmt::lower_try`).
+    pub(crate) record_payload_homes: Vec<String>,
+    /// The array walks lowered so far (`stmt::walk_end`).
+    pub(crate) walks: crate::stmt::walk_end::Walks,
     /// The function's one buffer of staged `double` values (register, the
     /// largest count requested). See [`LlFunction::acquire_staging_values`].
     staging_values: Option<(String, usize)>,
@@ -322,11 +318,11 @@ pub struct LlFunction {
     /// Research backend: preserve the existing precise-root slot numbering,
     /// but encode the slots in LLVM stack maps instead of allocating a
     /// parallel runtime shadow frame.
-    stack_map_requested: bool,
+    has_homes: bool,
     /// Logical root slots reserved by the existing liveness analysis. The
     /// final IR pass resolves these indices to the native allocas named by
     /// `js_shadow_slot_bind` calls, removes the calls, and emits stack maps.
-    stack_map_slot_count: u32,
+    home_count: u32,
     /// #10663: outline this function's static-key store inline caches at
     /// sites outside any loop (`expr/put_value_store_ic.rs`). Set for a body
     /// with so many once-per-call stores that the inline caches' code
@@ -489,6 +485,8 @@ impl LlFunction {
             reg_counter: Rc::new(RegCounter::new()),
             fp_flags,
             entry_allocas: Vec::new(),
+            record_payload_homes: Vec::new(),
+            walks: Default::default(),
             staging_values: None,
             staging_values_held: false,
             entry_post_init_setup: Vec::new(),
@@ -499,8 +497,8 @@ impl LlFunction {
             shadow_frame_post_init_region: false,
             shadow_frame_push: None,
             shadow_frame_slot_count: 0,
-            stack_map_requested: false,
-            stack_map_slot_count: 0,
+            has_homes: false,
+            home_count: 0,
             outline_straight_line_store_ics: false,
             pre_return_void_calls: Vec::new(),
             entry_tls_addresses: Vec::new(),
@@ -534,11 +532,11 @@ impl LlFunction {
     }
 
     fn enable_shadow_frame_inner(&mut self, slot_count: u32, post_init: bool) {
-        if crate::codegen::helpers::native_stack_roots_enabled() {
+        if crate::codegen::helpers::scan_roots() {
             self.shadow_frame_requested = true;
             self.shadow_frame_post_init_region = post_init;
-            self.stack_map_requested = slot_count != 0;
-            self.stack_map_slot_count = slot_count;
+            self.has_homes = slot_count != 0;
+            self.home_count = slot_count;
             return;
         }
         if self.shadow_frame_slot.is_some() {
@@ -633,14 +631,16 @@ impl LlFunction {
     /// build, in which case the caller must not emit slot traffic either.
     /// When the frame was skipped as empty, one is created here.
     pub fn reserve_shadow_slot(&mut self) -> Option<u32> {
+        if crate::codegen::helpers::scan_roots() {
+            // No frame to be missing on a scan target: the index only lets the
+            // bind directive parse (`function/value_homes.rs`).
+            let idx = self.home_count;
+            self.home_count += 1;
+            self.has_homes = true;
+            return Some(idx);
+        }
         if !self.shadow_frame_requested {
             return None;
-        }
-        if crate::codegen::helpers::native_stack_roots_enabled() {
-            let idx = self.stack_map_slot_count;
-            self.stack_map_slot_count += 1;
-            self.stack_map_requested = true;
-            return Some(idx);
         }
         if self.shadow_frame_push.is_none() {
             let post_init = self.shadow_frame_post_init_region;
@@ -836,27 +836,21 @@ impl LlFunction {
         r
     }
 
-    /// FRAMECL S2: this function can hold a compiler-owned root record
-    /// published as native statepoint homes (`alloca_entry_root_record`).
+    /// FRAMECL S2: this function can hold a compiler-owned stack record
+    /// (`alloca_entry_root_record`) that needs no frame binding.
     pub(crate) fn root_records_admitted(&self) -> bool {
-        self.shadow_frame_requested && crate::codegen::helpers::native_stack_roots_enabled()
+        self.shadow_frame_requested && crate::codegen::helpers::scan_roots()
     }
 
     /// A compiler-owned stack record is a range of ordinary GC words.
-    /// Native emission publishes the range through the existing home map;
+    /// On a scan target it is an ordinary local the stack scan reads;
     /// the shadow backend binds its fields to the existing frame instead.
     pub(crate) fn alloca_entry_root_record(&mut self, count: usize) -> (String, Vec<String>) {
-        let native = crate::codegen::helpers::native_stack_roots_enabled();
+        let native = crate::codegen::helpers::scan_roots();
         let record = format!("%r{}", self.reg_counter.next());
-        let elem = if native { "ptr addrspace(1)" } else { "double" };
-        let metadata = if native {
-            ", !perry.native.home !{}"
-        } else {
-            ""
-        };
-        self.entry_allocas.push(format!(
-            "  {record} = alloca [{count} x {elem}], align 8{metadata}"
-        ));
+        let elem = if native { "i64" } else { "double" };
+        self.entry_allocas
+            .push(format!("  {record} = alloca [{count} x {elem}], align 8"));
         let mut fields = Vec::new();
         for i in 0..count {
             let field = format!("%r{}", self.reg_counter.next());
@@ -1226,8 +1220,8 @@ impl LlFunction {
     /// this bit to select the finalized text stream for mapped functions;
     /// otherwise the native module keeps `js_shadow_slot_bind` calls while
     /// claiming `gc "statepoint-example"`, and the collector gets no roots.
-    pub(crate) fn stack_map_requested(&self) -> bool {
-        self.stack_map_requested
+    pub(crate) fn has_homes(&self) -> bool {
+        self.has_homes
     }
 
     /// Cheap estimate of this function's rendered IR size in bytes, used to
@@ -1345,20 +1339,20 @@ impl LlFunction {
             String::new()
         };
 
-        let rs4gc = crate::codegen::helpers::rs4gc_enabled();
+        let rs4gc = crate::codegen::helpers::scan_roots();
         // The HIR heuristic counts top-level statements, not the operations
         // inside a minified return/sequence expression. One such "small"
         // function can lower to megabytes of IR. Unconditional inlining then
         // duplicates the entire body into its callable wrapper and direct call
         // sites, overriding even LLVM's -Os/-Oz cost model. Keep genuinely
         // small helpers eligible; let LLVM decide for larger generated bodies.
-        // The separate pre-statepoint admission already has its own budget.
+        // The separate early-inline admission already has its own budget.
         let force_inline = self.force_inline && self.estimated_ir_bytes() <= 8 * 1024;
         // Even a bounded small body can grow many cold callers when forced
         // into them. Under -Oz, let LLVM's minsize cost model choose ordinary
         // shadow-root inlines. This is not `noinline`: profitable inlines are
-        // still allowed. Keep explicitly admitted pre-statepoint inlines and
-        // native-root hints unchanged; their early-pass contract is separate.
+        // still allowed. Keep explicitly admitted early inlines and
+        // scan-target hints unchanged; their early-pass contract is separate.
         let minsize = size_attrs
             .split_ascii_whitespace()
             .any(|attr| attr == "minsize");
@@ -1371,28 +1365,25 @@ impl LlFunction {
         } else {
             ""
         };
-        // The native-stack walker recovers frames through the x29 chain, so
+        // `err.stack` recovers frames through the frame-pointer chain, so
         // every generated function must link one; without the attribute,
         // textual-IR input gets no frame-pointer default from the clang
         // driver and LLVM may omit the chain even while saving x29.
-        let frame_pointer = if crate::codegen::helpers::native_stack_roots_enabled() {
+        let frame_pointer = if crate::codegen::helpers::scan_roots() {
             " \"frame-pointer\"=\"non-leaf\""
         } else {
             ""
         };
-        // Try/catch does not lower to setjmp/longjmp (#7302), so nothing can jump past a
-        // `gc.relocate` and statepoints cover every function.
-        // Unsupported platforms have no statepoint strategy; supported
-        // native targets use it for every rooted function.
-        let gc_strategy =
-            if self.stack_map_requested && crate::codegen::helpers::native_stack_roots_enabled() {
-                " gc \"statepoint-example\""
-            } else {
-                ""
-            };
+        // The mark the inline judgement reads (`inprocess/inline_frames.rs`
+        // `carries_chain`): a function with value homes.
+        let inline_carrier = if self.has_homes && crate::codegen::helpers::scan_roots() {
+            " \"perry-inline-carrier\""
+        } else {
+            ""
+        };
         // Invoke-EH (#7302): functions containing landing/funclet pads name
         // their personality on the define line. LLVM's grammar orders these
-        // `[fn attrs] [gc] [personality]`, so the strategy precedes it.
+        // `[fn attrs] [personality]`.
         let personality = match self.personality {
             Some(p) => format!(" personality ptr @{}", p),
             None => String::new(),
@@ -1458,8 +1449,8 @@ impl LlFunction {
             startup,
             never_runs,
             js_frame,
+            inline_carrier,
             section,
-            gc_strategy,
             personality
         )
     }
@@ -1527,15 +1518,14 @@ impl LlFunction {
     /// Every decision that reads compile state (the root backend, which is
     /// per-thread) is made here, on the thread that owns the function; the
     /// returned plan applies on any thread.
-    /// Whether this body's roots lower to native stack maps at text finish
-    /// (`lower_precise_roots_to_native_stack`), which removes its shadow-slot
-    /// bookkeeping calls.
+    /// Whether this body's bind directives are dropped at text finish
+    /// (`value_homes::type_value_homes`).
     pub(crate) fn precise_roots_lowered(&self) -> bool {
-        self.stack_map_requested
+        self.has_homes
     }
 
     /// Whether this body's `js_shadow_slot_bind` / `js_shadow_slot_set` calls
-    /// are dropped when its text is finished (`lower_roots_for_rs4gc` removes
+    /// are dropped when its text is finished (`type_value_homes` removes
     /// every one), so no analysis of the body may count them as calls.
     /// `PERRY_UNBOXED_CLASS_FIELDS=0` keeps counting them.
     pub(crate) fn shadow_slot_calls_vanish(&self) -> bool {
@@ -1544,18 +1534,10 @@ impl LlFunction {
 
     pub(crate) fn text_finish(&self, gc_leaf_callees: &HashSet<String>) -> TextFinish {
         TextFinish {
-            name: self.name.clone(),
-            precise_roots: self
-                .stack_map_requested
-                .then_some(self.stack_map_slot_count),
-            annotate_leaf_calls: self.stack_map_requested && !gc_leaf_callees.is_empty(),
-            // Conditioned on exactly the predicate `define_header` uses for
-            // the GC strategy (#7982).
-            retype_landing_pads: self.stack_map_requested
-                && crate::codegen::helpers::native_stack_roots_enabled()
-                && crate::codegen::helpers::rs4gc_enabled(),
+            precise_roots: self.has_homes.then_some(self.home_count),
+            // `owner_words` and `stack_stores` read the mark in every function.
+            annotate_leaf_calls: !gc_leaf_callees.is_empty(),
             rewrite_eh_phis: self.personality.is_some(),
-            gc_effects: self.gc_effects(),
         }
     }
 
@@ -1885,7 +1867,7 @@ mod define_header_tests {
         }
 
         {
-            let _native = NativeRootsPin::native();
+            let _native = NativeRootsPin::scan();
             let mut ordinary = probe();
             ordinary.force_inline = true;
             let ordinary_header = ordinary.define_header(false);
@@ -1913,7 +1895,7 @@ mod define_header_tests {
         use crate::codegen::helpers::NativeRootsPin;
         for native in [false, true] {
             let _pin = if native {
-                NativeRootsPin::native()
+                NativeRootsPin::scan()
             } else {
                 NativeRootsPin::shadow()
             };
@@ -1962,7 +1944,7 @@ mod define_header_tests {
         use crate::codegen::helpers::NativeRootsPin;
         for native in [false, true] {
             let _pin = if native {
-                NativeRootsPin::native()
+                NativeRootsPin::scan()
             } else {
                 NativeRootsPin::shadow()
             };
@@ -1999,80 +1981,6 @@ mod define_header_tests {
                 .define_header_with_size_attrs(false, " optsize minsize")
                 .contains(" inlinehint")
         );
-    }
-
-    /// The property that was actually lost, asserted directly (#7982) — in
-    /// **both** lowerings, neither of them dark.
-    ///
-    /// The header/`to_ir` agreement test above cannot see this: with one shared
-    /// renderer, dropping `gc "statepoint-example"` changes both sides
-    /// identically and that test stays green. Verified by doing exactly that.
-    ///
-    /// The first version of this test read `native_stack_roots_enabled()` and
-    /// branched on it. Under `cargo test` that predicate is false — no module
-    /// has called `set_native_roots_for_target` — so the ON arm, the one that
-    /// matters, never executed and the same sabotage passed a second time. That
-    /// is the failure mode this whole change is about, reproduced inside its own
-    /// test. `NativeRootsPin` exists for precisely this; both arms now run every
-    /// time, and each carries a liveness assertion that its lowering was
-    /// actually selected.
-    #[test]
-    fn the_gc_strategy_appears_exactly_when_the_function_asks_for_a_stack_map() {
-        use crate::codegen::helpers::NativeRootsPin;
-        const STRATEGY: &str = "gc \"statepoint-example\"";
-
-        {
-            let _native = NativeRootsPin::native();
-            let plain = probe();
-            assert!(
-                !plain.define_header(false).contains(STRATEGY),
-                "a function that never reserved a stack-map slot must not claim \
-                 a GC strategy, even under the native-roots lowering"
-            );
-
-            let mut mapped = probe();
-            mapped.enable_shadow_frame(0);
-            assert!(
-                mapped.reserve_shadow_slot().is_some(),
-                "a shadow-framed function must yield a root slot"
-            );
-            assert_eq!(
-                mapped.stack_map_slot_count, 1,
-                "under the native-roots pin the reservation must take the \
-                 stack-map path — otherwise the assertion below is vacuous"
-            );
-            assert!(
-                mapped.define_header(false).contains(STRATEGY),
-                "a stack-map function's define line MUST name the GC strategy. \
-                 Without it RS4GC never runs on the module, which verifies, \
-                 links and executes correctly on any program that does not \
-                 collect while having NO precise roots at all — #7332's shape, \
-                 and exactly what the in-process native backend shipped until \
-                 #7982"
-            );
-        }
-
-        {
-            let _shadow = NativeRootsPin::shadow();
-            let mut mapped = probe();
-            mapped.enable_shadow_frame(0);
-            assert!(
-                mapped.reserve_shadow_slot().is_some(),
-                "a shadow-framed function must yield a root slot in this \
-                 lowering too"
-            );
-            assert_eq!(
-                mapped.stack_map_slot_count, 0,
-                "under the shadow-stack pin the reservation must NOT take the \
-                 stack-map path"
-            );
-            assert!(
-                !mapped.define_header(false).contains(STRATEGY),
-                "the shadow-stack lowering must NOT name a GC strategy — RS4GC \
-                 is not the backend in that build, and claiming it would run the \
-                 pass over IR that has no addrspace(1) roots to rewrite"
-            );
-        }
     }
 
     /// A shadow frame that no slot write reaches roots nothing, so it renders
@@ -2158,76 +2066,37 @@ mod define_header_tests {
 /// [`LlFunction::text_finish`]. They are functions of the text alone, so a
 /// unit layout can finish many functions' texts on worker threads.
 pub(crate) struct TextFinish {
-    name: String,
-    /// `Some(slot count)` when precise roots lower to native stack maps.
+    /// `Some(home count)` when the body's bound homes become `i64` locals.
     precise_roots: Option<u32>,
     annotate_leaf_calls: bool,
-    retype_landing_pads: bool,
     rewrite_eh_phis: bool,
-    /// The compilation's call-effect table the audited-leaf marking reads.
-    gc_effects: Arc<crate::gc_call_effects::GcEffects>,
 }
 
 impl TextFinish {
     pub(crate) fn apply(&self, ir: String, gc_leaf_callees: &HashSet<String>) -> String {
-        // A body without precise roots has no pass to run but the phi one, and
-        // that one only when an invoke split a block.
+        // A body without precise roots has no pass to run but the leaf marks,
+        // where every function needs them, and the phi one, when an invoke
+        // split a block.
         let splits = self.rewrite_eh_phis && ir.contains("eh.cont");
-        if self.precise_roots.is_none() && !splits {
+        if self.precise_roots.is_none() && !splits && !self.annotate_leaf_calls {
             return ir;
         }
         // Every pass below decides on the parsed form of a line; the text is
         // split and parsed here, once.
         let mut body = ir_line::Body::parse(ir);
 
-        // Research backend: turn the existing shadow-slot binding IR into
-        // native-frame stack maps only after lowering is complete, when every
-        // lazily-reserved scalar root and every call site is visible.
-        if let Some(slot_count) = self.precise_roots {
-            lower_precise_roots_to_native_stack(
-                &self.gc_effects,
-                &mut body,
-                &self.name,
-                slot_count,
-            );
+        // Scan target: the bind directives go, their homes become `i64`
+        // locals. After lowering is complete, when every lazily reserved
+        // home is visible.
+        if self.precise_roots.is_some() {
+            value_homes::type_value_homes(&mut body);
         }
 
-        // #8596: LLVM needs a statepoint at a caller edge exactly when the
-        // transitive callee can reach collection. The whole-module analysis
-        // proves direct generated callees that cannot; stamp those edges after
-        // root lowering (which separately handles audited runtime helpers).
-        // Unknown, indirect, cross-module and collecting callees remain
-        // unmarked and therefore remain statepoints.
+        // The whole-module analysis proves which direct generated callees can
+        // reach neither the collector nor JavaScript; those edges get the
+        // call-site leaf marker the inline-frame and tail-call judgements read.
         if self.annotate_leaf_calls {
             crate::gc_call_effects::annotate_transitive_leaf_calls(&mut body, gc_leaf_callees);
-        }
-        // A root re-read with no safepoint since the previous one reuses its
-        // launder output (`precise_roots/reload_reuse.rs`). After the leaf
-        // stamping above, so a direct call the whole-module analysis proved
-        // cannot collect does not end the stretch. Reading the root again is
-        // always right, so only a build for speed looks for the reuse.
-        if self.precise_roots.is_some() && crate::linker::builds_for_speed() {
-            precise_roots::reload_reuse::reuse_root_reloads(&mut body);
-        }
-
-        // RS4GC uses the unwind destination's landing pad **as the token** for
-        // the relocates it inserts on the exceptional edge, so
-        // `statepoint-example` requires that pad to be `landingpad token`.
-        // Perry emits the Itanium `{ ptr, i32 }` form, which makes RS4GC
-        // produce `gc.relocate({ ptr, i32 } %lpad, ...)` and the verifier
-        // reject the module — a try-carrying function simply fails to compile.
-        //
-        // Retyping is safe because the pad's value is dead: `try_stmt` emits it
-        // purely to anchor the edge and branches straight on, taking the
-        // exception from the runtime rather than the pad payload. Only the type
-        // is load-bearing, and only to RS4GC.
-        //
-        // Conditioned on exactly the predicate `define_header` uses for the GC
-        // strategy (#7982 moved that rendering into one place) — a function that
-        // does not carry the strategy must keep the Itanium form, or its pad
-        // becomes untypeable for ordinary EH lowering.
-        if self.retype_landing_pads {
-            retype_landing_pads_for_statepoints(&mut body);
         }
 
         // Invoke-EH (#7302): inline invoke splits move a block's true CFG

@@ -344,11 +344,10 @@ fn compile_ir(module: &Module) -> String {
         .expect("LLVM IR is UTF-8")
 }
 
-/// Root slots under either lowering: native `alloca ptr addrspace(1)` or a
+/// Root slots under either lowering: native `alloca i64` or a
 /// shadow-slot bind.
 fn root_slots(fn_ir: &str) -> usize {
-    fn_ir.matches("alloca ptr addrspace(1)").count()
-        + fn_ir.matches("@js_shadow_slot_bind(").count()
+    fn_ir.matches("alloca i64").count() + fn_ir.matches("@js_shadow_slot_bind(").count()
 }
 
 /// The owner's cost model: a frame with N captured-and-mutated bindings pays
@@ -674,5 +673,16 @@ fn a_binding_shared_through_one_closure_body_is_an_int_cell_under_every_id() {
         admitted(&[10, 11, 20]),
         vec![10, 20],
         "a frame's id is none"
+    );
+}
+
+/// `root_slots` reads the scan spelling of a home and nothing else.
+#[test]
+fn root_slots_counts_homes_and_shadow_binds_only_scope_env() {
+    let ir = "  %a = alloca double\n  %b = alloca i64\n  %c = alloca i32\n  %d = alloca ptr\n  call void @js_shadow_slot_bind(i32 0, ptr %b)\n";
+    assert_eq!(root_slots(ir), 2);
+    assert_eq!(
+        root_slots("  %a = alloca double\n  %c = alloca [6 x i64]\n"),
+        0
     );
 }

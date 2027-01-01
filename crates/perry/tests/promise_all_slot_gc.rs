@@ -6,12 +6,8 @@
 //! step) while collections run. The evacuation verifier checks every move.
 use std::path::PathBuf;
 
-#[path = "support/gc_schedule.rs"]
-mod gc_schedule;
-#[path = "support/gc_verified_run.rs"]
-mod gc_verified_run;
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 const SOURCE: &str = r#"
 function deferred<T>() {
@@ -79,10 +75,7 @@ fn dir(name: &str) -> PathBuf {
 #[test]
 fn promise_all_slot_reactions_survive_scheduled_collections() {
     let d = dir("scheduled");
-    let compile_env = gc_schedule::compile_env();
-    let run_env: Vec<(&str, String)> = gc_schedule::run_env(1);
-    let run_env: Vec<(&str, &str)> = run_env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let out = gc_verified_run::compile_and_run_verified(&d, SOURCE, &compile_env, &run_env);
+    let out = gc_stress::compile_and_run(&d, SOURCE, &[]);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "total 16960\n");
     let _ = std::fs::remove_dir_all(&d);
 }

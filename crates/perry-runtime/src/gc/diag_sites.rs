@@ -13,7 +13,7 @@
 //! * `[gc-trigger] site=… kind=…` — every predicate input the trigger policy
 //!   reads (`arena_total` vs the armed base trigger, from-space occupancy vs
 //!   the nursery cap, old-gen reclaimable pressure vs its baseline and band,
-//!   the malloc-count pair, the pending/retaining flags), emitted at each
+//!   the malloc-count pair, the pending flag), emitted at each
 //!   site that decides to collect.
 //! * `[gc-full] site=… trigger=…` — one line per full mark-sweep, naming the
 //!   arm that started it (`alloc_point_old_reclaim`, `safepoint_old_reclaim`,
@@ -58,7 +58,6 @@ pub(super) fn trigger_decision(site: &'static str, kind: &'static str) {
     // Scheduled for deletion with the constant after the campaign.
     let old_threshold = gc_old_gen_reclaim_threshold_dyn_bytes();
     let old_pending = policy::GC_OLD_RECLAIM_PENDING.with(TriggerInput::get);
-    let retaining = policy::GC_MAJOR_PACING_RETAINING.with(TriggerInput::get);
     let malloc = malloc_object_count();
     let next_malloc = policy::GC_NEXT_MALLOC_TRIGGER.with(TriggerInput::get);
     let old_in_use = crate::arena::old_gen_in_use_bytes();
@@ -69,10 +68,8 @@ pub(super) fn trigger_decision(site: &'static str, kind: &'static str) {
          old_reclaimable={old_reclaimable} external_side={external} \
          external_drained={external_drained} old_baseline={old_baseline} \
          old_band={old_band} old_threshold={old_threshold} old_threshold_governs=0 \
-         old_pending={old_pending} retaining={retaining} \
-         malloc={malloc} next_malloc={next_malloc} promoted_since_full={} cohort_bound={}",
-        promoted_cohort::promoted_since_full(),
-        promoted_cohort::bound_bytes()
+         old_pending={old_pending} \
+         malloc={malloc} next_malloc={next_malloc}"
     );
 }
 

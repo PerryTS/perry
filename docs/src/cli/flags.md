@@ -179,7 +179,6 @@ program. [Compiler diagnostics](debugging.md) explains them.
 | `--disable-buffer-fast-path` | Turn off the fast reads and writes of `Buffer` and `Uint8Array`. |
 | `--typed-feedback-sites <FILE>` | Write the list of places that a run with type feedback records. |
 | `--typed-feedback-profile <FILE>` | Use the types recorded by an earlier run. |
-| `--statepoint-report[=json]` | Report the calls at which the garbage collector must find live values. |
 | `--facts-stop-at <N>` | With `--facts dev`, stop at this unknown value (default: `1`). |
 | `--facts-list-unknown` | With `--facts dev`, list every unknown value instead of stopping. |
 

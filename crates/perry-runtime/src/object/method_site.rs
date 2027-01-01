@@ -128,7 +128,7 @@ unsafe fn ordinary_receiver(addr: usize) -> Option<*const ObjectHeader> {
 
 fn address_is_prime_stable(addr: usize) -> bool {
     crate::value::addr_class::is_plausible_heap_addr(addr)
-        && crate::arena::classify_heap_generation(addr) != crate::arena::HeapGeneration::Unknown
+        && crate::arena::classify_cell_base(addr).is_some()
 }
 
 /// The next prototype the way the inherited-read walk resolves it: the meta

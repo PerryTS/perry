@@ -286,12 +286,8 @@ fn main() -> Result<()> {
         ..WasiOptions::default()
     };
     if args.get(2).is_some_and(|arg| arg == "--moving") {
-        for key in [
-            "PERRY_GC_FORCE_EVACUATE",
-            "PERRY_GC_VERIFY_EVACUATION",
-            "PERRY_GC_DIAG",
-        ] {
-            wasi.env.insert(key.into(), "1".into());
+        for (key, value) in [("PHEAP_STRESS", "everyalloc"), ("PHEAP_POISON", "1")] {
+            wasi.env.insert(key.into(), value.into());
         }
     }
     let host = Host::new_for_driver(

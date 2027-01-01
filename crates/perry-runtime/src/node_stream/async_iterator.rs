@@ -2182,6 +2182,7 @@ mod fifo_pending_tests {
 
     #[test]
     fn a_waiting_read_takes_the_chunk_of_the_source_past_the_buffer() {
+        crate::pheap::scan::test_force_scan();
         let scope = RuntimeHandleScope::new();
         let stream = readable_from_chunks(crate::array::js_array_alloc(0));
         let stream = scope.root_nanbox_f64(stream);

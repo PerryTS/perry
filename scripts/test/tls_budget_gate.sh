@@ -167,15 +167,12 @@ for entry in "${PROGRAMS[@]}"; do
     fi
 
     echo "--- profiling $name (${SAMPLE_SECONDS}s)"
-    if [[ "$name" == "asyncpipe" ]]; then
-        # Repeat the same correctness-checked pipeline so the sampled process
-        # remains live through Darwin's external attach delay. Its profile mode
-        # asserts every repetition returns the same result before printing it.
-        env -i PERRY_TLS_HOT_STATS=1 "$exe" --tls-budget-profile \
-            >"$profile_stdout" 2>"$stats" &
-    else
-        env -i PERRY_TLS_HOT_STATS=1 "$exe" >"$profile_stdout" 2>"$stats" &
-    fi
+    # Repeat the same correctness-checked work so the sampled process remains
+    # live through Darwin's external attach delay and the whole sample. The
+    # profile mode asserts every repetition returns the same result before
+    # printing it.
+    env -i PERRY_TLS_HOT_STATS=1 "$exe" --tls-budget-profile \
+        >"$profile_stdout" 2>"$stats" &
     pid=$!
     sleep 1
     if ! subject_is_running "$pid"; then
@@ -196,9 +193,8 @@ for entry in "${PROGRAMS[@]}"; do
         rc=1
         continue
     fi
-    if [[ "$name" == "asyncpipe" ]] \
-        && ! grep -qE '^\[tls-budget\] completed=[1-9][0-9]*$' "$stats"; then
-        echo "tls-budget: asyncpipe did not report a completed profiled pipeline" >&2
+    if ! grep -qE '^\[tls-budget\] completed=[1-9][0-9]*$' "$stats"; then
+        echo "tls-budget: $name did not report a completed profiled run" >&2
         rc=1
         continue
     fi

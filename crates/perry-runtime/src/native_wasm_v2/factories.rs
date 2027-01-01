@@ -262,7 +262,7 @@ pub extern "C" fn perry_host_wasm_namespace_new_v2(
         let object_proto = scope.root_nanbox_u64(object_proto);
         let function_proto = scope.root_nanbox_u64(function_proto);
         let input = unsafe { std::slice::from_raw_parts(constructors, 8) };
-        let constructors: Vec<_> = input
+        let constructors: crate::gc::RootedSlice<'_> = input
             .iter()
             .map(|bits| scope.root_nanbox_u64(*bits))
             .collect();

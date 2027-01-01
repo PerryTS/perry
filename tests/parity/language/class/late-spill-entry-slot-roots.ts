@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_FORCE_EVACUATE=1
+// parity-gc: stress
 // #11836: module-init class metadata must survive an evacuating collection,
 // so later class births retain their declared keys and field values.
 // Native stack-map targets require LLVM statepoints (9af2d89622); overflowing

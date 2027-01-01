@@ -123,7 +123,10 @@ fn dynamic_stores(ir: &str) -> usize {
 }
 
 fn typed_stores(ir: &str) -> usize {
-    ir.lines().filter(|line| line.contains("tav.set")).count()
+    // The proven element store of a Float32Array, or the guarded one's block.
+    ir.lines()
+        .filter(|line| line.contains("tav.set") || line.trim_start().starts_with("store float "))
+        .count()
 }
 
 const CONST_AFTER_AWAIT: &str = r#"

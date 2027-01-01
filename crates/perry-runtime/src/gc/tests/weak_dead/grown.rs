@@ -199,10 +199,10 @@ fn a_weak_slot_of_a_dead_array_that_grew_is_cleared() {
 
 /// A tenured WeakRef whose slot names a younger array (its array grew after
 /// the WeakRef was made): the minor does not scan the holder. The young array
-/// grows again and one minor runs; with `promote` it promotes the young
-/// blocks in place, so the stub stays on its block. Returns what the slot
-/// holds and whether the stub's address is still a cell of the heap.
-fn tenured_weakref(lives: bool, promote: bool, twin: bool) -> (Seen, bool) {
+/// grows again and one minor runs. Returns what the slot
+/// holds and whether the stub is still a cell of the heap. (The page of a freed
+/// stub may hold other cells: the space its address lies in says nothing.)
+fn tenured_weakref(lives: bool, twin: bool) -> (Seen, bool) {
     std::thread::spawn(move || unsafe {
         let _guard = CopyingNurseryTestGuard::new(4);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -211,24 +211,19 @@ fn tenured_weakref(lives: bool, promote: bool, twin: bool) -> (Seen, bool) {
         let holder = crate::weakref::test_support::weakref_without_realm(bits_f(first));
         js_shadow_slot_set(0, ptr_bits(holder as usize));
         js_shadow_slot_set(2, ptr_bits(first));
-        {
-            let _promote = InPlacePromotionTestGuard::enabled(1000);
-            traced_promoting_minor();
-        }
+        // A cell is old after two young collections.
+        young_collection();
+        young_collection();
         let holder = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
         assert!(crate::arena::pointer_in_old_gen(holder), "premise: tenured");
         let source = small_array();
         crate::weakref::test_support::set_weakref_target(holder as *mut _, ptr_bits(source));
         let grown = crate::array::js_array_grow(source as *mut _, 2 * LARGE_CAPACITY) as usize;
         js_shadow_slot_set(1, if lives { ptr_bits(grown) } else { 0 });
-        let _promote = promote.then(|| InPlacePromotionTestGuard::enabled(1000));
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert!(
-            !promote || trace.copying_nursery.in_place_promotion,
-            "premise: promoted in place"
-        );
-        let stub_is_a_cell =
-            crate::arena::classify_heap_space(source) != crate::arena::HeapSpace::Unknown;
+        let is_a_cell = || crate::pheap::is_cell_start(source - GC_HEADER_SIZE);
+        assert!(is_a_cell(), "premise: the stub is a cell");
+        let _ = collect_minor_trace(GcTriggerKind::Direct);
+        let stub_is_a_cell = is_a_cell();
         let grown = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
         (seen(Holder::Ref, source, grown, &[]), stub_is_a_cell)
     })
@@ -238,53 +233,31 @@ fn tenured_weakref(lives: bool, promote: bool, twin: bool) -> (Seen, bool) {
 
 #[test]
 fn a_minor_makes_a_tenured_weakref_current() {
-    for promote in [false, true] {
-        assert_eq!(
-            tenured_weakref(true, promote, false).0,
-            Seen::Array,
-            "promote={promote}"
-        );
-        assert_eq!(
-            tenured_weakref(false, promote, false).0,
-            Seen::Cleared,
-            "promote={promote}"
-        );
-    }
+    assert_eq!(tenured_weakref(true, false).0, Seen::Array);
+    assert_eq!(tenured_weakref(false, false).0, Seen::Cleared);
 }
 
-/// Twin: the slot keeps naming the stub, whose array the minor freed.
+/// Twin: judged at the stub, whose cell the minor frees, a live array is lost.
 #[test]
-fn a_minor_that_judges_the_stub_leaves_a_tenured_weakref_on_it() {
-    for promote in [false, true] {
-        for lives in [false, true] {
-            let (result, stub_is_a_cell) = tenured_weakref(lives, promote, true);
-            eprintln!(
-                "PROBE tenured twin promote={promote} lives={lives}: {result:?} stub_is_a_cell={stub_is_a_cell}"
-            );
-            assert_eq!(result, Seen::Stub, "promote={promote} lives={lives}");
-        }
-    }
+fn a_minor_that_judges_the_stub_loses_a_tenured_weakrefs_live_array() {
+    let (result, stub_is_a_cell) = tenured_weakref(true, true);
+    assert_eq!((result, stub_is_a_cell), (Seen::Cleared, false));
 }
 
-/// A table old, its key's stub old and the array young (the state an array
-/// chain promoted in place reaches once a read compresses it), then a full
-/// and a minor that moves the array. Returns the edges missing after the full
-/// and whether the slot and a lookup find the array where the minor put it.
-fn old_stub_of_a_young_array(set: bool, budgeted: bool, unrecorded: bool) -> (usize, bool, bool) {
+/// A table old, its key's stub old and the array young, then a full, which
+/// leaves no cell young, and a minor. Returns the edges missing after the full
+/// and whether the slot and a lookup find the array.
+fn old_stub_of_a_young_array(set: bool) -> (usize, bool, bool) {
     std::thread::spawn(move || unsafe {
         let _guard = CopyingNurseryTestGuard::new(4);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        // The twin plants the unrecorded edge: keep the debug check after the
-        // minor from stopping the run before the stale slot is read.
-        let _verify_off = unrecorded.then(crate::gc::verify::PostCollectionVerifyOff::new);
         let first = small_array();
         js_shadow_slot_set(1, ptr_bits(first));
         let holder = if set { Holder::Set } else { Holder::Map };
         let _ = hold(holder, first);
-        {
-            let _promote = InPlacePromotionTestGuard::enabled(1000);
-            traced_promoting_minor();
-        }
+        // A cell is old after two young collections.
+        young_collection();
+        young_collection();
         let source = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
         let map = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
         let table = crate::weakref::storage::owned_storage(map as *const _) as usize;
@@ -301,37 +274,19 @@ fn old_stub_of_a_young_array(set: bool, budgeted: bool, unrecorded: bool) -> (us
         set_forwarding_address(stub, young as *mut u8);
         crate::gc::remember_rewritten_growth_stub(stub);
         js_shadow_slot_set(1, ptr_bits(young));
-        crate::gc::ephemeron::KEY_REWRITE_UNRECORDED.with(|c| c.set(unrecorded));
-        if budgeted {
-            let mut state = GcCycleState::new_full(GcTriggerSnapshot {
-                kind: GcTriggerKind::ArenaBytes,
-                steps_before: Some(GcStepSnapshot::current()),
-            });
-            let mut steps = 0;
-            while state.phase() != GcCyclePhase::Complete {
-                state.step(GcWorkBudget::bounded(1));
-                steps += 1;
-                assert!(steps < 1_000_000, "the budgeted full completes");
-            }
-        } else {
-            // An explicit full: only it is not repaired from the snapshot a
-            // budgeted kind takes before the clear.
-            let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
-                GcTriggerKind::Manual,
-            ));
-        }
+        assert!(crate::arena::pointer_in_nursery(young), "premise: young");
+        full_collection();
         assert!(
             !crate::gc::ephemeron::Ephemerons::default().has_pending_work(),
             "the cycle leaves no table queued"
         );
-        assert!(
-            crate::arena::pointer_in_nursery(young),
-            "premise: still young"
-        );
         let missing = crate::gc::verify::verify_old_to_young_edges_collect().missing_edges;
         let _ = collect_minor_trace(GcTriggerKind::Direct);
         let moved = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
-        assert_ne!(moved, young, "premise: the minor moved the array");
+        assert!(
+ crate::gc::kept_in_place(moved, young),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
         let root = f64::from_bits(js_shadow_slot_get(0));
         let entries = crate::weakref::weak_collection_entries(map as *const _);
         let slot = entries.first().map(|(key, _)| key.to_bits()) == Some(ptr_bits(moved));
@@ -349,69 +304,8 @@ fn old_stub_of_a_young_array(set: bool, budgeted: bool, unrecorded: bool) -> (us
 #[test]
 fn a_rewritten_key_of_an_old_table_is_found_by_the_next_minor() {
     for set in [false, true] {
-        for budgeted in [false, true] {
-            assert_eq!(
-                old_stub_of_a_young_array(set, budgeted, false),
-                (0, true, true),
-                "set={set} budgeted={budgeted}"
-            );
-        }
+        assert_eq!(old_stub_of_a_young_array(set), (0, true, true), "set={set}");
     }
-}
-
-/// Twin: a synchronous full restores only what it recorded itself.
-#[test]
-fn an_unrecorded_key_rewrite_goes_stale_at_the_next_minor() {
-    for set in [false, true] {
-        // The edge count after the full does not see the unrecorded slot (the
-        // full has cleared the marks); the next minor leaves it stale.
-        let (_, slot, _) = old_stub_of_a_young_array(set, false, true);
-        assert!(!slot, "set={set}");
-    }
-}
-
-/// A WeakMap value that is pinned and young, under a key whose array lives:
-/// the minor must see the pin before it starts to copy. `grow`: the capacity
-/// the key array grows to after it was added (0: a young large key that never
-/// grew).
-fn pinned_value_reason(grow: u32, twin: bool) -> CopiedMinorFallbackReason {
-    std::thread::spawn(move || unsafe {
-        let _guard = CopyingNurseryTestGuard::new(4);
-        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        crate::weakref::GROWTH_STUB_JUDGED_AT_ITSELF.with(|c| c.set(twin));
-        let source = if grow == 0 {
-            young_large_array()
-        } else {
-            small_array()
-        };
-        js_shadow_slot_set(0, ptr_bits(crate::weakref::js_weakmap_new() as usize));
-        let value = young_leaf();
-        crate::weakref::js_weakmap_set(
-            f64::from_bits(js_shadow_slot_get(0)),
-            bits_f(source),
-            f64::from_bits(string_bits(value)),
-        );
-        let key = if grow == 0 {
-            source
-        } else {
-            crate::array::js_array_grow(source as *mut _, grow) as usize
-        };
-        js_shadow_slot_set(1, ptr_bits(key));
-        crate::gc::pin_object(header_from_user_ptr(value as *const u8));
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
-        trace.copying_nursery.fallback_reason
-    })
-    .join()
-    .unwrap()
-}
-
-#[test]
-fn a_pinned_value_under_a_key_that_grew_is_seen_before_the_copy() {
-    let pinned = CopiedMinorFallbackReason::PinnedYoungTransitive;
-    for grow in [64, 2 * LARGE_CAPACITY, 0] {
-        assert_eq!(pinned_value_reason(grow, false), pinned, "grow={grow}");
-    }
-    assert_ne!(pinned_value_reason(64, true), pinned, "twin");
 }
 
 /// A stub whose word names nothing is dead for a minor as for a full.
@@ -498,8 +392,6 @@ fn a_weak_node_api_reference_follows_an_array_that_grew() {
         assert_eq!(node_api_reference(full, true, false), Seen::Array);
         assert_eq!(node_api_reference(full, false, false), Seen::Cleared);
     }
-    // Twin: a full keeps the reference on the stub it frees.
-    for lives in [true, false] {
-        assert_eq!(node_api_reference(true, lives, true), Seen::Stub);
-    }
+    // Twin: a full that judges the stub loses the live array.
+    assert_eq!(node_api_reference(true, true, true), Seen::Cleared);
 }

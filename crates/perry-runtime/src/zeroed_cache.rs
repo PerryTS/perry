@@ -250,6 +250,16 @@ impl<T: ZeroEmpty, const N: usize> PrefixPages<T, N> {
             self.filled.set(0);
         }
     }
+
+    /// [`Self::clear`] for an owner that counts every insert into an empty
+    /// slot with [`Self::note_filled`] and writes the table in no other way:
+    /// with no insert counted since the last clear (or growth, which re-files
+    /// through the same count) the prefix is already empty and is not written.
+    pub(crate) fn clear_counted(&self) {
+        if self.filled.get() != 0 {
+            self.clear();
+        }
+    }
 }
 
 #[cfg(test)]

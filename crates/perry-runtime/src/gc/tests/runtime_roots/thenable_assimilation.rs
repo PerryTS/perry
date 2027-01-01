@@ -42,6 +42,7 @@ extern "C" fn test_thenable_then_force_minor_gc(
 
 #[test]
 fn test_assimilated_thenable_wrapper_survives_then_callback_copied_minor_gc() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     activate_malloc_registry_for_tests();

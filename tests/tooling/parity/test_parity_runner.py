@@ -267,6 +267,23 @@ class Headers(unittest.TestCase):
 
 
 class Expected(unittest.TestCase):
+    def test_the_stress_header_names_the_shared_switches(self):
+        env = parity.parse_headers("// parity-gc: stress\n// parity-env: A=1\n")["env"]
+        self.assertEqual(env, {"PHEAP_STRESS": "everyalloc", "PHEAP_POISON": "1", "A": "1"})
+        self.assertEqual(parity.parse_headers("// parity-gc: verify\n")["env"], {"PHEAP_VERIFY": "1"})
+        with self.assertRaises(parity.HarnessError):
+            parity.parse_headers("// parity-gc: stres\n")
+        # The tests of the perry crate have the same two in Rust.
+        rust = (parity.ROOT / "crates/perry/tests/support/gc_stress.rs").read_text(encoding="utf-8")
+        for name, value in parity.gc_env("stress").items():
+            self.assertIn(f'= ("{name}", "{value}");', rust)
+
+    def test_the_poison_report_is_not_program_output(self):
+        text = "a\n[poison] on: first quarantined page 0x1\n[poison] freed_cells=1 youngs=2\n[poison] FATAL: x\n"
+        self.assertEqual(parity.normalize_unified_output(text), "a\n[poison] FATAL: x\n")
+        text = "a\n[pheap-exit] verify=ok cells=1\n[noroots-exit] collections=2\n[pheap-verify] FATAL: x\n"
+        self.assertEqual(parity.normalize_unified_output(text), "a\n[pheap-verify] FATAL: x\n")
+
     def test_looked_up_by_the_whole_case_id(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

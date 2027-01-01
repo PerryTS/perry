@@ -19,6 +19,9 @@
 //! receiver's and the holder's shapes must see each of these changes, and any
 //! stale answer prints a line that does not end in ` ok`.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -219,8 +222,7 @@ fn run(n: &str) -> (String, String) {
     let run = Command::new(&output)
         .arg(n)
         .current_dir(dir.path())
-        .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .env("PERRY_GC_POISON_FROMSPACE", "1")
+        .envs(gc_stress::ENV)
         .output()
         .expect("run compiled binary");
     let stderr = String::from_utf8_lossy(&run.stderr).into_owned();

@@ -88,16 +88,18 @@ fn shared_keys_skip_only_an_already_marked_nonforwarded_exact_array() {
         let original = (*header).gc_flags;
         for extra in [
             0,
-            GC_FLAG_MARKED,
             GC_FLAG_FORWARDED,
+            GC_FLAG_MARKED,
             GC_FLAG_MARKED | GC_FLAG_FORWARDED,
         ] {
             (*header).gc_flags =
                 (original & !(GC_FLAG_MARKED | GC_FLAG_FORWARDED)) | (extra & GC_FLAG_FORWARDED);
+            // A page mark is set by hand but cleared only by a collection, so
+            // the unmarked cases run first on the never-collected array.
             if extra & GC_FLAG_MARKED != 0 {
                 crate::gc::mark_state::set_marked(header);
             } else {
-                crate::gc::mark_state::clear_marked(header);
+                assert!(!crate::gc::mark_state::is_marked(header));
             }
             assert_eq!(
                 slot.shared_keys_already_marked(bits),
@@ -108,7 +110,6 @@ fn shared_keys_skip_only_an_already_marked_nonforwarded_exact_array() {
             assert!(!slot.shared_keys_already_marked(0));
         }
         (*header).gc_flags = original;
-        crate::gc::mark_state::clear_marked(header);
     })
     .join()
     .unwrap();

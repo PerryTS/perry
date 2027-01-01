@@ -96,6 +96,21 @@ fn an_instance_reads_the_parent_evaluations_prototype_not_the_parent_constructor
             "a parent static must not surface on an instance"
         );
 
+        // The [[Set]] walk steps to the same prototype every read does.
+        let instance_value = instance.with_const_ptr::<ObjectHeader, _>(|inst| {
+            f64::from_bits(crate::value::js_nanbox_pointer(inst as i64).to_bits())
+        });
+        let set_step = crate::object::property_ops::prototype_of_for_set(instance_value);
+        let link =
+            crate::object::js_object_get_prototype_of(instance.with_const_ptr::<ObjectHeader, _>(
+                |inst| f64::from_bits(crate::value::js_nanbox_pointer(inst as i64).to_bits()),
+            ));
+        assert_eq!(
+            set_step.map(f64::to_bits),
+            Some(link.to_bits()),
+            "a store looks for a setter on the instance's prototype"
+        );
+
         // The constructor side still inherits the parent's statics.
         let inherited = resolve_proto_chain_field(CHILD, key("identifier"));
         assert!(

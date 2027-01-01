@@ -1002,31 +1002,6 @@ impl AgentTimers {
             .max_by_key(|e| e.seq)
     }
 
-    /// Rebuild the partition keeping only the entries `keep` admits.
-    #[cfg(test)]
-    pub(super) fn test_retain(&mut self, keep: impl Fn(&Entry) -> bool) {
-        let kept: Vec<Entry> = self
-            .slab
-            .iter_mut()
-            .filter_map(|slot| slot.take())
-            .filter(|entry| keep(entry))
-            .collect();
-        self.test_clear();
-        for entry in kept {
-            match entry.class {
-                c if c.is_timer() => {
-                    self.insert_timer(entry);
-                }
-                Class::Pending => {
-                    self.insert_pending(entry);
-                }
-                _ => {
-                    self.insert_check(entry);
-                }
-            };
-        }
-    }
-
     /// Slab length, for the incremental GC scan's index walk.
     pub(super) fn slab_len(&self) -> usize {
         self.slab.len()

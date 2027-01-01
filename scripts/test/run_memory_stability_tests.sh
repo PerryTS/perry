@@ -34,8 +34,8 @@
 #   - default (generational GC + generated write barriers)
 #   - mark-sweep (PERRY_GEN_GC=0 — bisection escape hatch)
 #   - explicit generational GC (PERRY_GEN_GC=1)
-#   - force-evac+verify (default write barriers + forced evacuation verifier:
-#     PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1)
+#   - heap-verify (generational GC with the page heap's invariant checks:
+#     PHEAP_VERIFY=1)
 # so a regression in any mode is caught.
 #
 # Usage:  scripts/test/run_memory_stability_tests.sh
@@ -380,20 +380,20 @@ run_test() {
     local ts="$1"
     local rss_limit_mb="$2"
     local expect_substr="$3"
-    local force_verify_rss_limit_mb="${4:-$rss_limit_mb}"
+    local verify_rss_limit_mb="${4:-$rss_limit_mb}"
 
     local mode_specs=(
         "default||"
         "mark-sweep||PERRY_GEN_GC=0"
         "gen-gc-explicit||PERRY_GEN_GC=1"
-        "force-evac+verify||PERRY_GEN_GC=1 PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1"
+        "heap-verify||PERRY_GEN_GC=1 PHEAP_VERIFY=1"
     )
 
     for spec in "${mode_specs[@]}"; do
         IFS='|' read -r mode_label compile_env_str env_str <<<"$spec"
         local effective_rss_limit_mb="$rss_limit_mb"
-        if [[ "$mode_label" == "force-evac+verify" ]]; then
-            effective_rss_limit_mb="$force_verify_rss_limit_mb"
+        if [[ "$mode_label" == "heap-verify" ]]; then
+            effective_rss_limit_mb="$verify_rss_limit_mb"
         fi
         local bin="$TMPDIR/$(basename "${ts%.ts}")_${mode_label//[^A-Za-z0-9_]/_}"
 
@@ -831,7 +831,7 @@ run_gc_trace_probe() {
     LAST_GC_TRACE_FILE=""
 
     # Allocation pressure, not gc(), drives these cycles: an explicit gc() is a
-    # full mark-sweep unless PERRY_GC_FORCE_EVACUATE is set (manual_gc_collect_now).
+    # full mark-sweep (manual_gc_collect_now).
     cat >"$ts" <<'EOF'
 function smallBlob(i: number): string {
   return JSON.stringify({ id: i, name: "small_" + i, value: i * 7 });
@@ -1461,7 +1461,7 @@ run_target_collector_old_page_trace() {
     LAST_CANARY_OUTPUT_FILE="$TMPDIR/${label}.$$.$RANDOM"
     LAST_CANARY_EXIT=0
 
-    env PERRY_GC_TRACE=1 PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_OLD_DEFRAG=1 \
+    env PERRY_GC_TRACE=1 \
         cargo test -p perry-runtime --release \
         test_old_page_defrag_target_gate_emits_trace -- --nocapture \
         >"$LAST_CANARY_OUTPUT_FILE" 2>&1 || LAST_CANARY_EXIT=$?
@@ -1568,12 +1568,12 @@ run_target_collector_architecture_gates() {
     write_target_collector_gate_workloads "$workloads_dir"
 
     local workload_specs=(
-        "default_copying|4852|$workloads_dir/default_copying.ts|PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1"
-        "string_heavy|17028|$workloads_dir/string_heavy.ts|PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1"
-        "closure_heavy|243150|$workloads_dir/closure_heavy.ts|PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1"
-        "async_promise_closures|18540|$workloads_dir/async_promise_closures.ts|PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1"
-        "large_object_barriers|36052|$workloads_dir/large_object_barriers.ts|PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1"
-        "raw_numeric_layouts|71|benchmarks/gates/compiler_output/fixtures/raw_numeric_layout_smoke.ts|PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1"
+        "default_copying|4852|$workloads_dir/default_copying.ts|PERRY_GC_VERIFY_EVACUATION=1"
+        "string_heavy|17028|$workloads_dir/string_heavy.ts|PERRY_GC_VERIFY_EVACUATION=1"
+        "closure_heavy|243150|$workloads_dir/closure_heavy.ts|PERRY_GC_VERIFY_EVACUATION=1"
+        "async_promise_closures|18540|$workloads_dir/async_promise_closures.ts|PERRY_GC_VERIFY_EVACUATION=1"
+        "large_object_barriers|36052|$workloads_dir/large_object_barriers.ts|PERRY_GC_VERIFY_EVACUATION=1"
+        "raw_numeric_layouts|71|benchmarks/gates/compiler_output/fixtures/raw_numeric_layout_smoke.ts|PERRY_GC_VERIFY_EVACUATION=1"
     )
 
     local report_args=()
@@ -1796,7 +1796,7 @@ echo "=== Memory-leak regression tests (RSS plateau under sustained alloc) ==="
 run_test tests/parity/language/object/memory-long-lived-loop.ts 100 "done, lastId=199999"
 # JSON churn — widened to 290 / 315 MB for the GC rework window under
 # #1090. Observed Ubuntu CI on the v0.5.1024 release-packages run:
-# default 268 MB, gen-gc 268 MB, force-evac+verify 288 MB — the same
+# default 268 MB, gen-gc 268 MB, the forced-verify arm 288 MB — the same
 # Linux glibc + RSS-accounting gap that prompted Ralph's prior 200→250
 # bump in v0.5.842 (f95ef059). 290/315 was already set in v0.5.1022
 # (#1286 / 4fcfddb9) but PR #1324 ("Port GC checkpoint runtime work for
@@ -1833,20 +1833,18 @@ echo "=== Forced-evacuation verifier canaries ==="
 run_canary "evacuation verifier surfaces" \
     cargo test -p perry-runtime --release test_evacuation_verify
 run_canary "barriers inactive force-evac gate" \
-    env PERRY_GC_FORCE_EVACUATE=1 \
     cargo test -p perry-runtime --release test_forced_evacuation_barriers_inactive_does_not_forward_candidate
 run_canary "old parent remembers young child" \
-    env PERRY_GC_FORCE_EVACUATE=1 \
     cargo test -p perry-runtime --release test_evacuated_old_parent_re_remembers_young_child_canary
 
 echo ""
 echo "=== GC acceptance telemetry (PERRY_GC_TRACE=1 JSON gates) ==="
 run_gc_trace_probe
 run_traced_canary "barriers inactive telemetry" "barriers_inactive" \
-    env PERRY_GC_TRACE=1 PERRY_GC_FORCE_EVACUATE=1 \
+    env PERRY_GC_TRACE=1 \
     cargo test -p perry-runtime --release test_forced_evacuation_barriers_inactive_does_not_forward_candidate -- --nocapture
 run_traced_canary "productive evacuation telemetry" "evacuation_productive" \
-    env PERRY_GC_TRACE=1 PERRY_GC_FORCE_EVACUATE=1 \
+    env PERRY_GC_TRACE=1 \
     cargo test -p perry-runtime --release test_evacuated_old_parent_re_remembers_young_child_canary -- --nocapture
 
 echo ""

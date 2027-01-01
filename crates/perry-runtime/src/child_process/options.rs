@@ -762,9 +762,7 @@ mod posix_spawn_tests {
     /// End-to-end: the resolved (absolute-path, no-`pre_exec`) command spawns via
     /// std's `posix_spawn` path and captures output correctly. This is exactly
     /// the shape that deadlocked in dyld when std took the `fork`+`exec` fallback
-    /// on macOS. (Full GC-stress N/N verification uses the compiled repro under
-    /// `PERRY_GC_FORCE_EVACUATE=1`; a raw unit test cannot drive Perry's
-    /// thread-local GC without runtime init.)
+    /// on macOS.
     #[test]
     fn resolved_command_runs_and_captures_output() {
         let mut cmd = cp_command_for_program("sh", cp_undefined());

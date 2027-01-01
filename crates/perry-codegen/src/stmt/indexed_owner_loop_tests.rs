@@ -521,6 +521,8 @@ fn string_code(index: Expr) -> Expr {
 
 #[test]
 fn numeric_string_region_admits_conditional_scalar_updates_and_keeps_all_exits() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let body = vec![
         let_(4, string_code(get(3)), false),
         Stmt::If {
@@ -638,6 +640,8 @@ fn string_array() -> Type {
 // JST slice 4 (F): `lenSum += pieces[i].length` over a declared `string[]`.
 #[test]
 fn string_array_length_region_scans_the_slots_once_and_stays_call_free() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let body = vec![Stmt::Expr(Expr::LocalSet(
         2,
         Box::new(bin(BinaryOp::Add, get(2), string_array_length(get(3)))),

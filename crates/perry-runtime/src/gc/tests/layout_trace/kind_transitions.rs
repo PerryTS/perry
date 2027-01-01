@@ -68,11 +68,13 @@ fn numbers_to_tagged_during_incremental_mark() {
         "the full cycle must complete"
     );
     let before = gc_collection_count();
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     assert!(gc_collection_count() > before);
-    assert!(trace.copying_nursery.copied_objects > 0);
     let bits = crate::array::js_array_get_f64(array, 1).to_bits();
-    assert_ne!((bits & POINTER_MASK) as usize, child);
+    assert!(
+        crate::gc::kept_in_place((bits & POINTER_MASK) as usize, child),
+        "the array slot names the cell of the child, reached by a collection"
+    );
     unsafe {
         assert_string_bytes(
             (bits & POINTER_MASK) as *const crate::StringHeader,
@@ -119,12 +121,14 @@ fn numbers_to_tagged_through_forwarded_array() {
     crate::array::js_array_set_f64(target, 1, f64::from_bits(string_bits(child)));
     js_shadow_slot_set(0, ptr_bits(stub as usize));
     let before = gc_collection_count();
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     assert!(gc_collection_count() > before);
-    assert!(trace.copying_nursery.copied_objects >= 2);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::array::ArrayHeader;
     let bits = crate::array::js_array_get_f64(moved, 1).to_bits();
-    assert_ne!((bits & POINTER_MASK) as usize, child);
+    assert!(
+        crate::gc::kept_in_place((bits & POINTER_MASK) as usize, child),
+        "the slot of the forwarded array names the cell of the child, reached by a collection"
+    );
     unsafe {
         assert_string_bytes(
             (bits & POINTER_MASK) as *const crate::StringHeader,
@@ -164,9 +168,9 @@ fn kind_transition_after_rhs_allocation_collection() {
         "RHS allocation must make a collection due"
     );
     let array_after = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::array::ArrayHeader;
-    assert_ne!(
-        array_after, array,
-        "the evaluated LHS owner must move before the store"
+    assert!(
+        crate::gc::kept_in_place(array_after, array),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let rhs_after = js_shadow_slot_get(1);
     let before_store = gc_collection_count();
@@ -183,8 +187,7 @@ fn kind_transition_after_rhs_allocation_collection() {
             GC_LAYOUT_UNKNOWN
         );
     }
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(trace.copying_nursery.copied_objects >= 1);
+    collect_minor_trace(GcTriggerKind::Direct);
     let final_array = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::array::ArrayHeader;
     let stored = (crate::array::js_array_get_f64(final_array, 1).to_bits() & POINTER_MASK) as usize;
     unsafe {

@@ -109,27 +109,6 @@ impl MarkBits {
         (self.extent as *mut u64).wrapping_add(META_WORDS)
     }
 
-    #[inline(always)]
-    fn index(self, header: usize) -> (*mut u64, u64) {
-        debug_assert!(header >= self.base() && header < self.end());
-        debug_assert_eq!(header & ((1 << OBJECT_START_SHIFT) - 1), 0);
-        let word = self.extent + (((header & (ALIGN - 1)) >> 9) << 3);
-        (
-            word as *mut u64,
-            1u64 << ((header >> OBJECT_START_SHIFT) & 63),
-        )
-    }
-
-    /// Is the object whose header is at `header` marked?
-    ///
-    /// # Safety
-    /// `header` lies in this block.
-    #[inline(always)]
-    pub(crate) unsafe fn test(self, header: usize) -> bool {
-        let (word, bit) = self.index(header);
-        *word & bit != 0 || self.above_tams(header)
-    }
-
     /// The block's TAMS, 0 when none is recorded.
     #[inline(always)]
     pub(crate) unsafe fn tams(self) -> usize {
@@ -191,73 +170,6 @@ impl MarkBits {
         zero_set_words(self.data_words(), DATA_WORDS);
     }
 
-    /// Mark the object whose header is at `header`; `true` when it was not
-    /// marked before.
-    ///
-    /// # Safety
-    /// As for [`MarkBits::test`].
-    #[inline(always)]
-    pub(crate) unsafe fn set(self, header: usize) -> bool {
-        #[cfg(test)]
-        if mark_sabotage::skipping() {
-            return true;
-        }
-        if self.above_tams(header) {
-            return false;
-        }
-        let (word, bit) = self.index(header);
-        let old = *word;
-        *word = old | bit;
-        old & bit == 0
-    }
-
-    /// Unmark the object whose header is at `header`.
-    ///
-    /// # Safety
-    /// As for [`MarkBits::test`].
-    #[inline(always)]
-    pub(crate) unsafe fn clear(self, header: usize) {
-        let (word, bit) = self.index(header);
-        *word &= !bit;
-    }
-
-    /// Clear the mark of every header in `[start, end)`: a run of objects this
-    /// block holds back to back (a copying minor's copies, a promoted block).
-    /// `end` is clamped to the bytes the bitmap describes, so an oversized
-    /// extent's one object clears only its own bit. Never touches the
-    /// metadata words (`start >= base()`).
-    ///
-    /// # Safety
-    /// `self` is the bits of a live arena block, `start` lies in it, and no
-    /// header in the range carries a mark another collection still needs.
-    pub(crate) unsafe fn clear_range(self, start: usize, end: usize) {
-        debug_assert!(start >= self.base() && start < self.end());
-        let end = end.min(self.end());
-        if start >= end {
-            return;
-        }
-        let first = (start & (ALIGN - 1)) >> OBJECT_START_SHIFT;
-        let last = ((end - 1) & (ALIGN - 1)) >> OBJECT_START_SHIFT;
-        let words = self.extent as *mut u64;
-        let (fw, lw) = (first >> 6, last >> 6);
-        let lo = !0u64 << (first & 63);
-        let hi = !0u64 >> (63 - (last & 63));
-        if fw == lw {
-            *words.add(fw) &= !(lo & hi);
-            return;
-        }
-        *words.add(fw) &= !lo;
-        // Read before write: an in-place promoted block's bitmap pages that
-        // no mark touched are not resident, and stay so.
-        for w in fw + 1..lw {
-            let p = words.add(w);
-            if *p != 0 {
-                *p = 0;
-            }
-        }
-        *words.add(lw) &= !hi;
-    }
-
     /// Does any object of the block carry a mark?
     pub(crate) unsafe fn any_marked(self) -> bool {
         self.tams() != 0 || (0..DATA_WORDS).any(|w| *self.data_words().add(w) != 0)
@@ -291,12 +203,59 @@ impl MarkBits {
         *(self.extent as *const u64).add(FACTS_WORD) & FACT_PER_OBJECT_SWEEP != 0
     }
 
-    /// Number of marked objects (tests).
     #[cfg(test)]
-    pub(crate) unsafe fn count(self) -> usize {
-        (0..DATA_WORDS)
-            .map(|w| (*self.data_words().add(w)).count_ones() as usize)
-            .sum()
+    #[inline(always)]
+    fn index(self, header: usize) -> (*mut u64, u64) {
+        debug_assert!(header >= self.base() && header < self.end());
+        debug_assert_eq!(header & ((1 << OBJECT_START_SHIFT) - 1), 0);
+        let word = self.extent + (((header & (ALIGN - 1)) >> 9) << 3);
+        (
+            word as *mut u64,
+            1u64 << ((header >> OBJECT_START_SHIFT) & 63),
+        )
+    }
+
+    /// Is the object whose header is at `header` marked?
+    ///
+    /// # Safety
+    /// `header` lies in this block.
+    #[cfg(test)]
+    #[inline(always)]
+    pub(crate) unsafe fn test(self, header: usize) -> bool {
+        let (word, bit) = self.index(header);
+        *word & bit != 0 || self.above_tams(header)
+    }
+
+    /// Mark the object whose header is at `header`; `true` when it was not
+    /// marked before.
+    ///
+    /// # Safety
+    /// As for [`MarkBits::test`].
+    #[cfg(test)]
+    #[inline(always)]
+    pub(crate) unsafe fn set(self, header: usize) -> bool {
+        #[cfg(test)]
+        if mark_sabotage::skipping() {
+            return true;
+        }
+        if self.above_tams(header) {
+            return false;
+        }
+        let (word, bit) = self.index(header);
+        let old = *word;
+        *word = old | bit;
+        old & bit == 0
+    }
+
+    /// Unmark the object whose header is at `header`.
+    ///
+    /// # Safety
+    /// As for [`MarkBits::test`].
+    #[cfg(test)]
+    #[inline(always)]
+    pub(crate) unsafe fn clear(self, header: usize) {
+        let (word, bit) = self.index(header);
+        *word &= !bit;
     }
 }
 

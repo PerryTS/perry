@@ -137,7 +137,7 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
         if locked || disturbed {
             unsafe { throw_fetch_type_error(BODY_UNUSABLE_STREAM_MESSAGE) };
         }
-        PENDING_FETCH_BODY_STREAM.with(|pending| pending.set(value.to_bits()));
+        set_pending_fetch_body_stream(value);
         return 0;
     }
     if is_native_readable(value) {

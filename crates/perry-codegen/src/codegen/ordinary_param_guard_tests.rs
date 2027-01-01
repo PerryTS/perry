@@ -28,7 +28,7 @@ fn function_ir<'a>(ir: &'a str, marker: &str) -> &'a str {
 }
 
 fn root_slots(ir: &str) -> usize {
-    ir.matches("alloca ptr addrspace(1)").count() + ir.matches("@js_shadow_slot_bind(").count()
+    ir.matches("alloca i64").count() + ir.matches("@js_shadow_slot_bind(").count()
 }
 
 #[test]
@@ -1470,8 +1470,7 @@ fn specialized_typed_parameter_keeps_its_own_owner_root() {
         let slot = format!("%{}", marker.split("owner=").nth(1).unwrap().trim());
         let roots = crate::testing::root_slots::bound_slots(specialized);
         assert!(
-            roots.contains_key(&slot)
-                || specialized.contains(&format!("{slot} = alloca ptr addrspace(1)")),
+            roots.contains_key(&slot) || specialized.contains(&format!("{slot} = alloca i64")),
             "{mode}: specialized interior pointer has no callee owner root:\n{specialized}"
         );
         assert!(
@@ -1524,5 +1523,16 @@ fn dropping_specialized_extent_hoist_turns_the_invariant_red() {
     assert!(
         !child.status.success(),
         "loss of the extent hoist must be detected"
+    );
+}
+
+/// `root_slots` reads the scan spelling of a home and nothing else.
+#[test]
+fn root_slots_counts_homes_and_shadow_binds_only_param_guard() {
+    let ir = "  %a = alloca double\n  %b = alloca i64\n  %c = alloca i32\n  %d = alloca ptr\n  call void @js_shadow_slot_bind(i32 0, ptr %b)\n";
+    assert_eq!(root_slots(ir), 2);
+    assert_eq!(
+        root_slots("  %a = alloca double\n  %c = alloca [6 x i64]\n"),
+        0
     );
 }

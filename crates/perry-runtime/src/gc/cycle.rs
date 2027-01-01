@@ -74,8 +74,9 @@ pub(super) struct GcCycleStepResult {
 }
 
 struct TraceWorklistCycleState {
-    worklist: Vec<*mut GcHeader>,
-    cursor: usize,
+    worklist: TraceList,
+    /// Cells traced so far.
+    traced: usize,
     minor_only: bool,
 }
 
@@ -83,7 +84,7 @@ impl TraceWorklistCycleState {
     fn new(minor_only: bool) -> Self {
         Self {
             worklist: take_mark_seeds(),
-            cursor: 0,
+            traced: 0,
             minor_only,
         }
     }
@@ -96,19 +97,18 @@ impl TraceWorklistCycleState {
         ephemerons: &mut super::ephemeron::Ephemerons,
     ) -> bool {
         self.absorb_mark_seeds();
-        let before = self.cursor;
-        let mut done = drain_trace_worklist_step_remembering::<DIAGNOSTICS>(
+        let used = drain_trace_worklist_step_remembering::<DIAGNOSTICS>(
             &mut self.worklist,
-            &mut self.cursor,
             valid_ptrs,
             self.minor_only,
             budget,
             sticky.as_deref_mut(),
         );
-        let used = self.cursor.saturating_sub(before).min(budget);
-        if self.cursor != before {
+        self.traced += used;
+        if used != 0 {
             ephemerons.note_strong_progress();
         }
+        let mut done = self.worklist.is_empty();
         if done {
             let (ready, _) = ephemerons.shade_ready_step(
                 valid_ptrs,
@@ -119,15 +119,12 @@ impl TraceWorklistCycleState {
             done = ready;
         }
         self.absorb_mark_seeds();
-        done && self.cursor >= self.worklist.len()
+        done && self.worklist.is_empty()
     }
 
     fn absorb_mark_seeds(&mut self) {
         super::barrier::satb::satb_drain();
-        let mut seeds = take_mark_seeds();
-        if !seeds.is_empty() {
-            self.worklist.append(&mut seeds);
-        }
+        self.worklist.append(take_mark_seeds());
     }
 }
 
@@ -143,8 +140,7 @@ enum BlockPersistSubphase {
 struct BlockPersistCycleState {
     subphase: BlockPersistSubphase,
     stats: BlockPersistTraceStats,
-    worklist: Vec<*mut GcHeader>,
-    worklist_cursor: usize,
+    worklist: TraceList,
     arena_cursor: Option<crate::arena::ArenaObjectCursor>,
     block_has_live: Vec<bool>,
     general_n: usize,
@@ -157,8 +153,7 @@ impl BlockPersistCycleState {
         Self {
             subphase: BlockPersistSubphase::StartIteration,
             stats: BlockPersistTraceStats::default(),
-            worklist: Vec::new(),
-            worklist_cursor: 0,
+            worklist: TraceList::new(),
             arena_cursor: None,
             block_has_live: Vec::new(),
             general_n: 0,
@@ -201,25 +196,21 @@ impl BlockPersistCycleState {
                         self.subphase = BlockPersistSubphase::Done;
                         return true;
                     }
-                    self.worklist_cursor = 0;
                     self.subphase = BlockPersistSubphase::DrainMarkedObjects;
                 }
                 BlockPersistSubphase::DrainMarkedObjects => {
                     if remaining == 0 {
                         return false;
                     }
-                    let before = self.worklist_cursor;
-                    let done = drain_trace_worklist_step_remembering::<DIAGNOSTICS>(
+                    let consumed = drain_trace_worklist_step_remembering::<DIAGNOSTICS>(
                         &mut self.worklist,
-                        &mut self.worklist_cursor,
                         valid_ptrs,
                         false,
                         remaining,
                         sticky.as_deref_mut(),
                     );
-                    let consumed = self.worklist_cursor.saturating_sub(before);
                     remaining = remaining.saturating_sub(consumed);
-                    if !done {
+                    if !self.worklist.is_empty() {
                         return false;
                     }
                     self.subphase = BlockPersistSubphase::StartIteration;
@@ -344,11 +335,17 @@ struct RootScanCycleState {
     /// minor needs the remembered set marked as roots; see the
     /// `RememberedSet` subphase.
     minor_only: bool,
+    /// The stack scan of this cycle runs after the trace of the other roots
+    /// (`GcCycleState::life_split`).
+    #[cfg(perry_gc_instruments)]
+    stack_after_trace: bool,
 }
 
 impl RootScanCycleState {
     fn new(minor_only: bool) -> Self {
         Self {
+            #[cfg(perry_gc_instruments)]
+            stack_after_trace: false,
             subphase: RootScanSubphase::ConservativeStack,
             mutable_slot_cursor: MutableRootSlotScanCursor::default(),
             mutable_registered: None,
@@ -358,7 +355,6 @@ impl RootScanCycleState {
         }
     }
 
-    #[cfg(perry_gc_instruments)]
     fn life_why_name(&self) -> &'static str {
         match self.subphase {
             RootScanSubphase::ConservativeStack => "conservative_stack",
@@ -382,7 +378,6 @@ impl RootScanCycleState {
         &mut self,
         valid_ptrs: &ValidPointerSet,
         trace: &mut Option<GcCycleTrace>,
-        consider_evacuation: bool,
         budget: usize,
         allow_synchronous_scanners: bool,
         pin_only_old_conservative: bool,
@@ -392,7 +387,18 @@ impl RootScanCycleState {
                 if budget == 0 {
                     return false;
                 }
-                let conservative_scan_decision = conservative_stack_scan_decision();
+                // In compare mode the scan runs after the precise trace.
+                let conservative_scan_decision =
+                    super::noroots::scan_decision(conservative_stack_scan_decision());
+                // `PHEAP_ROOTS=scan`: the scan is the stack root
+                // source of every collection.
+                #[cfg(perry_gc_instruments)]
+                let scan_now = !self.stack_after_trace;
+                #[cfg(not(perry_gc_instruments))]
+                let scan_now = true;
+                if scan_now && crate::pheap::scan::scanning() {
+                    super::noroots::scan_roots(valid_ptrs);
+                }
                 // #5029: minors retain old-gen conservative discoveries
                 // pin-only (no trace) — see try_mark_conservative_word.
                 let conservative_root_stats = mark_stack_roots_for_decision(
@@ -400,15 +406,8 @@ impl RootScanCycleState {
                     conservative_scan_decision,
                     pin_only_old_conservative,
                 );
-                let conservative_pin_stats = if consider_evacuation
-                    && matches!(
-                        conservative_scan_decision,
-                        ConservativeStackScanDecision::Scan
-                    ) {
-                    pin_currently_marked_as_conservative()
-                } else {
-                    ConservativePinTraceStats::default()
-                };
+                // Nothing moves, so no conservative discovery needs a pin.
+                let conservative_pin_stats = ConservativePinTraceStats::default();
                 if let Some(trace) = trace.as_mut().filter(|_| DIAGNOSTICS) {
                     trace.conservative_root_count = conservative_root_stats.root_count;
                     trace.conservative_pinned = conservative_pin_stats.pinned_roots;
@@ -481,7 +480,7 @@ impl RootScanCycleState {
                     .get_or_insert_with(LegacyRegisteredRootScanState::new);
                 if state.step(
                     valid_ptrs,
-                    consider_evacuation,
+                    /* consider_evacuation = */ false,
                     budget,
                     allow_synchronous_scanners,
                 ) {
@@ -499,6 +498,11 @@ impl RootScanCycleState {
                 // DEAD old objects point at. The snapshot is still taken (it
                 // arms the write barrier) — see `new_with_marking`.
                 let mark_from_set = self.minor_only;
+                if self.minor_only && self.remembered_set.is_none() {
+                    // Pinned young cells and the page
+                    // heap's remembered parents are roots of a young collection.
+                    super::pheap_cycle::young_roots(valid_ptrs);
+                }
                 let state = self.remembered_set.get_or_insert_with(|| {
                     RememberedSetRootMarkState::new_for_cycle::<DIAGNOSTICS>(mark_from_set)
                 });
@@ -527,20 +531,6 @@ impl RootScanCycleState {
 
 struct MinorCycleContext {
     prev_in_alloc: u8,
-    previous_pause_us: u64,
-    current_rss_bytes: u64,
-    malloc_sweep_due: bool,
-    evacuation_policy_allowed: bool,
-    force_evacuation: bool,
-    /// The idle-time compaction's own collection: exempt from the
-    /// pause-budget gate, since nothing is waiting on it.
-    idle_compaction: bool,
-    evacuation_policy_disabled_reason: &'static str,
-    old_page_selection: OldPageDefragSelection,
-    old_page_source_blocks: crate::arena::OldArenaSourceBlockSelection,
-    evacuation_policy: EvacuationPolicyDecision,
-    evacuation: EvacuationTraceStats,
-    evacuation_sticky: StickyRememberedSet,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -638,6 +628,12 @@ pub(super) struct GcCycleState {
     valid_ptrs: Option<ValidPointerSet>,
     root_scan: Option<RootScanCycleState>,
     trace_worklist: Option<TraceWorklistCycleState>,
+    /// A lifetime check is armed (`wpfacts_check/life.rs`) and this cycle runs
+    /// in one pause: the root scan leaves the native stack out, and the end of
+    /// the trace shows the check the marks, scans the stack and traces again.
+    /// What is marked at the end is what the usual order marks.
+    #[cfg(perry_gc_instruments)]
+    life_split: bool,
     ephemerons: super::ephemeron::Ephemerons,
     block_persist: Option<BlockPersistCycleState>,
     atomic_finalize: Option<AtomicFinalizeCycleState>,
@@ -701,6 +697,7 @@ impl GcCycleState {
     pub(super) fn new_full(trigger: GcTriggerSnapshot) -> Self {
         crate::snap_funnel!(Gc);
         super::allocation_pacing::begin_full();
+        crate::closure::forget_captured_singletons();
         // R-BASELINE-MARKED: old bit-births are counted from this snapshot on.
         let _ = super::barrier::take_cycle_old_bit_birth_bytes();
         // Build the lazy stack-map index HERE, not only at the entry points.
@@ -726,12 +723,26 @@ impl GcCycleState {
         let start = Instant::now();
         crate::arena::discard_previously_idle_eden_pages();
         crate::arena::old_pages_begin_gc_cycle();
+        // The page heap closes its runs, clears every
+        // mark and forgets its remembered parents. From here to the page pass
+        // (`pheap_cycle::finish_full`, in the sweep step) a mark bit means
+        // "reached by this trace".
+        let seeds = if crate::pheap::cmark::ends_by_row() {
+            crate::pheap::cmark::begin_end()
+        } else {
+            super::pheap_cycle::finish_pending_sweep();
+            crate::pheap::begin_full();
+            Vec::new()
+        };
         // #10182: promoted page runs are NOT expanded here any more. The sweep
         // expands a run only on a page where it is about to invalidate a dead
         // header (`PendingOldUnregister::defer`), and a block it reclaims whole
         // drops its runs unexpanded (`unregister_old_block_pages`). A page on
         // which every object survives keeps its run: nothing reshapes it.
         clear_mark_seeds();
+        for header in seeds {
+            super::mark::push_mark_seed(header as *mut GcHeader);
+        }
         // Allocate-black for the WHOLE cycle, from the first build slice on:
         // the mark barrier only engages at the END of BuildValidPointerSet
         // (the longest phase), so an object born during a build slice and
@@ -756,11 +767,16 @@ impl GcCycleState {
             valid_ptrs: None,
             root_scan: None,
             trace_worklist: None,
+            #[cfg(perry_gc_instruments)]
+            life_split: false,
             ephemerons: super::ephemeron::Ephemerons::default(),
             block_persist: None,
             atomic_finalize: None,
             minor: None,
-            live_old_to_young_sticky: Some(StickyRememberedSet::default()),
+            // Every survivor of a full is old, so no
+            // old-to-young edge exists after it (the page heap's remembered
+            // list is emptied by the pass).
+            live_old_to_young_sticky: None,
             pre_clear_dirty_snapshot: None,
             sweep_state: None,
             reclaim_state: None,
@@ -781,17 +797,17 @@ impl GcCycleState {
         start: Instant,
         progress_kind: GcProgressKind,
         prev_in_alloc: u8,
-        previous_pause_us: u64,
-        current_rss_bytes: u64,
-        evacuation_policy_allowed: bool,
-        force_evacuation: bool,
-        evacuation_policy_disabled_reason: &'static str,
-        old_page_selection: OldPageDefragSelection,
-        old_page_source_blocks: crate::arena::OldArenaSourceBlockSelection,
     ) -> Self {
         // Same invariant as `new_full`; see the note there.
         super::roots::ensure_stack_maps_built();
-        let malloc_sweep_due = copied_minor_malloc_sweep_due(trigger.kind);
+        // THE YOUNG COLLECTION BEGINS HERE. The page
+        // heap closes its runs; from here to `pheap_cycle::finish_full` (the
+        // sweep step, which runs `pheap::finish_young`) an old cell is a
+        // marked leaf and a mark on any other cell means "reached". A young
+        // collection never sweeps malloc objects (their marks are cleared).
+        super::pheap_cycle::verify_remembered();
+        super::pheap_cycle::sweep_before_young();
+        crate::pheap::begin_young();
         let trigger_kind = trigger.kind;
         // Allocate-black for the WHOLE cycle — see `new_full` above for why the
         // barrier window alone is not enough, and `gc_note_black_birth` for why
@@ -810,24 +826,12 @@ impl GcCycleState {
             valid_ptrs: None,
             root_scan: None,
             trace_worklist: None,
+            #[cfg(perry_gc_instruments)]
+            life_split: false,
             ephemerons: super::ephemeron::Ephemerons::default(),
             block_persist: None,
             atomic_finalize: None,
-            minor: Some(MinorCycleContext {
-                prev_in_alloc,
-                previous_pause_us,
-                current_rss_bytes,
-                malloc_sweep_due,
-                evacuation_policy_allowed,
-                force_evacuation,
-                idle_compaction: matches!(trigger_kind, GcTriggerKind::IdleCompact),
-                evacuation_policy_disabled_reason,
-                old_page_selection,
-                old_page_source_blocks,
-                evacuation_policy: EvacuationPolicyDecision::default(),
-                evacuation: EvacuationTraceStats::default(),
-                evacuation_sticky: StickyRememberedSet::default(),
-            }),
+            minor: Some(MinorCycleContext { prev_in_alloc }),
             live_old_to_young_sticky: None,
             pre_clear_dirty_snapshot: None,
             sweep_state: None,
@@ -841,11 +845,6 @@ impl GcCycleState {
             sweep_units_walked_final: 0,
             young_out: false,
         }
-    }
-
-    #[cfg(test)]
-    pub(super) fn full_mark_remembered_for_tests(&self) -> Option<&StickyRememberedSet> {
-        self.live_old_to_young_sticky.as_ref()
     }
 
     pub(super) fn phase(&self) -> GcCyclePhase {
@@ -963,13 +962,6 @@ impl GcCycleState {
         full_trace && !self.progress_kind.is_budgeted() && !self.mutator_window_after_snapshot
     }
 
-    /// The promoted-cohort survival probe reads marks only: any full trace
-    /// that completed with no return to the mutator has final marks, also a
-    /// budgeted full drained in the pause that opened it (R-LIMIT-ASKED).
-    fn trace_marks_final_without_window(&self, full_trace: bool) -> bool {
-        full_trace && !self.mutator_window_after_snapshot
-    }
-
     /// Whether a return to the mutator happened with the snapshot open.
     pub(super) fn mutator_window_opened(&self) -> bool {
         self.mutator_window_after_snapshot
@@ -1034,7 +1026,21 @@ impl GcCycleState {
                 self.step_build_valid_pointer_set::<DIAGNOSTICS>(budget)
             }
             GcCyclePhase::RootScan => self.step_root_scan::<DIAGNOSTICS>(budget),
-            GcCyclePhase::MarkPropagation => self.step_mark_propagation::<DIAGNOSTICS>(budget),
+            GcCyclePhase::MarkPropagation => {
+                // A young collection's trace is survivor
+                // work, not fixed cost (`tenuring::note_fixed_cost_drain`, as
+                // the copying minor times its drain).
+                let drain_started = if crate::pheap::young_collecting()
+                    && super::tenuring::fixed_cost_has_reader()
+                {
+                    super::tenuring::thread_cpu_ns()
+                } else {
+                    None
+                };
+                let done = self.step_mark_propagation::<DIAGNOSTICS>(budget);
+                super::tenuring::note_fixed_cost_drain(drain_started);
+                done
+            }
             GcCyclePhase::BlockPersistence => self.step_block_persistence::<DIAGNOSTICS>(budget),
             GcCyclePhase::AtomicFinalize => self.step_atomic_finalize::<DIAGNOSTICS>(budget),
             GcCyclePhase::Sweep => {
@@ -1137,13 +1143,19 @@ impl GcCycleState {
         scrub_dead_stack_below();
         // A minor whose sweep frees malloc judges weak references to malloc
         // objects by that sweep (`sweep_malloc` below); a full sweeps by marks.
-        let malloc_swept = self
-            .minor
-            .as_ref()
-            .is_some_and(|minor| minor.malloc_sweep_due);
+        // No minor sweeps malloc (that was the copying minor's sweep): constant.
+        let malloc_swept = false;
         self.valid_ptrs = Some(ValidPointerSet::for_cycle(malloc_swept));
         if self.minor.is_none() {
             begin_full_trace();
+            if crate::pheap::sweep::judging() {
+                // The ids the marker met: this trace does not read the old
+                // cells that hold them.
+                let valid_ptrs = self.valid_ptrs.as_ref().expect("valid pointer set built");
+                for id in crate::pheap::cmark::take_ids() {
+                    super::full_trace::observe_handle(id, valid_ptrs);
+                }
+            }
         }
         if DIAGNOSTICS {
             trace_phase_record(&mut self.trace, "build_valid_pointer_set", phase_start)
@@ -1176,47 +1188,34 @@ impl GcCycleState {
             }
         }
 
-        let active_elapsed_us = self.active_elapsed_us();
-        let budgeted = self.progress_kind.is_budgeted();
-        if let Some(minor) = self.minor.as_mut() {
-            // Stage 1 input: tenured bytes still in nursery blocks. Walked
-            // over the nursery only, and only when this synchronous minor may
-            // evacuate (a budgeted minor never had it: 0, as before).
-            let tenured_in_nursery = if !budgeted && minor.evacuation_policy_allowed {
-                crate::arena::nursery_tenured_bytes()
-            } else {
-                0
-            };
-            minor.evacuation_policy = evacuation_policy_initial_decision(
-                tenured_in_nursery,
-                minor.current_rss_bytes,
-                minor.previous_pause_us,
-                active_elapsed_us,
-                minor.evacuation_policy_allowed,
-                minor.force_evacuation,
-                minor.idle_compaction,
-                minor.evacuation_policy_disabled_reason,
-                old_to_young_tracking_complete(),
-                minor.old_page_selection.selected_pages,
-            );
-            if let Some(trace) = self.trace.as_mut().filter(|_| DIAGNOSTICS) {
-                trace.evacuation_policy = minor.evacuation_policy;
-            }
-        }
-
         self.phase = GcCyclePhase::RootScan;
     }
 
     fn step_root_scan<const DIAGNOSTICS: bool>(&mut self, budget: GcWorkBudget) {
         let valid_ptrs = self.valid_ptrs.as_ref().expect("valid pointer set built");
-        let consider_evacuation = self
-            .minor
-            .as_ref()
-            .is_some_and(|minor| minor.evacuation_policy.considered);
 
         let minor_only = matches!(self.collection_kind, GcCollectionKind::Minor);
-        self.root_scan
+        #[cfg(perry_gc_instruments)]
+        if self.root_scan.is_none() {
+            // Decided once, before the first root. A cycle that returns to the
+            // program before its marks are final keeps the usual order.
+            self.life_split = super::diagnostic_hooks::life_armed()
+                && budget.work_units == usize::MAX
+                && !self.progress_kind.is_budgeted()
+                && !self.mutator_window_after_snapshot
+                && crate::pheap::collecting()
+                && !crate::pheap::scan::comparing()
+                && !crate::pheap::scan::deferred();
+        }
+        #[cfg(perry_gc_instruments)]
+        let stack_after_trace = self.life_split;
+        let _root_scan = self
+            .root_scan
             .get_or_insert_with(|| RootScanCycleState::new(minor_only));
+        #[cfg(perry_gc_instruments)]
+        {
+            _root_scan.stack_after_trace = stack_after_trace;
+        }
         // Phase 4 (incremental old-gen, gated): allow the initial root-scan step
         // of a budgeted cycle to run unbudgeted scanners synchronously (a
         // bounded initial-mark pause), so the stepper can start on programs that
@@ -1232,6 +1231,11 @@ impl GcCycleState {
                 .trace_phase_name();
             #[cfg(perry_gc_instruments)]
             super::life_why::phase(self.root_scan.as_ref().map_or("", |r| r.life_why_name()));
+            if crate::pheap::cmark::checking() || crate::pheap::cmark::starting_anywhere() {
+                crate::pheap::cmark::ctx_phase(
+                    self.root_scan.as_ref().map_or("", |r| r.life_why_name()),
+                );
+            }
             let phase_start = if DIAGNOSTICS {
                 trace_phase_start(&self.trace)
             } else {
@@ -1244,7 +1248,6 @@ impl GcCycleState {
                 .step_current_subphase::<DIAGNOSTICS>(
                     valid_ptrs,
                     &mut self.trace,
-                    consider_evacuation,
                     budget.work_units,
                     allow_synchronous_scanners,
                     self.minor.is_some(),
@@ -1254,6 +1257,9 @@ impl GcCycleState {
             };
             if done {
                 self.root_scan = None;
+                if crate::pheap::sweep::judging() {
+                    crate::pheap::cmark::lap("roots");
+                }
                 self.phase = GcCyclePhase::MarkPropagation;
                 break;
             }
@@ -1266,6 +1272,9 @@ impl GcCycleState {
     fn step_mark_propagation<const DIAGNOSTICS: bool>(&mut self, budget: GcWorkBudget) {
         #[cfg(perry_gc_instruments)]
         super::life_why::phase("propagation");
+        if crate::pheap::cmark::checking() || crate::pheap::cmark::starting_anywhere() {
+            crate::pheap::cmark::ctx_phase("propagation");
+        }
         let valid_ptrs = self.valid_ptrs.as_ref().expect("valid pointer set built");
         let phase_start = if DIAGNOSTICS {
             trace_phase_start(&self.trace)
@@ -1276,19 +1285,37 @@ impl GcCycleState {
         let trace_worklist = self
             .trace_worklist
             .get_or_insert_with(|| TraceWorklistCycleState::new(minor_only));
-        if trace_worklist.step::<DIAGNOSTICS>(
+        let mut traced = trace_worklist.step::<DIAGNOSTICS>(
             valid_ptrs,
             budget.work_units,
             self.live_old_to_young_sticky.as_mut(),
             &mut self.ephemerons,
-        ) {
-            // GCCOUNT1: the drain advances its cursor once per object it
-            // traces, so the final cursor is the marked-object count.
+        );
+        // `PHEAP_ROOTS=compare`: the precise trace is complete;
+        // scan, compare, and trace once more what only the scan names.
+        if traced && (crate::pheap::scan::comparing() || crate::pheap::scan::deferred()) {
+            traced = super::noroots::after_trace(valid_ptrs);
+        }
+        #[cfg(perry_gc_instruments)]
+        if traced && std::mem::take(&mut self.life_split) {
+            super::diagnostic_hooks::life_roots_marked(self.minor.is_some());
+            if crate::pheap::scan::scanning() {
+                super::life_why::phase("conservative_stack");
+                super::noroots::scan_roots(valid_ptrs);
+                traced = false;
+            }
+        }
+        if traced {
+            // GCCOUNT1: the drain counts each object it traces, so the sum
+            // is the marked-object count.
             self.counts.marked_objects = self
                 .counts
                 .marked_objects
-                .saturating_add(trace_worklist.cursor as u64);
+                .saturating_add(trace_worklist.traced as u64);
             self.trace_worklist = None;
+            if crate::pheap::sweep::judging() {
+                crate::pheap::cmark::lap("trace");
+            }
             self.phase = GcCyclePhase::BlockPersistence;
             // `PERRY_GC_CENSUS` pass 1: reachability is complete for a
             // synchronous full cycle (block persistence has not run yet).
@@ -1360,7 +1387,8 @@ impl GcCycleState {
         // window, which made garbage there immortal — dead Maps/Sets kept
         // multi-MB external buffers for the life of the process (#6010:
         // 1.4 GB RSS on a Map-churn benchmark whose live heap was ~1 MB).
-        if self.block_persistence_is_redundant() {
+        // No block, no persistence window.
+        if crate::pheap::full_only() || self.block_persistence_is_redundant() {
             if DIAGNOSTICS {
                 self.log_block_persistence(false)
             };
@@ -1463,6 +1491,10 @@ impl GcCycleState {
             if full_trace {
                 finish_full_trace();
             }
+            if crate::pheap::sweep::judging() {
+                crate::pheap::cmark::lap("weak");
+                super::pheap_cycle::verify_malloc_marks_at_end();
+            }
             if self.trace_is_receiver_census(full_trace) {
                 // `PERRY_GC_CENSUS` pass 2: marks are final and nothing is
                 // swept yet; only synchronous full cycles are exact.
@@ -1471,18 +1503,10 @@ impl GcCycleState {
                 // every live object's store facts agree with its shape.
                 crate::object::shapes::store_kind::audit_heap_at_full_sweep_start();
             }
-            if self.trace_marks_final_without_window(full_trace) {
-                // #10241: same point, for a promoted-cohort full's survival
-                // probe (a no-op unless one is armed). It reads marks and
-                // prunes nothing, so a drained budgeted full qualifies.
-                super::promoted_cohort::survival::check_minor_view_at_full_sweep_start();
-            }
 
             crate::arena::note_sweep_started(self.progress_kind.is_budgeted());
             let (do_age_bump, reclaim_dead_old_blocks, targeted_old_blocks, sweep_malloc) =
-                if let Some(minor) = self.minor.as_ref() {
-                    let targeted_old_blocks = (minor.evacuation.old_page_moved_bytes > 0)
-                        .then(|| minor.old_page_source_blocks.block_indices.clone());
+                if self.minor.is_some() {
                     // Budgeted cycles must NOT age-bump: whole-cycle
                     // allocate-black (#6224 soundness) marks every mid-cycle
                     // birth, and the age-bump reads MARKED as "survived" —
@@ -1494,7 +1518,9 @@ impl GcCycleState {
                     // the copied-minor path, which runs between budgeted
                     // cycles and ages genuinely-surviving objects only.
                     let age_bump = !self.progress_kind.is_budgeted();
-                    (age_bump, false, targeted_old_blocks, minor.malloc_sweep_due)
+                    // A young collection never sweeps malloc objects and no
+                    // old block is a move's source.
+                    (age_bump, false, None, false)
                 } else {
                     (false, true, None, true)
                 };
@@ -1545,16 +1571,20 @@ impl GcCycleState {
         self.counts.marked_bytes = sweep.arena_live_bytes;
         self.counts.dead_objects = sweep.dead_objects;
         self.counts.dead_block_bytes = sweep.dead_block_bytes;
+        if self.minor.is_some() {
+            let young = crate::pheap::young_outcome();
+            self.counts.promoted_objects = young.promoted_cells as u64;
+            self.counts.promoted_bytes = young.promoted_bytes as u64;
+            self.counts.rem_slots = young.remset_len as u64;
+        }
 
-        if let Some(minor) = self.minor.as_mut() {
-            minor.evacuation.retained_forwarded_stub_objects =
-                sweep.retained_forwarded_stub_objects;
-            minor.evacuation.retained_forwarded_stub_bytes = sweep.retained_forwarded_stub_bytes;
-            if DIAGNOSTICS {
-                maybe_print_evacuation_policy_diag(minor.evacuation_policy, minor.evacuation);
-            }
+        #[cfg(any(test, perry_diagnostics))]
+        if self.minor.is_some() {
             if let Some(trace) = self.trace.as_mut().filter(|_| DIAGNOSTICS) {
-                trace.evacuation = minor.evacuation;
+                trace.evacuation.retained_forwarded_stub_objects =
+                    sweep.retained_forwarded_stub_objects;
+                trace.evacuation.retained_forwarded_stub_bytes =
+                    sweep.retained_forwarded_stub_bytes;
             }
         }
         if let Some(trace) = self.trace.as_mut().filter(|_| DIAGNOSTICS) {
@@ -1648,9 +1678,7 @@ impl GcCycleState {
                         } else {
                             None
                         };
-                        if let Some(minor) = self.minor.as_ref() {
-                            minor.evacuation_sticky.restore();
-                        }
+
                         if let Some(sticky) = self.live_old_to_young_sticky.as_ref() {
                             sticky.restore();
                         }
@@ -1765,6 +1793,16 @@ impl GcCycleState {
                                 trace.sweep.deallocated_bytes.saturating_add(drained.bytes);
                         }
                     }
+                    if matches!(self.collection_kind, GcCollectionKind::Full) {
+                        // The empty regions of the page heap: all of them where
+                        // the memory is owed now or the program is idle, else
+                        // those the next window cannot reach.
+                        let all =
+                            memory_owed || matches!(self.trigger_kind, GcTriggerKind::IdleReclaim);
+                        crate::pheap::release_empty(
+                            (!all).then(|| super::tenuring::scavenge_nursery_cap_effective_bytes()),
+                        );
+                    }
                     // #9612: release the capacity pruning left behind BEFORE
                     // purging, so the freed table pages are part of what the
                     // purge below hands back to the OS.
@@ -1786,6 +1824,12 @@ impl GcCycleState {
                     // back. Major-only, at the same point, outside the atomic
                     // tail.
                     let purge = run_allocator_purge(self.minor.is_none(), memory_owed);
+                    if matches!(self.progress_kind, GcProgressKind::EmergencyFull) {
+                        // An allocation waits for this memory.
+                        super::give_back::all_now();
+                    } else {
+                        super::give_back::settle();
+                    }
                     if self.minor.is_none() && !memory_owed {
                         // R-COMPLETION-OWES-PURGE: the pages wait for the
                         // allocator's delayed purge; the next park forces it.
@@ -1885,23 +1929,18 @@ impl GcCycleState {
             trace.pause_us = elapsed_us;
             trace.capture_layout_scans();
         }
-        // #7901: a non-moving sweep leaves dead holes beside survivors, so it
-        // must publish the LIVE from-space share alongside the total; a
-        // following copied minor subtracts that instead of the high-water.
         // Births since the sweep's snapshot are live at completion too.
         let (born_live, born_large, born_old_late) = self
             .sweep_birth_window
             .take()
             .map_or((0, 0, 0), |window| window.walk_births());
-        let (arena_live_bytes, from_space_live, arena_large_live) = match self.sweep {
+        let (arena_live_bytes, arena_large_live) = match self.sweep {
             Some(sweep) => (
                 sweep.arena_live_bytes.saturating_add(born_live) as usize,
-                Some(sweep.arena_live_from_space_bytes as usize),
                 Some(sweep.arena_large_live_bytes.saturating_add(born_large) as usize),
             ),
-            None => (crate::arena::arena_live_allocated_bytes(), None, None),
+            None => (crate::arena::arena_live_allocated_bytes(), None),
         };
-        crate::arena::record_arena_live_census(arena_live_bytes, from_space_live);
         // #7865: arena-growth pacing tests a POST-collection occupancy, which
         // is the same kind of quantity as its post-full baseline. Recorded here
         // rather than per-kind because this is the one site both kinds reach.
@@ -1911,21 +1950,20 @@ impl GcCycleState {
             // held and the mark kept, not the occupancy at completion. Old
             // bytes born since the snapshot (above a TAMS, below one with a
             // bit, after the sweep's snapshot) are growth toward the next band.
-            let born_old = born_old_since_snapshot(born_old_late as usize);
-            finish_full_old_reclaim_baseline(born_old);
+            // A marking cycle's snapshot is its t0.
+            let (cycle_old, cycle_external) = crate::pheap::cmark::take_growth();
+            let born_old =
+                born_old_since_snapshot(born_old_late as usize).saturating_add(cycle_old);
+            finish_full_old_reclaim_baseline(born_old, cycle_external);
             super::allocation_pacing::finish_full(
                 arena_live_bytes.saturating_add(super::policy::external_side_live_bytes()),
                 self.freed_bytes as usize,
                 arena_large_live,
-                born_old,
+                born_old.saturating_add(cycle_external),
             );
         }
 
-        let malloc_swept = self
-            .minor
-            .as_ref()
-            .map(|minor| minor.malloc_sweep_due)
-            .unwrap_or(true);
+        let malloc_swept = self.minor.is_none();
 
         super::barrier::set_birth_extra_flags(0);
         crate::arena::clear_cycle_tams(self.young_out);
@@ -1964,6 +2002,9 @@ impl Drop for GcCycleState {
         // Both kinds enable the barrier now (minor cycles too); never let the
         // raw valid-ptrs pointer dangle past the cycle that owns the set.
         if self.phase != GcCyclePhase::Complete {
+            // A page-heap collection has to reach its
+            // page pass; see `pheap::close_abandoned`.
+            crate::pheap::close_abandoned();
             if self.minor.is_none() {
                 super::full_trace::abort_full_trace();
             }

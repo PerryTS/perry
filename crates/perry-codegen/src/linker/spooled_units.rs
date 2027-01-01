@@ -9,7 +9,7 @@ pub(crate) fn compile_spooled_units_to_object(
     if units.is_empty() {
         return compile_ll_to_object("", target);
     }
-    let native_roots = crate::codegen::helpers::native_stack_roots_enabled();
+    let scan_roots = crate::codegen::helpers::scan_roots();
     let jobs = crate::workers::unit_workers().min(units.len()).max(1);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let slots: Vec<std::sync::Mutex<Option<Result<Vec<u8>>>>> = (0..units.len())
@@ -29,7 +29,7 @@ pub(crate) fn compile_spooled_units_to_object(
                         let result = (|| {
                             let text = units[i].read().context("reading spooled codegen unit")?;
                             units[i].check()?;
-                            compile_ll_to_object_with_native_roots(&text, target, native_roots)
+                            compile_ll_to_object_with_scan_roots(&text, target, scan_roots)
                         })();
                         *slots[i].lock().expect("codegen-unit slot poisoned") = Some(result);
                     }

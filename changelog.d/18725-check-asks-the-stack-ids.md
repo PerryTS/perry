@@ -1,0 +1,1 @@
+- `PHEAP_CMARK_CHECK` no longer reports the properties of a native handle as missed when only a number on the stack equals the handle's id: the collection keeps them itself. It prints how many cells this concerns as `stack_ids=`.

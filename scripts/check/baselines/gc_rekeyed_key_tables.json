@@ -4,33 +4,10 @@
     "One entry per `visit_metadata_*` call site, keyed `<file>::<enclosing fn>`.",
     "Enforced by scripts/check/gc_rekeyed_key_tables.py: an unclassified site FAILS, and",
     "so does an entry that matches no site -- a fix must delete its own exemption.",
-    "`open_gap` verdicts are capped by MAX_OPEN_GAPS in that script and may only go down."
+    "`open_gap` verdicts are capped by MAX_OPEN_GAPS in that script and may only go down.",
+    "`tables` lists the address-keyed tables with no such call, keyed `<file>::<STATIC>`: nothing moves, but a dead key is still a reused address."
   ],
   "sites": [
-    {
-      "site": "crates/perry-runtime/src/child_process/v8_serde.rs::scan_v8_serde_roots",
-      "table": "SERIALIZERS / DESERIALIZERS (owning instance, v8.Serializer refs)",
-      "death": "dead_owner:prune_dead_v8_instances",
-      "why": "The instance object a state belongs to and the objects a class serializer wrote are weak keys: relocation re-keys them here, and the registered prune resolves growth stubs and drops the dead before their addresses are reused. Reference ids come from a counter, so a dropped entry never frees its id; instance ids do too."
-    },
-    {
-      "site": "crates/perry-runtime/src/gc/ephemeron.rs::scan_ephemeron_seeds_roots_mut",
-      "table": "EPHEMERON_SEEDS",
-      "death": "self_pruned:clear_seeds",
-      "why": "Collection-local queue populated only by discover while marking a live WeakStorage. Ephemerons::absorb takes the queue into collector-owned work; clear_seeds drops residual work at collection/reset boundaries before any storage can be reused. It is metadata rewrite only, never an independent strong owner."
-    },
-    {
-      "site": "crates/perry-runtime/src/json/mod.rs::scan_parser_roots_mut",
-      "table": "PARSE_KEY_RING",
-      "death": "key_is_rooted",
-      "why": "The same scanner marks the identical StringHeader addresses eight lines earlier through PARSE_KEY_CACHE (visit_tagged_raw_const_ptr_slot with STRING_TAG, json/mod.rs:554-557); the ring is a strict subset, and every cache clear is paired with clear_parse_key_ring."
-    },
-    {
-      "site": "crates/perry-runtime/src/node_submodules/diagnostics.rs::scan_diagnostics_channel_key_roots_mut",
-      "table": "DIAG_CHANNEL_BY_KEY",
-      "death": "key_is_rooted",
-      "why": "The Symbol arm's bits are marked as state.name by visit_nanbox_f64_slot (node_submodules/mod.rs:1509); every DIAG_CHANNEL_BY_KEY insert is paired with a DIAG_CHANNELS insert and eviction removes both (diagnostics.rs:924-996)."
-    },
     {
       "site": "crates/perry-runtime/src/object/shapes.rs::scan_shape_keys_address",
       "table": "state().shapes.inner (descriptors + indices)",
@@ -50,34 +27,67 @@
       "why": "#8192: registered prune drops the whole cache entry when either weak half (prev_keys keys-array, key_ptr interned string) is dead; next_keys is a strong root and cannot be. #9754: the per-slot body shared by the full walk and the young-log walk."
     },
     {
-      "site": "crates/perry-runtime/src/perf_hooks.rs::scan_perf_entries_roots_mut",
-      "table": "PERF_ENTRY_KEYS_ARRAY",
-      "death": "key_is_rooted",
-      "why": "The recorded address is the shared shape keys_array that scan_shape_cache_roots_mut strongly marks with visit_raw_mut_ptr_slot (object/mod.rs:1041); it is also allocated longlived (object/alloc.rs:753) so it never sits in a copying from-space."
-    },
-    {
-      "site": "crates/perry-runtime/src/promise/async_step.rs::scan_async_step_thunk_cache_mut",
-      "table": "LAST_ASYNC_STEP_THUNKS",
-      "death": "key_is_rooted",
-      "why": "The same scanner strongly marks the fulfill/reject thunks (visit_raw_mut_ptr_slot, async_step.rs:850-851) whose capture slot 0 IS the key closure (async_step.rs:881-884), and closure captures are traced and rewritten by trace_closure."
-    },
-    {
       "site": "crates/perry-runtime/src/string/char_ops/utf16_index.rs::scan_utf16_index_roots_mut",
       "table": "UTF16_INDEX_CACHE",
       "death": "dead_owner:prune_dead_utf16_indexes",
       "why": "Four weak string identities are rewritten after relocation and pruned by the registered dead-owner fan-out before copying or mark/sweep can reuse their addresses; pruning also drops the Rust-owned offset vectors."
+    }
+  ],
+  "tables": [
+    {
+      "table": "crates/perry-runtime/src/child_process/v8_serde.rs::SERIALIZERS",
+      "death": "dead_owner:prune_dead_v8_instances",
+      "why": "The instance object a state belongs to and the objects a class serializer wrote are weak keys: the registered prune drops the dead before their addresses are reused. Reference ids come from a counter, so a dropped entry never frees its id; instance ids do too."
     },
     {
-      "site": "crates/perry-runtime/src/string/intern.rs::scan_property_atoms",
-      "table": "ATOMS (property-atom intern table)",
+      "table": "crates/perry-runtime/src/child_process/v8_serde.rs::DESERIALIZERS",
+      "death": "dead_owner:prune_dead_v8_instances",
+      "why": "The instance object a state belongs to and the objects a class serializer wrote are weak keys: the registered prune drops the dead before their addresses are reused. Reference ids come from a counter, so a dropped entry never frees its id; instance ids do too."
+    },
+    {
+      "table": "crates/perry-runtime/src/gc/ephemeron.rs::EPHEMERON_SEEDS",
+      "death": "self_pruned:clear_seeds",
+      "why": "Collection-local queue populated only by discover while marking a live WeakStorage. Ephemerons::absorb takes the queue into collector-owned work; clear_seeds drops residual work at collection boundaries before any storage can be reused. It is never a strong owner."
+    },
+    {
+      "table": "crates/perry-runtime/src/json/mod.rs::PARSE_KEY_RING",
+      "death": "key_is_rooted",
+      "why": "scan_parser_roots_mut marks the same StringHeader addresses through PARSE_KEY_CACHE; the ring is a strict subset, and every cache clear is paired with clear_parse_key_ring."
+    },
+    {
+      "table": "crates/perry-runtime/src/node_submodules/diagnostics.rs::DIAG_CHANNEL_BY_KEY",
+      "death": "key_is_rooted",
+      "why": "scan_node_submodule_singleton_roots_mut marks the symbol as DIAG_CHANNELS[id].name; every insert is paired with a DIAG_CHANNELS insert and eviction removes both."
+    },
+    {
+      "table": "crates/perry-runtime/src/perf_hooks.rs::PERF_ENTRY_KEYS_ARRAY",
+      "death": "key_is_rooted",
+      "why": "The recorded address is the key list of a shape in the per-thread shape cache, which scan_shape_cache_roots_mut marks and which never drops an entry."
+    },
+    {
+      "table": "crates/perry-runtime/src/perf_hooks.rs::RESOURCE_ENTRY_KEYS_ARRAY",
+      "death": "key_is_rooted",
+      "why": "The recorded address is the key list of a shape in the per-thread shape cache, which scan_shape_cache_roots_mut marks and which never drops an entry."
+    },
+    {
+      "table": "crates/perry-runtime/src/perf_hooks.rs::NODE_TIMING_KEYS_ARRAY",
+      "death": "key_is_rooted",
+      "why": "The recorded address is the key list of a shape in the per-thread shape cache, which scan_shape_cache_roots_mut marks and which never drops an entry."
+    },
+    {
+      "table": "crates/perry-runtime/src/promise/async_step.rs::LAST_ASYNC_STEP_THUNKS",
+      "death": "key_is_rooted",
+      "why": "The scanner marks the fulfill and reject thunks, whose capture slot 0 is the key closure; a traced closure marks its captures."
+    },
+    {
+      "table": "crates/perry-runtime/src/string/intern.rs::ATOMS",
       "death": "self_pruned:prune_property_atoms",
-      "why": "The weak atom registry repairs live string addresses after tracing; prune_property_atoms drops every entry whose string owner is dead, and gc/dead_owner.rs calls it directly in both the post-trace and the copied-minor fan-outs (dead_owner.rs:249, :274), ahead of the sweep or the from-space flip."
+      "why": "prune_property_atoms drops every entry whose string is dead. Atoms are born old, so only a full collection can find one dead, and gc/dead_owner.rs calls the prune there before the sweep."
     },
     {
-      "site": "crates/perry-runtime/src/weakref.rs::rewritten_holder_addr",
-      "table": "WEAK_HOLDERS",
+      "table": "crates/perry-runtime/src/weakref.rs::WEAK_HOLDERS",
       "death": "self_pruned:prune_dead_weak_holders",
-      "why": "Called directly from prune_dead_owner_side_tables_post_trace (gc/dead_owner.rs), not from fan_out; the copying path prunes inline via HolderDisposition::Drop in process_weak_targets_from_registry (weakref.rs:960-966)."
+      "why": "gc/dead_owner.rs calls the prune in the post-trace pass of every collection, before a dead wrapper is freed."
     }
   ]
 }

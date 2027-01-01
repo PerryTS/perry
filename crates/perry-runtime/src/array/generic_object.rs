@@ -225,7 +225,7 @@ pub(super) fn root_args<'s>(
     scope: &'s crate::gc::RuntimeHandleScope,
     args_ptr: *const f64,
     args_len: usize,
-) -> Vec<crate::gc::RuntimeHandle<'s>> {
+) -> crate::gc::RootedSlice<'s> {
     let values: Vec<f64> = (0..args_len)
         .map(|i| arg_at(args_ptr, args_len, i))
         .collect();

@@ -47,7 +47,7 @@ thread_local! {
     static POLL_TIMEOUT_INSTALLED: RefCell<bool> = const { RefCell::new(false) };
 }
 
-perry_ui::media_player!(PLAYERS);
+perry_ui::media_player!(PLAYERS, crate::gc::ensure_gc_scanner_registered);
 
 // ---------------------------------------------------------------------------
 // String helpers

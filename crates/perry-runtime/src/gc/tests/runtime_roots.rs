@@ -29,7 +29,6 @@ mod json_shape_template;
 mod json_tape_owned;
 mod native_module_name;
 mod object_create_birth;
-mod old_defrag_contract;
 #[cfg(feature = "regex-engine")]
 mod perex_construction;
 #[cfg(feature = "regex-engine")]
@@ -71,6 +70,7 @@ mod perex_work_policy;
 mod prototype_addr_cache;
 mod regexp_birth_shape;
 mod regexp_last_index;
+mod scanner_families;
 mod segment_record_keys;
 mod side_table_scanners;
 mod sort_collection;
@@ -98,13 +98,6 @@ fn handle_string_value(handle: &RuntimeHandle<'_>) -> f64 {
     handle.with_const_ptr(|p: *const crate::string::StringHeader| {
         crate::value::js_nanbox_string(p as i64)
     })
-}
-
-/// `f` must panic with a message containing `expected` (observed from a
-/// child process: every test build is `panic = "abort"`).
-#[track_caller]
-fn assert_panics_with(expected: &str, f: impl FnOnce()) {
-    crate::test_support::expect_child_panic(expected, f);
 }
 
 pub(super) fn force_next_general_arena_alloc_slow() {
@@ -186,9 +179,9 @@ fn assert_callable_closure(bits: u64) -> usize {
 fn assert_moved_closure_ptr(bits: u64, original: usize) -> usize {
     assert_eq!(bits & TAG_MASK, POINTER_TAG);
     let rewritten = (bits & POINTER_MASK) as usize;
-    assert_ne!(
-        rewritten, original,
-        "runtime callback root should be rewritten after copied-minor GC"
+    assert!(
+        crate::gc::kept_in_place(rewritten, original),
+        "the runtime callback root keeps its cell through the collection"
     );
     assert!(crate::arena::pointer_in_nursery(rewritten));
     rewritten
@@ -329,125 +322,19 @@ fn test_forwarding_pointer_value_is_8_bytes_at_user_offset_zero() {
 }
 
 #[test]
-fn test_rewrite_mutable_root_slots_updates_shadow_and_global_roots() {
-    let _guard = ShadowAndGlobalRootResetGuard;
-    reset_shadow_stack();
-    reset_global_roots();
-
-    let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let valid_ptrs = build_valid_pointer_set();
-    let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    unsafe {
-        let nursery_hdr = header_from_user_ptr(nursery_user);
-        set_forwarding_address(nursery_hdr, old_user);
-    }
-
-    let shadow_bits = POINTER_TAG | ((nursery_user as u64) & POINTER_MASK);
-    let expected_shadow_bits = POINTER_TAG | ((old_user as u64) & POINTER_MASK);
-    let shadow = js_shadow_frame_push(1);
-    js_shadow_slot_set(0, shadow_bits);
-
-    let mut global_bits = POINTER_TAG | (nursery_user as u64 & POINTER_MASK);
-    js_gc_register_global_root((&mut global_bits as *mut u64) as i64);
-
-    rewrite_mutable_root_slots(&valid_ptrs, None);
-
-    assert_eq!(
-        js_shadow_slot_get(0),
-        expected_shadow_bits,
-        "shadow stack slot should be rewritten to the forwarding target"
-    );
-    assert_eq!(
-        global_bits,
-        POINTER_TAG | (old_user as u64 & POINTER_MASK),
-        "registered global root slot should be rewritten in place"
-    );
-
-    js_shadow_frame_pop(shadow);
-}
-
-#[test]
-fn test_rewrite_mutable_root_slots_follows_forwarding_chain() {
-    let _guard = ShadowAndGlobalRootResetGuard;
-    reset_shadow_stack();
-
-    let first = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let second = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let valid_ptrs = build_valid_pointer_set();
-    let final_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    unsafe {
-        set_forwarding_address(header_from_user_ptr(first), second);
-        set_forwarding_address(header_from_user_ptr(second), final_user);
-    }
-
-    let shadow_bits = POINTER_TAG | (first as u64 & POINTER_MASK);
-    let expected_bits = POINTER_TAG | (final_user as u64 & POINTER_MASK);
-    let shadow = js_shadow_frame_push(1);
-    js_shadow_slot_set(0, shadow_bits);
-
-    rewrite_mutable_root_slots(&valid_ptrs, None);
-
-    assert_eq!(
-        js_shadow_slot_get(0),
-        expected_bits,
-        "shadow stack slot should be rewritten through every forwarding hop"
-    );
-
-    js_shadow_frame_pop(shadow);
-}
-
-#[test]
 fn test_runtime_root_visitor_marks_and_rewrites_nanbox_slot() {
     let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let valid_ptrs = build_valid_pointer_set();
-    let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    let nursery_hdr = unsafe { header_from_user_ptr(nursery_user) };
-    unsafe {
-        set_forwarding_address(nursery_hdr, old_user);
-    }
+    let valid_ptrs = ValidPointerSet::new();
+    let nursery_hdr = unsafe { header_from_user_ptr(nursery_user) as *mut GcHeader };
 
     let mut slot = f64::from_bits(POINTER_TAG | (nursery_user as u64 & POINTER_MASK));
     RuntimeRootVisitor::for_mark(&valid_ptrs).visit_nanbox_f64_slot(&mut slot);
     unsafe {
         assert_ne!(u8::from(crate::gc::mark_state::is_marked(nursery_hdr)), 0);
     }
-
-    RuntimeRootVisitor::for_rewrite(&valid_ptrs).visit_nanbox_f64_slot(&mut slot);
     assert_eq!(
         slot.to_bits(),
-        POINTER_TAG | (old_user as u64 & POINTER_MASK)
-    );
-}
-
-#[test]
-fn test_prototype_resolution_stack_rewrites_owner_for_gc_reentry() {
-    let here = crate::exception::frame_mark();
-    let nursery_owner = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let valid_ptrs = build_valid_pointer_set();
-    let relocated_owner = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    unsafe {
-        set_forwarding_address(header_from_user_ptr(nursery_owner), relocated_owner);
-    }
-
-    assert!(
-        crate::object::prototype_chain::test_resolution_stack_enter_and_forget(
-            nursery_owner as usize,
-            here,
-        )
-    );
-    crate::object::prototype_chain::scan_prototype_resolution_stack_roots_mut(
-        &mut RuntimeRootVisitor::for_rewrite(&valid_ptrs),
-    );
-    let reentry_was_blocked =
-        !crate::object::prototype_chain::test_resolution_stack_enter_and_forget(
-            relocated_owner as usize,
-            here,
-        );
-    crate::object::prototype_chain::resolution_stack_unwind_to(here + 1);
-
-    assert!(
-        reentry_was_blocked,
-        "a post-GC reentrant lookup must match the rewritten active-owner slot"
+        POINTER_TAG | (nursery_user as u64 & POINTER_MASK)
     );
 }
 
@@ -645,11 +532,10 @@ fn assert_moved_string_value(value: f64, original: usize, expected: &[u8]) {
     let bits = value.to_bits();
     assert_eq!(bits & TAG_MASK, STRING_TAG);
     let ptr = (bits & POINTER_MASK) as *const crate::StringHeader;
-    assert_ne!(
-        ptr as usize, original,
-        "heap string value should be refreshed after copied-minor GC"
+    assert!(
+        crate::gc::kept_in_place(ptr as usize, original),
+        "the heap string value must be the same cell, reached by the collection"
     );
-    assert!(crate::arena::pointer_in_nursery(ptr as usize));
     unsafe {
         assert_string_bytes(ptr, expected);
     }

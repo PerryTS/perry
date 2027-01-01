@@ -43,7 +43,7 @@ pub(crate) fn inline_copy_units(
     funcs: &[&LlFunction],
     buckets: &[Vec<usize>],
     gc_leaf_callees: &HashSet<String>,
-    native_roots: bool,
+    scan_roots: bool,
 ) -> Vec<Vec<usize>> {
     let mut unit = vec![0usize; funcs.len()];
     for (bi, bucket) in buckets.iter().enumerate() {
@@ -53,7 +53,7 @@ pub(crate) fn inline_copy_units(
     }
     let eligible: Vec<bool> = funcs
         .iter()
-        .map(|f| copy_eligible(f, gc_leaf_callees, native_roots))
+        .map(|f| copy_eligible(f, gc_leaf_callees, scan_roots))
         .collect();
     let mut callees: Vec<Vec<usize>> = vec![Vec::new(); funcs.len()];
     for edge in super::unit_graph::reference_edges(funcs) {
@@ -74,7 +74,7 @@ pub(crate) fn inline_copy_units(
     units.into_iter().map(|s| s.into_iter().collect()).collect()
 }
 
-fn copy_eligible(f: &LlFunction, gc_leaf_callees: &HashSet<String>, native_roots: bool) -> bool {
+fn copy_eligible(f: &LlFunction, gc_leaf_callees: &HashSet<String>, scan_roots: bool) -> bool {
     if f.personality.is_some() || f.no_inline {
         return false;
     }
@@ -85,7 +85,7 @@ fn copy_eligible(f: &LlFunction, gc_leaf_callees: &HashSet<String>, native_roots
     if header.contains(" alwaysinline") {
         return true;
     }
-    (!native_roots || gc_leaf_callees.contains(&f.name))
+    (!scan_roots || gc_leaf_callees.contains(&f.name))
         && instruction_count(f) <= MAX_COPY_INSTRUCTIONS
 }
 

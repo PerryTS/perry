@@ -9,6 +9,7 @@ fn fixture_entry(class: Class, throws: bool) -> Entry {
         throws,
         throw_class: ThrowClass::None,
         passes: Default::default(),
+        births_native: false,
     }
 }
 const RULES: &str = include_str!("fixtures/seeds.txt");

@@ -198,10 +198,12 @@ impl<N: Engine> Players<N> {
 }
 
 /// The functions of a `perry/media` backend that only forward to its [`Players`]. The backend
-/// writes `create_player`, `destroy` and `set_now_playing`.
+/// writes `create_player`, `destroy` and `set_now_playing`. `$ensure_gc_roots` registers the
+/// backend's scanner, which calls `scan_gc_roots`: a player gets its callbacks before the program
+/// opens a window.
 #[macro_export]
 macro_rules! media_player {
-    ($players:ident) => {
+    ($players:ident, $ensure_gc_roots:path) => {
         pub fn play(handle: f64) {
             $players.with(|players| players.play(handle));
         }
@@ -243,10 +245,12 @@ macro_rules! media_player {
         }
 
         pub fn on_state_change(handle: f64, closure: f64) {
+            $ensure_gc_roots();
             $players.with(|players| players.on_state_change(handle, closure));
         }
 
         pub fn on_time_update(handle: f64, closure: f64) {
+            $ensure_gc_roots();
             $players.with(|players| players.on_time_update(handle, closure));
         }
 

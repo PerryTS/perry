@@ -430,11 +430,11 @@ fn interp_thunk_impl(
     super::interp_entry(|| invoke(closure, this.as_f64(), None, &args))
 }
 
-fn rest_values(raw_args: f64) -> Vec<f64> {
+fn rest_values(raw_args: f64) -> crate::gc::HeldValues {
     let raw_args =
         (raw_args.to_bits() & crate::value::POINTER_MASK) as *const crate::array::ArrayHeader;
     if raw_args.is_null() {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     (0..crate::array::js_array_length(raw_args))
         .map(|index| crate::array::js_array_get_f64(raw_args, index))
@@ -541,7 +541,7 @@ pub(super) fn invoke(closure: f64, this: f64, constructed: Option<f64>, args: &[
 
     if !is_arrow && fun.prologue.reads_arguments {
         let scope = crate::gc::RuntimeHandleScope::new();
-        let values: Vec<_> = arg_idxs
+        let values: crate::gc::RootedSlice<'_> = arg_idxs
             .iter()
             .map(|&idx| scope.root_nanbox_f64(root_get(idx)))
             .collect();

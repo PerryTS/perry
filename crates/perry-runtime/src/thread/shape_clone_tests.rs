@@ -64,13 +64,18 @@ fn homogeneous_message_owns_one_layout_and_keeps_cycles_through_moving_gc() {
                 cloned.get_nanbox_u64(),
                 crate::value::JSValue::pointer(array.get_raw_const_ptr::<u8>()).bits()
             );
-            let before = crate::gc::moved_objects_total();
+            let before = crate::gc::testing::collections();
+            let cloned_cell = cloned.get_nanbox_u64();
             for _ in 0..2 {
                 let _ = crate::gc::gc_collect_minor();
             }
             assert!(
-                crate::gc::moved_objects_total() > before,
-                "the witness must move live cells"
+                crate::gc::testing::collections() >= before + 2,
+                "two collections ran"
+            );
+            assert!(
+                crate::gc::testing::kept(cloned.get_nanbox_u64(), cloned_cell),
+                "the collections reached the cloned graph"
             );
             let arr = (cloned.get_nanbox_u64() & POINTER_MASK) as *const crate::array::ArrayHeader;
             let first = crate::array::js_array_get_f64(arr, 0).to_bits();
@@ -99,6 +104,7 @@ fn homogeneous_message_owns_one_layout_and_keeps_cycles_through_moving_gc() {
 
 #[test]
 fn message_parsed_arrays_keep_aliases_through_moving_gc() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     crate::gc::register_runtime_handle_root_scanner_for_tests();

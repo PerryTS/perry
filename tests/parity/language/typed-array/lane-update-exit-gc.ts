@@ -1,9 +1,10 @@
+// parity-gc: stress
 // R-LANE-UPDATE: the exit of an element update whose key is a tree of element
 // reads (`x[b[i]]++`, `--x[b[i] + 1]`), run where the receiver is not the
 // declared kind or the key is out of bounds, and where the exit's own calls
 // collect: a getter that allocates, a valueOf that allocates, a heap BigInt as
 // the old value that the postfix result must carry across the [[Set]].
-// Every line must match node, with and without PERRY_GC_FORCE_EVACUATE=1.
+// Every line must match node.
 const out: string[] = [];
 function log(...xs: unknown[]): void {
   out.push(xs.map((x) => (typeof x === "number" && Object.is(x, -0) ? "-0" : String(x))).join(" "));

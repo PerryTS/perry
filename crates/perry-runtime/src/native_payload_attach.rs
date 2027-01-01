@@ -6,7 +6,7 @@ use super::*;
 /// half of the pattern: a source-compiled subclass keeps its own class id and
 /// prototype, while its payload slot owns the same typed cell as a direct
 /// instance.
-pub fn attach_to_object<T: 'static>(
+pub fn attach_to_object<T: Payload>(
     value: f64,
     family: &'static NativePayloadFamily,
     payload: T,
@@ -26,7 +26,7 @@ pub fn attach_stream_to_object<T: StreamPayload>(
     attach_to_object_with(value, family, payload, hooked_vtable::<T>(), external_bytes)
 }
 
-pub(super) fn attach_to_object_with<T: 'static>(
+pub(super) fn attach_to_object_with<T: Payload>(
     value: f64,
     family: &'static NativePayloadFamily,
     payload: T,
@@ -46,7 +46,7 @@ pub(super) fn attach_to_object_with<T: 'static>(
     true
 }
 
-pub(super) fn attach_rooted<T: 'static>(
+pub(super) fn attach_rooted<T: Payload>(
     obj: &crate::gc::RuntimeHandle<'_>,
     family: &'static NativePayloadFamily,
     payload: Option<T>,
@@ -134,7 +134,7 @@ impl RootedPayloadCell<'_> {
 
 /// [`new_external_cell`] for an in-tree family's Rust payload (`None`: a
 /// closed cell, whose first attach establishes `T`).
-pub(super) fn new_cell<T: 'static>(
+pub(super) fn new_cell<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: Option<T>,
     vtable: &'static PayloadVTable,

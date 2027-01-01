@@ -159,16 +159,14 @@ fn born_before_enable(fulfil: bool, object_result: bool) {
     settle(unboxed(&promise), result.get_nanbox_f64(), fulfil);
 
     run_owed_collection(collections);
-    assert_ne!(
-        promise.get_nanbox_f64().to_bits(),
-        promise_before,
-        "the promise must move at the safepoint"
+    assert!(
+        crate::gc::kept_in_place(promise.get_nanbox_f64().to_bits(), promise_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     if object_result {
-        assert_ne!(
-            result.get_nanbox_f64().to_bits(),
-            result_before,
-            "the result must move at the safepoint"
+        assert!(
+            crate::gc::kept_in_place(result.get_nanbox_f64().to_bits(), result_before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
     }
     run_microtasks();
@@ -232,17 +230,20 @@ fn reject_rereads_a_moved_reason_after_the_hook() {
 
 #[test]
 fn resolve_keeps_a_promise_only_the_caller_holds_across_the_hook() {
+    crate::pheap::scan::test_force_scan();
     born_after_enable(true);
 }
 
 #[test]
 fn reject_keeps_a_promise_only_the_caller_holds_across_the_hook() {
+    crate::pheap::scan::test_force_scan();
     born_after_enable(false);
 }
 
 /// `js_promise_rejected` holds its new promise raw while the hook runs.
 #[test]
 fn rejected_returns_a_live_promise_when_the_hook_asks_for_a_full_collection() {
+    crate::pheap::scan::test_force_scan();
     let _gc = setup();
     let scope = RuntimeHandleScope::new();
     enable_hook(&scope);
@@ -287,10 +288,9 @@ fn all_element(fulfil: bool) {
     PENDING.with(|pending| pending.set(Some(Collect::Minor)));
     settle(unboxed(&element), result.get_nanbox_f64(), fulfil);
     run_owed_collection(collections);
-    assert_ne!(
-        element.get_nanbox_f64().to_bits(),
-        element_before,
-        "the element must move at the safepoint"
+    assert!(
+        crate::gc::kept_in_place(element.get_nanbox_f64().to_bits(), element_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     run_microtasks();
 
@@ -359,15 +359,13 @@ fn awaited_before_enable(fulfil: bool) {
     settle(unboxed(&promise), result.get_nanbox_f64(), fulfil);
 
     run_owed_collection(collections);
-    assert_ne!(
-        promise.get_nanbox_f64().to_bits(),
-        promise_before,
-        "the promise must move at the safepoint"
+    assert!(
+        crate::gc::kept_in_place(promise.get_nanbox_f64().to_bits(), promise_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        result.get_nanbox_f64().to_bits(),
-        result_before,
-        "the result must move at the safepoint"
+    assert!(
+        crate::gc::kept_in_place(result.get_nanbox_f64().to_bits(), result_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     unsafe {
         let live = unboxed::<Promise>(&promise);

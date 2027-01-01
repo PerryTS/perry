@@ -116,12 +116,9 @@ fn gc_bump_malloc_trigger_inner(collect_now: bool) {
             }
             GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING.with(|pending| pending.set(true));
             diag_tiny_parse_forced_collection("parse_end", in_use);
-            GC_NEXT_TRIGGER_BYTES.with(|trigger| {
-                if trigger.get() > bytes_now {
-                    trigger.set(bytes_now);
-                    GC_TRIGGER_ARMED.with(|a| a.set(true));
-                }
-            });
+            if GC_NEXT_TRIGGER_BYTES.with(TriggerInput::get) > bytes_now {
+                set_arena_trigger(bytes_now);
+            }
             if collect_now {
                 gc_check_trigger();
             }

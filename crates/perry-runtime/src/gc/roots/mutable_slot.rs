@@ -34,11 +34,6 @@ impl MutableRootSlot {
     pub(in crate::gc) unsafe fn read(self) -> u64 {
         *self.ptr
     }
-
-    #[inline]
-    pub(in crate::gc) unsafe fn write(self, bits: u64) {
-        *self.ptr = bits;
-    }
 }
 
 /// Generated native slots and globals are JSValues at rest. Legacy shadow

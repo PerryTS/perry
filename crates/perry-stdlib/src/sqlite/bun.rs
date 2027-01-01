@@ -234,7 +234,7 @@ unsafe extern "C" fn bun_sqlite_transaction_wrapper(
     let callback = perry_runtime::closure::closure_capture_ref(wrapper, 1) as *const ClosureHeader;
     let rest = js_nanbox_get_pointer(rest_value) as *const ArrayHeader;
     let arg_count = js_array_length(rest);
-    let args: Vec<f64> = (0..arg_count)
+    let args: perry_runtime::gc::HeldValues = (0..arg_count)
         .map(|index| f64_from_jsvalue(js_array_get(rest, index)))
         .collect();
     let nested = with_open_bun_connection(db_handle, |conn| !conn.is_autocommit());

@@ -65,8 +65,8 @@ fn a_store_logs_the_dropped_word_only_while_a_full_cycle_marks() {
 }
 
 /// The marking byte is process-wide: a store on a thread that marks nothing
-/// must log nothing, or its next mark starts from a word that a minor has made
-/// stale since.
+/// must log nothing, or its next mark starts from a word whose cell may be
+/// gone by then.
 #[test]
 fn a_store_logs_nothing_while_only_another_thread_marks() {
     let _guard = GcTestIsolationGuard::new();
