@@ -127,6 +127,7 @@ fn a_program_with_a_byte_cell_has_the_typed_array_family_live() {
     for (name, src) in LIVE {
         let r = reach(src);
         assert!(r.live("typedarray"), "{name}: {:#?}", r.dump_lines());
+        assert!(r.live("byte_dispatch"), "{name}: {:#?}", r.dump_lines());
     }
 }
 
@@ -135,6 +136,7 @@ fn a_program_without_a_byte_cell_can_have_the_family_never() {
     for (name, src) in NEVER {
         let r = reach(src);
         assert!(!r.live("typedarray"), "{name}: {:#?}", r.dump_lines());
+        assert!(!r.live("byte_dispatch"), "{name}: {:#?}", r.dump_lines());
     }
 }
 
@@ -234,12 +236,14 @@ fn the_text_part_covers_every_body_and_holders_close_over_their_entries() {
     let mut wrong = Vec::new();
     for (name, src) in TEXT_AND_HOLDERS {
         let r = reach(src);
+        assert_eq!(r.live("typedarray"), r.live("byte_dispatch"), "{name}");
         if !r.live("typedarray") {
             wrong.push(format!("{name}: never"));
         }
     }
     for (name, src) in TEXT_NEVER {
         let r = reach(src);
+        assert_eq!(r.live("typedarray"), r.live("byte_dispatch"), "{name}");
         if r.live("typedarray") {
             let line = r
                 .dump_lines()

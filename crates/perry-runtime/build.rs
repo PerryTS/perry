@@ -643,15 +643,23 @@ fn write_family_table(out: &Path) {
     std::fs::write(out.join("family_table.rs"), text).expect("emit family table");
 }
 
-/// The bit of the byte-cell family (typed arrays, Buffer, ArrayBuffer) in a
-/// family set (`family_never.rs`): its position in the one family table.
+/// The bits of the families whose claim the runtime checks
+/// (`family_never.rs`): their positions in the one family table. A byte cell
+/// (typed array, Buffer, ArrayBuffer) needs two of them.
 fn write_family_bits(out: &Path) {
-    let bit = perry_runtime_manifest::families::family_bit("typedarray");
-    assert!(bit != 0, "the family table names typedarray");
-    let temporal = perry_runtime_manifest::families::family_bit("temporal");
-    assert!(temporal != 0, "the family table names temporal");
+    let bit = |id: &str| {
+        let bit = perry_runtime_manifest::families::family_bit(id);
+        assert!(bit != 0, "the family table names {id}");
+        bit
+    };
     let text = format!(
-        "pub(crate) const BYTE_CELLS: u64 = {bit:#x};\npub(crate) const TEMPORAL: u64 = {temporal:#x};\n"
+        "pub(crate) const TYPED_ARRAY: u64 = {:#x};\n\
+         pub(crate) const BYTE_DISPATCH: u64 = {:#x};\n\
+         pub(crate) const BYTE_CELLS: u64 = TYPED_ARRAY | BYTE_DISPATCH;\n\
+         pub(crate) const TEMPORAL: u64 = {:#x};\n",
+        bit("typedarray"),
+        bit("byte_dispatch"),
+        bit("temporal"),
     );
     std::fs::write(out.join("family_bits.rs"), text).expect("emit family bits");
 }

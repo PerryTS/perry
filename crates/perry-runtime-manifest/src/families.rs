@@ -461,7 +461,8 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
     },
     RuntimeFamily {
         id: "typedarray",
-        requires: &[],
+        // The methods of a byte cell by name.
+        requires: &["byte_dispatch"],
         holders: BYTE_HOLDERS,
         // `process.stdin` hands its chunks to listeners as Buffers.
         members: &["process.stdin"],
@@ -1086,6 +1087,11 @@ mod tests {
             0
         );
         assert_eq!(close_requires(0), 0);
+        // Byte cells need their methods by name.
+        assert_eq!(
+            close_requires(family_bit("typedarray")),
+            family_bit("typedarray") | family_bit("byte_dispatch")
+        );
         // Interpreted source can name every member a dispatch group serves,
         // and create a byte cell.
         let interpreter = close_requires(family_bit("dyn_eval"));

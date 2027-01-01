@@ -625,6 +625,43 @@ fn every_byte_cell_is_born_behind_the_family_test() {
     );
 }
 
+/// What the group of the byte methods by name leaves empty when it is not
+/// linked: the slots that lead to a byte method, each with a `slot` line whose
+/// callers have a byte cell in hand, and the two that fill the prototype while
+/// the realm is built.
+#[test]
+fn the_byte_dispatch_group_fills_slots_only_a_byte_cell_reaches() {
+    let mut slots = BTreeSet::new();
+    each_code_line(|file, function, code| {
+        if file == "perry-runtime/src/typedarray_hook_slots.rs"
+            && function == "install_byte_dispatch"
+        {
+            let name = word(code);
+            if !name.is_empty() && name.chars().all(|c| !c.is_lowercase()) {
+                slots.insert(name.to_owned());
+            }
+        }
+    });
+    let rules = crate::rules::load_rules(RULES).unwrap();
+    let (reviewed, realm): (BTreeSet<_>, BTreeSet<_>) = slots.into_iter().partition(|slot| {
+        let name = format!("perry_runtime::typedarray_hook_slots::{slot}");
+        (rules.iter())
+            .flat_map(|cut| &cut.callers)
+            .any(|line| line.kind == "slot" && line.matches(&name))
+    });
+    let set =
+        |names: &[&str]| -> BTreeSet<String> { names.iter().map(|n| n.to_string()).collect() };
+    assert_eq!(
+        reviewed,
+        set(&["BUFFER_DISPATCH", "UINT8_CODEC", "UINT8_DISPATCH"])
+    );
+    assert_eq!(
+        realm,
+        set(&["TYPED_ARRAY_PROTO", "TYPED_ARRAY_PROTO_FILL"]),
+        "who reads a new slot, and is a byte cell in hand there?"
+    );
+}
+
 /// The message reader is cut where it rebuilds a byte cell, because a message
 /// holds a byte form only when the writer read it from a byte cell. So only
 /// the writer's byte-cell arms may make those forms: a new maker (a decoder

@@ -107,9 +107,9 @@
     }
   },
   "crates/perry-runtime/src/wpfacts_check/family.rs::SITE": {
-    "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This private check-build counter (family.rs has no test module) is asserted by no test; the hit is a test-local `static SITE: RuntimeStoreSite` in object/field_get_set/runtime_store_site.rs. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
+    "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This private check-build counter (family.rs has no test module) is asserted by no test; the hit is a test-local `static SITE: RuntimeStoreSite` in object/field_get_set/runtime_store_site.rs. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2027-01-01: byte_cell_born reports a birth to two families, typedarray and byte_dispatch. SITE, its one writer and its one reader are unchanged, and the file still has no test module.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/family.rs": "faf38c9b57d4c7387f6715c8470eac6fcb4007e49f22e22da267d6b74d489240"
+      "crates/perry-runtime/src/wpfacts_check/family.rs": "6ea54509757cdc1f2b7b9e90b117e0a804d85c9c0d76bac3fced78e4ce0055a5"
     }
   },
   "crates/perry-runtime/src/wpfacts_check/life_measure.rs::K": {
