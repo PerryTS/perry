@@ -30,6 +30,25 @@ with `respondWithFD()` for one that is open. It reads the file as fast as the cl
 
 Own authorities, client certificates and algorithms are in [TLS and certificates](tls.md).
 
+## Blocked addresses
+
+A `net.BlockList` holds addresses, ranges and subnets. Servers of `net`, `tls`, `https` and `http2` take
+one as `blockList` and close a connection from an address that it holds. `net.connect`, `new net.Socket`,
+`http` requests and their `Agent`, and `http2.connect` to an `http:` address take it too: they dial no such
+address, and fail with `ERR_IP_BLOCKED`. A rule that you add later counts for the next connection.
+
+```typescript,no-test
+import net from "node:net";
+
+const blockList = new net.BlockList();
+blockList.addSubnet("10.0.0.0", 8);
+net.createServer({ blockList }, (socket) => socket.end("hello")).listen(8080);
+```
+
+A rule for an IPv4 address also holds for its IPv6 form, `::ffff:10.0.0.1`. For UDP,
+`dgram.createSocket` takes `receiveBlockList` and `sendBlockList`. As in Node.js, `http.createServer`,
+`tls.connect` and `https` requests do not read the option.
+
 ## WebSocket
 
 The global `WebSocket` is a client, as in browsers and Node.js:
@@ -96,6 +115,9 @@ Fastify:
   at that size, or at 100 full stream windows where that is more.
 - A session of an `http2` server or client holds at most 1000 acknowledgements of PING and SETTINGS
   that wait to be sent, as in Node.js: one more ends it with `ERR_HTTP2_ERROR`, `errno` -904.
+- `maxSessionInvalidFrames` of an `http2` server, 1000 by default, counts the requests above
+  `maxConcurrentStreams`. A request with an invalid header ends its session at once, where Node.js
+  counts it too.
 - `emit('connection', socket)` of an `http2` server serves a `net.Socket` that the program accepted
   itself, also after `unshift()` put its first bytes back. A TLS socket, another `Duplex` and a server
   of `createSecureServer` are not served: the call returns `false` when no listener of the program

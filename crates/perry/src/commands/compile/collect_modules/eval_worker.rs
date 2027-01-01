@@ -83,5 +83,10 @@ mod tests {
         let other =
             materialize_eval_worker_source("console.log('x');\n").expect("materialize other");
         assert_ne!(p1, other);
+        // The folder is shared with the compiles of this machine: only an empty one goes.
+        for path in [&p1, &other] {
+            std::fs::remove_file(path).expect("remove the worker file");
+        }
+        let _ = std::fs::remove_dir(std::path::Path::new(&p1).parent().unwrap());
     }
 }

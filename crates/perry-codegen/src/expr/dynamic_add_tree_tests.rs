@@ -80,6 +80,7 @@ fn result(expr: Expr) -> Stmt {
 
 #[test]
 fn three_leaf_dynamic_add_tree_uses_one_shared_guard() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let mut body = dynamic_locals();
     body.push(result(add(
         Expr::LocalGet(A),
@@ -107,6 +108,7 @@ fn three_leaf_dynamic_add_tree_uses_one_shared_guard() {
 
 #[test]
 fn two_leaf_dynamic_add_takes_the_guard_too() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     // A single dynamic add gets the guard diamond because the guard does more than move the
     // helper behind a branch: the hot arm becomes an inline `fadd`, and the operands stop going
     // through `lower_rooted_dynamic_binary`, which roots them. Measured on
@@ -136,6 +138,7 @@ fn two_leaf_dynamic_add_takes_the_guard_too() {
 
 #[test]
 fn dynamic_arithmetic_results_are_guarded_before_add() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     // #9143: for-of element bindings can be `Any` even when their runtime
     // values are BigInts. The nested arithmetic helpers preserve BigInt, so
     // their boxed results must not feed an unconditional native `fadd`.
@@ -427,6 +430,7 @@ fn left_chain_declines_when_a_late_leaf_is_a_mapped_arguments_parameter() {
 
 #[test]
 fn left_chain_over_top_level_slots_keeps_the_fold() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     // Top-level `let a, b, c; a + b + c` with NO function referencing them.
     // perry mints a module global only for a binding some function or closure
     // references, so these stay slots in `main`: only `main` can write `c`,
@@ -447,6 +451,7 @@ fn left_chain_over_top_level_slots_keeps_the_fold() {
 
 #[test]
 fn left_chain_declines_when_a_late_leaf_is_a_module_global() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     // Top-level `let a, b, c; function bump() { c = 100 } a + b + c`. `bump`
     // assigns the module global `c` without capturing it, so capture analysis
     // says nothing about it, and `a`'s valueOf can call `bump`.

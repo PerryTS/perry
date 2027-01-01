@@ -52,7 +52,6 @@ pub(super) fn lower_trusted_plain_array_index_get(
 /// an own data element (the dense prefix) or test the raw hole before Get's
 /// prototype-sensitive fallback.
 fn lower_trusted_array_slot(ctx: &mut FnCtx<'_>, array_handle: &str, idx_i32: &str) -> String {
-    crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_READ_OTHER_TIER);
     let blk = ctx.block();
     let idx_i64 = blk.zext(I32, idx_i32, I64);
     let byte_offset = blk.shl(I64, &idx_i64, "3");
@@ -68,7 +67,6 @@ fn lower_trusted_numeric_array_index_get(
     idx_i32: &str,
     coerce_numeric_fallback: bool,
 ) -> String {
-    crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_READ_OTHER_TIER);
     let blk = ctx.block();
     let idx_i64 = blk.zext(I32, idx_i32, I64);
     let byte_offset = blk.shl(I64, &idx_i64, "3");
@@ -138,7 +136,6 @@ pub(super) fn lower_region_validated_array_index_get(
         .cond_br(&access.valid_i1, &fast_label, &fallback_label);
 
     ctx.current_block = fast_idx;
-    crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_READ_OTHER_TIER);
     let array_handle = ctx.block().load(I64, &access.base_handle_slot);
     let fast_value = if require_numeric_layout {
         lower_trusted_numeric_array_index_get(ctx, &array_handle, idx_i32, coerce_numeric_fallback)
@@ -682,8 +679,6 @@ fn lower_guarded_array_index_get_with_index(
 
     // Carry the existing guard's absence proof to the shared operation. No
     // receiver/key classification or own-slot read is repeated for that arm.
-    let census_hole_idx = (!require_numeric_layout && crate::expr::store_census::enabled())
-        .then(|| ctx.new_block(&format!("{}.census.hole", block_prefix)));
     // Materialize cold arguments only after a failed guard. The existing
     // empty tied-register asm has no machine instruction; its sideeffect
     // marker prevents CFG/phi lowering from pulling these moves onto hits.
@@ -707,7 +702,6 @@ fn lower_guarded_array_index_get_with_index(
     ctx.current_block = fallback_idx;
     let cold_mode = ctx.block().phi(I64, &cold_inputs);
     emit_negative_exit(ctx, idx_i32, negative_exit);
-    crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_READ_FALLBACK);
     let idx_box = unsigned_index
         .map(str::to_owned)
         .unwrap_or_else(|| ctx.block().index_key_double(idx_i32));
@@ -763,7 +757,6 @@ fn lower_guarded_array_index_get_with_index(
     }
 
     ctx.current_block = fast_idx;
-    crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_READ_FAST);
     let blk = ctx.block();
     // Reuse the canonical backing geometry, including shifted/named arrays.
     let addr = blk.array_element_addr_with_capacity(&handle, &capacity, idx_i32);
@@ -778,16 +771,7 @@ fn lower_guarded_array_index_get_with_index(
         blk.cond_br(&is_number, &merge_label, &exotic_label);
     } else {
         let hole = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_HOLE_I64);
-        if crate::expr::store_census::enabled() {
-            let hole_idx = census_hole_idx.expect("hole census predecessor");
-            let hole_label = ctx.block_label(hole_idx);
-            ctx.block().cond_br(&hole, &hole_label, &merge_label);
-            ctx.current_block = hole_idx;
-            crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_READ_HOLE);
-            ctx.block().br(&absence_label);
-        } else {
-            ctx.block().cond_br(&hole, &absence_label, &merge_label);
-        }
+        ctx.block().cond_br(&hole, &absence_label, &merge_label);
     }
     if require_numeric_layout {
         let fast = LoweredValue {
@@ -843,7 +827,6 @@ fn lower_guarded_array_index_get_with_index(
     ];
     if let Some(hit_idx) = prefix_hit {
         ctx.current_block = hit_idx;
-        crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_READ_PREFIX);
         let blk = ctx.block();
         let bits = emit_prefix_element_bits(blk, &handle, idx_i32);
         let hit_val = blk.bitcast_i64_to_double(&bits);
@@ -1070,7 +1053,6 @@ pub(super) fn emit_read_cold(
     coerce: bool,
     receiver_slot: Option<&str>,
 ) -> String {
-    crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_READ_COLD);
     // Low bit carries coercion for either a small operation code or the
     // already-admitted, aligned array pointer. Pointer controls reuse the
     // canonical split's nonnegative check and the existing receiver guard.

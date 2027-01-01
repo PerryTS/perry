@@ -136,6 +136,7 @@ pub mod well_known;
 pub(crate) mod widget_build;
 use android_target::{android_target, is_android_target};
 use app_metadata::rust_target_triple;
+pub(crate) use object_staging::remove_current as remove_staged_objects;
 // apple_info_plist helpers used through bundle_ios (no direct uses in
 // compile.rs anymore now that the iOS bundle code moved out).
 pub(crate) use audit_manifest::allowlist_matches;

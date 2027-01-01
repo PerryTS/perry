@@ -16,6 +16,7 @@ fn write_only_sites_hold_no_stream() {
         "function f(s: string) { process.stdout.write(s); } f('x');",
         "console.log(process.platform, process.pid);",
         "console.log(globalThis.process.platform);",
+        "import { createRequire } from 'node:module'; createRequire('/a')('fs');",
     ] {
         assert!(!reaches(source), "{source}");
     }
@@ -37,6 +38,9 @@ fn value_uses_hold_a_stream() {
         "const c: any = console; c._stderr.write('x');",
         "const key = '_stdout'; const c: any = console; c[key].write('x');",
         "function f(k: string) { return (console as any)[k]; } f('_stderr');",
+        "import { createRequire } from 'node:module'; createRequire('/a')('process');",
+        "import { createRequire } from 'node:module'; const r = createRequire('/a'); r('node:process');",
+        "const load = (import.meta as any).require; load('process').stderr;",
     ] {
         assert!(reaches(source), "{source}");
     }

@@ -397,7 +397,6 @@ row: the test that reads one says what it does.
 | `PERRY_DEFINITE_INIT_TRACE` | `1` | Prints which variables are always set before they are read. |
 | `PERRY_TYPED_LOCALS_TRACE` | `1` | Prints which variables are always strings or numbers. |
 | `PERRY_STORE_ARM_DIAG` | `1` | Prints how each array write is compiled. |
-| `PERRY_STORE_CENSUS` | `1` | Makes the program count its writes by kind; set it when you compile. |
 | `PERRY_RECV_ROUTE_COUNT` | `1` | Makes the program count how it checks receivers; set it when you compile. |
 | `PERRY_LIFE_CENSUS` | file | Writes where each object is created and whether it leaves its function. |
 | `PERRY_LIFE_MEASURE` | `1` | Makes the program measure how long objects live; set it when you compile. |

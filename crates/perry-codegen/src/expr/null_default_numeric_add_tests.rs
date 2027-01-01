@@ -43,6 +43,7 @@ fn increment(expr: Expr) -> Expr {
 
 #[test]
 fn null_defaulted_dynamic_increment_has_guarded_numeric_fast_path() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let ir = ir_for(
         "null_defaulted_dynamic_increment",
         vec![

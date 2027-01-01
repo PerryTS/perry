@@ -58,17 +58,17 @@ pub(crate) use listeners::{
 // `crate::dgram_reactor`).
 pub(crate) use net::{
     SendTarget, bind_socket, build_address_info, build_rinfo, complete_send, deterministic,
-    dgram_emit_message, emit_error_deferred, emit_socket_error, ensure_bound, finish_send,
+    dgram_emit_message, emit_error_deferred, emit_socket_error, ensure_bound, finish_send, is_udp6,
     live_udp, lookup_bound_socket, make_buffer, message_bytes, parse_multicast_v4,
     parse_multicast_v6, reactor_id, real_bind, real_send_bytes, ref_impl, remove_bound_socket,
-    socket_error_value, with_udp,
+    with_udp,
 };
 
 // Socket operation implementations (used by thunks + FFI siblings).
 pub(crate) use ops::{
-    address_impl, bind_impl, close_impl, connect_impl, create_socket_impl, disconnect_impl,
-    get_buffer_size_impl, membership_impl, remote_address_impl, send_impl, sendto_impl,
-    set_broadcast_impl, set_buffer_size_impl, set_multicast_interface_impl,
+    address_impl, bind_impl, blocked, blocked_error, close_impl, connect_impl, create_socket_impl,
+    disconnect_impl, get_buffer_size_impl, membership_impl, remote_address_impl, send_impl,
+    sendto_impl, set_broadcast_impl, set_buffer_size_impl, set_multicast_interface_impl,
     set_multicast_loopback_impl, set_multicast_ttl_impl, set_ttl_impl, source_membership_impl,
 };
 
@@ -102,6 +102,7 @@ pub(crate) const KEY_REUSE_ADDR: Slot = Slot::ReuseAddr;
 pub(crate) const KEY_IPV6_ONLY: Slot = Slot::Ipv6Only;
 pub(crate) const KEY_LOOKUP: Slot = Slot::Lookup;
 pub(crate) const KEY_SEND_BLOCK_LIST: Slot = Slot::SendBlockList;
+pub(crate) const KEY_RECEIVE_BLOCK_LIST: Slot = Slot::ReceiveBlockList;
 pub(crate) const KEY_BIND_ATTEMPTED: Slot = Slot::BindAttempted;
 pub(crate) const KEY_ABORT_SIGNAL: Slot = Slot::AbortSignal;
 pub(crate) const KEY_ABORT_LISTENER: Slot = Slot::AbortListener;
@@ -411,15 +412,6 @@ pub(crate) fn get_prop(value: f64, name: &str) -> Option<f64> {
     } else {
         Some(value)
     }
-}
-
-pub(crate) fn dynamic_prop(value: f64, name: &[u8]) -> Option<f64> {
-    // `js_get_property` may invoke user code and allocate. Callers that reuse
-    // the receiver or result across another runtime call must keep them in
-    // `RuntimeHandleScope` roots and read the refreshed values from the handles.
-    let result =
-        unsafe { crate::value::js_get_property(value, name.as_ptr() as i64, name.len() as i64) };
-    (result.to_bits() != TAG_UNDEFINED).then_some(result)
 }
 
 pub(crate) fn string_to_rust(value: f64) -> Option<String> {

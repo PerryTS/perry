@@ -2,9 +2,7 @@
 // 1000 key-adds converges on one shape. The key-add of `v` is learned from a
 // Number, then a string arrives; after it, Number key-adds must be born into
 // the `Any` shape (the F64 sibling is deprecated), so the objects all share
-// one shape and a later store site stays monomorphic. Run with
-// PERRY_STORE_CENSUS=1 (compile + run): the key-add and store misses stay
-// near the number of generalizations, not near the number of objects.
+// one shape and a later store site stays monomorphic.
 declare function gc(): void;
 function fresh(): any {
   return {};

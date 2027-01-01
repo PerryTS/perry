@@ -24,7 +24,11 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
 }
 
 /// The marks in the code of `read(array, count) { body }`.
-fn marks(mut body: Vec<Stmt>) -> usize {
+fn marks(body: Vec<Stmt>) -> usize {
+    code(body).matches(MARK).count()
+}
+
+fn code(mut body: Vec<Stmt>) -> String {
     body.push(Stmt::Return(Some(Expr::Undefined), 0));
     let mut module = Module::new("walk_end");
     module.functions.push(Function {
@@ -53,8 +57,7 @@ fn marks(mut body: Vec<Stmt>) -> usize {
         target: Some("x86_64-unknown-linux-gnu".into()),
         ..Default::default()
     };
-    let ir = String::from_utf8(compile_module(&module, options).unwrap()).unwrap();
-    ir.matches(MARK).count()
+    String::from_utf8(compile_module(&module, options).unwrap()).unwrap()
 }
 
 fn get(id: u32) -> Box<Expr> {
@@ -205,4 +208,51 @@ fn a_pattern_in_a_loop_is_marked_behind_the_loop() {
     let shared = marks(vec![counted(COUNT, two())]);
     assert!(shared > 0);
     assert!(shared < marks(two()));
+}
+
+/// `JSON.parse` begins with a collection: the last call-like instruction in
+/// front of it is a mark, in every form of the call and inside a `try` too.
+#[test]
+fn a_json_parse_has_a_mark_in_front_of_it() {
+    let rows = |fields: Vec<(String, perry_hir::types::PropertyInfo)>| {
+        Type::Array(Box::new(Type::Object(perry_hir::types::ObjectType {
+            properties: fields.into_iter().collect(),
+            ..Default::default()
+        })))
+    };
+    let field = perry_hir::types::PropertyInfo {
+        ty: Type::Number,
+        optional: false,
+        readonly: false,
+    };
+    let typed = |ty| Expr::JsonParseTyped {
+        text: get(ARRAY),
+        ty,
+        ordered_keys: Some(vec!["id".into()]),
+    };
+    for (parse, entry) in [
+        (Expr::JsonParse(get(ARRAY)), "@js_json_parse("),
+        (typed(Type::Any), "@js_json_parse("),
+        (
+            typed(rows(vec![("id".into(), field)])),
+            "@js_json_parse_typed_array(",
+        ),
+    ] {
+        let step = counted(COUNT, vec![bind(40, Type::Any, false, parse)]);
+        for body in [vec![step.clone()], vec![guarded(vec![step], "e")]] {
+            let ir = code(body);
+            let calls: Vec<_> = ir
+                .lines()
+                .filter(|l| l.contains(" call ") || l.contains(" invoke "))
+                .collect();
+            let at: Vec<_> = (0..calls.len())
+                .filter(|&i| calls[i].contains(entry))
+                .collect();
+            assert!(!at.is_empty(), "{entry}: {ir}");
+            assert!(
+                at.iter().all(|&i| calls[i - 1].contains(MARK)),
+                "{entry}: {ir}"
+            );
+        }
+    }
 }

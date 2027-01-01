@@ -263,6 +263,7 @@ fn no_call_location_without_debug_symbols() {
 /// the receiver's own shape is the authority (an accessor included).
 #[test]
 fn generic_property_get_hit_path_is_shape_id_only() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let ir = emit(false, None);
     let blocks = tower_blocks(&ir);
     let (_, ok) = tower_block(&blocks, "pget.recv_ok");
@@ -507,6 +508,7 @@ fn tower_cond_br(body: &[String]) -> (String, String, String) {
 /// whole of the first stage.)
 #[test]
 fn generic_property_get_tries_ways_before_calling_the_miss_handler() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let ir = emit(false, None);
     let blocks = tower_blocks(&ir);
     let (probe_label, probe_block) = front_call_block(&blocks);
@@ -549,6 +551,7 @@ fn generic_property_get_tries_ways_before_calling_the_miss_handler() {
 /// comparison, and the probe itself holds no per-site state.
 #[test]
 fn generic_refusal_keeps_boxed_receiver_and_reloads_key_on_the_join() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let ir = emit(false, None);
     let blocks = tower_blocks(&ir);
     let (_, slow) = tower_block(&blocks, "pget.slow");
@@ -594,6 +597,7 @@ fn generic_refusal_keeps_boxed_receiver_and_reloads_key_on_the_join() {
 /// its own block.
 #[test]
 fn a_spill_entry_is_served_by_the_leaf_front_before_the_slow_call() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     use crate::expr::property_get::generic_dispatch::PACKED_SPILL_FLIP;
     let ir = emit(false, None);
     let blocks = tower_blocks(&ir);
@@ -830,6 +834,7 @@ fn the_length_tier_probes_the_elements_store_before_the_shape_ic() {
 /// Mach-O has no call-free thread-local model there (`agent_ptr.rs`).
 #[test]
 fn the_front_reads_its_directory_without_a_call_where_the_target_allows() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     for (target, inline_form) in [
         (
             "x86_64-unknown-linux-gnu",
@@ -885,6 +890,7 @@ fn the_front_reads_its_directory_without_a_call_where_the_target_allows() {
 /// regression measured in `.text` that nothing else in the suite reports.
 #[test]
 fn the_generic_tower_is_one_leaf_call_one_exit_and_a_bounded_number_of_blocks() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let ir = emit(false, None);
     let func = ir
         .split("\ndefine ")
@@ -968,6 +974,7 @@ fn the_generic_tower_is_one_leaf_call_one_exit_and_a_bounded_number_of_blocks() 
 /// the boxed receiver, key and feedback-site ID; the merge uses its answer.
 #[test]
 fn the_generic_shared_read_receives_boxed_receiver_key_and_feedback() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let ir = emit(false, None);
     let blocks = tower_blocks(&ir);
     let slow_callers: Vec<(&str, &String)> = blocks
@@ -1103,6 +1110,7 @@ fn typeof_of_a_member_read_classifies_the_value_the_read_gives() {
 /// arguments and calls the value: never by name after them.
 #[test]
 fn a_written_native_member_is_read_once_before_the_arguments() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let ir_of = |object: Expr, property: &str, arg: Expr| {
         let mut module = Module::new("written_native_member.ts");
         module.init = vec![Stmt::Return(

@@ -68,6 +68,7 @@ fn compile(dir: &Path) -> (PathBuf, String) {
         .arg("--no-cache")
         .env("PERRY_NO_AUTO_OPTIMIZE", "1")
         .env("PERRY_LLVM_KEEP_IR", "1")
+        .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, dir)))
         .env("PERRY_RUNTIME_DIR", runtime_archive::runtime_dir());
     remove_gc_env_overrides(&mut command);
     let compiled = command.output().expect("compile fixture");

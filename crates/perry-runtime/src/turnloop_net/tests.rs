@@ -535,6 +535,57 @@ fn a_hostname_connect_resolves_and_falls_through_to_a_reachable_family() {
     pump_until(|e| e.iter().filter(|e| e.kind == NET_CLOSED).count() == 2);
 }
 
+extern "C" fn refusing_sink(completion: *const NetCompletion) {
+    test_sink(completion);
+    // SAFETY: as in `test_sink`.
+    if unsafe { (*completion).kind } == super::NET_ATTEMPT {
+        super::sink::refuse_attempt();
+    }
+}
+
+/// A sink that refuses each address of a name leaves nothing to dial.
+#[test]
+fn a_refused_address_is_never_connected() {
+    const REFUSES: u8 = 5;
+    let _fixture = Fixture::start();
+    assert!(super::register_sink(REFUSES, refusing_sink, test_alloc_id));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let client = 6;
+    super::tcp_connect_host(client, REFUSES, "localhost", port, false)
+        .expect("submit resolve+connect");
+    assert!(
+        pump_until(|e| e.iter().any(|e| e.kind == NET_ERROR && e.id == client)),
+        "{:?}",
+        events()
+    );
+    assert!(count(super::NET_ATTEMPT, client) > 0, "{:?}", events());
+    assert_eq!(count(NET_CONNECT, client), 0, "{:?}", events());
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert_eq!(super::live_handles(), 0);
+}
+
+extern "C" fn nesting_sink(_: *const NetCompletion) {
+    super::sink::refuse_attempt();
+    let other = "127.0.0.1:1".parse().unwrap();
+    assert!(super::sink::attempt_allowed(SUBSYSTEM, 8, other, false));
+}
+
+/// An attempt that starts while a sink answers does not change that answer.
+#[test]
+fn a_nested_attempt_keeps_the_refusal_of_the_outer_one() {
+    const NESTS: u8 = 6;
+    let _fixture = Fixture::start();
+    assert!(super::register_sink(NESTS, nesting_sink, test_alloc_id));
+    let address = "127.0.0.1:1".parse().unwrap();
+    assert!(!super::sink::attempt_allowed(NESTS, 7, address, false));
+    assert!(super::sink::attempt_allowed(SUBSYSTEM, 7, address, false));
+}
+
 /// A close while the name resolves abandons the connect: the answer that
 /// arrives later must neither open a connection nor reach the binding.
 #[test]

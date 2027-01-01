@@ -235,7 +235,7 @@ fn any_call_result_invalid_string_arity_uses_generic_dispatch() {
 
     assert!(
         (ir.contains("call double @js_typed_feedback_native_call_method_by_id")
-            || ir.contains("call double @js_method_call_slow")),
+            || ir.contains("call double @js_method_call_split")),
         "the call must use generic runtime method dispatch:\n{ir}"
     );
     assert!(

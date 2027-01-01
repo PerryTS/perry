@@ -46,6 +46,7 @@ fn compile(dir: &Path, source: &str) -> (PathBuf, String) {
         .arg(&output)
         .env("PERRY_NO_CACHE", "1")
         .env("PERRY_LLVM_KEEP_IR", "1")
+        .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, dir)))
         .output()
         .expect("run perry compile");
     assert!(

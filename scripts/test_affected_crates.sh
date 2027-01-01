@@ -62,6 +62,9 @@ run() {
   "$DRY_RUN" || "$@"
 }
 
+# A failed test aborts, so it deletes nothing itself.
+source "$ROOT/scripts/build/test_temp_dir.sh"
+
 if printf '%s\n' "$scope" | grep -qx 'perry-runtime'; then
   run cargo test --lib -p perry-runtime
 fi

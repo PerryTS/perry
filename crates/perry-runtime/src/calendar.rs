@@ -26,7 +26,68 @@ pub(crate) fn timestamp_to_local_components(secs: i64) -> (i32, u32, u32, u32, u
         let (y, m, d, h, mi, s) = timestamp_to_components(local);
         return (y, m, d, h, mi, s, offset);
     }
-    timestamp_to_local_components_platform(secs)
+    let Some(offset) = kept_offset(secs) else {
+        return timestamp_to_local_components_platform(secs);
+    };
+    let (y, m, d, h, mi, s) = timestamp_to_components(secs.saturating_add(offset));
+    (y, m, d, h, mi, s, offset)
+}
+
+/// 2^19 seconds are six days: no zone changes its offset and changes it back
+/// within them, so equal offsets at both ends hold in between.
+const ZONE_BLOCK_BITS: u32 = 19;
+const ZONE_BLOCKS: usize = 128;
+
+/// The offsets that the platform gave, by block of time.
+struct ZoneOffsets {
+    /// The environment's generation the offsets were read under.
+    generation: u64,
+    /// The block and its one offset, `None` where the offset changes in it.
+    blocks: Vec<Option<(i64, Option<i64>)>>,
+}
+
+/// The seconds from UTC to local time at the instant `secs`, without a call to
+/// libc, which reads `TZ` and takes a lock each time. `None` near a change of
+/// the offset, and where a write to the environment may go unnoticed.
+fn kept_offset(secs: i64) -> Option<i64> {
+    crate::effect!(host_read, tz);
+    crate::perry_thread_local! {
+        static OFFSETS: std::cell::RefCell<ZoneOffsets> = const {
+            std::cell::RefCell::new(ZoneOffsets { generation: 0, blocks: Vec::new() })
+        };
+    }
+    if cfg!(target_os = "wasi") || crate::process::environment_may_change_unseen() {
+        return None;
+    }
+    // Before the read: a write that overtakes it leaves an old number behind.
+    let generation = crate::process::environment_generation();
+    let block = secs >> ZONE_BLOCK_BITS;
+    OFFSETS.with(|offsets| {
+        let mut offsets = offsets.borrow_mut();
+        if offsets.generation != generation {
+            offsets.blocks.clear();
+            offsets.blocks.resize(ZONE_BLOCKS, None);
+            offsets.generation = generation;
+        }
+        let kept = &mut offsets.blocks[block as usize % ZONE_BLOCKS];
+        match *kept {
+            Some((of, offset)) if of == block => offset,
+            _ => {
+                let offset = block_offset(block);
+                *kept = Some((block, offset));
+                offset
+            }
+        }
+    })
+}
+
+#[cold]
+#[inline(never)]
+fn block_offset(block: i64) -> Option<i64> {
+    let first = block << ZONE_BLOCK_BITS;
+    let last = first | ((1 << ZONE_BLOCK_BITS) - 1);
+    let offset = timestamp_to_local_components_platform(first).6;
+    (timestamp_to_local_components_platform(last).6 == offset).then_some(offset)
 }
 
 /// Interpret a local wall clock with the former offset at BOTH a DST gap and
@@ -55,7 +116,9 @@ pub(crate) fn local_wall_clock_to_utc(local_ms: f64) -> f64 {
 /// The platform's libc only converts instants, so try the offsets in force a
 /// day either side of the wall clock and keep the one that maps back onto it.
 fn platform_wall_clock_offset(local_secs: i64) -> i64 {
-    let offset_at = |secs: i64| timestamp_to_local_components_platform(secs).6;
+    let offset_at = |secs: i64| {
+        kept_offset(secs).unwrap_or_else(|| timestamp_to_local_components_platform(secs).6)
+    };
     let mut day_before = local_secs.saturating_sub(86_400);
     // The UCRT refuses instants before 1970 and would report UTC for them.
     if cfg!(windows) && local_secs >= 0 {
@@ -77,7 +140,9 @@ fn platform_wall_clock_offset(local_secs: i64) -> i64 {
 /// tz_offset_seconds is the number of seconds that need to be added to the
 /// UTC timestamp to get the local-time representation (i.e. local - UTC).
 #[cfg(unix)]
-fn timestamp_to_local_components_platform(secs: i64) -> (i32, u32, u32, u32, u32, u32, i64) {
+pub(crate) fn timestamp_to_local_components_platform(
+    secs: i64,
+) -> (i32, u32, u32, u32, u32, u32, i64) {
     crate::effect!(host_read, tz);
     unsafe {
         let t: libc::time_t = secs as libc::time_t;
@@ -110,7 +175,9 @@ fn page_zone_offset(secs: i64, local: bool) -> Option<i64> {
 /// WASI (#11377) has no time-zone database (wasi-libc's `localtime` is UTC),
 /// so local time is UTC with a zero offset outside a browser.
 #[cfg(target_os = "wasi")]
-fn timestamp_to_local_components_platform(secs: i64) -> (i32, u32, u32, u32, u32, u32, i64) {
+pub(crate) fn timestamp_to_local_components_platform(
+    secs: i64,
+) -> (i32, u32, u32, u32, u32, u32, i64) {
     crate::effect!(host_read, tz);
     let offset = page_zone_offset(secs, false).unwrap_or(0);
     let (y, m, d, h, mi, s) = timestamp_to_components(secs.saturating_add(offset));
@@ -118,7 +185,9 @@ fn timestamp_to_local_components_platform(secs: i64) -> (i32, u32, u32, u32, u32
 }
 
 #[cfg(windows)]
-fn timestamp_to_local_components_platform(secs: i64) -> (i32, u32, u32, u32, u32, u32, i64) {
+pub(crate) fn timestamp_to_local_components_platform(
+    secs: i64,
+) -> (i32, u32, u32, u32, u32, u32, i64) {
     crate::effect!(host_read, tz);
     unsafe {
         let t: libc::time_t = secs as libc::time_t;

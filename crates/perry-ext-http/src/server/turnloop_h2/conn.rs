@@ -77,6 +77,7 @@ use crate::server::http2_session_settings::Http2SettingsState;
 use super::budget::{PeerBudget, WaitingAcks};
 use super::stream::{self, H2Stream};
 use super::target::Target;
+use super::window;
 
 /// Node's `settingsTimeout`: how long a peer has to acknowledge our SETTINGS.
 const SETTINGS_TIMEOUT_MS: u64 = 10_000;
@@ -241,6 +242,9 @@ pub(crate) struct H2Conn {
     pub(crate) alpn: Option<Vec<u8>>,
     pub(crate) peer_address: String,
     pub(crate) peer_port: u16,
+    /// What the session's `blockList` said of the first address it was asked
+    /// about: `Err` has the address that it refused.
+    pub(crate) first_address: Option<Result<(), String>>,
     pub(crate) timer: Timer,
     pub(crate) draining: bool,
     pub(crate) closing: bool,
@@ -299,6 +303,7 @@ pub(crate) struct H2Conn {
     /// What the peer of a server may still take.
     pub(crate) budget: PeerBudget,
     pub(crate) acks: WaitingAcks,
+    pub(super) window: window::Window,
     /// The peer broke a limit that the core does not enforce: the pump stops
     /// here, and the connection ends with this error.
     pub(crate) broken: Option<Broken>,
@@ -440,6 +445,13 @@ pub(crate) fn intercept(c: &tl::NetCompletion) -> bool {
     }
     match c.kind {
         tl::NET_CONNECT => on_connect(c.id),
+        tl::NET_ATTEMPT if c.user == tl::NET_ATTEMPT_START => {
+            // SAFETY: as for the data.
+            let address = String::from_utf8_lossy(unsafe { c.bytes() }).into_owned();
+            if address_refused(c.id, &address) {
+                tl::refuse_attempt();
+            }
+        }
         // SAFETY: valid for the duration of this sink call.
         tl::NET_DATA => on_data(c.id, unsafe { c.bytes() }),
         tl::NET_EOF => on_eof(c.id),
@@ -661,6 +673,7 @@ pub(crate) fn connect_client(
         // connect's error reports it.
         peer_address: host.to_string(),
         peer_port: port,
+        first_address: None,
         // Node's `maxSessionMemory` default, in bytes.
         timer: Timer::None,
         draining: false,
@@ -690,16 +703,86 @@ pub(crate) fn connect_client(
         pending_controls: Vec::new(),
         budget: PeerBudget::default(),
         acks: Default::default(),
+        window: Default::default(),
         broken: None,
         file_reads: Default::default(),
     });
     // Node sets TCP_NODELAY on an HTTP/2 client socket.
-    if tl::tcp_connect(id, super::SUBSYSTEM, host, port, true).is_err() {
+    if block_list(session_handle).is_some() {
+        // A rule that the program adds right after the connect counts too.
+        let tick = perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(dial_tick, 0; with_flags(perry_ffi::FN_BUILTIN)),
+            1,
+        );
+        // SAFETY: the closure was made just now with room for one capture.
+        unsafe {
+            perry_ffi::set_closure_capture_f64(tick, 0, id as f64);
+            js_queue_next_tick(tick as i64);
+        }
+    } else if tl::tcp_connect(id, super::SUBSYSTEM, host, port, true).is_err() {
         forget(id);
         perry_ffi::free_handle_id(id);
         return None;
     }
     Some(id)
+}
+
+unsafe extern "C" {
+    fn js_queue_next_tick(callback: i64);
+}
+
+fn block_list(session: i64) -> Option<f64> {
+    use crate::server::http2_server::Http2SessionHandle;
+    perry_ffi::get_handle::<Http2SessionHandle>(session)
+        .map(|session| session.block_list)
+        .filter(|list| !perry_ffi::JsValue::from_bits(list.to_bits()).is_undefined())
+}
+
+/// Whether the client session's `blockList` refuses an address of its connect.
+fn address_refused(id: i64, address: &str) -> bool {
+    let Some(list) = peek(id, |conn| conn.session_handle).and_then(block_list) else {
+        return false;
+    };
+    let refused = perry_ext_net::block_list::refused_by(list, address);
+    with_owned(id, |conn| {
+        conn.first_address.get_or_insert(match refused {
+            true => Err(address.to_string()),
+            false => Ok(()),
+        });
+    });
+    refused
+}
+
+/// The dial of a session with a `blockList`: an IP host is asked about here,
+/// each address of a name when its attempt starts.
+unsafe extern "C" fn dial_tick(
+    closure: *const perry_ffi::RawClosureHeader,
+    _: perry_ffi::JsThis,
+) -> f64 {
+    // SAFETY: `connect_client` made the closure with this capture.
+    let id = unsafe { perry_ffi::closure_capture_f64(closure, 0) } as i64;
+    let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
+    let target = peek(id, |conn| {
+        (!conn.destroyed).then(|| (conn.peer_address.clone(), conn.peer_port))
+    });
+    let Some((host, port)) = target.flatten() else {
+        return undefined;
+    };
+    // The WASI transport resolves and dials in one step, with no attempt to refuse.
+    #[cfg(target_arch = "wasm32")]
+    let host = {
+        use std::net::ToSocketAddrs;
+        let found = (host.as_str(), port).to_socket_addrs();
+        found.map_or(host, |mut found| {
+            found.next().map_or(String::new(), |at| at.ip().to_string())
+        })
+    };
+    if host.parse::<std::net::IpAddr>().is_ok() && address_refused(id, &host) {
+        on_error(id, None, Some("connect"));
+    } else if let Err(error) = tl::tcp_connect(id, super::SUBSYSTEM, &host, port, true) {
+        on_error(id, Some(&error.code), Some(&error.syscall));
+    }
+    undefined
 }
 
 fn on_connect(id: i64) {
@@ -1079,6 +1162,8 @@ fn pump(id: impl Into<Target>) {
                         let _ = core.consume_output(core.output().len());
                     }
                     conn.broken = Some((stream::INTERNAL_ERROR, FLOODED, ""));
+                } else if let (Some(8), Owned::Reset { stream, code }) = (kind, &event) {
+                    window::refuse_update(conn, *stream, *code);
                 } else if matches!(kind, Some(1 | 9)) && exceeds_told_limit(conn, &event) {
                     take_back(conn, RST_STREAM_LEN);
                     conn.broken = Some((
@@ -1086,6 +1171,11 @@ fn pump(id: impl Into<Target>) {
                         "PROTOCOL_ERROR",
                         "request HEADERS: max concurrent streams exceeded",
                     ));
+                } else if matches!(kind, Some(1 | 9))
+                    && matches!(event, Owned::Reset { .. })
+                    && !conn.budget.invalid.add()
+                {
+                    conn.broken = Some((stream::INTERNAL_ERROR, TOO_MANY_INVALID, ""));
                 } else {
                     apply(conn, event);
                 }
@@ -1119,7 +1209,7 @@ fn pump(id: impl Into<Target>) {
         Some(Outcome::Fatal(code)) => {
             flush_id(id);
             fail_connection(id, code);
-            if code == FLOODED && in_socket > 0 {
+            if matches!(code, FLOODED | TOO_MANY_INVALID) && in_socket > 0 {
                 // The shutdown waits for a peer that reads; Node does not.
                 id.fail(false);
             }
@@ -1133,10 +1223,13 @@ fn pump(id: impl Into<Target>) {
     }
 }
 
-const RST_STREAM_LEN: usize = 13;
+pub(super) const RST_STREAM_LEN: usize = 13;
 
 /// Node's name for a session with too many [`WaitingAcks`].
 pub(crate) const FLOODED: &str = "FLOODED";
+
+/// Node's name for a session with too many [`super::budget::InvalidFrames`].
+pub(crate) const TOO_MANY_INVALID: &str = "TOO_MANY_INVALID_FRAMES";
 
 /// Whether the core answered with an acknowledgement.
 fn is_acknowledged(event: &Owned) -> bool {
@@ -1153,11 +1246,12 @@ fn exceeds_told_limit(conn: &H2Conn, event: &Owned) -> bool {
 }
 
 /// Drop the frame of `len` bytes that the core queued last.
-fn take_back(conn: &mut H2Conn, len: usize) {
+pub(super) fn take_back(conn: &mut H2Conn, len: usize) {
     stage(conn);
     if let Some(last) = conn.wire.last_mut() {
         last.truncate(last.len().saturating_sub(len));
     }
+    conn.wire.retain(|frames| !frames.is_empty());
 }
 
 /// What nghttp2 tells the peer of a frame of `kind` that failed the connection
@@ -1172,7 +1266,7 @@ fn fault_text(kind: Option<u8>, message: &str) -> &'static str {
         (Some(4), "SETTINGS on stream") => "SETTINGS: stream_id != 0",
         (Some(6), "PING on stream") => "PING: stream_id != 0",
         (Some(7), "GOAWAY on stream") => "GOAWAY: stream_id != 0",
-        (Some(8), "zero WINDOW_UPDATE") => "WINDOW_UPDATE: window_size_increment == 0",
+        (Some(8), "zero WINDOW_UPDATE") => window::ZERO,
         (Some(8), "unknown or idle stream") => "WINDOW_UPDATE to idle stream",
         (Some(9), "unexpected CONTINUATION") => "CONTINUATION: unexpected",
         _ => "",
@@ -1301,7 +1395,7 @@ fn client_tls_write(conn: &mut H2Conn, bytes: &[u8]) -> Result<usize, String> {
 }
 
 /// Take the frames the core produced, behind those already on their way.
-fn stage(conn: &mut H2Conn) {
+pub(super) fn stage(conn: &mut H2Conn) {
     let Some(core) = conn.core.as_mut() else {
         return;
     };
@@ -1310,9 +1404,13 @@ fn stage(conn: &mut H2Conn) {
     }
     let bytes = core.output().to_vec();
     if !bytes.is_empty() {
-        let n = bytes.len();
-        conn.wire.push(bytes);
-        let _ = core.consume_output(n);
+        let _ = core.consume_output(bytes.len());
+        // The core's own frame stays the last one: `take_back` and
+        // `explain_goaway` look for it there.
+        let bytes = window::take_updates(conn, bytes);
+        if !bytes.is_empty() {
+            conn.wire.push(bytes);
+        }
     }
 }
 
@@ -1339,38 +1437,6 @@ pub(crate) fn flush(conn: &mut H2Conn) {
     if !written {
         conn.destroyed = true;
         let _ = tl::close(conn.id);
-    }
-}
-
-/// The length of a WINDOW_UPDATE frame.
-const WINDOW_UPDATE_LEN: usize = 13;
-
-/// The connection's share of `n` bytes of DATA goes back to the peer, and the
-/// stream's does not: the core queues one WINDOW_UPDATE for each.
-pub(super) fn release_connection_window(conn: &mut H2Conn, h2_id: u32, n: u32) {
-    stage(conn);
-    let Some(core) = conn.core.as_mut() else {
-        return;
-    };
-    if n == 0 || core.release_capacity(h2_id, n).is_err() {
-        return;
-    }
-    let frames = core.output().to_vec();
-    let _ = core.consume_output(frames.len());
-    // Type 8 on stream 0.
-    let connection = frames
-        .as_chunks::<WINDOW_UPDATE_LEN>()
-        .0
-        .iter()
-        .find(|frame| frame[3] == 8 && frame[5..9] == [0; 4]);
-    conn.wire.extend(connection.map(|frame| frame.to_vec()));
-}
-
-/// The stream's share, once its reader has made room.
-pub(super) fn write_window_update(conn: &mut H2Conn, h2_id: u32, n: u32) {
-    let mut frame = Vec::with_capacity(WINDOW_UPDATE_LEN);
-    if http2::encode_frame(8, 0, h2_id, &n.to_be_bytes(), &mut frame).is_ok() {
-        write_raw(conn, &frame);
     }
 }
 
@@ -1423,7 +1489,7 @@ fn fail_connection(id: impl Into<Target>, code: &'static str) {
         if let Some(core) = conn.core.as_mut() {
             core.eof();
         }
-        let mut ids = Vec::new();
+        let mut ids: Vec<u32> = conn.window.wronged.take().into_iter().collect();
         while let Some(stream_id) = conn
             .core
             .as_mut()
@@ -1769,6 +1835,14 @@ pub(super) fn on_error(id: impl Into<Target>, code: Option<&str>, syscall: Optio
             end_connection(id);
             return id.fail(true);
         }
+        if let Some(Some(Err(address))) = peek(id, |conn| conn.first_address.clone())
+            && syscall == "connect"
+        {
+            let message = perry_ext_net::block_list::error_message(&address);
+            cancel_requests(id, Some(&message));
+            crate::server::http2_server::queue_turnloop_session_blocked(session, message);
+            return destroy_connection(id);
+        }
         let target = match id {
             Target::Client(client) if syscall == "connect" => connect_target(client),
             _ => None,
@@ -1836,6 +1910,7 @@ mod prescan_tests {
             alpn: None,
             peer_address: String::new(),
             peer_port: 0,
+            first_address: None,
             timer: Timer::None,
             draining: false,
             closing: false,
@@ -1861,6 +1936,7 @@ mod prescan_tests {
             pending_controls: Vec::new(),
             budget: PeerBudget::default(),
             acks: Default::default(),
+            window: Default::default(),
             broken: None,
             file_reads: Default::default(),
         }

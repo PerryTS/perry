@@ -1031,7 +1031,13 @@ unsafe extern "C" fn proto_create_socket(
         }
         let callback = scope.root_nanbox(once(handle_value(created.get())));
         let socket = if dials(&agent, &options, is_secure(request)) {
-            handle_value(allocate_agent_socket())
+            let secure = is_secure(request);
+            // Node's TLS client does not read it.
+            let list = (!secure).then(|| perry_ext_net::block_list::option(options.get()));
+            let list = list.flatten().map(|list| scope.root_nanbox(list));
+            let socket = scope.root_nanbox(handle_value(allocate_agent_socket()));
+            perry_ext_net::block_list::install(socket.get(), list.map(|list| list.get()));
+            socket.get()
         } else {
             let args = [options.get(), callback.get()];
             call_method(agent.get(), "createConnection", &args)

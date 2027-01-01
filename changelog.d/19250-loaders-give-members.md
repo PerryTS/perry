@@ -1,0 +1,1 @@
+A program that loads Node's modules through `import.meta.require` starts, also in a module that no import names. `process`, `crypto`, `tty` and the others come with their members when `import.meta.require`, `createRequire` or a computed `require` gives them: reading `process.stderr` of such a `process` ended the program.
