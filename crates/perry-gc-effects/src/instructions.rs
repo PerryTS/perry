@@ -244,19 +244,35 @@ fn writes(ins: &Insn, reg: &str, arch: Arch) -> bool {
 /// `cl` keeps the places of a switch relative to the image: `leaq __ImageBase, %b;
 /// movl $LN(%b,%i,4), %t; addq %b, %t`. `$LN` is a label inside the function, so the
 /// table is the function's own and no table of callbacks.
-fn msvc_table(window: &[Insn], target: &str) -> bool {
+fn msvc_table(window: &[Insn], entry: &Insn) -> bool {
     let names = |w: &Insn, name: &str| w.relocs.iter().any(|(_, t)| t.starts_with(name));
-    let loads = |w: &Insn| {
-        rx!(r"^(?:0x0)?\(%r\w+,%r\w+,4\), (%\w+)$")
-            .captures(&w.ops)
-            .is_some_and(|c| x86_family(&c[1]) == x86_family(target))
-    };
-    window
-        .iter()
-        .any(|w| w.mn.starts_with("lea") && names(w, "__ImageBase"))
+    entry.mn == "movl"
+        && rx!(r"^(?:0x0)?\(%r\w+,%r\w+,4\), %\w+$").is_match(&entry.ops)
+        && names(entry, "$LN")
         && window
             .iter()
-            .any(|w| w.mn == "movl" && loads(w) && names(w, "$LN"))
+            .any(|w| w.mn.starts_with("lea") && names(w, "__ImageBase"))
+}
+/// The load of the table entry whose sum with the base is the last write of `target`.
+/// A case that loads `target` again and jumps to it calls what it loaded.
+fn summed_entry<'a>(window: &'a [Insn], target: &str) -> Option<&'a Insn> {
+    let last_write = |insns: &'a [Insn], reg: &str| {
+        insns.iter().rposition(|w| {
+            // `writes` takes `movslq` for a string `movs`, which writes more registers.
+            writes(w, reg, Arch::X86) && (w.mn != "movslq" || w.ops.ends_with(&format!("%{reg}")))
+        })
+    };
+    let sum = last_write(window, target.strip_prefix('%')?)?;
+    let add = &window[sum];
+    let c = rx!(r"^%(r\w+), %(r\w+)$").captures(&add.ops)?;
+    if !add.mn.starts_with("add") {
+        return None;
+    }
+    // The sum may be in the register of the base or in that of the entry.
+    [&c[1], &c[2]].into_iter().find_map(|reg| {
+        let load = &window[last_write(&window[..sum], reg)?];
+        load.ops.contains(",4)").then_some(load)
+    })
 }
 fn switch(insns: &[Insn], i: usize, arch: Arch) -> bool {
     let window = &insns[i.saturating_sub(8)..i];
@@ -266,13 +282,8 @@ fn switch(insns: &[Insn], i: usize, arch: Arch) -> bool {
             return window.iter().any(|w| w.mn.starts_with("lea"));
         }
         let target = ops.trim_start_matches('*').trim();
-        window
-            .iter()
-            .any(|w| w.mn.starts_with("add") && w.ops.ends_with(target))
-            && (window
-                .iter()
-                .any(|w| w.mn.starts_with("movslq") && w.ops.contains(",4)"))
-                || msvc_table(window, target))
+        summed_entry(window, target)
+            .is_some_and(|entry| entry.mn.starts_with("movslq") || msvc_table(window, entry))
     } else {
         let reg = ops.split(',').next().unwrap().trim();
         let prefix = format!("{reg},");
@@ -1294,6 +1305,44 @@ mod tests {
                 "{fmt:?} {last:?}"
             );
             assert_eq!(n.indirect_calls, usize::from(!known), "{fmt:?} {last:?}");
+        }
+    }
+    /// A case of a `switch` that tail-calls a callback through the register of the
+    /// dispatch. Only the first jump goes through the table, in both of its forms.
+    #[test]
+    fn a_callback_in_a_case_is_no_second_switch() {
+        for (fmt, base, table, load) in [
+            (
+                Format::Coff,
+                "__ImageBase",
+                "$LN9",
+                ("movl", "(%rdx,%rax,4), %eax"),
+            ),
+            (
+                Format::Elf,
+                ".rodata",
+                "",
+                ("movslq", "(%rdx,%rax,4), %rax"),
+            ),
+        ] {
+            for callback in ["(%rcx), %rax", "0x8(%rcx), %rax"] {
+                let mut body = fixture(&[
+                    ("leaq", "(%rip), %rdx"),
+                    load,
+                    ("addq", "%rdx, %rax"),
+                    ("jmpq", "*%rax"),
+                    ("movq", callback),
+                    ("jmpq", "*%rax"),
+                ]);
+                body[0].relocs.push(("other".into(), base.into()));
+                if !table.is_empty() {
+                    body[1].relocs.push(("other".into(), table.into()));
+                }
+                let mut n = Node::new("fixture.o".into(), ".text".into(), 0, fmt);
+                analyze_node(&mut n, &body, Arch::X86);
+                assert_eq!(n.switches, 1, "{fmt:?} {callback}");
+                assert_eq!(n.indirect_jmps, 1, "{fmt:?} {callback}");
+            }
         }
     }
     /// `ERR_getErrorString` of zstd as `cl` compiles it. Twins: a table that is
