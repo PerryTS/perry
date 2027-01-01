@@ -317,9 +317,9 @@ fn make_module_object(module: *mut c_void) -> f64 {
     // The wrapper carries no own properties: its identity is the brand and
     // the registered wrapper state is the only route to the host handle
     // (node: `Object.keys(module)` is empty, `{...module}` copies nothing).
-    let obj = crate::object::js_object_alloc(0, 0);
-    crate::object::register_wasm_module_wrapper(obj as usize, module as usize);
-    object_value(obj)
+    let wrapper = wrapper_birth(b"Module", nanbox_undefined());
+    crate::object::register_wasm_module_wrapper(unbox_pointer(wrapper) as usize, module as usize);
+    wrapper
 }
 
 fn module_handle_or_throw(module_jsval: f64, api: &str) -> *mut c_void {
@@ -1031,15 +1031,22 @@ fn make_export_function(
     let scope = crate::gc::RuntimeHandleScope::new();
     let instance = scope.root_nanbox_f64(instance);
     let imports = scope.root_nanbox_f64(imports);
+    let external = unsafe {
+        perry_wasm_host_instance_export_extern(inst, name.as_ptr() as *const c_char, name.len())
+    };
+    // A function exported twice, or imported from another instance and exported
+    // again, is one object.
+    let id = unsafe { perry_wasm_host_func_id(external) };
+    if let Some(function) = crate::wasm_instance_state::function(imports.get_nanbox_f64(), id) {
+        drop_host_extern_handle(external as usize);
+        return function;
+    }
     let (info, _declared_arity) = wasm_export_call_shim_for_arity(arity);
     // Resolve the export ONCE here rather than by name on every call: the
     // per-call `get_func` probe plus `FuncType` clone was the sub-microsecond
     // floor left under the linear-memory copy this binding removed (#9611).
     let handle = unsafe {
         perry_wasm_host_instance_export_handle(inst, name.as_ptr() as *const c_char, name.len())
-    };
-    let external = unsafe {
-        perry_wasm_host_instance_export_extern(inst, name.as_ptr() as *const c_char, name.len())
     };
     let externref_params = unsafe { perry_wasm_host_func_externref_params(external) };
     let closure = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(info, 7));
@@ -1063,9 +1070,17 @@ fn make_export_function(
         closure_ptr,
         std::str::from_utf8(name).unwrap_or("wasm"),
     );
-    closure.with_mut_ptr(|closure: *mut crate::closure::ClosureHeader| {
-        crate::value::js_nanbox_pointer(closure as i64)
-    })
+    let function = scope.root_nanbox_f64(closure.with_mut_ptr(
+        |closure: *mut crate::closure::ClosureHeader| {
+            crate::value::js_nanbox_pointer(closure as i64)
+        },
+    ));
+    crate::wasm_instance_state::set_function(
+        imports.get_nanbox_f64(),
+        id,
+        function.get_nanbox_f64(),
+    );
+    function.get_nanbox_f64()
 }
 
 fn global_handle_from_receiver(this: crate::closure::JsThis) -> Option<*mut c_void> {
@@ -1228,13 +1243,15 @@ pub extern "C" fn js_webassembly_table_new(descriptor: f64, receiver: f64) -> f6
         u32::MAX
     } else {
         let maximum = maximum_value.to_number();
-        if !maximum.is_finite()
-            || maximum < initial.trunc()
-            || maximum < 0.0
-            || maximum > u32::MAX as f64
-        {
+        if !maximum.is_finite() || maximum < 0.0 || maximum > u32::MAX as f64 {
             crate::exception::throw_core(wasm_type_error(
-                "WebAssembly.Table(): 'maximum' must be at least 'initial'",
+                "WebAssembly.Table(): descriptor property 'maximum' must be a non-negative number",
+            ));
+        }
+        let (maximum, initial) = (maximum.trunc(), initial.trunc());
+        if maximum < initial {
+            crate::iterator_helpers::range_error(&format!(
+                "WebAssembly.Table(): Property 'maximum': value {maximum} is below the lower bound {initial}"
             ));
         }
         maximum.trunc() as u32
@@ -1276,12 +1293,7 @@ pub extern "C" fn js_webassembly_table_new(descriptor: f64, receiver: f64) -> f6
             ));
         }
     }
-    let table = scope.root_nanbox_f64(make_table_object(
-        external,
-        std::ptr::null_mut(),
-        nanbox_undefined(),
-        receiver.get_nanbox_f64(),
-    ));
+    let table = scope.root_nanbox_f64(make_table_object(external, receiver.get_nanbox_f64()));
     // The table links the instances that import it, and the functions JS
     // stores in it, as an instance's own table does.
     let context = crate::wasm_instance_state::new(nanbox_undefined());
@@ -1351,18 +1363,7 @@ fn instantiate_in_host(module: *mut c_void, context: f64, err: &mut *mut c_char)
 fn make_instance_value(module: *mut c_void, inst: *mut c_void, imports: f64, receiver: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let imports = scope.root_nanbox_f64(imports);
-    // `new WebAssembly.Instance(...)` arrives with a receiver whose
-    // [[Prototype]] was already linked to `WebAssembly.Instance.prototype` by
-    // the generic construct path. Populate that object in place so
-    // `instanceof WebAssembly.Instance` keeps working. The static
-    // `WebAssembly.instantiate(...)` path passes `undefined` and gets a fresh
-    // ordinary wrapper instead.
-    let receiver_value = JSValue::from_bits(receiver.to_bits());
-    let instance = scope.root_nanbox_f64(if receiver_value.is_pointer() {
-        receiver
-    } else {
-        object_value(crate::object::js_object_alloc(0, 0))
-    });
+    let instance = scope.root_nanbox_f64(wrapper_birth(b"Instance", receiver));
     crate::wasm_instance_state::attach(instance.get_nanbox_f64(), imports.get_nanbox_f64());
     let exports = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
     let exports_len = unsafe { perry_wasm_host_module_exports_len(module) };
