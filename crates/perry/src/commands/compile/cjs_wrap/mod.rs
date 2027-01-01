@@ -78,6 +78,8 @@ mod parcel_watcher_tests;
 mod preamble_canary_tests;
 #[cfg(test)]
 mod static_edge_tests;
+#[cfg(test)]
+mod wide_text_tests;
 
 pub(super) use wrap::target_node_platform_and_arch;
 // Cross-sibling helpers — siblings reach for these via `use super::*;`.
@@ -99,7 +101,7 @@ use extract_requires::{
     extract_export_star_specs, extract_require_aliases_with_ranges, identifier_is_reassigned,
 };
 use hoist_classes::{
-    extract_top_level_class_decls_with_exports, rewrite_module_exports_class_expression,
+    blanked, extract_top_level_class_decls_with_exports, rewrite_module_exports_class_expression,
 };
 use top_level::TopLevel;
 

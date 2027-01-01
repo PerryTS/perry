@@ -854,6 +854,10 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                 {
                     return proto;
                 }
+                // Neither does a Date: its own `constructor` is not its prototype.
+                if (*gc).obj_type == crate::gc::GC_TYPE_DATE_CELL {
+                    return crate::date_hook_slots::date_cell_prototype(obj_value);
+                }
                 if crate::gc_type_is_array!((*gc).obj_type)
                     && let Some(proto) =
                         super::super::array_get_prototype_of_addr(raw_addr as usize)

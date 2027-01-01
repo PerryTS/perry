@@ -362,6 +362,15 @@ pub fn catch_thrown<R>(f: impl FnOnce() -> R) -> Result<R, Caught> {
     }
 }
 
+/// Run `f` with `flag` set, and give `flag` its former value back when `f`
+/// returns or throws. A drop guard would not do: a throw runs no Rust drop.
+pub(crate) fn with_flag_set<R>(flag: &std::cell::Cell<bool>, f: impl FnOnce() -> R) -> R {
+    let former = flag.replace(true);
+    let result = catch_thrown(f);
+    flag.set(former);
+    result.unwrap_or_else(|caught| rethrow_caught(caught))
+}
+
 /// The pending exception (as [`js_get_exception`], without clearing it) as
 /// a [`Caught`]: the other funnel that makes one.
 pub fn pending_exception() -> Caught {
@@ -1024,6 +1033,18 @@ mod tests {
         assert_eq!(js_get_exception(), 42.0);
         js_clear_exception();
         assert_eq!(trap(|| 8), Some(8));
+    }
+
+    /// `with_flag_set`: the flag has its former value after a return and
+    /// after a throw, and the throw goes on.
+    #[test]
+    fn a_flag_is_reset_when_the_body_throws() {
+        let flag = std::cell::Cell::new(false);
+        assert!(with_flag_set(&flag, || flag.get()));
+        assert!(!flag.get());
+        let thrown: Result<(), f64> = catch_js_throw(|| with_flag_set(&flag, || test_throw(7.5)));
+        assert_eq!(thrown, Err(7.5));
+        assert!(!flag.get());
     }
 
     /// `catch_js_throw`: Err with the TLS exception cleared.
