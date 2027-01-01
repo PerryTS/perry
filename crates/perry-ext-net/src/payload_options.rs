@@ -150,10 +150,6 @@ pub(crate) fn socket(options: f64) -> SocketOptions {
         true => 0,
         false => int32("options.typeOfService", tos, 0, 255) as u8,
     };
-    let list = option("blockList");
-    if truthy(list) && !boxed(crate::js_net_block_list_is_block_list(list)).to_bool() {
-        throw_invalid_type("options.blockList", "an net.BlockList", list);
-    }
     SocketOptions {
         type_of_service,
         write_high_water,

@@ -46,6 +46,7 @@ pub(crate) fn initialize_server(
     } else {
         callback
     });
+    let list = crate::block_list::option(options.get()).map(|list| scope.root_nanbox(list));
     let fields = ServerFields {
         // SAFETY: The argument is a live JS value on this agent; conversions finish before any
         // payload projection, and allocating paths retain their rooted operands.
@@ -69,6 +70,7 @@ pub(crate) fn initialize_server(
     });
     let state = scope.root_nanbox(state(owner.get()));
     p::own_set(owner.get(), "_connections", 0.0);
+    crate::block_list::install(owner.get(), list.map(|list| list.get()));
     p::own_set(
         owner.get(),
         "_usingWorkers",
@@ -848,6 +850,36 @@ pub(crate) fn child_closed(child: f64, group: f64) {
     finish_pending(server.get());
 }
 
+/// The state key of a listener whose `blockList` is another object's: the
+/// server the program has.
+pub(crate) const PUBLIC_SERVER: &str = "publicServer";
+
+/// Whether the server's `blockList` refuses the peer. A pipe has no address
+/// and is not asked about; a TCP peer whose address is gone is refused.
+fn peer_refused(owner: f64, server: OwnerLink, completion: *const tl::NetCompletion) -> bool {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let public = scope.root_nanbox(p::record_get(state(owner.get()), PUBLIC_SERVER));
+    let holder = match JsValue::from_bits(public.get().to_bits()).is_undefined() {
+        true => owner,
+        false => public,
+    };
+    if !crate::block_list::is_set(holder.get()) {
+        return false;
+    }
+    // SAFETY: this sink still owns the unclaimed accept completion, and the
+    // link is projected again after the property read.
+    let (peer, is_tcp) = unsafe {
+        let is_tcp = p::server_core(server)
+            .is_ok_and(|core| tl::link_local_address(&mut *core, server).is_some());
+        (tl::accepted_addresses(&*completion), is_tcp)
+    };
+    match peer {
+        Some((_, remote)) => crate::block_list::refuses(holder.get(), &remote.address),
+        None => is_tcp,
+    }
+}
+
 pub(crate) fn accepted(owner: f64, completion: *const tl::NetCompletion) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
@@ -899,6 +931,9 @@ pub(crate) fn accepted(owner: f64, completion: *const tl::NetCompletion) {
             events::server_emit_in(resource.get(), owner.get(), &[event.get()]);
         }
         return; // The runtime closes the accepted install slot on return.
+    }
+    if peer_refused(owner.get(), server, completion) {
+        return;
     }
     let resource = scope.root_nanbox(p::record_get(group.get(), provider::SERVER));
     let child = scope.root_nanbox(socket::new_socket_with_trigger(

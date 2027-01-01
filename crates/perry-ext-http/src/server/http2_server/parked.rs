@@ -54,7 +54,12 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for H2Payloads {
                     .chain([&session.identity_callback]),
                 out,
             );
-            out.extend([session.socket_value, session.destroy_error].map(f64::to_bits));
+            let held = [
+                session.socket_value,
+                session.destroy_error,
+                session.block_list,
+            ];
+            out.extend(held.map(f64::to_bits));
         });
         let _ = perry_ffi::with_handle::<Http2StreamHandle, _, _>(id, |stream| {
             out.push(handle_to_pointer_f64(stream.session_handle).to_bits());
@@ -93,6 +98,7 @@ pub(crate) fn scan(visitor: &mut GcRootVisitor<'_>) {
         visitor.payload(id, |visitor| {
             visitor.visit_nanbox_f64_slot(&mut session.socket_value);
             visitor.visit_nanbox_f64_slot(&mut session.destroy_error);
+            visitor.visit_nanbox_f64_slot(&mut session.block_list);
             listeners(&mut session.listeners, visitor);
             for callback in session.close_callbacks.iter_mut() {
                 visitor.visit_i64_slot(callback);

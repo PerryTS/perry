@@ -126,12 +126,7 @@ unsafe extern "C" fn js_ext_net_native_dispatch(
                 };
                 perry_ffi::native_payload::prototype(family, "net")
             }
-            "Socket.init" => crate::payload_socket::initialize_socket(
-                crate::payload_io::ROUTE,
-                arg(1),
-                u64::MAX,
-                Some(arg(0)),
-            ),
+            "Socket.init" => crate::block_list::new_socket(arg(1), Some(arg(0))),
             "Server.init" => {
                 // node's Server validates its options before it touches `this`.
                 js_net_validate_create_server_options(arg(1));
@@ -146,9 +141,7 @@ unsafe extern "C" fn js_ext_net_native_dispatch(
                 handle_value(crate::js_ext_net_socket_connect(arg(0), arg(1), arg(2)))
             }
             "createServer" | "Server" => handle_value(create_server(args_ptr, args_len)),
-            "Socket" | "Stream" => {
-                crate::payload_socket::new_socket(crate::payload_io::ROUTE, arg(0))
-            }
+            "Socket" | "Stream" => crate::block_list::new_socket(arg(0), None),
             "Socket.adoptPipe" => crate::payload_socket::adopt_pipe(arg(0), arg(1)),
             "getDefaultAutoSelectFamily" => crate::ip::js_net_get_default_auto_select_family(),
             "setDefaultAutoSelectFamily" => {

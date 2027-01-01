@@ -258,6 +258,9 @@ pub unsafe extern "C" fn js_node_http2_connect(
             context: perry_ext_net::ClientContext::read(options.get()),
             custom_identity: judged,
         });
+        // Node's TLS client does not read it.
+        let list = (!secure).then(|| perry_ext_net::block_list::option(options.get()));
+        let list = list.flatten().map(|list| roots.root_nanbox(list));
         let most_origins = super::origin_frames::most_origins(options.get());
         let server_name = tls.as_ref().map_or("", |tls| tls.servername.as_str());
         let origins = super::origin_frames::OriginSet::of_client(server_name, most_origins);
@@ -302,6 +305,7 @@ pub unsafe extern "C" fn js_node_http2_connect(
             identity_callback: closure_arg(Some(identity.get())),
             turnloop_conn: 0,
             destroy_error: f64::from_bits(TAG_UNDEFINED),
+            block_list: list.map_or(undefined, |list| list.get()),
             origins,
         });
 
@@ -540,6 +544,7 @@ pub(crate) mod tests {
             identity_callback: 0,
             turnloop_conn,
             destroy_error: f64::from_bits(TAG_UNDEFINED),
+            block_list: f64::from_bits(TAG_UNDEFINED),
             origins: Default::default(),
         }
     }

@@ -593,6 +593,10 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
     // SAFETY: `turnloop_net::dispatch` borrows a live `NetCompletion` for the
     // duration of this call; nothing here retains it.
     let c = unsafe { &*completion };
+    // The address is not dialed yet: there is no connection to resume.
+    if c.kind == tl::NET_ATTEMPT {
+        return;
+    }
     // SAFETY: only read inside this call, which is the documented lease.
     let bytes = unsafe { c.bytes() };
     let code = unsafe { c.code_str() };

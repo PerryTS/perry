@@ -792,6 +792,7 @@ mod tests {
             identity_callback: 0,
             turnloop_conn: 0,
             destroy_error: f64::from_bits(TAG_UNDEFINED),
+            block_list: f64::from_bits(TAG_UNDEFINED),
             origins: Default::default(),
         }
     }
