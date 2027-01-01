@@ -247,6 +247,7 @@ row: the test that reads one says what it does.
 | `PERRY_FACTS_FORIN_SAMEKEY_ENUM` | `0` | Knows that such a read sees enumerable properties only. |
 | `PERRY_FACTS_FROMARGS` | `0` | Knows what `Array.from(arguments)` holds. |
 | `PERRY_FACTS_GATE_CALLEE` | `0` | Keeps calls apart when the function comes from a branch that may not run. |
+| `PERRY_FACTS_GEN_STEP` | `0` | Keeps the objects that different calls of a generator create apart. |
 | `PERRY_FACTS_GENERATOR_SOURCES` | `0` | Knows a `for...of` over a generator, so that the loop can resume it directly. |
 | `PERRY_FACTS_GIVENOP` | `0` | Knows objects whose prototype chain has nothing enumerable. |
 | `PERRY_FACTS_GUARD_BACKEDGE` | `0` | Uses a test that leaves a loop in the next round. |

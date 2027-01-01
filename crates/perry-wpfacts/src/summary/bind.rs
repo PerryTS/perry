@@ -125,6 +125,15 @@ impl Model {
             // (`maker_key`), so the callbacks a method makes would run the
             // methods of everything they create as one run. There the run
             // keeps LAY_NONE.
+            //
+            // R-GEN-STEP-CTX: the step closure of a generator is its own
+            // receiver, a function value, which names no maker. Its body
+            // stands in the call that made the generator (`gen_step_lay`).
+            1 if this != NO_NODE
+                && let Some(l) = self.gen_step_lay(f, ctx) =>
+            {
+                l
+            }
             1 if this != NO_NODE
                 && (key.1 != LAY_NONE
                     || (ctx != NO_CTX
@@ -184,6 +193,9 @@ impl Model {
         if key.0 == 0 && self.sum.site_fns.insert((key.1, f)) && key.1 as usize >= self.sum.n_prog {
             self.sum.nested_total += 1;
             *self.sum.nested_runs.entry(f).or_default() += 1;
+        }
+        if matches!(key.0, 0 | 7) && self.funcs[f as usize].gen_step() {
+            self.sum.step_sites.insert(key.1);
         }
         if matches!(key.0, 0 | 5 | 6 | 7 | 8) || (key.0 == 1 && key.1 != LAY_NONE) {
             self.sum.site_run.insert(inst);
@@ -474,6 +486,100 @@ impl Model {
         match self.sum.site_fns.contains(&(call, f)) || self.nested_runs_left(f) {
             true => Some((0, call)),
             false => Some((9, t)),
+        }
+    }
+
+    /// Rule R-GEN-STEP-CTX: the lexical context of a run of `f`, the step
+    /// closure of a generator, made in closure context `ctx`. A generator
+    /// object runs its body in the execution context of the call that made it
+    /// (ECMA-262 27.5.3.2 GeneratorStart, 27.6.3.2 AsyncGeneratorStart:
+    /// `next` resumes that context), so what the body creates belongs to that
+    /// call, as what an arrow creates does. The step's run is kind 1 on the
+    /// layout of its function, which is no maker: without the rule the calls
+    /// of one generator function birth the same objects.
+    ///
+    /// Where a method call on an object made the generator (`LAY_TOK`), the
+    /// step births as that object's construction does (`LAY_BIRTH`): per
+    /// (birth site, object), but each result stays its own receiver
+    /// (`maker_key`), so the methods of two objects the body creates are not
+    /// one run.
+    ///
+    /// Recursion: a generator that a generator's body asked for or whose
+    /// receiver one created (`yield* walk(child)`, `in_step`) keeps its
+    /// function's layout, as without the rule: a context for it would be one
+    /// per site and level of a delegation, each holding what every other one
+    /// yields. So does a generator whose body holds a `yield*`
+    /// (`FuncInfo::gen_reyields`): it hands on what its delegates yield, so
+    /// over a tree of objects each object's context would hold everything
+    /// below it. So the contexts are at most the call sites and objects
+    /// outside every generator body. The runs are not keyed by this context
+    /// (the key keeps the function's layout), so there are as many as
+    /// without the rule, and `nested_site` walks the same chain: a context
+    /// this gives is the one the step's closure was made in.
+    fn gen_step_lay(&mut self, f: FnIdx, ctx: CallId) -> Option<u32> {
+        if self.gen_step_off || ctx == NO_CTX || !self.funcs[f as usize].gen_step() {
+            return None;
+        }
+        let made = self.sum.ctx_lay[ctx as usize];
+        if made & !LAY_MASK != LAY_SITE && self.lay_object(made).is_none() {
+            // It names no call and no object: the function's own.
+            return None;
+        }
+        if !self.gen_step_deep && (self.funcs[f as usize].gen_reyields || self.in_step(made)) {
+            return None;
+        }
+        Some(match made & !LAY_MASK == LAY_TOK {
+            true => LAY_BIRTH | (made & LAY_MASK),
+            false => made,
+        })
+    }
+
+    /// Does the call or object `lay` names come from the body of a
+    /// generator: its site is in the text of one, or so is that of a run or
+    /// an object that led to it? A site that runs a step (`next()`) names the
+    /// step's own run: a call summarized into the body has no site of its
+    /// own there (`SumState::step_sites`).
+    fn in_step(&mut self, mut lay: u32) -> bool {
+        loop {
+            // The walk is solve work.
+            self.charge_work(1);
+            let (owner, up) = if lay & !LAY_MASK == LAY_SITE {
+                let site = lay & LAY_MASK;
+                if self.sum.step_sites.contains(&site) {
+                    return true;
+                }
+                let up = self.sum.call_inst.get(&site);
+                (
+                    self.call_place.get(&self.text_site(site)).map(|p| p.0),
+                    up.map(|&run| self.sum.insts[run as usize].lay),
+                )
+            } else {
+                let Some((o, _)) = self.lay_object(lay) else {
+                    return false;
+                };
+                let TokKind::Obj(tm, c) = self.toks[o as usize] else {
+                    return false;
+                };
+                let c = self.run_ctx(c);
+                let (site, up) = match self.made_entry(c) {
+                    Some((s, Maker::Site(r))) => (s, Some(LAY_SITE | r)),
+                    Some((s, Maker::Obj(m, _))) => (s, Some(LAY_BIRTH | m)),
+                    Some((s, _)) => (s, None),
+                    None => (c, None),
+                };
+                let owner = self.tmpl_fn.get(&tm).copied();
+                (
+                    owner.or_else(|| self.call_place.get(&self.text_site(site)).map(|p| p.0)),
+                    up,
+                )
+            };
+            if owner.is_some_and(|f| self.funcs[f as usize].gen_step()) {
+                return true;
+            }
+            match up {
+                Some(l) => lay = l,
+                None => return false,
+            }
         }
     }
 

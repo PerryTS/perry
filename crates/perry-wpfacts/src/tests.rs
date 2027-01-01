@@ -248,6 +248,7 @@ mod function_values;
 mod gen_members;
 mod gen_not_callable;
 mod gen_object_callee;
+mod gen_step_ctx;
 mod getter_contract;
 mod global_gc;
 mod global_namespace_store;
