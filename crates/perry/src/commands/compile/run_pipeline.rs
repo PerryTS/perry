@@ -97,6 +97,16 @@ fn is_wrapped_cjs(module: &perry_hir::Module) -> bool {
         .any(|stmt| matches!(stmt, perry_hir::Stmt::Let { name, .. } if name == "_cjs"))
 }
 
+/// Is `name`, declared by the module at `origin`, the record binding of a
+/// wrapped CommonJS module, which is no member of a namespace?
+fn is_cjs_record_of(ctx: &CompilationContext, origin: &str, name: &str) -> bool {
+    perry_hir::is_cjs_record_export(name)
+        && ctx
+            .native_modules
+            .get(Path::new(origin))
+            .is_some_and(|module| module.is_cjs_record_export(name))
+}
+
 /// Same as [`run`] but accepts an optional in-memory [`ParseCache`] that
 /// `perry dev` uses to reuse parsed ASTs across rebuilds in a single session.
 /// Pass `None` for the batch-compile path.

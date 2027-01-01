@@ -349,3 +349,24 @@ fn only_an_import_call_names_its_target() {
     assert_eq!(of(false, false), BTreeSet::from(["./leaf".to_owned()]));
     assert!(of(true, false).is_empty() && of(false, true).is_empty());
 }
+
+/// The wrap's record binding is no member of a namespace, its own module's or
+/// one that takes the module's names by `export *`. An ES module that exports
+/// the same name has it as a member, also beside a wrapped one.
+#[test]
+fn the_record_of_a_wrapped_module_is_no_member() {
+    let wrapped = "import { cache as __perry_cjs_cache } from 'perry:cjs'; \
+                   export var __perry_cjs_record: any; export const v = 1;";
+    let plain = "export const __perry_cjs_record = 1;";
+    let members = |top: &str| -> Vec<String> {
+        let program = program(&[("top", top), ("w", wrapped), ("p", plain)]);
+        let namespaces = program.namespaces(None).unwrap();
+        let entries = &namespaces.per_module_namespace_entries[&path("top")];
+        entries.iter().map(|entry| entry.name.clone()).collect()
+    };
+    assert_eq!(members(wrapped), ["v"]);
+    assert_eq!(members("export * from './w';"), ["v"]);
+    assert_eq!(members(plain), ["__perry_cjs_record"]);
+    let both = "export * from './w'; export * from './p';";
+    assert_eq!(members(both), ["__perry_cjs_record", "v"]);
+}

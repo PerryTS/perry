@@ -98,7 +98,7 @@ pub(super) fn register(
                     ),
                 );
                 for (export_name, origin_path) in target_exports {
-                    if perry_hir::is_cjs_record_export(export_name) {
+                    if is_cjs_record_of(ctx, origin_path, export_name) {
                         continue;
                     }
                     let origin_prefix = compute_module_prefix(

@@ -88,7 +88,9 @@ impl<'a> Gen<'a> {
             for n in names {
                 let a = self.m.atom(n);
                 own.insert((mi as u32, a));
-                self.m.ns_own.insert((ns, a));
+                if !self.ns_hides(mi, n) {
+                    self.m.ns_own.insert((ns, a));
+                }
             }
         }
         let early = self.exports_may_run_early();
@@ -106,8 +108,10 @@ impl<'a> Gen<'a> {
                         let src = self.scope_value(mi, local);
                         self.m.edge(src, en);
                         self.export_read_early(&early, mi, local, en);
-                        let f = self.m.field(ns, a);
-                        self.m.edge(en, f);
+                        if !self.ns_hides(mi as usize, exported) {
+                            let f = self.m.field(ns, a);
+                            self.m.edge(en, f);
+                        }
                     }
                     Export::ReExport {
                         source,
@@ -229,8 +233,10 @@ impl<'a> Gen<'a> {
                 let src = self.scope_value(mi, name);
                 self.m.edge(src, en);
                 self.export_read_early(&early, mi, name, en);
-                let fl = self.m.field(ns, a);
-                self.m.edge(en, fl);
+                if !self.ns_hides(mi as usize, name) {
+                    let fl = self.m.field(ns, a);
+                    self.m.edge(en, fl);
+                }
             }
         }
         // An export a module never declares, asked for by an importer, reads
@@ -303,6 +309,17 @@ impl<'a> Gen<'a> {
         let imp = module.imports.iter().find(|i| i.source == source)?;
         let p = imp.resolved_path.as_ref()?;
         self.path_index.get(p).copied()
+    }
+
+    /// Rule R-NS-RECORD: the record binding of a wrapped CommonJS module is an
+    /// export only for the importer that names it. The namespace object has no
+    /// such key (`run_pipeline/dynamic_imports/namespaces.rs`; ECMA-262
+    /// 10.4.6), so what holds the namespace does not hold the record.
+    fn ns_hides(&self, mi: usize, name: &str) -> bool {
+        if self.m.ns_record_sabotage {
+            return perry_hir::is_cjs_record_export(name);
+        }
+        !self.m.ns_record_off && self.modules[mi].1.is_cjs_record_export(name)
     }
 
     /// A module-scope name's value node.

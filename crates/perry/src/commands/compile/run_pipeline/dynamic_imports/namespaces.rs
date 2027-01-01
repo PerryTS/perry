@@ -118,6 +118,11 @@ impl ModuleView {
             }
         };
         let mut exports = module.exports.clone();
+        // A CommonJS module's record binding is plumbing, no member of its
+        // namespace nor of one that takes the module's names by `export *`.
+        exports.retain(|export| {
+            !matches!(export, Export::Named { exported, .. } if module.is_cjs_record_export(exported))
+        });
         for export in &mut exports {
             match export {
                 Export::ReExport { source, .. } | Export::ExportAll { source } => {
@@ -482,8 +487,6 @@ impl Program {
                     });
                 }
             }
-            // A CommonJS module's record binding is plumbing, not a member.
-            entries.retain(|entry| !perry_hir::is_cjs_record_export(&entry.name));
             // ECMA-262 10.4.6: a namespace's string keys are its export names
             // in code-unit order; the namespace layout is that sequence.
             entries.sort_by(|a, b| a.name.encode_utf16().cmp(b.name.encode_utf16()));

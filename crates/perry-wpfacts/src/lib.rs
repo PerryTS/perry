@@ -1002,6 +1002,8 @@ fn generate<'a>(
     g.m.desc_class_proto_sabotage = sabotage_names(cfg, "descclassproto");
     g.m.static_callee_sabotage = sabotage_names(cfg, "staticcallee");
     g.m.ns_default_name_sabotage = sabotage_names(cfg, "nsdefaultname");
+    g.m.ns_record_sabotage = sabotage_names(cfg, "nsrecord");
+    g.m.ns_record_off = !perry_hir::fact_flags::switch_on("PERRY_FACTS_NS_RECORD");
     g.m.err_proto_sabotage = sabotage_names(cfg, "errproto");
     g.m.holder_written_sabotage = sabotage_names(cfg, "holderwritten");
     g.m.held_arrival_sabotage = sabotage_names(cfg, "heldarrival");

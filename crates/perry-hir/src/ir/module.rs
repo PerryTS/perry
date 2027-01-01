@@ -560,6 +560,16 @@ impl Module {
         }
     }
 
+    /// Is the export `name` of this module the record binding the
+    /// CJS-to-ESM wrap gave it ([`super::CJS_RECORD_EXPORT`])? An importer
+    /// binds it, but it is no export of the CommonJS module: neither the
+    /// module's namespace object nor an `export *` of the module has it
+    /// (ECMA-262 10.4.6, 16.2.1.6.2). A module the driver did not wrap may
+    /// export the same name as any other.
+    pub fn is_cjs_record_export(&self, name: &str) -> bool {
+        super::is_cjs_record_export(name) && self.is_commonjs_wrap()
+    }
+
     /// True for a CommonJS file the driver rewrote into an ES module (the
     /// CJS-to-ESM wrap): it imports the compiler-owned
     /// `createRequire` preamble (with the sloppy or strict alias). Its body runs

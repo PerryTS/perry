@@ -1,0 +1,1 @@
+Program facts: the internal record of a CommonJS module is no member of the module namespace object, so passing the namespace to unknown code no longer gives up what is known of the module. An ES module that exports the same name keeps it in its namespace, as in Node.

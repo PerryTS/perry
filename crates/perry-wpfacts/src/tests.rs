@@ -1724,6 +1724,7 @@ mod nparg_error_args;
 mod ns_default_name;
 mod ns_inherit;
 mod ns_receiver;
+mod ns_record;
 mod offset_twins;
 mod param_key_shape;
 mod pk;
