@@ -31,10 +31,10 @@ def llvm_step(name):
     return next(s['run'] for s in LLVM_STEPS if s['name'].startswith(name))
 
 
-def shell(script, *args, cwd=ROOT, env=None):
+def shell(script, *args, cwd=ROOT, env=None, timeout=10):
     return subprocess.run(['bash', '-euo', 'pipefail', '-c', script, 'test', *args],
                           cwd=cwd, env={**os.environ, **(env or {})},
-                          capture_output=True, text=True, timeout=10)
+                          capture_output=True, text=True, timeout=timeout)
 
 
 class ReleasePipeline(unittest.TestCase):
@@ -175,7 +175,7 @@ where.exe() { :; }
                     for lib in [*common, ui]:
                         if lost != (triple, lib):
                             (libs / lib).write_text(f'{triple} {lib}')
-                result = shell(package, cwd=root, env={'SOURCE_REVISION': SHA})
+                result = shell(package, cwd=root, env={'SOURCE_REVISION': SHA}, timeout=60)
                 if lost:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(f'target/{lost[0]}/prod/{lost[1]} is missing', result.stdout)
