@@ -45,6 +45,8 @@ pub(crate) struct Shape {
     defines: HashSet<String>,
     /// The names of erased declarations.
     type_only: HashSet<String>,
+    /// The names it exports as erased types (`TypeExport`).
+    type_exports: HashSet<String>,
     /// The functions, classes (with their ids) and globals (with their ids)
     /// in module order; functions and classes only where they are exported.
     functions: Vec<Function>,
@@ -87,6 +89,7 @@ impl Shape {
             name: module.name.clone(),
             defines: defines.map(str::to_owned).collect(),
             type_only: type_only.map(str::to_owned).collect(),
+            type_exports: module.erased_type_exports().map(str::to_owned).collect(),
             functions: functions.map(Function::of).collect(),
             classes: classes.map(|c| (c.name.clone(), c.id)).collect(),
             globals: globals.map(|g| (g.name.clone(), g.id)).collect(),
@@ -162,6 +165,14 @@ impl perry_hir::ExportBindings for ModuleView {
 
     fn defines_local_binding(&self, name: &str) -> bool {
         self.shape().defines.contains(name)
+    }
+
+    fn is_type_only_binding(&self, name: &str) -> bool {
+        self.shape().type_only.contains(name)
+    }
+
+    fn exports_erased_type(&self, name: &str) -> bool {
+        self.shape().type_exports.contains(name)
     }
 }
 
@@ -299,18 +310,6 @@ impl Program {
                 let source_mod = by_name
                     .get(fe.source_module.as_str())
                     .map(|view| view.shape());
-                // `flatten_exports` intentionally retains interfaces and aliases
-                // so the type resolver can follow their barrel chains. A dynamic
-                // import or nested namespace re-export is a JavaScript object,
-                // though, and must not expose those erased declarations as own
-                // enumerable properties with `undefined` values (#8904).
-                if fe.nested_namespace_of.is_none()
-                    && source_mod
-                        .map(|module| module.type_only.contains(&fe.source_local))
-                        .unwrap_or(false)
-                {
-                    continue;
-                }
                 let source_prefix = source_mod
                     .map(|m| sanitize_module_name(&m.name))
                     .unwrap_or_else(|| sanitize_module_name(&fe.source_module));

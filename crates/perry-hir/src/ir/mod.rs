@@ -20,7 +20,9 @@ mod constants;
 mod decl;
 mod erased_source;
 mod export_names;
-pub use export_names::{default_import_binds_namespace, module_exports_name};
+pub use export_names::{
+    default_import_binds_namespace, module_exports_name, module_exports_only_type,
+};
 mod expr;
 mod module;
 mod object_literal;

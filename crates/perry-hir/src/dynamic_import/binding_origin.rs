@@ -15,6 +15,20 @@ pub(super) struct BindingOrigin {
     /// a plain value (`import * as X` / `export * as X`).
     pub(super) namespace_of: Option<String>,
     pub(super) namespace_deferred: bool,
+    /// The name is only a type: TypeScript erases every export of it.
+    pub(super) type_only: bool,
+}
+
+impl BindingOrigin {
+    fn type_in(module: &str, name: &str) -> Self {
+        Self {
+            source_module: module.to_string(),
+            source_local: name.to_string(),
+            namespace_of: None,
+            namespace_deferred: false,
+            type_only: true,
+        }
+    }
 }
 
 /// True when `module` actually defines `name`, as opposed to importing or
@@ -113,8 +127,9 @@ where
     let origin = resolve_exported_binding(start_module, start_local, as_export, lookup, &mut seen)?;
     (origin.source_module != start_module
         || origin.source_local != start_local
-        || origin.namespace_of.is_some())
-    .then_some(origin)
+        || origin.namespace_of.is_some()
+        || origin.type_only)
+        .then_some(origin)
 }
 
 /// Resolve one exported binding to its owner, including an `export *` barrel.
@@ -151,9 +166,9 @@ where
             source_local: local.to_string(),
             namespace_of: None,
             namespace_deferred: false,
+            type_only: false,
         });
     }
-
     let import = if own_binding {
         find_import_binding(module, local)
     } else {
@@ -171,8 +186,13 @@ where
                 source_local: String::new(),
                 namespace_of: Some(source),
                 namespace_deferred: deferred,
+                type_only: false,
             }),
         };
+    }
+
+    if own_binding && module.is_type_only_binding(local) {
+        return Some(BindingOrigin::type_in(module_name, local));
     }
 
     // `const _null = ...; export { _null as null }` maps the export name back
@@ -208,16 +228,22 @@ where
                     source_local: String::new(),
                     namespace_of: Some(source.clone()),
                     namespace_deferred: false,
+                    type_only: false,
                 });
             }
             _ => {}
         }
     }
 
+    let own_type = || {
+        (as_export && module.exports_erased_type(local))
+            .then(|| BindingOrigin::type_in(module_name, local))
+    };
     if local == "default" {
-        return None;
+        return own_type();
     }
 
+    let mut found_type: Option<BindingOrigin> = None;
     let mut resolved: Option<BindingOrigin> = None;
     for export in module.exports() {
         let Export::ExportAll { source } = export else {
@@ -229,6 +255,10 @@ where
         else {
             continue;
         };
+        if candidate.type_only {
+            found_type = Some(candidate);
+            continue;
+        }
         if resolved.as_ref().is_some_and(|prior| {
             prior.source_module != candidate.source_module
                 || prior.source_local != candidate.source_local
@@ -239,5 +269,5 @@ where
         }
         resolved = Some(candidate);
     }
-    resolved
+    resolved.or(found_type).or_else(own_type)
 }

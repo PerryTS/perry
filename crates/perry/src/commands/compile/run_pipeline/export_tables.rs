@@ -211,6 +211,28 @@ pub(super) fn build<'a>(
     let modules = edges::of_program(native_modules, |source, importer| {
         resolve_import_with_context(source, importer, ctx).map(|(target, _)| target)
     });
+    // A module declares its `export { T }` of an import `T` as a value: that `T`
+    // is only a type is known in the module that declares it.
+    for module in &modules {
+        let Some(exports) = tables.all_module_exports.get_mut(&module.path) else {
+            continue;
+        };
+        let named = |type_only: bool| {
+            module.exports.iter().filter_map(move |edge| match edge {
+                edges::Edge::Named {
+                    exported,
+                    type_only: t,
+                    ..
+                } if *t == type_only => Some(exported),
+                _ => None,
+            })
+        };
+        for exported in named(true) {
+            if !named(false).any(|value| value == exported) {
+                exports.remove(exported);
+            }
+        }
+    }
     let kept = ctx.pass_results.as_deref().map(|kept| &kept.exports);
     let tables = propagated(kept, Declared { modules, tables })?;
 

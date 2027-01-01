@@ -427,6 +427,18 @@ impl Module {
             .collect()
     }
 
+    /// The names exported as types alone: `export type { X }`, `export
+    /// default interface X`.
+    pub fn erased_type_exports(&self) -> impl Iterator<Item = &str> {
+        use super::decl::TypeExport;
+        self.type_exports.iter().filter_map(|export| match export {
+            TypeExport::Name { exported } | TypeExport::From { exported, .. } => {
+                Some(exported.as_str())
+            }
+            TypeExport::Assignment => None,
+        })
+    }
+
     /// The names of interfaces, type aliases and type-only imports.
     fn erased_names(&self) -> impl Iterator<Item = &str> {
         let imports = self.imports.iter();
