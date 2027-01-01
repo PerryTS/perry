@@ -1405,8 +1405,10 @@ pub(crate) fn verifying() -> bool {
 
 /// Bytes at the end of the open runs that no birth has taken yet.
 fn open_bytes() -> usize {
+    // One look at the thread's address: an event-loop turn adds these up several times.
+    let states = state(0);
     (0..STATES)
-        .map(|id| unsafe { (*state(id)).limit - (*state(id)).offset })
+        .map(|id| unsafe { (*states.add(id)).limit - (*states.add(id)).offset })
         .sum()
 }
 
