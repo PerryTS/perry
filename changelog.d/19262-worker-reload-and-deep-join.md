@@ -1,0 +1,1 @@
+`worker.reload()` evaluates the module of the worker again; it did nothing. The `onmessage` handler of a worker runs before the listeners that were added after it. `join`, `toString` and `toLocaleString` of arrays nested more than 16384 deep throw the `RangeError` of a full stack at once, where a large stack took seconds to get there.

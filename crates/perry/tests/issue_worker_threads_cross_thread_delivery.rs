@@ -220,6 +220,49 @@ worker.onmessage = (ev: any) => {
     );
 }
 
+/// `reload()` evaluates the worker's own module again and keeps what it
+/// imports, also where a top-level await puts every module in a record.
+#[test]
+fn reload_evaluates_the_worker_module_again() {
+    for wait in ["", "await Promise.resolve();"] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join("dep.ts"),
+            "export const seen = { runs: 0, evaluated: 0 };\nseen.evaluated++;\n",
+        )
+        .expect("write dependency");
+        std::fs::write(
+            dir.path().join("worker.ts"),
+            format!(
+                r#"
+import {{ seen }} from "./dep.ts";
+let fresh = 0;
+fresh++;
+seen.runs++;
+{wait}
+postMessage([fresh, seen.runs, seen.evaluated]);
+onmessage = () => {{}};
+"#
+            ),
+        )
+        .expect("write worker");
+        let stdout = compile_and_run(
+            dir.path(),
+            r#"
+setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 8000);
+const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+let runs = 0;
+worker.onmessage = (ev: any) => {
+  console.log(ev.data.join());
+  if (++runs < 3) worker.reload();
+  else worker.terminate().then(() => process.exit(0));
+};
+"#,
+        );
+        assert_eq!(stdout, "1,1,1\n1,2,1\n1,3,1\n", "{wait}");
+    }
+}
+
 /// OpenCode mixes the browser/Bun Worker surface in the parent with Node's
 /// `parentPort` surface in OpenTUI's parser worker. Its RPC payloads also carry
 /// byte arrays, and its TUI server worker receives a complete `process.env`

@@ -27,17 +27,23 @@ fn global_callbacks<'s>(
 ) -> perry_runtime::gc::RootedSlice<'s> {
     let mut callbacks = perry_runtime::gc::RootedSlice::new();
     let handler = if name == "message" {
+        let mut handler = super::worker_surface::web_worker_global_handler("onmessage");
         MESSAGE_PORTS.with(|ports| {
             if let Some(state) = ports.borrow_mut().get_mut(&super::parent_port::id()) {
                 let had = state.has_message_listeners();
                 state.message_event_cbs.retain(|listener| {
+                    if listener.after_handler
+                        && let Some(handler) = handler.take()
+                    {
+                        callbacks.push(scope.root_nanbox_u64(handler));
+                    }
                     callbacks.push(scope.root_nanbox_u64(listener.callback_bits));
                     !listener.once
                 });
                 state.update_listener_refs(had);
             }
         });
-        super::worker_surface::web_worker_global_handler("onmessage")
+        handler
     } else {
         super::worker_surface::web_worker_global_handler("onmessageerror")
     };

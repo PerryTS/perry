@@ -1332,6 +1332,22 @@ pub unsafe extern "C" fn js_run_module_init_guarded(init_addr: i64, guard_addr: 
     }
 }
 
+/// A worker's `reload()`: the next call of its entry module's initializer
+/// evaluates that module again. A worker thread evaluates its entry first, so
+/// the entry is the first record; the modules it imports stay evaluated. (A
+/// program with a top-level await has no guards: `js_async_module_entry`.)
+///
+/// # Safety
+/// Only on the thread of the worker, whose guards are thread-local, with no
+/// module body of it running.
+pub unsafe fn forget_worker_entry_evaluation() {
+    if let Some(guard) =
+        MODULE_PATH_REGISTRY.with(path_registry::PathModuleRegistry::forget_first_guarded_init)
+    {
+        *(guard as *mut u8) = 0;
+    }
+}
+
 /// Embedder FFI: forget this heap's guarded module-init records whose guard
 /// global lies in `[begin, end)` (see `PathModuleRegistry::forget_guarded_inits_in`).
 /// The module-global root registrations of slots in the range go with them:

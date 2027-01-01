@@ -222,6 +222,9 @@ struct BroadcastChannelState {
 struct EventListener {
     callback_bits: u64,
     once: bool,
+    /// The worker global had its `onmessage` handler when this was added, so
+    /// the handler runs before it.
+    after_handler: bool,
 }
 
 static NEXT_WORKER_ID: AtomicU64 = AtomicU64::new(1);
@@ -1616,6 +1619,11 @@ fn worker_new_started(
                                         CURRENT_WORKER_CLOSE_REQUESTED
                                             .with(|closed| closed.set(false));
                                         worker_surface::install_web_worker_globals();
+                                        // SAFETY: the worker's own thread, back in
+                                        // its loop: no module body runs.
+                                        unsafe {
+                                            perry_runtime::module_require::forget_worker_entry_evaluation();
+                                        }
                                         continue 'reload;
                                     }
                                     Ok(WorkerCommand::DirectMessage {
