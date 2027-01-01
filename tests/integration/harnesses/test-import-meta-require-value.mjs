@@ -13,7 +13,7 @@ const compiler = process.env.PERRY_BIN ?? path.join(root, 'target/perry-dev/perr
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'perry-import-meta-require-value-'));
 let passed = false;
 try {
-  for (const fixture of ["import_meta_require_value"]) {
+  for (const fixture of ["import_meta_require_value", "import_meta_require_computed_name"]) {
     const source = path.join(root, 'tests/integration/modules', fixture, 'main.js');
     
     for (const opt of (process.env.PERRY_TEST_OPT_LEVELS ?? '0,s,z').split(',')) {
