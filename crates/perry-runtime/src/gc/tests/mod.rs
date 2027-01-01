@@ -196,6 +196,7 @@ mod u8_inline_cache;
 mod weak_canonical_keys_read_barrier;
 mod weak_dead;
 mod weak_name_satb;
+mod weak_pairs_young;
 mod weak_read_barrier;
 mod young_large;
 mod young_large_containers;

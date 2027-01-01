@@ -205,7 +205,11 @@ unsafe fn trace_heap_rewrite_slots_impl<
     // descriptors are walked here directly rather than through a per-slot
     // dynamic callback.
     if (*header).obj_type == GC_TYPE_WEAK_STORAGE {
-        crate::gc::ephemeron::discover(header);
+        if S::BOUNDED {
+            crate::gc::ephemeron::discover_due(header, due);
+        } else {
+            crate::gc::ephemeron::discover(header);
+        }
         return false; // Neither word is an unconditional strong edge.
     }
     let handles_active = facts.handles_active;
