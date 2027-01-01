@@ -223,11 +223,6 @@ pub(crate) unsafe extern "C" fn export_keying_material(
     }
 }
 
-/// The function that [`check_peer_identity`] runs.
-fn identity_check(owner: f64) -> f64 {
-    p::record_get(socket::state(owner), "checkServerIdentity")
-}
-
 /// `socket.getSession()`: `null` once the socket is destroyed, and undefined
 /// without a session that can be resumed.
 ///
@@ -243,7 +238,6 @@ pub(crate) unsafe extern "C" fn session(owner: f64) -> f64 {
     if JsValue::from_bits(destroyed.to_bits()).to_bool() {
         return f64::from_bits(JsValue::NULL.bits());
     }
-    let callback = identity_check(owner.get());
     // SAFETY: a callback-free use of a projected payload, over before the allocation.
     let text = unsafe {
         p::socket_ptr(link).ok().and_then(|payload| {
@@ -252,7 +246,6 @@ pub(crate) unsafe extern "C" fn session(owner: f64) -> f64 {
                 servername: &layer.servername,
                 verify: layer.verify,
                 data: &layer.config,
-                callback,
             })
         })
     };
@@ -293,8 +286,6 @@ pub(crate) fn install_client(
     verify: bool,
     config: crate::TlsClientConfigData,
 ) -> Result<(), String> {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(owner);
     let config = config.with_verifier();
     let name = config.host_without_sni.as_deref().unwrap_or(&servername);
     let server_name = crate::turnloop_tls::server_name(name)?;
@@ -302,10 +293,9 @@ pub(crate) fn install_client(
         servername: &servername,
         verify,
         data: &config,
-        callback: identity_check(owner.get()),
     };
     let session = crate::tls::sessions::open(terms, server_name)?;
-    install_client_session(owner.get(), session, servername, verify, config)
+    install_client_session(owner, session, servername, verify, config)
 }
 
 /// HTTP supplies its cached verifier/configuration, retaining session

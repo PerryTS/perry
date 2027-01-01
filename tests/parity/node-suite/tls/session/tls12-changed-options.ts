@@ -2,7 +2,8 @@ import * as tls from "node:tls";
 import { readFileSync } from "node:fs";
 
 // Node resumes a session under any options, without the check that they ask for.
-// Perry makes a full handshake when they are not those of the session.
+// Perry makes a full handshake when they are not those of the session, and always with
+// a checkServerIdentity.
 
 const read = (name: string) => readFileSync(new URL(`../fixtures/${name}.pem`, import.meta.url));
 const pair = { key: read("localhost-key"), cert: read("localhost-cert") };

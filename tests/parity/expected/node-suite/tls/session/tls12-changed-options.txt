@@ -9,6 +9,6 @@ another host false true false
 checkServerIdentity refused
 the same true true false
 with checkServerIdentity false true false
-the same checkServerIdentity true true false
+the same checkServerIdentity false true false
 asked 2
 without checkServerIdentity false true false

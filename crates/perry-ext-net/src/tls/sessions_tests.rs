@@ -36,7 +36,6 @@ fn terms(data: &TlsClientConfigData) -> Terms<'_> {
         servername: "localhost",
         verify: true,
         data,
-        callback: 0.0,
     }
 }
 
@@ -57,12 +56,17 @@ fn connect(tls: &Arc<ServerTls>, terms: Terms) -> (bool, Option<Text>) {
     (client.resumed(), keep(&mut client, terms))
 }
 
-fn kept() -> usize {
-    KEPT.with_borrow(VecDeque::len)
+/// The store belongs to the process: one test at a time, each from an empty one.
+fn alone() -> MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    kept().clear();
+    alone
 }
 
 #[test]
 fn a_session_is_resumed_again_and_again() {
+    let _alone = alone();
     let tls = server();
     let (resumed, text) = connect(&tls, terms(&data(&[])));
     assert!(!resumed);
@@ -73,6 +77,7 @@ fn a_session_is_resumed_again_and_again() {
 
 #[test]
 fn a_session_is_only_for_its_own_terms() {
+    let _alone = alone();
     let tls = server();
     let text = connect(&tls, terms(&data(&[]))).1.unwrap();
     let resumes = |change: fn(&mut TlsClientConfigData)| {
@@ -100,22 +105,21 @@ fn a_session_is_only_for_its_own_terms() {
     };
     assert!(!other(|it| it.servername = "LOCALHOST"));
     assert!(!other(|it| it.verify = false));
-    assert!(!other(|it| it.callback = 1.0));
     assert!(other(|_| {}));
 }
 
 #[test]
 fn a_certificate_that_no_longer_verifies_is_asked_for_again() {
+    let _alone = alone();
     let tls = server();
     let text = connect(&tls, terms(&data(&[]))).1.unwrap();
-    KEPT.with_borrow_mut(|kept| {
-        kept[0].peer = vec![CertificateDer::from(b"expired".to_vec())];
-    });
+    kept()[0].peer = vec![CertificateDer::from(b"expired".to_vec())];
     assert!(!connect(&tls, terms(&data(&text))).0);
 }
 
 #[test]
 fn a_server_that_refuses_the_session_gets_a_full_handshake() {
+    let _alone = alone();
     let text = connect(&server(), terms(&data(&[]))).1.unwrap();
     let (resumed, own) = connect(&server(), terms(&data(&text)));
     assert!(!resumed);
@@ -124,23 +128,33 @@ fn a_server_that_refuses_the_session_gets_a_full_handshake() {
 
 #[test]
 fn the_store_forgets_the_session_used_longest_ago() {
+    let _alone = alone();
     let tls = server();
     let first = connect(&tls, terms(&data(&[]))).1.unwrap();
     let second = connect(&tls, terms(&data(&[]))).1.unwrap();
     for _ in 2..LIMIT {
         connect(&tls, terms(&data(&[])));
     }
-    assert_eq!(kept(), LIMIT);
-    KEPT.with_borrow_mut(|kept| assert!(used(kept, &first).is_some()));
+    assert_eq!(kept().len(), LIMIT);
+    assert!(used(&mut kept(), &first).is_some());
     connect(&tls, terms(&data(&[])));
-    assert_eq!(kept(), LIMIT);
-    KEPT.with_borrow_mut(|kept| {
-        assert!(used(kept, &first).is_some());
-        assert!(used(kept, &second).is_none());
-        if let Some(long_ago) = Instant::now().checked_sub(IDLE) {
-            kept[0].used = long_ago;
-            assert!(used(kept, &first).is_some());
-            assert_eq!(kept.len(), LIMIT - 1);
-        }
-    });
+    let mut kept = kept();
+    assert_eq!(kept.len(), LIMIT);
+    assert!(used(&mut kept, &first).is_some());
+    assert!(used(&mut kept, &second).is_none());
+    if let Some(long_ago) = Instant::now().checked_sub(IDLE) {
+        kept[0].used = long_ago;
+        assert!(used(&mut kept, &first).is_some());
+        assert_eq!(kept.len(), LIMIT - 1);
+    }
+}
+
+#[test]
+fn a_session_checked_by_the_program_is_not_kept() {
+    let _alone = alone();
+    let mut asks = data(&[]);
+    asks.custom_identity = true;
+    let text = connect(&server(), terms(&asks.with_verifier())).1;
+    assert!(text.is_some());
+    assert!(kept().is_empty());
 }

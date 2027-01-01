@@ -8,7 +8,6 @@
 //! offered only to a connection that would make the same checks, and only while
 //! the kept certificate still passes them.
 
-use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -82,8 +81,6 @@ pub(crate) struct Terms<'a> {
     /// `rejectUnauthorized`.
     pub verify: bool,
     pub data: &'a TlsClientConfigData,
-    /// The `checkServerIdentity` function.
-    pub callback: f64,
 }
 
 struct Kept {
@@ -91,8 +88,6 @@ struct Kept {
     servername: String,
     verify: bool,
     data: TlsClientConfigData,
-    /// A root, so that no other function takes its address.
-    callback: f64,
     config: Arc<rustls::ClientConfig>,
     session: Tls12ClientSessionValue,
     peer: Vec<CertificateDer<'static>>,
@@ -103,7 +98,6 @@ impl Kept {
     fn fits(&self, terms: Terms, name: &ServerName<'_>) -> bool {
         self.servername == terms.servername
             && self.verify == terms.verify
-            && self.callback.to_bits() == terms.callback.to_bits()
             && self.data.checks_as(terms.data)
             && (!self.verify || self.still_verifies(terms.data, name))
     }
@@ -119,24 +113,11 @@ impl Kept {
     }
 }
 
-struct Roots;
+/// The one used last is at the back.
+static KEPT: Mutex<VecDeque<Kept>> = Mutex::new(VecDeque::new());
 
-impl perry_ffi::StandaloneRootScanner for Roots {
-    const SOURCE: &'static str = "perry-ext-net:tls-sessions";
-
-    fn scan(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-        let _ = KEPT.try_with(|kept| {
-            for it in kept.borrow_mut().iter_mut() {
-                visitor.visit_nanbox_f64_slot(&mut it.callback);
-            }
-        });
-    }
-}
-
-thread_local! {
-    /// The one used last is at the back. Of this thread, whose heap has the callbacks.
-    static KEPT: RefCell<VecDeque<Kept>> = const { RefCell::new(VecDeque::new()) };
-    static ROOTED: () = perry_ffi::gc_register_standalone_mutable_root_scanner::<Roots>();
+fn kept() -> MutexGuard<'static, VecDeque<Kept>> {
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The entry of `text`, moved to the back.
@@ -154,12 +135,11 @@ fn used<'a>(kept: &'a mut VecDeque<Kept>, text: &[u8]) -> Option<&'a mut Kept> {
 pub(crate) fn open(terms: Terms, name: ServerName<'static>) -> Result<TlsSession, String> {
     let offered = &terms.data.session;
     let found = (!offered.is_empty()).then(|| {
-        KEPT.with_borrow_mut(|kept| {
-            let found = used(kept, offered)?;
-            found
-                .fits(terms, &name)
-                .then(|| (found.config.clone(), found.session.clone()))
-        })
+        let mut kept = kept();
+        let found = used(&mut kept, offered)?;
+        found
+            .fits(terms, &name)
+            .then(|| (found.config.clone(), found.session.clone()))
     });
     let (mut config, session) = match found.flatten() {
         Some((config, session)) => (config, Some(session)),
@@ -180,7 +160,9 @@ pub(crate) fn open(terms: Terms, name: ServerName<'static>) -> Result<TlsSession
 }
 
 /// Keep the session of a connection made under `terms`, for a later
-/// [`open`]. `None` when it has none.
+/// [`open`]. `None` when it has none. One with a `checkServerIdentity` gets a
+/// name without an entry: nothing here can tell whether the next function is
+/// the same.
 pub(crate) fn keep(connection: &mut TlsSession, terms: Terms) -> Option<Text> {
     let peer = connection.peer_certificates()?;
     let resumable = connection.resumable.as_deref_mut()?;
@@ -193,27 +175,24 @@ pub(crate) fn keep(connection: &mut TlsSession, terms: Terms) -> Option<Text> {
             *resumable.text.insert(text)
         }
     };
-    ROOTED.with(|()| ());
-    KEPT.with_borrow_mut(|kept| {
-        if used(kept, &text).is_some() {
-            return;
-        }
-        if kept.len() == LIMIT {
-            kept.pop_front();
-        }
-        let mut data = terms.data.clone();
-        data.drop_verifier();
-        kept.push_back(Kept {
-            text,
-            servername: terms.servername.to_owned(),
-            verify: terms.verify,
-            data,
-            callback: terms.callback,
-            config: resumable.config.clone(),
-            session,
-            peer: peer.into_iter().map(CertificateDer::from).collect(),
-            used: Instant::now(),
-        });
+    let mut kept = kept();
+    if terms.data.custom_identity || used(&mut kept, &text).is_some() {
+        return Some(text);
+    }
+    if kept.len() == LIMIT {
+        kept.pop_front();
+    }
+    let mut data = terms.data.clone();
+    data.drop_verifier();
+    kept.push_back(Kept {
+        text,
+        servername: terms.servername.to_owned(),
+        verify: terms.verify,
+        data,
+        config: resumable.config.clone(),
+        session,
+        peer: peer.into_iter().map(CertificateDer::from).collect(),
+        used: Instant::now(),
     });
     Some(text)
 }
