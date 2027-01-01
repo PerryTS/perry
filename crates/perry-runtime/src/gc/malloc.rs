@@ -209,6 +209,9 @@ pub(crate) fn live_native_handles() -> Vec<*mut crate::native_handle::NativeHand
 
 impl Drop for MallocState {
     fn drop(&mut self) {
+        if crate::arena::thread_exit::windows_ends_process() {
+            return;
+        }
         // Free the worker thread's malloc objects instead of leaking them at
         // exit (audit §6 / #6185). See `free_all_tracked_objects` for the
         // thread-exit soundness and TLS-destruction-order argument.
