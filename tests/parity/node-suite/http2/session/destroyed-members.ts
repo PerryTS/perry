@@ -12,10 +12,10 @@ const attempt = (name: string, call: () => unknown) => {
 server.listen(0, "127.0.0.1", () => {
   const client: any = http2.connect(`http://127.0.0.1:${(server.address() as any).port}`);
   console.log("connecting", JSON.stringify(client.state), JSON.stringify(client.localSettings));
-  attempt("ping", () => client.ping((error: any) => {
+  client.on("connect", () => attempt("ping", () => client.ping((error: any) => {
     console.log("acknowledged", error, Object.keys(client.state).length > 0);
     client.close();
-  }));
+  })));
   client.on("close", () => {
     console.log("closed", JSON.stringify(client.state));
     attempt("ping", () => client.ping(() => {}));
