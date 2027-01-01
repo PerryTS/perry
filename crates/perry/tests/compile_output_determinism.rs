@@ -1,12 +1,10 @@
 //! Compiling the same program twice emits the same LLVM IR.
 //!
-//! The private generator frame hands out fresh local ids to the bindings of an
-//! inlined resume body. The bindings were collected into a hash set and numbered
-//! in that set's iteration order, which is seeded per process, so the same source
-//! numbered its locals differently from one compile to the next. The numbers
-//! order the capture slots of the frame, so slot offsets, the emitted IR and
-//! with it the register allocation of the user code changed run to run
-//! (43-generators ran 1.71 G or 2.43 G cycles, depending on the compile).
+//! A pass that gives fresh local ids to the bindings of a generator's resume
+//! body must number them in an order of the source. The iteration order of a hash
+//! set is seeded per process. The numbers order the capture slots of a frame, so
+//! the slot offsets, the emitted IR and the register allocation of the user code
+//! would change from one compile to the next.
 //!
 //! Each compile is a separate perry process, hence a separate hash seed. A
 //! program with a few generators and many bindings is compiled several times;
@@ -98,8 +96,8 @@ fn the_same_source_compiles_to_the_same_ir() {
     std::fs::write(dir.join("main.ts"), MAIN).unwrap();
     let first = compile_ir(&dir, 0);
     assert!(
-        first.contains("perry_resume_frame"),
-        "fixture no longer reaches the private generator frame"
+        first.contains("js_generator_resume_executing"),
+        "the fixture's generators no longer have a resume body"
     );
     for run in 1..RUNS {
         let again = compile_ir(&dir, run);

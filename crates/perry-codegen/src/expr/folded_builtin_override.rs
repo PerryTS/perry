@@ -30,6 +30,7 @@ use perry_hir::folded_call::{FoldedCall, Receiver, folded_call};
 use std::cell::Cell;
 
 use super::{FnCtx, lower_expr};
+use crate::lower_call::lookup_first;
 use crate::lower_call::property_get::own_override_guard::{
     emit_annotated_array_branch, emit_own_override_branch,
 };
@@ -229,7 +230,8 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
         receiver_expr,
         call.method,
     )? {
-        return emit_generic(ctx, receiver_expr, call.method, &call.args).map(Some);
+        return lookup_first::lower_generic(ctx, receiver_expr, call.method, &call.args, 0)
+            .map(Some);
     }
     // An Array method node whose site the facts prove (`method_site`: every
     // receiver value an Array, the member the realm's built-in on each) is
@@ -399,7 +401,7 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
         }
 
         ctx.current_block = generic_idx;
-        let generic_value = emit_generic(ctx, receiver_expr, method, &call.args)?;
+        let generic_value = lookup_first::lower_generic(ctx, receiver_expr, method, &call.args, 0)?;
         let generic_end = ctx.block().label.clone();
         ctx.block().br(&merge_label);
 
@@ -507,8 +509,8 @@ fn folded_array_entry(
 /// A folded Array method whose arguments could observe WHEN the method is
 /// read (#11915): the receiver, then the proof — the own-override test with
 /// the Array byte, as the guard has it — BEFORE the arguments, which are then
-/// evaluated ONCE; a failed proof takes one generic call, a held one the
-/// unchecked body `js_array_b_<method><argc>`.
+/// evaluated ONCE; a failed proof reads the method there and calls it, a held
+/// one takes the unchecked body `js_array_b_<method><argc>`.
 fn lower_pre_read_entry(
     ctx: &mut FnCtx<'_>,
     receiver_expr: &Expr,
@@ -518,7 +520,7 @@ fn lower_pre_read_entry(
     use crate::rooting::{Repr, open_rooted_group};
     let receiver_is_array = crate::type_analysis::is_array_expr(ctx, receiver_expr);
     let receiver_value = lower_expr(ctx, receiver_expr)?;
-    let mut group = open_rooted_group(call.args.len() + 1);
+    let mut group = open_rooted_group(call.args.len() + 2);
     // The own-override predicate behind the test may allocate.
     let rooted_recv = group.adopt_emitted(ctx, Repr::Boxed, &receiver_value, true);
     let recv = group.reread_emitted(ctx, rooted_recv);
@@ -549,19 +551,30 @@ fn lower_pre_read_entry(
         );
     }
     ctx.current_block = failed_idx;
+    // The test may have collected.
+    let recv = group.reread_emitted(ctx, rooted_recv);
+    let read = lookup_first::emit_prepare_name(ctx, &recv, call.method);
+    let failed_end = ctx.block().label.clone();
     ctx.block().br(&args_label);
     ctx.current_block = held_idx;
     ctx.block().br(&args_label);
     ctx.current_block = args_idx;
     let patched = ctx.block().phi(
         crate::types::I1,
-        &[("true", &failed_label), ("false", &held_label)],
+        &[("true", &failed_end), ("false", &held_label)],
     );
+    let undefined = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+    let method = ctx
+        .block()
+        .phi(DOUBLE, &[(&read, &failed_end), (&undefined, &held_label)]);
+    let collects = rooting::any_operand_may_collect(ctx, call.args.iter().copied());
+    let rooted_method = group.adopt_emitted(ctx, Repr::Boxed, &method, collects);
     for (i, arg) in call.args.iter().enumerate() {
         let collects = rooting::any_operand_may_collect(ctx, call.args[i + 1..].iter().copied());
         group.lower(ctx, arg, collects)?;
     }
     let recv = group.reread_emitted(ctx, rooted_recv);
+    let method = group.reread_emitted(ctx, rooted_method);
     let args = group.reread_all(ctx)?;
 
     let generic_idx = ctx.new_cold_block("arrentry.generic");
@@ -573,13 +586,7 @@ fn lower_pre_read_entry(
     ctx.block().cond_br(&patched, &generic_label, &direct_label);
 
     ctx.current_block = generic_idx;
-    let generic_value = crate::builtin_proto::emit_generic_call(
-        ctx,
-        crate::builtin_proto::GenericRead::Receiver,
-        &recv,
-        call.method,
-        &args,
-    );
+    let generic_value = lookup_first::emit_read_call(ctx, call.method, &method, &recv, &args);
     let generic_end = ctx.block().label.clone();
     ctx.block().br(&merge_label);
 
@@ -601,32 +608,6 @@ fn lower_pre_read_entry(
     );
     group.release(ctx);
     Ok(value)
-}
-
-/// The guard's generic arm: the receiver (re-read) and the arguments, each
-/// rooted across the next, then ONE call into the shared runtime helper
-/// (`builtin_proto::emit_generic_call`): the real `Get` — an own property, a
-/// replaced prototype method — and call; the builtin itself continues by name
-/// in the runtime.
-fn emit_generic(
-    ctx: &mut FnCtx<'_>,
-    receiver: &Expr,
-    method: &str,
-    args: &[&Expr],
-) -> Result<String> {
-    let mut operands: Vec<&Expr> = Vec::with_capacity(args.len() + 1);
-    operands.push(receiver);
-    operands.extend(args.iter().copied());
-    rooting::with_operands_rooted(ctx, &operands, |ctx, values| {
-        let (recv, arg_vals) = values.split_first().expect("the receiver is operand 0");
-        Ok(crate::builtin_proto::emit_generic_call(
-            ctx,
-            crate::builtin_proto::GenericRead::Receiver,
-            recv,
-            method,
-            arg_vals,
-        ))
-    })
 }
 
 #[cfg(test)]

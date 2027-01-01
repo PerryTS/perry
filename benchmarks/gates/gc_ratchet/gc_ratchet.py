@@ -625,13 +625,17 @@ def measure(
                 for metric in RETENTION_METRICS + ("rss_bytes",):
                     if metric not in emitted:
                         raise RatchetError(f"{name}: probe emitted no {metric}")
-                    # An exact post-collection census can be empty. Reserved
-                    # heap capacity and RSS must still be positive; collector
-                    # liveness is independently checked from traced counters.
-                    minimum = 0 if metric == "heap_used_bytes" else 1
+                    # A probe that keeps nothing may end with no live byte and
+                    # no mapped region. Collector liveness is checked on its own,
+                    # from the traced counters.
+                    minimum = 0 if metric in RETENTION_METRICS else 1
                     if emitted[metric] < minimum:
                         raise RatchetError(f"{name}: probe emitted invalid {metric}")
                     samples[metric].append(float(emitted[metric]))
+                # `js_arena_stats` promises this. A total stuck at 0 breaks it on every
+                # probe that still holds data at the end.
+                if emitted["heap_total_bytes"] < emitted["heap_used_bytes"]:
+                    raise RatchetError(f"{name}: probe emitted a heap total below its used bytes")
                 samples["peak_rss_bytes"].append(float(run["peak_rss_bytes"]))
                 samples["wall_ms"].append(float(run["wall_ms"]))
                 stdouts.append(run["stdout"])

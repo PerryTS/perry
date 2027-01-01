@@ -941,8 +941,7 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                 (inner.obj.as_ref(), &inner.prop)
         {
             let obj_name = obj_ident.sym.to_string();
-            let is_util_module =
-                obj_name == "util" || ctx.lookup_builtin_module_alias(&obj_name) == Some("util");
+            let is_util_module = ctx.is_builtin_module_namespace(&obj_name, "util");
             if is_util_module {
                 match inner_prop.sym.as_ref() {
                     "inspect" => {

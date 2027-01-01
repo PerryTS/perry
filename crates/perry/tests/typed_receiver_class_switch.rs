@@ -59,18 +59,16 @@ fn compile_and_run(dir: &Path, source: &str, whole: bool) -> (String, String) {
 }
 
 /// The body of the function defined as `@<symbol>(` (its `define` line, not a
-/// call of it).
+/// call of it): its signature entry (`$sig`) where it has one, since the
+/// public symbol only calls that.
 fn body<'a>(ir: &'a str, symbol: &str) -> &'a str {
-    let head = format!("@{symbol}(");
-    let at = ir
-        .match_indices("define ")
-        .map(|(i, _)| i)
-        .find(|&i| {
-            ir[i..]
-                .lines()
-                .next()
-                .is_some_and(|line| line.contains(&head))
-        })
+    let defined = |head: String| {
+        ir.match_indices("define ")
+            .map(|(at, _)| at)
+            .find(|&at| ir[at..].lines().next().is_some_and(|l| l.contains(&head)))
+    };
+    let at = defined(format!("@{symbol}$sig("))
+        .or_else(|| defined(format!("@{symbol}(")))
         .unwrap_or_else(|| panic!("no function {symbol}"));
     let end = ir[at..].find("\n}\n").map_or(ir.len(), |e| at + e);
     &ir[at..end]
@@ -102,17 +100,19 @@ fn annotated_and_this_receivers_use_the_proven_class_switch() {
     for whole in [true] {
         let (ll, out) = compile_and_run(d.path(), PROVEN, whole);
         assert_eq!(out, "18\n", "whole={whole}");
-        for (what, f) in [
-            ("main loop s.describe()", "perry_fn_main_ts__total"),
+        // Every class takes `describe` from Shape, so its site needs no switch.
+        for (what, f, dispatch) in [
             (
-                "this.area() in describe",
-                "perry_method_main_ts__Shape__describe",
+                "main loop s.describe()",
+                TOTAL,
+                "call double @perry_method_main_ts__Shape__describe(",
             ),
+            ("this.area() in describe", DESCRIBE, "idispatch.case"),
         ] {
             let b = body(&ll, f);
             assert!(
-                b.contains("idispatch.case"),
-                "{what} (whole={whole}) is a class-id switch:\n{b}"
+                b.contains(dispatch),
+                "{what} (whole={whole}) has `{dispatch}`:\n{b}"
             );
             for gone in ["method_direct.guard", "js_native_call_method_by_id"] {
                 assert!(

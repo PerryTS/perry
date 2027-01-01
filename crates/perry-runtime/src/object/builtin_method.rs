@@ -51,7 +51,16 @@ unsafe fn slow(
     use crate::codegen_abi::METHOD_SITE_LOOKED_UP;
     if site & METHOD_SITE_LOOKED_UP != 0
         && let Some(result) =
-            super::method_call::call_replaced_method(recv, method_id, args, callee_text)
+            super::method_call::call_replaced_method(recv, method_id, args, callee_text).or_else(
+                || {
+                    super::typed_array_chain::written::looked_up_builtin_call(
+                        recv,
+                        method_id,
+                        args.as_ptr(),
+                        args.len(),
+                    )
+                },
+            )
     {
         return result;
     }

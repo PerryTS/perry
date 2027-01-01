@@ -727,7 +727,7 @@ fn byte_cell_slice(addr: usize, start: i32, end: i32) -> Option<*mut ArrayHeader
     let args = [f64::from(start), end];
     // SAFETY: `addr` is a live byte cell and `args` holds two values.
     let result =
-        unsafe { crate::object::dispatch_buffer_method(addr, "slice", args.as_ptr(), args.len()) };
+        unsafe { crate::object::buffer_dispatch::call_read_buffer_builtin(addr, "slice", &args) };
     Some(crate::array::dispatch_result_as_array(result))
 }
 

@@ -131,6 +131,9 @@ pub fn fix_cross_module_native_instances(
         }
     }
 
+    let mixed = &module.mixed_class_locals;
+    local_id_native_instances.retain(|id, _| !mixed.contains(id));
+
     // Variable-to-variable propagation: `let sock: Socket = plainSock` —
     // run a fixed-point scan so each rebind of an already-tracked native
     // instance keeps the dispatch information. Without this, a typed
@@ -146,6 +149,7 @@ pub fn fix_cross_module_native_instances(
                     stmt,
                     &mut local_native_instances,
                     &mut local_id_native_instances,
+                    mixed,
                 ) {
                     changed = true;
                 }
@@ -156,6 +160,7 @@ pub fn fix_cross_module_native_instances(
                         stmt,
                         &mut local_native_instances,
                         &mut local_id_native_instances,
+                        mixed,
                     ) {
                         changed = true;
                     }
@@ -168,6 +173,7 @@ pub fn fix_cross_module_native_instances(
                             stmt,
                             &mut local_native_instances,
                             &mut local_id_native_instances,
+                            mixed,
                         ) {
                             changed = true;
                         }
@@ -179,6 +185,7 @@ pub fn fix_cross_module_native_instances(
                             stmt,
                             &mut local_native_instances,
                             &mut local_id_native_instances,
+                            mixed,
                         ) {
                             changed = true;
                         }
@@ -190,6 +197,7 @@ pub fn fix_cross_module_native_instances(
                             stmt,
                             &mut local_native_instances,
                             &mut local_id_native_instances,
+                            mixed,
                         ) {
                             changed = true;
                         }
@@ -405,11 +413,13 @@ pub fn scan_for_ident_init_propagation(
     stmt: &Stmt,
     local_native_instances: &mut HashMap<String, (String, String)>,
     local_id_native_instances: &mut HashMap<crate::types::LocalId, (String, String)>,
+    mixed: &std::collections::HashSet<crate::types::LocalId>,
 ) -> bool {
     let mut changed = false;
     match stmt {
         Stmt::Let { id, init, .. } => {
             if let Some(init_expr) = init
+                && !mixed.contains(id)
                 && let Some((module, class)) = lookup_native_from_init_ident(
                     init_expr,
                     local_native_instances,
@@ -433,6 +443,7 @@ pub fn scan_for_ident_init_propagation(
                     s,
                     local_native_instances,
                     local_id_native_instances,
+                    mixed,
                 ) {
                     changed = true;
                 }
@@ -443,6 +454,7 @@ pub fn scan_for_ident_init_propagation(
                         s,
                         local_native_instances,
                         local_id_native_instances,
+                        mixed,
                     ) {
                         changed = true;
                     }
@@ -455,6 +467,7 @@ pub fn scan_for_ident_init_propagation(
                     s,
                     local_native_instances,
                     local_id_native_instances,
+                    mixed,
                 ) {
                     changed = true;
                 }
@@ -471,6 +484,7 @@ pub fn scan_for_ident_init_propagation(
                     s,
                     local_native_instances,
                     local_id_native_instances,
+                    mixed,
                 ) {
                     changed = true;
                 }
@@ -481,6 +495,7 @@ pub fn scan_for_ident_init_propagation(
                         s,
                         local_native_instances,
                         local_id_native_instances,
+                        mixed,
                     ) {
                         changed = true;
                     }
@@ -492,6 +507,7 @@ pub fn scan_for_ident_init_propagation(
                         s,
                         local_native_instances,
                         local_id_native_instances,
+                        mixed,
                     ) {
                         changed = true;
                     }
@@ -505,6 +521,7 @@ pub fn scan_for_ident_init_propagation(
                         s,
                         local_native_instances,
                         local_id_native_instances,
+                        mixed,
                     ) {
                         changed = true;
                     }

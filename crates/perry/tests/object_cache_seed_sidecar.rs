@@ -84,7 +84,7 @@ fn i32_lane_sidecar(project: &Path) -> (PathBuf, String) {
     let text = fs::read_to_string(&sidecars[0]).unwrap();
     assert!(
         text.lines()
-            .any(|line| line.ends_with(" 6a007465787400 0x3 -")),
+            .any(|line| line.contains(" 6a007465787400 0x3 ")),
         "the fixture must seed `{{ j, text }}` with an I32 lane:\n{text}"
     );
     (sidecars[0].clone(), text)

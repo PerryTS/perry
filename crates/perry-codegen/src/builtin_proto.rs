@@ -403,11 +403,9 @@ pub(crate) fn emit_generic_call(
     method: &str,
     args: &[String],
 ) -> String {
-    use crate::types::{DOUBLE, I32, PTR};
-    let key_idx = ctx.strings.intern(method);
-    let dispatch_global = ctx.strings.static_dispatch_global(key_idx);
-    let method_id = crate::strings::emit_static_dispatch_id(ctx.block(), &dispatch_global);
+    use crate::types::DOUBLE;
     if read == GenericRead::Receiver && args.len() <= 3 {
+        let method_id = emit_method_id(ctx, method);
         let name = format!("js_builtin_proto_generic_call{}", args.len());
         let mut operands: Vec<(crate::types::LlvmType, &str)> =
             vec![(DOUBLE, recv), (I64, method_id.as_str())];
@@ -415,6 +413,19 @@ pub(crate) fn emit_generic_call(
         return ctx.block().call(DOUBLE, &name, &operands);
     }
     let (argv, argc) = crate::lower_call::emit_method_args_buffer(ctx, args);
+    emit_generic_call_buffer(ctx, read, recv, method, (&argv, &argc))
+}
+
+/// [`emit_generic_call`] on arguments that are in a buffer already.
+pub(crate) fn emit_generic_call_buffer(
+    ctx: &mut crate::expr::FnCtx<'_>,
+    read: GenericRead,
+    recv: &str,
+    method: &str,
+    (argv, argc): (&str, &str),
+) -> String {
+    use crate::types::{DOUBLE, I32, PTR};
+    let method_id = emit_method_id(ctx, method);
     ctx.block().call(
         DOUBLE,
         "js_builtin_proto_generic_call",
@@ -422,10 +433,16 @@ pub(crate) fn emit_generic_call(
             (I32, &(read as i32).to_string()),
             (DOUBLE, recv),
             (I64, &method_id),
-            (PTR, &argv),
-            (I64, &argc),
+            (PTR, argv),
+            (I64, argc),
         ],
     )
+}
+
+fn emit_method_id(ctx: &mut crate::expr::FnCtx<'_>, method: &str) -> String {
+    let key_idx = ctx.strings.intern(method);
+    let dispatch_global = ctx.strings.static_dispatch_global(key_idx);
+    crate::strings::emit_static_dispatch_id(ctx.block(), &dispatch_global)
 }
 
 /// The checked string entries (runtime `object/builtin_proto_entries.rs`):

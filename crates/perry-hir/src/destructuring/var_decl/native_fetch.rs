@@ -407,7 +407,15 @@ pub(crate) fn register_native_fetch_and_streams(
             // Check direct function calls: const x = someFunc()
             if let ast::Expr::Ident(func_ident) = callee_expr.as_ref() {
                 let func_name = func_ident.sym.as_ref();
-                if let Some((module, class)) = ctx.lookup_func_return_native_instance(func_name) {
+                // The tagged functions are all the module's own: a nearer local
+                // of the name is another function.
+                let names_module_function = ctx
+                    .lookup_local(func_name)
+                    .is_none_or(|id| ctx.module_level_ids.contains(&id));
+                if names_module_function
+                    && !ctx.declaration_binding_is_written(func_name)
+                    && let Some((module, class)) = ctx.lookup_func_return_native_instance(func_name)
+                {
                     ctx.register_native_instance(
                         name.to_string(),
                         module.to_string(),

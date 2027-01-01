@@ -78,10 +78,15 @@ fn a_folded_array_method_with_an_observing_argument_tests_before_it() {
         "an observing argument reads the fact before it:\n{ir}"
     );
     assert!(
-        ir.contains("call double @js_builtin_proto_generic_call1(")
+        ir.matches("call double @js_method_call_value(").count() == 1
             && ir.contains("call double @js_array_b_map1("),
-        "then a failed proof is ONE generic call and a held one the unchecked \
-         body, on the arguments evaluated once:\n{ir}"
+        "then a failed proof calls the method it read and a held one the \
+         unchecked body, on the arguments evaluated once:\n{ir}"
+    );
+    let at = |text: &str| ir.find(text).unwrap_or_else(|| panic!("no {text}:\n{ir}"));
+    assert!(
+        at("call double @js_method_prepare(") < at("\narrentry.args."),
+        "the failed proof reads the method before the arguments:\n{ir}"
     );
 }
 

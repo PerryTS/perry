@@ -282,6 +282,25 @@ pub extern "C" fn js_value_to_string_with_encoding_or_radix(
     crate::value::js_value_to_string_method_arg(value, arg)
 }
 
+/// `value.toString(arg)` whose method was read before `arg` was evaluated, and
+/// was the builtin of a number or of a Buffer: what `arg` did to the receiver or
+/// to its prototype does not count.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn js_builtin_to_string_arg(value: f64, arg: f64) -> f64 {
+    let bits = value.to_bits();
+    let addr = (bits & crate::value::POINTER_MASK) as usize;
+    if crate::value::JSValue::from_bits(bits).is_pointer() && encodes_on_to_string(addr) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let args = [arg];
+        let args = scope.root_args(&args);
+        // SAFETY: a live Buffer, held by the caller's root of `value`.
+        return unsafe {
+            crate::object::buffer_dispatch::buffer_to_string_call(addr as *mut BufferHeader, args)
+        };
+    }
+    crate::value::js_value_to_string_method_arg(value, arg)
+}
+
 /// Keepalive anchor: `js_value_to_string_with_encoding_or_radix` is emitted
 /// only from generated `.o`, so the auto-optimize whole-program LLVM rebuild
 /// would internalize + dead-strip it without a `#[used]` reference (see

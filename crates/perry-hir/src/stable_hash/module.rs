@@ -69,6 +69,8 @@ impl SH for Module {
             // Observational source metadata does not affect emitted code and
             // therefore must not invalidate the object cache.
             local_source_spans: _,
+            // Spent by the passes before the hash is taken.
+            mixed_class_locals: _,
             gen_param_prologue_len,
             requested_modules,
             locally_redeclared_imports,

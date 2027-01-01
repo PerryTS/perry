@@ -657,14 +657,9 @@ pub extern "C" fn js_weakref_new(target: f64) -> *mut ObjectHeader {
 /// cleared by GC.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_weakref_deref(weakref: f64) -> f64 {
-    // #7948: the HIR fold that reaches here is keyed by BARE LOCAL NAME with no
-    // scope discrimination, so a module holding `const r = new WeakRef(x)`
-    // anywhere folds EVERY `r.deref()` onto this helper — including an `r` that
-    // is a user class instance, an object literal or a function parameter.
-    // Reading the internal slot by name off a foreign object answered
-    // `undefined`: a wrong answer with exit code 0. Brand-check first and hand
-    // a foreign receiver back to ordinary dynamic dispatch, which resolves the
-    // receiver's own `deref` (or throws `deref is not a function` like node).
+    // #7948: a constructor the program replaced can have given the folded
+    // binding another object. Reading the internal slot off it would answer
+    // `undefined`; ordinary dispatch calls the object's own `deref`.
     if !crate::object::is_weak_wrapper(weakref, CLASS_ID_WEAKREF) {
         return crate::object::dispatch_foreign_weak_receiver(weakref, "deref", &[]);
     }
@@ -801,8 +796,7 @@ fn js_finreg_record_new(target: f64, held: f64, token: f64) -> *mut ObjectHeader
 /// produce that token value anyway.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_finreg_register(registry: f64, target: f64, held: f64, token: f64) -> f64 {
-    // #7948: brand-check the receiver BEFORE the argument checks — the fold
-    // that reaches here is name-keyed (see `js_weakref_deref`), so `registry`
+    // #7948: brand-check the receiver BEFORE the argument checks: `registry`
     // may be an unrelated object whose own `register` the program meant.
     if !crate::object::is_weak_wrapper(registry, CLASS_ID_FINALIZATION_REGISTRY) {
         return crate::object::dispatch_foreign_weak_receiver(
@@ -1380,30 +1374,31 @@ extern "C" fn run_finalization_cleanup_job(
         let record_ptr = js_nanbox_get_pointer(record) as *mut ObjectHeader;
         // One handle per cell, released before the next: the removed record
         // no longer holds the value the callback receives.
-        let cell_scope = crate::gc::RuntimeHandleScope::new();
-        let held = cell_scope.root_nanbox_f64(f64::from_bits(unsafe {
-            object_field_bits(record_ptr, FINREG_RECORD_HELD_FIELD)
-        }));
-        remove_finreg_cell(record_ptr);
-        let reg_ptr = js_nanbox_get_pointer(registry.get_nanbox_f64()) as *mut ObjectHeader;
-        let callback = unsafe { object_field_bits(reg_ptr, FINREG_CALLBACK_FIELD) };
-        let callback_ptr = (callback & POINTER_MASK) as usize;
-        if callback_ptr < 0x1000 || !crate::closure::is_closure_ptr(callback_ptr) {
-            continue;
-        }
-        // The job can be drained while the scope of the timer or immediate that
-        // collected is still open; a cleanup callback runs in none (ids 0/0).
-        crate::async_hook_slots::enter_id_zero(undefined);
-        let returned = crate::exception::trap(|| {
-            crate::promise::host_calls::call1(
-                callback_ptr as *const crate::closure::ClosureHeader,
-                crate::closure::plain_call_receiver(),
-                held.get_nanbox_f64(),
-            )
-        });
-        crate::async_hook_slots::unwind_execution_scope();
-        drop(held);
-        drop(cell_scope);
+        let returned = {
+            let cell_scope = crate::gc::RuntimeHandleScope::new();
+            let held = cell_scope.root_nanbox_f64(f64::from_bits(unsafe {
+                object_field_bits(record_ptr, FINREG_RECORD_HELD_FIELD)
+            }));
+            remove_finreg_cell(record_ptr);
+            let reg_ptr = js_nanbox_get_pointer(registry.get_nanbox_f64()) as *mut ObjectHeader;
+            let callback = unsafe { object_field_bits(reg_ptr, FINREG_CALLBACK_FIELD) };
+            let callback_ptr = (callback & POINTER_MASK) as usize;
+            if callback_ptr < 0x1000 || !crate::closure::is_closure_ptr(callback_ptr) {
+                continue;
+            }
+            // The job can be drained while the scope of the timer or immediate that
+            // collected is still open; a cleanup callback runs in none (ids 0/0).
+            crate::async_hook_slots::enter_id_zero(undefined);
+            let returned = crate::exception::trap(|| {
+                crate::promise::host_calls::call1(
+                    callback_ptr as *const crate::closure::ClosureHeader,
+                    crate::closure::plain_call_receiver(),
+                    held.get_nanbox_f64(),
+                )
+            });
+            crate::async_hook_slots::unwind_execution_scope();
+            returned
+        };
         if returned.is_none() {
             let mut domain = crate::async_context::job_domain::current();
             crate::async_context::job_domain::prepare_enqueue(&mut domain);

@@ -284,7 +284,22 @@ fn dispatch_worker_event_with_ports(
             } else {
                 event_object(event, object_h.get_nanbox_f64().to_bits(), None)
             };
-            Some(scope.root_nanbox_f64(ev))
+            let ev = scope.root_nanbox_f64(ev);
+            if let ("error", Some(error)) = (event, arg_handle.as_ref()) {
+                let event =
+                    || perry_runtime::value::js_nanbox_get_pointer(ev.get_nanbox_f64()) as *mut _;
+                // A worker can throw any value; a primitive is its own message.
+                let thrown = error.get_nanbox_f64();
+                let message = if JSValue::from_bits(thrown.to_bits()).is_pointer() {
+                    get_object_field_from_value(thrown, "message")
+                } else {
+                    let text = perry_runtime::value::js_jsvalue_to_string(thrown);
+                    f64::from_bits(JSValue::string_ptr(text).bits())
+                };
+                set_object_field(event(), "message", message);
+                set_object_field(event(), "error", error.get_nanbox_f64());
+            }
+            Some(ev)
         } else {
             None
         };

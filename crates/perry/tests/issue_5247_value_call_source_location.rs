@@ -3,17 +3,17 @@
 //! construct and ReferenceError throws are extended to the **bare value-call**
 //! throw class, gated on `--debug-symbols`:
 //!
-//!   `f()` where `f` is not callable → `TypeError: value is not a function`.
+//!   `f()` where `f` is not callable → `TypeError: f is not a function`.
 //!   `const f: any = 5; f();` lowers to `Expr::Call` with a `LocalGet` callee
 //!   that no static dispatch claims, so codegen's closure-call fallthrough
 //!   (`try_lower_closure_call_fallthrough`) emits `js_closure_unbox_callee_checked`,
 //!   which throws via `throw_not_callable` → `make_stack`. This is the shape
-//!   that localizes nanoid/yup's `value is not a function`.
+//!   that localizes nanoid/yup's `f is not a function`.
 //!
 //! Behavior:
 //!   • WITH `--debug-symbols`: the thrown TypeError's `.stack` contains
 //!     `at <file>:<line>` pointing at the offending call's line.
-//!   • WITHOUT the flag (default build): unchanged — `at <anonymous>`.
+//!   • WITHOUT the flag (default build): a frame with no line.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -124,8 +124,8 @@ fn debug_symbols_attaches_file_line_to_value_call_throw() {
     let stdout = run_fixture(VALUE_CALL_FIXTURE, &["--debug-symbols"]);
     // The non-callable value-call threw the expected TypeError.
     assert!(
-        stdout.contains("MSG:") && stdout.contains("value is not a function"),
-        "expected a 'value is not a function' TypeError; got:\n{stdout}"
+        stdout.contains("MSG:") && stdout.contains("f is not a function"),
+        "expected a 'f is not a function' TypeError; got:\n{stdout}"
     );
     // The stack frame names the source file and the line of `f()` (4),
     // not `<anonymous>`.
@@ -140,19 +140,20 @@ fn debug_symbols_attaches_file_line_to_value_call_throw() {
 }
 
 #[test]
-fn default_build_keeps_anonymous_frame_for_value_call() {
+fn default_build_names_no_line_for_value_call() {
     let stdout = run_fixture(VALUE_CALL_FIXTURE, &[]);
     assert!(
-        stdout.contains("value is not a function"),
-        "expected a 'value is not a function' TypeError; got:\n{stdout}"
+        stdout.contains("f is not a function"),
+        "expected a 'f is not a function' TypeError; got:\n{stdout}"
     );
-    // Default build is unchanged: the coarse <anonymous> frame, no file:line.
+    // A frame names the file where the system's unwinder finds it, and is
+    // <anonymous> elsewhere; neither has a line.
     assert!(
-        stdout.contains("at <anonymous>"),
-        "default build must keep the <anonymous> frame; got:\n{stdout}"
+        stdout.contains("at <anonymous>") || stdout.contains("/main.ts\n"),
+        "default build must keep one frame; got:\n{stdout}"
     );
     assert!(
-        !stdout.contains("at main.ts:"),
+        !stdout.contains("main.ts:"),
         "default build must NOT emit a source location; got:\n{stdout}"
     );
 }

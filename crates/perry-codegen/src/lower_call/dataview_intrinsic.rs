@@ -51,7 +51,8 @@
 //! `undefined` throws the TypeError (7.3.2 GetV, 7.1.18 ToObject) before the
 //! arguments are evaluated (13.3.6.1 EvaluateCall). When an argument may run
 //! code or throw ([`inert_operand`] fails), the receiver is tested right after
-//! it is evaluated: `null`/`undefined` takes a cold block that calls the
+//! it is evaluated. A receiver not proven gets the lookup of the member
+//! ([`read_first`]); at a proven one `null`/`undefined` takes a cold block that calls the
 //! runtime entry with `undefined` operands, whose fallback performs that
 //! member read and throws node's message, then `unreachable`. When every
 //! argument is inert, evaluating them first is not observable and the entry
@@ -300,7 +301,7 @@ pub(super) fn try_emit_data_view_accessor(
         None
     };
     let inline = admission.and_then(|a| inline_width(kind_code).map(|w| (w, a)));
-    let access = |ctx: &mut FnCtx<'_>, recv: &str, lowered: &[String]| {
+    let access = |ctx: &mut FnCtx<'_>, recv: &str, lowered: &[String], argc: usize| {
         let little_index = if is_set { 2 } else { 1 };
         match inline {
             Some((width, admission)) => {
@@ -323,7 +324,7 @@ pub(super) fn try_emit_data_view_accessor(
                         width,
                         admission,
                         little,
-                        argc: args.len(),
+                        argc,
                         call_byte_offset,
                     },
                 )
@@ -334,7 +335,7 @@ pub(super) fn try_emit_data_view_accessor(
                 lowered,
                 is_set,
                 kind_code,
-                args.len(),
+                argc,
                 call_byte_offset,
             ),
         }
@@ -348,7 +349,11 @@ pub(super) fn try_emit_data_view_accessor(
             args,
             byte_offset: call_byte_offset,
         };
-        return read_first::lower(ctx, call, emit_builtin_view, access).map(Some);
+        let argc = args.len() | crate::runtime_abi::DATA_VIEW_LOOKED_UP as usize;
+        return read_first::lower(ctx, call, emit_builtin_view, |ctx, recv, lowered| {
+            access(ctx, recv, lowered, argc)
+        })
+        .map(Some);
     }
     // #11789 sweep: the receiver is held across every argument and each
     // argument across the ones after it. A nullish receiver throws before an
@@ -366,7 +371,7 @@ pub(super) fn try_emit_data_view_accessor(
     if crate::builtin_proto::native_member_proven(ctx, callee) {
         crate::verify_facts::builtin_method(ctx, &recv, property);
     }
-    let result = access(ctx, &recv, &lowered);
+    let result = access(ctx, &recv, &lowered, args.len());
     group.release(ctx);
     Ok(Some(result))
 }

@@ -69,7 +69,7 @@ pub(super) fn try_object_static_alias_call(
         && let ast::Expr::Ident(ident) = callee_expr.as_ref()
     {
         let name = ident.sym.to_string();
-        if let Some(id) = ctx.lookup_local(&name)
+        if let Some(id) = ctx.single_class_local(&name)
             && let Some(method) = ctx.object_static_method_aliases.get(&id)
         {
             let byte_offset = crate::lower::call_token(call);
@@ -111,7 +111,7 @@ pub(super) fn try_array_static_alias_call(
         && let ast::Expr::Ident(ident) = callee_expr.as_ref()
     {
         let name = ident.sym.to_string();
-        if let Some(id) = ctx.lookup_local(&name)
+        if let Some(id) = ctx.single_class_local(&name)
             && matches!(
                 ctx.array_static_method_aliases.get(&id).map(String::as_str),
                 Some("isArray")

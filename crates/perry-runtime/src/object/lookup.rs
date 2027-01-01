@@ -10,7 +10,7 @@ use super::inherited::READ_BEYOND_LIST;
 use super::*;
 
 /// A property key as the layouts hold it: a property atom (STRING-tagged) or
-/// a symbol, never a text, and its hash.
+/// a symbol, or a text no atom names ([`computed::unnamed_text_key`]), and its hash.
 #[derive(Clone, Copy)]
 pub(crate) struct Key {
     pub(crate) bits: u64,
@@ -332,3 +332,7 @@ pub(super) unsafe fn accessor_slot_bits(
     };
     Some(bits)
 }
+
+#[cfg(test)]
+#[path = "lookup_tests.rs"]
+mod tests;

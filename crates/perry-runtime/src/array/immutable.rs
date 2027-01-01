@@ -490,7 +490,11 @@ pub extern "C" fn js_array_copy_within(
         ];
         let len = if has_end != 0 { 3 } else { 2 };
         unsafe {
-            crate::object::dispatch_buffer_method(addr, "copyWithin", args.as_ptr(), len);
+            crate::object::buffer_dispatch::call_read_buffer_builtin(
+                addr,
+                "copyWithin",
+                &args[..len],
+            );
         }
         return arr;
     }

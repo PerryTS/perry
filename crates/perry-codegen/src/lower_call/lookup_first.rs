@@ -31,7 +31,7 @@ pub(crate) enum Key<'a> {
 /// The call's arguments.
 #[derive(Clone, Copy)]
 pub(crate) enum Args<'a> {
-    List(&'a [Expr]),
+    List(&'a [&'a Expr]),
     /// Regular and spread arguments, bundled into one array.
     Spread(&'a [CallArg]),
 }
@@ -61,6 +61,91 @@ pub(crate) fn spread_args_may_observe_lookup(ctx: &FnCtx<'_>, args: &[CallArg]) 
             !matches!(e, Expr::Array(..))
                 || crate::expr::method_site::args_may_observe_lookup(ctx, std::slice::from_ref(e))
         }
+    })
+}
+
+/// `js_method_prepare` of a static name on `recv`, before the arguments: the
+/// method as a value (a built-in's function too), or a by-name answer
+/// (`method_site::emit_by_name_test`).
+pub(crate) fn emit_prepare_name(ctx: &mut FnCtx<'_>, recv: &str, name: &str) -> String {
+    let id = name_key_bits(ctx, name);
+    ctx.block()
+        .call(DOUBLE, "js_method_prepare", &[(DOUBLE, recv), (I64, &id)])
+}
+
+/// The bits of the key value `name`.
+fn name_key_bits(ctx: &mut FnCtx<'_>, name: &str) -> String {
+    let key_idx = ctx.strings.intern(name);
+    let handle = format!("@{}", ctx.strings.entry(key_idx).handle_global);
+    let key = ctx.block().load(DOUBLE, &handle);
+    ctx.block().bitcast_double_to_i64(&key)
+}
+
+/// The call after the arguments of what [`emit_prepare_name`] read.
+pub(crate) fn emit_read_call(
+    ctx: &mut FnCtx<'_>,
+    method: &str,
+    value: &str,
+    recv: &str,
+    args: &[String],
+) -> String {
+    let bits = ctx.block().bitcast_double_to_i64(value);
+    let named = crate::expr::method_site::emit_by_name_test(ctx.block(), &bits);
+    let (args_ptr, argc) = crate::lower_call::emit_method_args_buffer(ctx, args);
+    let parts = Parts {
+        recv: recv.to_string(),
+        key: None,
+        args_ptr,
+        argc,
+        array: "0".to_string(),
+    };
+    emit_diamond(ctx, &named, value, &parts, |ctx, p| {
+        emit_generic_by_name(ctx, method, p)
+    })
+}
+
+fn emit_generic_by_name(ctx: &mut FnCtx<'_>, method: &str, p: &Parts) -> String {
+    use crate::builtin_proto::{GenericRead, emit_generic_call_buffer};
+    let args = (p.args_ptr.as_str(), p.argc.as_str());
+    emit_generic_call_buffer(ctx, GenericRead::Receiver, &p.recv, method, args)
+}
+
+/// The generic arm of a guarded built-in call, `receiver.method(args)` by the
+/// shared runtime helper (`builtin_proto::emit_generic_call`): each operand is
+/// rooted across the next, and the method is read before arguments that can
+/// observe it.
+pub(crate) fn lower_generic(
+    ctx: &mut FnCtx<'_>,
+    receiver: &Expr,
+    method: &str,
+    args: &[&Expr],
+    call_byte_offset: u32,
+) -> Result<String> {
+    use crate::builtin_proto::{GenericRead, emit_generic_call};
+    use crate::expr::calls::emit_call_location_at;
+    let observing = args.iter().any(|arg| {
+        crate::expr::method_site::args_may_observe_lookup(ctx, std::slice::from_ref(*arg))
+    });
+    if observing {
+        let (key, args) = (Key::Name(method), Args::List(args));
+        return lower(ctx, receiver, key, args, |ctx, p| {
+            emit_call_location_at(ctx, call_byte_offset);
+            emit_generic_by_name(ctx, method, p)
+        });
+    }
+    let mut operands: Vec<&Expr> = Vec::with_capacity(args.len() + 1);
+    operands.push(receiver);
+    operands.extend(args.iter().copied());
+    crate::rooting::with_operands_rooted(ctx, &operands, |ctx, values| {
+        let (recv, args) = values.split_first().expect("the receiver is operand 0");
+        emit_call_location_at(ctx, call_byte_offset);
+        Ok(emit_generic_call(
+            ctx,
+            GenericRead::Receiver,
+            recv,
+            method,
+            args,
+        ))
     })
 }
 
@@ -109,12 +194,7 @@ pub(crate) fn lower<'f>(
             // As a key value, the read answers a built-in's function too: the
             // by-name half would look the name up again. A spread keeps the
             // built-in's own entry.
-            Key::Name(name) if matches!(args, Args::List(_)) => {
-                let key_idx = ctx.strings.intern(name);
-                let handle = format!("@{}", ctx.strings.entry(key_idx).handle_global);
-                let key = ctx.block().load(DOUBLE, &handle);
-                ctx.block().bitcast_double_to_i64(&key)
-            }
+            Key::Name(name) if matches!(args, Args::List(_)) => name_key_bits(ctx, name),
             Key::Name(name) => {
                 let key_idx = ctx.strings.intern(name);
                 let dispatch_global = ctx.strings.static_dispatch_global(key_idx);
@@ -310,6 +390,7 @@ pub(crate) fn try_lower_optional(
     call: &Expr,
     continuation: Option<(perry_hir::types::LocalId, &Expr)>,
 ) -> Result<Option<String>> {
+    let listed: Vec<&Expr>;
     let (callee, args, byte_offset) = match call {
         Expr::Call {
             callee,
@@ -317,7 +398,8 @@ pub(crate) fn try_lower_optional(
             byte_offset,
             ..
         } if matches!(callee.as_ref(), Expr::IndexGet { .. }) => {
-            (callee, Args::List(args), *byte_offset)
+            listed = args.iter().collect();
+            (callee, Args::List(&listed), *byte_offset)
         }
         Expr::CallSpread {
             callee,
@@ -333,7 +415,7 @@ pub(crate) fn try_lower_optional(
     let (Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. }) = callee.as_ref() else {
         return Ok(None);
     };
-    let list: &[Expr] = match args {
+    let list: &[&Expr] = match args {
         Args::List(a) => a,
         Args::Spread(_) => &[],
     };
