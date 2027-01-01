@@ -1227,7 +1227,8 @@ pub fn infer_expr_type<F: HirTypeFacts + ?Sized>(expr: &Expr, env: &F) -> Type {
 
         Expr::SymbolKeyFor(_) => Type::Union(vec![Type::String, Type::Void]),
         Expr::StringCodePointAt { .. } => Type::Union(vec![Type::Number, Type::Void]),
-        Expr::EnvGet(_) | Expr::EnvGetDynamic(_) => Type::Union(vec![Type::String, Type::Void]),
+        // `process.env` can name an object of the program, with any value in it.
+        Expr::EnvGet(_) | Expr::EnvGetDynamic(_) => Type::Any,
         Expr::UrlParse(_) | Expr::UrlParseWithBase { .. } => {
             Type::Union(vec![Type::Named("URL".to_string()), Type::Null])
         }

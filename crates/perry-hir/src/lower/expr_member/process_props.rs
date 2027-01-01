@@ -15,6 +15,8 @@ use super::LoweringContext;
 /// instead of resolving to `undefined`. Methods (`cwd`, `exit`, …) return
 /// `None` so the caller keeps lowering them to a callable native-module ref.
 pub(crate) fn lower_process_named_property(prop: &str, byte_offset: u32) -> Option<Expr> {
+    // `argv` and `env` are `None` too: an import keeps the value of the export
+    // cell when the program assigns the property of `process`.
     Some(match prop {
         "platform" => Expr::OsPlatform,
         "arch" => Expr::OsArch,
@@ -22,7 +24,6 @@ pub(crate) fn lower_process_named_property(prop: &str, byte_offset: u32) -> Opti
         "ppid" => Expr::ProcessPpid,
         "version" => Expr::ProcessVersion,
         "versions" => Expr::ProcessVersions,
-        "env" => Expr::ProcessEnv,
         "stdin" => Expr::ProcessStdin,
         "stdout" => Expr::ProcessStdout,
         "stderr" => Expr::ProcessStderr,
@@ -98,11 +99,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn named_argv_uses_existing_export_cell_instead_of_live_intrinsic() {
+    fn named_argv_and_env_use_existing_export_cell_instead_of_live_intrinsic() {
         assert!(lower_process_named_property("argv", 0).is_none());
-        assert!(matches!(
-            lower_process_named_property("env", 0),
-            Some(Expr::ProcessEnv)
-        ));
+        assert!(lower_process_named_property("env", 0).is_none());
     }
 }

@@ -121,6 +121,14 @@ pub(crate) unsafe fn nm_fixed_attrs(
     ))
 }
 
+/// `Object.defineProperty` writes the member `key` of the namespace `obj`.
+///
+/// # Safety
+/// `obj` must point to a live `ObjectHeader`.
+pub(crate) unsafe fn nm_note_defined(obj: *const ObjectHeader, key: f64) {
+    nm_name(obj, key, super::native_module::note_process_env_write);
+}
+
 /// Is `key` of the namespace `obj` one of the accessors of `fs`, still as Node
 /// made it? Does not allocate.
 ///

@@ -108,6 +108,8 @@ pub(super) fn emit_plugin_abi_shim(llmod: &mut LlModule, hir: &HirModule, module
 /// (function(){ ... })()`), which is where the wrapped entry's top-level
 /// statements live. Assignments nested in conditionals or inner functions are
 /// deliberately skipped — those run conditionally/lazily, exactly as in Node.
+/// So is every assignment from the first statement on that may replace
+/// `process.env` itself: it writes to the new value, not to the environment.
 pub(super) fn collect_entry_env_literals(hir: &HirModule) -> Vec<(String, String)> {
     use perry_hir::{Expr, Stmt};
 
@@ -134,33 +136,68 @@ pub(super) fn collect_entry_env_literals(hir: &HirModule) -> Vec<(String, String
         }
     }
 
-    fn descend_iife(expr: &Expr, out: &mut Vec<(String, String)>, depth: u32) {
+    /// A store, definition or delete of the property `env` names it as a key.
+    fn may_replace_env(expr: &Expr) -> bool {
+        match expr {
+            Expr::String(key) => key == "env",
+            Expr::PropertySet { property, .. } => property == "env",
+            Expr::Delete(operand) => {
+                matches!(operand.as_ref(), Expr::PropertyGet { property, .. } if property == "env")
+            }
+            _ => false,
+        }
+    }
+
+    fn replacements(stmts: &[Stmt]) -> usize {
+        let mut count = 0;
+        perry_hir::walker::stmts_for_each_expr(stmts, &mut |e| {
+            count += usize::from(may_replace_env(e));
+        });
+        count
+    }
+
+    /// Answers whether the scan reached a statement that may replace the object.
+    fn descend_iife(expr: &Expr, out: &mut Vec<(String, String)>, depth: u32) -> bool {
         if depth >= 4 {
-            return;
+            return false;
         }
         if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = expr
             && let Expr::Closure { body, .. } = callee.as_ref()
         {
-            scan(body, out, depth + 1);
+            return scan(body, out, depth + 1);
         }
+        false
     }
 
-    fn scan(stmts: &[Stmt], out: &mut Vec<(String, String)>, depth: u32) {
+    fn scan(stmts: &[Stmt], out: &mut Vec<(String, String)>, depth: u32) -> bool {
         for s in stmts {
-            match s {
+            let replaced = match s {
                 Stmt::Expr(e) => {
                     record(e, out);
-                    descend_iife(e, out, depth);
+                    descend_iife(e, out, depth)
                 }
                 Stmt::Let { init: Some(e), .. } => descend_iife(e, out, depth),
-                _ => {}
+                _ => false,
+            };
+            if replaced || replacements(std::slice::from_ref(s)) > 0 {
+                return true;
             }
         }
+        false
     }
 
     let mut out = Vec::new();
-    for stmt in crate::codegen::entry_outline::logical_entry_stmts(hir) {
-        scan(std::slice::from_ref(stmt), &mut out, 0);
+    // A function of the module runs at a time this scan does not know.
+    let mut everywhere = 0;
+    perry_hir::walker::module_for_each_expr(hir, &mut |e| {
+        everywhere += usize::from(may_replace_env(e));
+    });
+    if everywhere == replacements(&hir.init) {
+        for stmt in crate::codegen::entry_outline::logical_entry_stmts(hir) {
+            if scan(std::slice::from_ref(stmt), &mut out, 0) {
+                break;
+            }
+        }
     }
     out
 }

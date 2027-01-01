@@ -87,7 +87,9 @@ mod module_static;
 pub(crate) use module_static::math_intrinsic;
 mod name_fold;
 mod native_module;
-pub(super) use native_module::{written_module_namespace_member, written_node_member_callee};
+pub(super) use native_module::{
+    esm_export_cell, written_module_namespace_member, written_node_member_callee,
+};
 mod native_module_spread_tests;
 
 /// Does this call pass any argument with `...`?
@@ -389,6 +391,44 @@ fn try_text_mark(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<Opti
     }))
 }
 
+/// `process.env.f()` calls with `process.env` as `this`: the callee is a member
+/// of that object, not a read of a variable.
+pub(super) fn env_method_receiver(lowered: &mut Expr) {
+    let callee = match lowered {
+        Expr::Call { callee, .. } | Expr::CallSpread { callee, .. } => callee.as_mut(),
+        Expr::Conditional {
+            then_expr,
+            else_expr,
+            ..
+        } => {
+            env_method_receiver(then_expr);
+            return env_method_receiver(else_expr);
+        }
+        Expr::ScopedTemp { value, body, .. } => {
+            env_method_receiver(value);
+            return env_method_receiver(body);
+        }
+        _ => return,
+    };
+    let object = Box::new(Expr::ProcessEnv);
+    *callee = match std::mem::replace(callee, Expr::Undefined) {
+        Expr::EnvGet(property) => Expr::PropertyGet {
+            object,
+            property,
+            byte_offset: 0,
+            byte_end: 0,
+        },
+        Expr::EnvGetDynamic(index) => Expr::IndexGet {
+            object,
+            index,
+            byte_offset: 0,
+            byte_end: 0,
+            element_offset: 0,
+        },
+        other => other,
+    };
+}
+
 /// Issue #1132 — scope the native-instance param tags that
 /// `lower_call_inner`'s pre-scans register (createServer's
 /// `(req, res)`, http.get's `(res)`, fastify's `(req, reply)`, …) to the call expression that owns the
@@ -423,9 +463,12 @@ pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Res
     // and then guarded by its namespace's shadow bit.
     let mut ns_guard = None;
     let named = patched_builtin_call::named_builtin_call(ctx, call);
-    let result = lower_call_inner(ctx, call, &mut ns_guard).map(|fast| match ns_guard {
-        Some(guard) => guard.wrap(fast),
-        None => fast,
+    let result = lower_call_inner(ctx, call, &mut ns_guard).map(|mut fast| {
+        env_method_receiver(&mut fast);
+        match ns_guard {
+            Some(guard) => guard.wrap(fast),
+            None => fast,
+        }
     });
     let result =
         result.and_then(|lowered| suspended_receiver::read_before_arguments(ctx, call, lowered));

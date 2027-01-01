@@ -183,6 +183,7 @@ crate::perry_thread_local! {
 /// (`require('node:timers').setImmediate = fn`). Wins subsequent reads via
 /// `vt_get_own_field`.
 pub(crate) fn native_namespace_prop_override_store(module: &str, prop: &str, value: f64) {
+    note_process_env_write(module, prop);
     let key = [module, prop].join("\0");
     // `node:tls` is a CommonJS builtin and its default import is the mutable
     // exports object. Codegen currently shares the snapshot-backed property
@@ -235,6 +236,14 @@ pub(crate) fn native_namespace_prop_override_store(module: &str, prop: &str, val
                 "namespace override",
             )
         };
+    }
+}
+
+/// `process.env` compiles to reads of the environment: from its first write on
+/// they ask the property.
+pub(crate) fn note_process_env_write(module: &str, prop: &str) {
+    if module == "process" && prop == "env" {
+        crate::process::note_env_replaced(|| native_namespace_user_value("process", "env"));
     }
 }
 
