@@ -213,20 +213,31 @@ fn throw_if_destroyed(handle: i64) {
     }
 }
 
-/// `session.setLocalWindowSize(windowSize)`, without effect before the session
-/// is connected, as in Node.
+/// `session.setLocalWindowSize(windowSize)`. Before the session is connected it
+/// has no window, and Node throws what the read of a missing object throws.
 pub(super) fn set_local_window_size(handle: i64, args: &[f64]) {
     use crate::server::turnloop_h2::{conn, window};
+    unsafe extern "C-unwind" {
+        fn js_throw_type_error_property_access(null: u32, name: *const u8, len: usize) -> !;
+    }
     throw_if_destroyed(handle);
     let size = args.first().copied();
     let size = size.unwrap_or(f64::from_bits(TAG_UNDEFINED));
     let size = super::server_stream::integer("windowSize", size, i32::MAX as u32);
-    if let Some(target) = turnloop_of(handle) {
-        conn::with_owned(target, |conn| {
-            if conn::transport_ready(conn) {
-                window::resize(conn, size);
-            }
-        });
+    let Some(target) = turnloop_of(handle) else {
+        return;
+    };
+    let is_connected = conn::with_owned(target, |conn| {
+        let is_connected = conn::transport_ready(conn);
+        if is_connected {
+            window::resize(conn, size);
+        }
+        is_connected
+    });
+    if is_connected == Some(false) {
+        let name = b"setLocalWindowSize";
+        // SAFETY: the name is static, and no borrow is held.
+        unsafe { js_throw_type_error_property_access(0, name.as_ptr(), name.len()) };
     }
 }
 

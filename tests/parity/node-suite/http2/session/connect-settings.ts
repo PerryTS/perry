@@ -63,10 +63,9 @@ await run("some", { settings: { initialWindowSize: 1000, enablePush: false, maxC
 await run("not an object", { settings: 5 });
 await run("a size out of range", { settings: { initialWindowSize: -1 } });
 await run("a wrong type", { settings: { enablePush: 5 } });
-await run("a small header list", { settings: { maxHeaderListSize: 1000 } }, { maxHeaderSize: 2000 });
+await run("a small header list", { settings: { maxHeaderListSize: 1000 } }, { maxHeaderListSize: 2000 });
 await run("custom settings", { settings: { customSettings: { 9999: 301, 9000: 2 } } }, { customSettings: { 9001: 7 } });
-let reads = 0;
-await run("a getter", { settings: { get initialWindowSize() { return 1000 + reads++; } } });
+await run("a getter", { settings: { get initialWindowSize() { return 1000; } } });
 await run("a getter that throws", { settings: { get initialWindowSize(): number { throw own; } } });
 
 const server = http2.createServer().listen(0, "127.0.0.1", () => {

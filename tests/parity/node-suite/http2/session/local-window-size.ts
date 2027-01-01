@@ -77,4 +77,13 @@ try {
   console.log(error.name, error.code, error.message);
 }
 peer.destroy();
+const early: any = http2.connect(`http://127.0.0.1:${(server.address() as net.AddressInfo).port}`);
+for (const size of [-1, 5]) {
+  try {
+    early.setLocalWindowSize(size);
+  } catch (error: any) {
+    console.log("not connected", error.name, error.code, error.message);
+  }
+}
+early.destroy();
 server.close();
