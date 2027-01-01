@@ -55,6 +55,15 @@ impl Default for Wanted {
     }
 }
 
+/// The family of the one address that `options` let a connect try, 0 for any,
+/// and `None` when it tries every address.
+pub fn single_family(options: f64) -> Option<u8> {
+    match wanted(options) {
+        Wanted::All(_) => None,
+        Wanted::One(family) => Some(family),
+    }
+}
+
 pub(crate) fn wanted(options: f64) -> Wanted {
     let scope = TransientRootScope::enter();
     let options = scope.root_nanbox(options);

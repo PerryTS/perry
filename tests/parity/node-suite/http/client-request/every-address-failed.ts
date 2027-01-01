@@ -5,7 +5,7 @@ import * as https from "node:https";
 import * as net from "node:net";
 
 const lookup = (_host: string, options: any, callback: any) => {
-  const all = ["127.0.0.1", "127.0.0.2"].map((address) => ({ address, family: 4 }));
+  const all = [{ address: "127.0.0.1", family: 4 }, { address: "::1", family: 6 }];
   if (options.all) callback(null, all);
   else callback(null, all[0].address, 4);
 };

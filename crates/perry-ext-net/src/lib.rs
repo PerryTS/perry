@@ -37,7 +37,7 @@ mod payload_io;
 mod payload_lookup;
 mod payload_options;
 pub use payload_io::{listen_error_value, socket_error_message, socket_error_value};
-pub use payload_lookup::connect_attempts_error;
+pub use payload_lookup::{connect_attempts_error, single_family};
 pub use payload_options::{format_received_number, throw_invalid_type};
 pub use payload_prototype::enable_socket_tls_members;
 mod payload_pipe;

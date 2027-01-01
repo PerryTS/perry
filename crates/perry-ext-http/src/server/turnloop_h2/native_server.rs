@@ -307,6 +307,7 @@ unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64
                 peer_port: peer.as_ref().map(|peer| peer.port).unwrap_or(0),
                 first_address: None,
                 failed_attempts: Vec::new(),
+                single_family: None,
                 timer: Timer::None,
                 draining: false,
                 closing: false,

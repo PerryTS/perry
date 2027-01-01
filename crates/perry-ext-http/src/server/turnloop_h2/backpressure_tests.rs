@@ -28,6 +28,7 @@ fn connection(id: i64) -> H2Conn {
         peer_port: 0,
         first_address: None,
         failed_attempts: Vec::new(),
+        single_family: None,
         timer: Timer::None,
         draining: false,
         closing: false,
