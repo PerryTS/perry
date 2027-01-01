@@ -99,6 +99,10 @@ pub(crate) fn queue_session_ping(handle: i64, args: &[f64]) -> f64 {
             session
                 .ping_sent
                 .push_back((std::time::Instant::now(), callback));
+            // Node sends it when the session is connected.
+            if session.connecting {
+                return f64::from_bits(TAG_UNDEFINED);
+            }
         }
         return bool_value(true);
     }

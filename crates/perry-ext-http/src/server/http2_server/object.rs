@@ -125,21 +125,22 @@ pub(crate) fn listeners(handle: i64, event: &str) -> Vec<i64> {
     slot(handle).map_or_else(Vec::new, |(_, object)| listeners_of(*object, event))
 }
 
-/// Whether the object of `handle` has a listener of `event`.
+/// Whether `object`, or `undefined` for one that does not exist yet, has a
+/// listener of `event`.
+pub(crate) fn has_listener(object: f64, event: &str) -> bool {
+    if event == "connection" {
+        // The runtime's own one does not count.
+        return !listeners_of(object, event).is_empty();
+    }
+    let (name, none) = (event.as_ptr(), std::ptr::null_mut());
+    // SAFETY: a live object, and nothing is written for no room.
+    !is_undefined(object)
+        && unsafe { js_node_stream_listeners(object, name, event.len(), none, 0) != 0 }
+}
+
+/// [`has_listener`] for the object of `handle`.
 pub(crate) fn listens(handle: i64, event: &str) -> bool {
-    slot(handle).is_some_and(|(_, object)| {
-        // SAFETY: a live object, and nothing is written for no room.
-        !is_undefined(*object)
-            && unsafe {
-                js_node_stream_listeners(
-                    *object,
-                    event.as_ptr(),
-                    event.len(),
-                    std::ptr::null_mut(),
-                    0,
-                )
-            } != 0
-    })
+    slot(handle).is_some_and(|(_, object)| has_listener(*object, event))
 }
 
 /// `on` or `once` of an object, by the runtime's own emitter.

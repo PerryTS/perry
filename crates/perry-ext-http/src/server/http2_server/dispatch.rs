@@ -136,7 +136,7 @@ pub(super) fn session_property(handle: i64, name: &str) -> f64 {
             .map(|s| settings_value(&s.remote_settings))
             .unwrap_or_else(empty_object_value),
         "state" => get_handle::<Http2SessionHandle>(handle)
-            .filter(|session| !session.destroyed)
+            .filter(|session| !session.connecting && !session.destroyed)
             .map(|session| session_state_value(handle, session))
             .unwrap_or_else(empty_object_value),
         "socket" => super::socket_proxy::of_session(handle),

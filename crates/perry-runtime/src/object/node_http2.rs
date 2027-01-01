@@ -4,18 +4,20 @@
 //! and a private slot holds the handle, so that the collector finds the record
 //! through it.
 use super::native_module::constructor_shapes::native_constructor_value;
+use super::native_module::minted_native_callable_export;
 use super::runtime_layouts::{self as layouts, NP_SYMBOL_HTTP2_HANDLE};
 use super::{ObjectHeader, shaped_symbols};
 use crate::codegen_abi::LayoutWord;
 
 /// By the number perry-ext-http gives a kind (`http2_server::object::Kind`).
+/// Each is the key of its one value.
 const CONSTRUCTORS: [&str; 6] = [
-    "#Http2Server",
-    "#Http2SecureServer",
-    "#ServerHttp2Session",
-    "#ClientHttp2Session",
-    "#ServerHttp2Stream",
-    "#ClientHttp2Stream",
+    "http2\0#Http2Server",
+    "http2\0#Http2SecureServer",
+    "http2\0#ServerHttp2Session",
+    "http2\0#ClientHttp2Session",
+    "http2\0#ServerHttp2Stream",
+    "http2\0#ClientHttp2Stream",
 ];
 
 /// The position of the handle's key, after those of the emitter.
@@ -48,8 +50,12 @@ fn birth(prototype: &crate::gc::RuntimeHandle<'_>) -> f64 {
 pub extern "C" fn js_node_http2_object_create(kind: u32, handle: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let handle = scope.root_nanbox_f64(handle);
-    let constructor = native_constructor_value("http2", CONSTRUCTORS[kind as usize]);
-    let prototype = super::js_function_prototype_value_for_read(constructor);
+    let key = CONSTRUCTORS[kind as usize];
+    let constructor = minted_native_callable_export(key)
+        .unwrap_or_else(|| native_constructor_value("http2", &key["http2\0".len()..]));
+    // Nobody can delete or replace the `prototype` of these classes.
+    let constructor = crate::value::js_nanbox_get_pointer(constructor) as usize;
+    let prototype = crate::closure::closure_get_dynamic_prop(constructor, "prototype");
     let prototype = scope.root_nanbox_f64(prototype);
     let object = scope.root_nanbox_f64(birth(&prototype));
     crate::node_stream::init_newborn_emitter(object.get_nanbox_f64());

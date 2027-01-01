@@ -313,7 +313,10 @@ impl HttpServer {
 }
 
 pub(crate) fn server_has_event_listener(server: &HttpServer, event: &str) -> bool {
-    !server.callbacks(event).is_empty()
+    if server.object.to_bits() != TAG_UNDEFINED {
+        return crate::server::http2_server::object::has_listener(server.object, event);
+    }
+    server.listeners.get(event).is_some_and(|it| !it.is_empty())
 }
 
 /// Snapshot persistent listeners and detach one-shot listeners before JS runs.
