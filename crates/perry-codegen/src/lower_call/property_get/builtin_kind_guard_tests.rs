@@ -502,10 +502,10 @@ fn closure(body: Vec<Stmt>) -> Expr {
     }
 }
 
-/// Creating a callback runs none of its code: a known array keeps its entry. An
-/// argument that is a call comes after the read.
+/// A known array's guard asks before the arguments and its entry reads no
+/// member, so the call needs no lookup.
 #[test]
-fn a_callback_keeps_the_entry_of_a_known_array() {
+fn a_known_array_keeps_its_entry_for_any_argument() {
     let map = |arg: Expr| {
         let array = Expr::Array(vec![Expr::Number(1.0)], Default::default());
         main_ir(
@@ -513,11 +513,11 @@ fn a_callback_keeps_the_entry_of_a_known_array() {
             vec![method_call(array, "map", vec![arg])],
         )
     };
-    let callback = map(closure(vec![Stmt::Expr(any_value())]));
-    assert!(callback.contains("@js_array_map("), "{callback}");
-    assert!(!callback.contains("@js_method_lookup("), "{callback}");
-    let call = map(any_value());
-    assert!(call.contains("@js_method_lookup("), "{call}");
+    for arg in [closure(vec![Stmt::Expr(any_value())]), any_value()] {
+        let ir = map(arg);
+        assert!(ir.contains("@js_array_map("), "{ir}");
+        assert!(!ir.contains("@js_method_lookup("), "{ir}");
+    }
 }
 
 #[test]
