@@ -731,6 +731,10 @@ fn array_ptr_from_value(v: JSValue) -> *const crate::array::ArrayHeader {
 /// `{ startTime?, detail? }` of `performance.mark` and `new PerformanceMark`:
 /// the start time and the `detail` bits (`null` when absent).
 unsafe fn mark_options(options: RootedArgs<'_>) -> (f64, u64) {
+    let given = JSValue::from_bits(options.at(0).to_bits());
+    if !given.is_undefined() && !given.is_null() {
+        crate::validators::validate_object_or_exotic(options.at(0), "options");
+    }
     let mut start_time = perf_now();
     if as_object_ptr(options.at(0)).is_none() {
         return (start_time, JSValue::null().bits());

@@ -145,11 +145,6 @@ unsafe fn append_blob_parts(parts: f64, out: &mut Vec<u8>, native_endings: bool)
             }
         }
     }
-    // Non-array `parts` (or empty/undefined): Node throws TypeError, but
-    // we tolerate by treating the single value as one coerced part.
-    if parts.to_bits() != TAG_UNDEFINED {
-        append_one_blob_part(parts, out, native_endings);
-    }
 }
 
 /// Coerce ONE Blob part. Recognized binary shapes contribute raw bytes;
@@ -269,6 +264,7 @@ pub(crate) unsafe extern "C" fn js_blob_new(
     content_type: f64,
     endings_native: f64,
 ) -> f64 {
+    let parts = perry_runtime::object::blob_options::js_blob_parts_sequence(parts);
     let mut body: Vec<u8> = Vec::new();
     append_blob_parts(parts, &mut body, endings_native.to_bits() == TAG_TRUE);
     let type_str = normalize_blob_type(&blob_string_option(content_type));
@@ -318,6 +314,7 @@ pub(crate) unsafe extern "C" fn js_file_new(
     last_modified: f64,
     endings_native: f64,
 ) -> f64 {
+    let parts = perry_runtime::object::blob_options::js_blob_parts_sequence(parts);
     let mut body: Vec<u8> = Vec::new();
     append_blob_parts(parts, &mut body, endings_native.to_bits() == TAG_TRUE);
     // node's order: `type`, then `lastModified`, then `name` (ToString,

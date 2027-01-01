@@ -181,6 +181,9 @@ pub(crate) unsafe extern "C" fn js_transform_stream_new_from_transformer_object(
     let transformer = scope.root_nanbox_f64(transformer);
     let writable_strategy = scope.root_nanbox_f64(writable_strategy);
     let readable_strategy = scope.root_nanbox_f64(readable_strategy);
+    strategy::require_object(transformer.get_nanbox_f64(), "transformer");
+    strategy::require_strategy(writable_strategy.get_nanbox_f64(), "writableStrategy");
+    strategy::require_strategy(readable_strategy.get_nanbox_f64(), "readableStrategy");
     ensure_gc_registered();
     let field = |name: &[u8]| {
         scope.root_nanbox_f64(stream_object_field(transformer.get_nanbox_f64(), name))

@@ -149,31 +149,25 @@ pub(crate) unsafe fn construct_web_stream(
 ) -> Option<f64> {
     use crate::object::BuiltinConstructorIdentity as Id;
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-    let arg = |index: usize, default: f64| args.get(index).copied().unwrap_or(default);
+    let arg = |index: usize| args.get(index).copied().unwrap_or(undefined);
     match identity {
         Id::ReadableStream => {
             let construct =
                 load_web_callback!(WEB_READABLE_FROM_SOURCE_PTR, WebReadableFromSourceFn)?;
-            Some(construct(arg(0, undefined), arg(1, undefined)))
+            Some(construct(arg(0), arg(1)))
         }
         Id::WritableStream => {
             let construct = load_web_callback!(WEB_WRITABLE_FROM_SINK_PTR, WebWritableFromSinkFn)?;
-            if JSValue::from_bits(arg(0, undefined).to_bits()).is_null() {
-                crate::fs::validate::throw_type_error_with_code(
-                    "The \"sink\" argument must be of type object",
-                    "ERR_INVALID_ARG_TYPE",
-                );
-            }
-            Some(construct(arg(0, undefined), arg(1, 1.0)))
+            Some(construct(arg(0), arg(1)))
         }
-        Id::CompressionStream => Some(WEB_COMPRESS.get()?(arg(0, undefined))),
-        Id::DecompressionStream => Some(WEB_DECOMPRESS.get()?(arg(0, undefined))),
+        Id::CompressionStream => Some(WEB_COMPRESS.get()?(arg(0))),
+        Id::DecompressionStream => Some(WEB_DECOMPRESS.get()?(arg(0))),
         Id::TransformStream => {
             let construct = load_web_callback!(
                 WEB_TRANSFORM_FROM_TRANSFORMER_PTR,
                 WebTransformFromTransformerFn
             )?;
-            Some(construct(arg(0, undefined), arg(1, 1.0), arg(2, 0.0)))
+            Some(construct(arg(0), arg(1), arg(2)))
         }
         _ => None,
     }

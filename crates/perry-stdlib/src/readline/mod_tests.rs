@@ -27,7 +27,7 @@ impl Drop for PoisonedHeapGuard {
 #[test]
 fn close_without_callbacks_is_noop() {
     let _g = reset();
-    let h = js_readline_create_interface(0.0);
+    let h = create_interface(0.0);
     assert_eq!(h, STDIN_READLINE_HANDLE);
     js_readline_close(h);
     assert!(STDIN_PAUSED.load(Ordering::Acquire));
@@ -42,7 +42,7 @@ fn close_without_callbacks_is_noop() {
 #[test]
 fn stdin_close_pauses_delivery_until_explicit_resume() {
     let _g = reset();
-    let h = js_readline_create_interface(0.0);
+    let h = create_interface(0.0);
     let event = event_name("data");
     let cb = data_counter_callback();
     let _ = js_readline_stdin_on(event, cb);
@@ -61,11 +61,11 @@ fn stdin_close_pauses_delivery_until_explicit_resume() {
 #[test]
 fn new_stdin_interface_resumes_after_previous_interface_closed() {
     let _g = reset();
-    let first = js_readline_create_interface(0.0);
+    let first = create_interface(0.0);
     js_readline_close(first);
     assert!(STDIN_PAUSED.load(Ordering::Acquire));
 
-    let second = js_readline_create_interface(0.0);
+    let second = create_interface(0.0);
     assert_eq!(second, STDIN_READLINE_HANDLE);
     assert!(!STDIN_PAUSED.load(Ordering::Acquire));
     assert!(!EOF_REACHED.load(Ordering::Acquire));
@@ -81,7 +81,7 @@ fn repeated_custom_close_does_not_mutate_stdin_state() {
         false,
         true,
     ));
-    let stdin = js_readline_create_interface(0.0);
+    let stdin = create_interface(0.0);
 
     js_readline_close(handle);
     assert!(!EOF_REACHED.load(Ordering::Acquire));
@@ -500,7 +500,7 @@ fn prepended_listener_goes_first() {
 #[test]
 fn stdin_async_iterator_buffers_lines_and_ends_at_eof() {
     let _g = reset();
-    let h = js_readline_create_interface(0.0);
+    let h = create_interface(0.0);
     let _iter = js_readline_iterator(h);
     assert_eq!(js_readline_has_active(), 1);
     test_inject_line("a");
@@ -523,7 +523,7 @@ fn stdin_async_iterator_buffers_lines_and_ends_at_eof() {
 #[test]
 fn stdin_close_ends_async_iteration() {
     let _g = reset();
-    let h = js_readline_create_interface(0.0);
+    let h = create_interface(0.0);
     let _iter = js_readline_iterator(h);
     assert_eq!(js_readline_has_active(), 1);
     js_readline_close(h);
@@ -594,7 +594,7 @@ fn a_character_cut_between_chunks_is_decoded_whole() {
 #[test]
 fn a_once_listener_hears_one_line_and_an_added_one_the_rest() {
     let _g = reset();
-    let h = js_readline_create_interface(0.0);
+    let h = create_interface(0.0);
     let (always, once) = (line_recorder_callback(), line_recorder_callback());
     js_readline_on(h, event_name("line"), always);
     js_readline_once(h, event_name("line"), once);
@@ -610,7 +610,7 @@ fn a_once_listener_hears_one_line_and_an_added_one_the_rest() {
 #[test]
 fn pause_and_resume_are_emitted_once_per_change() {
     let _g = reset();
-    let h = js_readline_create_interface(0.0);
+    let h = create_interface(0.0);
     js_readline_on(h, event_name("pause"), readable_counter_callback());
     js_readline_on(h, event_name("resume"), readable_counter_callback());
     js_readline_pause(h);
@@ -623,7 +623,7 @@ fn pause_and_resume_are_emitted_once_per_change() {
 #[test]
 fn a_second_question_leaves_the_first_one_waiting() {
     let _g = reset();
-    let h = js_readline_create_interface(0.0);
+    let h = create_interface(0.0);
     let ask = || {
         let answer = perry_runtime::value::js_nanbox_pointer(line_recorder_callback());
         js_readline_question(h, event_name("?"), answer, undefined())

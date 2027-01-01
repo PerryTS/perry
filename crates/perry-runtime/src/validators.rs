@@ -285,6 +285,14 @@ pub fn validate_object_or_exotic(value: f64, name: &str) {
     }
 }
 
+/// An object of any kind, a function included: what node takes for a
+/// dictionary (`validateObject` with `kValidateObjectAllowObjects`).
+pub fn validate_object_or_function(value: f64, name: &str) {
+    if !crate::builtins::arithmetic::js_value_is_object(value) {
+        throw_invalid_arg_type(name, "of type object", value);
+    }
+}
+
 /// True when `value` is a `Buffer`, `TypedArray`, or `DataView` — the
 /// acceptance set of node's `validateBuffer` / `isArrayBufferView`.
 pub fn is_buffer_like(value: f64) -> bool {

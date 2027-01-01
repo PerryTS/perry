@@ -102,18 +102,36 @@ fn blob_parts_array(parts: f64) -> Option<*const crate::array::ArrayHeader> {
     (crate::gc_type_is_array!(obj_type) || obj_type == crate::gc::GC_TYPE_LAZY_ARRAY).then_some(arr)
 }
 
+/// The WebIDL sequence `parts` is, as an array. Undefined is no parts, and a
+/// value that is no iterable object is refused.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_blob_parts_sequence(parts: f64) -> f64 {
+    if parts.to_bits() == TAG_UNDEFINED || blob_parts_array(parts).is_some() {
+        return parts;
+    }
+    if !crate::builtins::arithmetic::js_value_is_object(parts)
+        || !crate::collection_iter::is_iterable(parts)
+    {
+        crate::validators::received::throw_type_error_with_code(
+            "Value cannot be converted to sequence.",
+            "ERR_INVALID_ARG_TYPE",
+        );
+    }
+    crate::value::js_nanbox_pointer(crate::array::js_array_from_value(parts) as i64)
+}
+
 /// The first steps of the Blob constructor (node `lib/internal/blob.js`),
 /// before any option is read: the parts are converted (`sourcesConverter`:
 /// a part that is no Blob, ArrayBuffer or view is ToString'd, in order),
 /// then `options` must be a dictionary (`validateDictionary`: undefined,
 /// null, an object or a function), else TypeError ERR_INVALID_ARG_TYPE.
 /// Returns the converted parts: a new array when a part was converted, else
-/// `parts` itself. A `parts` that is no array is returned as it is.
+/// `parts` itself.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_blob_prepare(parts: f64, options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
-    let parts = scope.root_nanbox_f64(parts);
+    let parts = scope.root_nanbox_f64(js_blob_parts_sequence(parts));
     let mut result = parts.get_nanbox_f64();
     let needs = blob_parts_array(parts.get_nanbox_f64()).is_some_and(|arr| {
         (0..crate::array::js_array_length(arr))

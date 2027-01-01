@@ -441,7 +441,6 @@ pub(crate) use self::transform::{
     js_transform_stream_new_from_transformer_object, js_transform_stream_readable,
     js_transform_stream_writable,
 };
-pub use self::writable::js_writable_stream_throw_invalid_sink;
 pub(crate) use self::writable::{
     js_writable_stream_abort, js_writable_stream_close, js_writable_stream_get_writer,
     js_writable_stream_locked, js_writable_stream_new, js_writable_stream_new_from_sink_object,
