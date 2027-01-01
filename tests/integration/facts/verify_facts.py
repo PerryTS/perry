@@ -166,6 +166,7 @@ def main():
         for name, family, observed_text, aborts in [
             ("family-bytes-negative", "typedarray", "a byte cell is born", True),
             ("family-bytes-arrive-negative", "typedarray", "a byte cell is born", True),
+            ("family-bytes-dispatch-negative", "byte_dispatch", "a byte cell is born", True),
             ("family-bytes-observe-negative", "typedarray", "is observed", False),
             ("family-bytes-poolsize-negative", "typedarray", "is observed", False),
             ("family-regex-negative", "regex_engine", "a RegExp is born", False),
@@ -198,7 +199,10 @@ def main():
                 if aborts:
                     assert observed.returncode not in (0, 86), observed
                     assert observed.stdout == b"", observed
-                    assert b"family_reach" in observed.stderr and family.encode() in observed.stderr, observed
+                    # The message names the byte cells' family, whichever of
+                    # their two groups is claimed.
+                    named = "typedarray" if family == "byte_dispatch" else family
+                    assert b"family_reach" in observed.stderr and named.encode() in observed.stderr, observed
                 else:
                     assert observed.returncode == 0 and observed.stdout == expected, observed
                 # With the link switch off the sabotaged fact has no consumer.
@@ -225,9 +229,9 @@ def main():
                     assert observed.returncode == 0 and observed.stdout == oracle(source), observed
                 save(name, status=observed.returncode)
         # The link decision only removes. A program whose family is never
-        # and whose text the detector does not match is the detector's
-        # binary: no install, no claim. A comparator sort's two scratch
-        # cells are no values and run there.
+        # links neither group of the byte cells, whether the detector
+        # matched its text or not. A comparator sort's two scratch cells
+        # are no values and run there.
         @arms.add("family-bytes-scratch-default")
         def family_scratch_default():
             source = fixtures / "family-bytes-scratch.ts"
@@ -236,6 +240,7 @@ def main():
             assert observed.returncode == 0 and observed.stdout == oracle(source), observed
             symbols = run(["nm", str(exe)]).stdout
             assert b"js_runtime_install_typedarray" not in symbols, "the typed-array group is linked"
+            assert b"js_runtime_install_byte_dispatch" not in symbols, "the byte methods are linked"
             save("family-bytes-scratch-default", status=observed.returncode)
         # A program the detector matches by a name (`class CommandBuffer`)
         # and the fact says never creates a byte cell: the install is left
@@ -258,6 +263,7 @@ def main():
             assert observed.returncode == 0 and observed.stdout == expected, observed
             symbols = run(["nm", str(exe)]).stdout
             assert b"js_runtime_install_typedarray" in symbols, "the detector no longer selects the group"
+            assert b"js_runtime_install_byte_dispatch" in symbols, "a native build selects the byte methods"
             assert b"js_runtime_families_never" not in symbols, "a claim with the switch off"
             assert removed < exe.stat().st_size, (removed, exe.stat().st_size)
             save("family-bytes-detector-only", status=0, bytes_removed=exe.stat().st_size - removed)

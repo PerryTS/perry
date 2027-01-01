@@ -359,10 +359,10 @@ fn installer_symbol_for(symbol: &str, gc_collector_diagnostics: bool) -> &str {
 
 /// The runtime families whose install the whole-program fact `family_reach`
 /// decides instead of the detector (DESIGN-family-reach, PR 3): the byte
-/// cells (typed arrays, Buffer, ArrayBuffer) and Temporal (R-TOP-HOLDS: its
-/// L1 verdict is what an unknown value may hold). Every other family's
-/// install is still the detector's answer.
-pub const FACT_LINKED_FAMILIES: &[&str] = &["typedarray", "temporal"];
+/// cells (typed arrays, Buffer, ArrayBuffer) with their methods by name, and
+/// Temporal (R-TOP-HOLDS: its L1 verdict is what an unknown value may hold).
+/// Every other family's install is still the detector's answer.
+pub const FACT_LINKED_FAMILIES: &[&str] = &["typedarray", "byte_dispatch", "temporal"];
 
 /// How the link decision of a fact-linked family reads `family_reach`
 /// (`PERRY_FACTS_FAMILY_LINK`).
@@ -394,13 +394,27 @@ pub fn family_link() -> FamilyLink {
 /// The families `family_reach` says may be created or observed: the link
 /// decision of the fact-linked runtime families. `None`: no fact (the facts
 /// are off, a per-unit run, the switch is off), the detector decides.
+///
+/// In a program with code the solve does not read that can name builtin
+/// members (`compile::unseen_code_names_builtins`), the groups such
+/// code can need (`UNSEEN_CODE_FAMILIES`) are live whatever the fact says.
 pub fn family_live(
     facts: Option<&perry_wpfacts::ProgramFacts>,
+    ctx: &crate::commands::compile::CompilationContext,
 ) -> Option<perry_runtime_manifest::families::FamilySet> {
+    use crate::commands::compile::unseen_code_names_builtins;
+    use perry_runtime_manifest::families::{UNSEEN_CODE_FAMILIES, all_families, family_bit};
+    let kept = if unseen_code_names_builtins(ctx) {
+        UNSEEN_CODE_FAMILIES
+            .iter()
+            .fold(0, |set, id| set | family_bit(id))
+    } else {
+        0
+    };
     facts
         .filter(|_| family_link() != FamilyLink::Off)
         .and_then(|pf| pf.family_reach.as_ref())
-        .map(|reach| perry_runtime_manifest::families::all_families() & !reach.never())
+        .map(|reach| (all_families() & !reach.never()) | kept)
 }
 
 /// The runtime install entry points of the generated installer, and the
@@ -495,19 +509,20 @@ mod tests {
         FeatureInstalls::Selected(features.iter().map(|f| f.to_string()).collect())
     }
 
-    /// The byte-cell family's install is the detector's answer minus what
-    /// the fact says is never used; a removed family is the image's claim.
+    /// The byte cells' installs are the detector's answer minus what the
+    /// fact says is never used; a removed family is the image's claim.
     #[test]
     fn the_fact_removes_the_byte_cell_install() {
         use FamilyLink::{Full, Off, Shrink};
         use perry_runtime_manifest::families::{all_families, family_bit};
-        let bytes = family_bit("typedarray");
+        let bytes = family_bit("typedarray") | family_bit("byte_dispatch");
         let typedarray = "js_runtime_install_typedarray".to_string();
+        let dispatch = "js_runtime_install_byte_dispatch".to_string();
         let date = "js_runtime_install_date".to_string();
         // Temporal is fact-linked too (`full` links it when live): selected
         // and live in every case here, so it stays as the detector chose.
         let temporal = "js_runtime_install_temporal".to_string();
-        let on = selected(&["typedarray", "temporal", "date"]);
+        let on = selected(&["typedarray", "byte-dispatch", "temporal", "date"]);
         let off = selected(&["temporal", "date"]);
         let never = Some(all_families() & !bytes);
         // Never by the fact: dropped although the detector selected it, and claimed.
@@ -516,6 +531,20 @@ mod tests {
             assert_eq!(callees, vec![temporal.clone(), date.clone()]);
             assert_eq!(claim, bytes);
         }
+        // A native build always selects the methods by name, also where the
+        // detector saw no byte cell: what is left out is what is claimed.
+        assert_eq!(
+            callees_by_fact(
+                &selected(&["byte-dispatch", "temporal", "date"]),
+                never,
+                false,
+                Shrink
+            ),
+            (
+                vec![temporal.clone(), date.clone()],
+                family_bit("byte_dispatch")
+            )
+        );
         // Never, and the detector did not select it: the binary is the
         // detector's, with no claim; `full` claims.
         assert_eq!(
@@ -534,7 +563,15 @@ mod tests {
         );
         assert_eq!(
             callees_by_fact(&off, Some(bytes | family_bit("temporal")), false, Full),
-            (vec![temporal.clone(), date.clone(), typedarray.clone()], 0)
+            (
+                vec![
+                    temporal.clone(),
+                    date.clone(),
+                    typedarray.clone(),
+                    dispatch.clone()
+                ],
+                0
+            )
         );
         // No fact, the switch off, or check mode with the witnesses: the
         // detector, and no claim.
@@ -551,7 +588,7 @@ mod tests {
             (vec![RUNTIME_INSTALL_COMPILED_SYMBOL.to_string()], 0)
         );
         // The order is the table's, as the detector's list is.
-        let both = selected(&["typedarray", "temporal", "date", "os"]);
+        let both = selected(&["typedarray", "byte-dispatch", "temporal", "date", "os"]);
         for mode in [Shrink, Full] {
             assert_eq!(
                 callees_by_fact(&both, Some(all_families()), false, mode).0,

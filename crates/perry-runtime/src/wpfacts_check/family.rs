@@ -93,9 +93,11 @@ pub(crate) fn born(id: &str, what: impl FnOnce() -> String) {
 #[inline]
 pub(crate) fn byte_cell_born(brand: u8, len: u32) {
     if NEVER.load(Relaxed) != 0 && SCRATCH.with(|s| s.get()) == 0 {
-        born("typedarray", || {
-            format!("a byte cell is born (brand {brand}, length {len})")
-        });
+        for id in ["typedarray", "byte_dispatch"] {
+            born(id, || {
+                format!("a byte cell is born (brand {brand}, length {len})")
+            });
+        }
     }
 }
 

@@ -1045,7 +1045,7 @@ fn compile_target(
     );
     program_step("module options", Some(options_started));
     // `family_reach`, for the generated installer below.
-    let family_live = crate::commands::stdlib_installs::family_live(program_facts.as_deref());
+    let family_live = crate::commands::stdlib_installs::family_live(program_facts.as_deref(), &ctx);
     // Per-module options now own the facts needed by lowering. Release the
     // program's preparation inputs before any LLVM worker starts.
     drop((

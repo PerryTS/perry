@@ -552,6 +552,116 @@ fn every_slot_that_leads_to_a_cut_has_a_line() {
     });
 }
 
+/// The byte methods by name (`install_byte_dispatch`) are linked only when no
+/// byte cell can exist, and what holds that at run time is the test in
+/// `store_alloc`. So every path to a new byte cell goes through it: these are
+/// the functions that make the memory of one, and who calls each. A caller
+/// that is not listed makes a cell the test does not see, and with it a
+/// receiver for a slot that is empty.
+#[test]
+fn every_byte_cell_is_born_behind_the_family_test() {
+    const STORE: &str = "buffer/store.rs";
+    const LAYOUT: &str = "buffer/store/layout.rs";
+    const MAKERS: &[(&str, &[(&str, &str)])] = &[
+        // A view: the cell it looks into exists.
+        (
+            "alloc_cell",
+            &[
+                (LAYOUT, "alloc_foreign"),
+                (LAYOUT, "alloc_inline"),
+                (STORE, "new_view"),
+            ],
+        ),
+        ("alloc_inline", &[(STORE, "store_alloc_cell")]),
+        (
+            "alloc_foreign",
+            &[(STORE, "store_alloc_cell"), (LAYOUT, "alloc_backing")],
+        ),
+        ("alloc_backing", &[(STORE, "store_alloc_cell")]),
+        ("alloc_shared_sab_impl", &[(STORE, "store_alloc_cell")]),
+        // The scratch cells of a sort are no JavaScript values.
+        (
+            "store_alloc_cell",
+            &[(STORE, "store_alloc"), (STORE, "store_alloc_scratch")],
+        ),
+    ];
+    // `alloc_cell` is also the name of the symbol table's own allocator and
+    // of the one of native payloads, which make no byte cell.
+    const OTHERS: [&str; 4] = [
+        "symbol.rs",
+        "symbol/space.rs",
+        "native_payload.rs",
+        "native_payload_owner.rs",
+    ];
+    let mut found = BTreeSet::new();
+    let mut birth = Vec::new();
+    each_code_line(|file, function, code| {
+        let Some(file) = file.strip_prefix("perry-runtime/src/") else {
+            return;
+        };
+        if file == STORE && function == "store_alloc" {
+            birth.push(code.to_owned());
+        }
+        for (maker, _) in MAKERS {
+            let named = naming(code, &[maker]).any(|(before, _)| !before.ends_with("fn "));
+            if named && !OTHERS.contains(&file) {
+                found.insert((*maker, file.to_owned(), function.to_owned()));
+            }
+        }
+    });
+    let known: BTreeSet<_> = MAKERS
+        .iter()
+        .flat_map(|(maker, callers)| {
+            (callers.iter()).map(|(file, f)| (*maker, file.to_string(), f.to_string()))
+        })
+        .collect();
+    assert_eq!(
+        found, known,
+        "(maker, file, caller): a byte cell is made past `store_alloc`"
+    );
+    assert_eq!(
+        birth[1], "crate::family_never::byte_cell_birth();",
+        "the test is the first statement of `store_alloc`"
+    );
+}
+
+/// What the group of the byte methods by name leaves empty when it is not
+/// linked: the slots that lead to a byte method, each with a `slot` line whose
+/// callers have a byte cell in hand, and the two that fill the prototype while
+/// the realm is built.
+#[test]
+fn the_byte_dispatch_group_fills_slots_only_a_byte_cell_reaches() {
+    let mut slots = BTreeSet::new();
+    each_code_line(|file, function, code| {
+        if file == "perry-runtime/src/typedarray_hook_slots.rs"
+            && function == "install_byte_dispatch"
+        {
+            let name = word(code);
+            if !name.is_empty() && name.chars().all(|c| !c.is_lowercase()) {
+                slots.insert(name.to_owned());
+            }
+        }
+    });
+    let rules = crate::rules::load_rules(RULES).unwrap();
+    let (reviewed, realm): (BTreeSet<_>, BTreeSet<_>) = slots.into_iter().partition(|slot| {
+        let name = format!("perry_runtime::typedarray_hook_slots::{slot}");
+        (rules.iter())
+            .flat_map(|cut| &cut.callers)
+            .any(|line| line.kind == "slot" && line.matches(&name))
+    });
+    let set =
+        |names: &[&str]| -> BTreeSet<String> { names.iter().map(|n| n.to_string()).collect() };
+    assert_eq!(
+        reviewed,
+        set(&["BUFFER_DISPATCH", "UINT8_CODEC", "UINT8_DISPATCH"])
+    );
+    assert_eq!(
+        realm,
+        set(&["TYPED_ARRAY_PROTO", "TYPED_ARRAY_PROTO_FILL"]),
+        "who reads a new slot, and is a byte cell in hand there?"
+    );
+}
+
 /// The message reader is cut where it rebuilds a byte cell, because a message
 /// holds a byte form only when the writer read it from a byte cell. So only
 /// the writer's byte-cell arms may make those forms: a new maker (a decoder

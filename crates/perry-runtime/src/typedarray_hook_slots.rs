@@ -606,8 +606,10 @@ pub(crate) fn written_buffer_dispatch() -> crate::object::BufferDispatch {
         .unwrap_or(crate::object::dispatch_builtin_buffer_method)
 }
 /// Method dispatch over Buffers and typed arrays. perry leaves these out only
-/// when no byte value can exist (`optimized_libs::features`), so a dispatch
-/// that finds its slot empty is a compiler defect.
+/// when no byte value can exist (`family_reach`; for wasm
+/// `optimized_libs::features`), and a byte cell born under that claim aborts
+/// at its birth (`family_never`), so a dispatch that finds its slot empty is
+/// a compiler defect.
 static BUFFER_DISPATCH: Hook<crate::object::BufferDispatch> = Hook::empty();
 static UINT8_DISPATCH: Hook<Uint8Dispatch> = Hook::empty();
 static TYPED_ARRAY_PROTO: Hook<fn(*mut crate::object::ObjectHeader)> = Hook::empty();
@@ -663,6 +665,7 @@ pub(crate) fn install_byte_dispatch() {
             .set(crate::object::typed_array_proto_thunks::install_typed_array_proto_methods);
         TYPED_ARRAY_PROTO_FILL
             .set(crate::object::typed_array_proto_thunks::fill_typed_array_proto_methods);
+        crate::family_never::installed(crate::family_never::BYTE_DISPATCH);
     });
 }
 pub(crate) fn install() {
@@ -737,7 +740,7 @@ pub(crate) fn install() {
         TYPED_ARRAY_TO_ARRAY.set(crate::typedarray::typed_array_to_array);
         TYPED_ARRAY_METHOD_DISPATCH
             .set(crate::object::native_call_method::typed_array_method_tower);
-        crate::family_never::installed(crate::family_never::BYTE_CELLS);
+        crate::family_never::installed(crate::family_never::TYPED_ARRAY);
     });
 }
 type TypedArrayMethodDispatchFn =

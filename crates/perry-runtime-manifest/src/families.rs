@@ -60,12 +60,26 @@ const BYTE_HOLDERS: &[&str] = &[
     "Uint8ClampedArray",
 ];
 
+/// What code that the whole-program solve does not read can need: the groups
+/// that serve members by name (the methods of `Promise`, strings, collections,
+/// iterators and byte cells, and the statics of `Object`), and the byte cells
+/// themselves, which such code can create.
+pub const UNSEEN_CODE_FAMILIES: &[&str] = &[
+    "byte_dispatch",
+    "collection_dispatch",
+    "iterator_helpers",
+    "object_statics",
+    "promise_api",
+    "string_dispatch",
+    "typedarray",
+];
+
 /// The families, in the order of `RUNTIME_INSTALLS` (perry's
 /// `stdlib_installs.rs`; a test there keeps the two lists equal).
 pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
     RuntimeFamily {
         id: "dyn_eval",
-        requires: &[],
+        requires: UNSEEN_CODE_FAMILIES,
         holders: &[],
         members: &[],
         modules: &["vm"],
@@ -447,7 +461,8 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
     },
     RuntimeFamily {
         id: "typedarray",
-        requires: &[],
+        // The methods of a byte cell by name.
+        requires: &["byte_dispatch"],
         holders: BYTE_HOLDERS,
         // `process.stdin` hands its chunks to listeners as Buffers.
         members: &["process.stdin"],
@@ -1072,5 +1087,27 @@ mod tests {
             0
         );
         assert_eq!(close_requires(0), 0);
+        // Byte cells need their methods by name.
+        assert_eq!(
+            close_requires(family_bit("typedarray")),
+            family_bit("typedarray") | family_bit("byte_dispatch")
+        );
+        // Interpreted source can name every member a dispatch group serves,
+        // and create a byte cell.
+        let interpreter = close_requires(family_bit("dyn_eval"));
+        for id in [
+            "byte_dispatch",
+            "collection_dispatch",
+            "iterator_helpers",
+            "object_statics",
+            "promise_api",
+            "string_dispatch",
+            "typedarray",
+        ] {
+            assert_ne!(family_bit(id), 0, "{id}");
+            assert_ne!(interpreter & family_bit(id), 0, "{id}");
+            assert!(UNSEEN_CODE_FAMILIES.contains(&id), "{id}");
+        }
+        assert_eq!(UNSEEN_CODE_FAMILIES.len(), 7);
     }
 }

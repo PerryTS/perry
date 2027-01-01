@@ -319,6 +319,14 @@ pub(crate) fn resolves_builtins_at_run_time(ctx: &CompilationContext) -> bool {
     ctx.uses_get_builtin_module || ctx.loads_builtins_by_value || installs_dyn_eval(ctx)
 }
 
+/// Whether code the whole-program solve does not read can name builtin
+/// members: an approved native addon with an open reach, or a builtin module
+/// or interpreted source resolved at run time.
+pub(crate) fn unseen_code_names_builtins(ctx: &CompilationContext) -> bool {
+    ctx.native_addons_reach(perry_runtime_manifest::NodeApiReach::World)
+        || resolves_builtins_at_run_time(ctx)
+}
+
 /// The modules whose wrapper install hooks the entry prologue calls: the
 /// program's own imports, plus `net` for a `tls` import.
 pub(crate) fn program_module_set(ctx: &CompilationContext) -> BTreeSet<String> {

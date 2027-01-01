@@ -107,9 +107,9 @@
     }
   },
   "crates/perry-runtime/src/wpfacts_check/family.rs::SITE": {
-    "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This private check-build counter (family.rs has no test module) is asserted by no test; the hit is a test-local `static SITE: RuntimeStoreSite` in object/field_get_set/runtime_store_site.rs. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
+    "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This private check-build counter (family.rs has no test module) is asserted by no test; the hit is a test-local `static SITE: RuntimeStoreSite` in object/field_get_set/runtime_store_site.rs. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2027-01-01: byte_cell_born reports a birth to two families, typedarray and byte_dispatch. SITE, its one writer and its one reader are unchanged, and the file still has no test module.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/family.rs": "faf38c9b57d4c7387f6715c8470eac6fcb4007e49f22e22da267d6b74d489240"
+      "crates/perry-runtime/src/wpfacts_check/family.rs": "6ea54509757cdc1f2b7b9e90b117e0a804d85c9c0d76bac3fced78e4ce0055a5"
     }
   },
   "crates/perry-runtime/src/wpfacts_check/life_measure.rs::K": {
@@ -309,9 +309,9 @@
     }
   },
   "crates/perry-runtime/src/buffer/wasm_memory.rs::RELEASES": {
-    "claim": "Function-local to detach_releases_one_lease_and_only_its_private_owner_edge, incremented only by the release callback that test hands its own handle, and asserted equal to 1 by the same test; a fn-local static cannot be named outside its function. The other asserted RELEASES is a separate function-local in tls/roots/macos_tests.rs. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process.",
+    "claim": "Function-local to detach_releases_one_lease_and_only_its_private_owner_edge, incremented only by the release callback that test hands its own handle, and asserted equal to 1 by the same test; a fn-local static cannot be named outside its function. The other asserted RELEASES is a separate function-local in tls/roots/macos_tests.rs. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process. Re-audited 2027-01-01: wasm_memory_buffer creates its cell through buffer_adopt_backing, so the birth check sees it. The test, its callback and RELEASES are unchanged.",
     "source_sha256": {
-      "crates/perry-runtime/src/buffer/wasm_memory.rs": "29164fa963f6cfb1e1cda27df890f6d9df27c94cb0b9b72315de89448ffa2f32",
+      "crates/perry-runtime/src/buffer/wasm_memory.rs": "3b209b9177da066abbb0c9dc19623fba07c1d169bc6cfff71361ba0a0faf5a48",
       "crates/perry-runtime/src/tls/roots/macos_tests.rs": "94d29bab96709cba014161a9951cebcdbb19d19699a5fcd8a32c451f9f5fcd40"
     }
   },
