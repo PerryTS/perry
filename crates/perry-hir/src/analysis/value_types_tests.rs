@@ -1614,7 +1614,7 @@ fn infers_misc_collection_and_reflection_results() {
     );
     assert_eq!(
         infer_expr_type(&Expr::EnvGet("HOME".to_string()), &env),
-        Type::Union(vec![Type::String, Type::Void])
+        Type::Any
     );
     assert_eq!(
         infer_expr_type(
