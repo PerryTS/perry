@@ -993,6 +993,30 @@ fn an_import_call_target_builds_its_namespace_before_its_dependencies() {
 }
 
 #[test]
+fn a_namespace_built_before_its_module_runs_makes_no_class() {
+    // A class function takes its parent when it is made: here the `extends`
+    // clause has not run, so the entry reads the class when it is read.
+    for ahead in [true, false] {
+        let mut opts = entry_opts("executable");
+        opts.is_entry_module = false;
+        opts.is_dynamic_import_target = true;
+        opts.is_import_call_target = ahead;
+        opts.namespace_entries = vec![crate::NamespaceEntry {
+            name: "C".into(),
+            kind: crate::NamespaceEntryKind::LocalClass { class_id: 7 },
+        }];
+        let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+        let class = "@js_class_value(i32 7)";
+        let builder = defined(&ir, "__ns_populate()");
+        assert_eq!(!builder.contains(class), ahead, "{builder}");
+        if ahead {
+            let getter = defined(&ir, "@__perry_ns_get_");
+            assert!(getter.contains(class), "{getter}");
+        }
+    }
+}
+
+#[test]
 fn an_entry_that_an_import_call_names_builds_its_namespace_before_its_dependencies() {
     let mut opts = entry_opts("executable");
     opts.is_dynamic_import_target = true;
