@@ -113,11 +113,8 @@ pub(super) struct MatchSpans<'a> {
     pub(super) has_indices: bool,
 }
 
-/// The array was born tag-scanned and full of holes: its store owes no layout
-/// note and has no old word to log.
-///
-/// # Safety
-/// `array` is live and its capacity is above `index`.
+/// `array` is live, was born tag-scanned and full of holes, and has room for
+/// `index`: the store owes no layout note and has no old word to log.
 unsafe fn fill_born_slot(array: *mut ArrayHeader, index: usize, value: u64) {
     let slot = crate::array::array_elements_ptr(array).add(index);
     crate::gc::runtime_store_newborn_jsvalue_slot(array as usize, slot as usize, value);
