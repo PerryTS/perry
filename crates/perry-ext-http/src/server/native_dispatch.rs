@@ -244,8 +244,7 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
                 super::http2_server::js_node_http2_connect(arg(0), arg(1), listener)
             }
             ("http2", "getDefaultSettings") => {
-                let text = super::http2_settings::js_node_http2_get_default_settings();
-                return f64::from_bits(js_json_parse(text));
+                return super::http2_settings::js_node_http2_get_default_settings();
             }
             ("http2", "getPackedSettings") => {
                 let bits = arg(0).to_bits() as i64;
@@ -253,7 +252,9 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
             }
             ("http2", "getUnpackedSettings") => {
                 let bits = arg(0).to_bits() as i64;
-                let text = super::http2_settings::js_node_http2_get_unpacked_settings(bits);
+                let options = arg(1).to_bits() as i64;
+                let text =
+                    super::http2_settings::js_node_http2_get_unpacked_settings(bits, options);
                 return f64::from_bits(js_json_parse(text));
             }
             ("http2", _) => create_server(module, method, args),

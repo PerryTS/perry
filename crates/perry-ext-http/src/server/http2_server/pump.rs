@@ -430,6 +430,7 @@ pub(super) fn event_handles(event: &Http2PendingEvent) -> (Option<i64>, Option<i
         | Http2PendingEvent::SessionSettingsEvent { session_handle, .. }
         | Http2PendingEvent::SessionSettingsCallback { session_handle, .. }
         | Http2PendingEvent::SessionPingCallback { session_handle, .. }
+        | Http2PendingEvent::SessionExtension { session_handle, .. }
         | Http2PendingEvent::SessionGoaway { session_handle, .. }
         | Http2PendingEvent::ClientError { session_handle, .. }
         | Http2PendingEvent::ClientIdentity { session_handle, .. }
@@ -581,6 +582,9 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
                     &headers,
                 );
             }
+            if event == "response" && headers.iter().any(|(n, v)| n == ":status" && v == "421") {
+                super::origin_frames::misdirected(stream_handle);
+            }
             client_stream::on_headers(stream_handle, event, &headers, flags)
         }
         Http2PendingEvent::StreamData {
@@ -654,6 +658,10 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
                 [null_value(), duration, buffer_value_from_bytes(&payload)]
             });
         }
+        Http2PendingEvent::SessionExtension {
+            session_handle,
+            received,
+        } => super::origin_frames::emit_received(session_handle, &received),
         Http2PendingEvent::SessionGoaway {
             session_handle,
             code,
@@ -700,6 +708,14 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
         } => fail_session(session_handle, || reason),
         // The error itself follows with the socket's `'close'`.
         Http2PendingEvent::SessionFailed { session_handle } => {
+            // A stream that arrived with the failure is the program's first,
+            // which can listen to its error.
+            let server = get_handle::<Http2SessionHandle>(session_handle)
+                .filter(|session| session.session_type == 0)
+                .map(|session| session.server_handle);
+            while let Some(pending) = server.and_then(crate::server::turnloop_h2::take_pending) {
+                process_pending_h2(pending);
+            }
             let error = get_handle::<Http2SessionHandle>(session_handle)
                 .map(|session| session.destroy_error)
                 .filter(|error| error.to_bits() != TAG_UNDEFINED);
@@ -777,6 +793,7 @@ mod tests {
             turnloop_conn: 0,
             destroy_error: f64::from_bits(TAG_UNDEFINED),
             block_list: f64::from_bits(TAG_UNDEFINED),
+            origins: Default::default(),
         }
     }
 

@@ -40,6 +40,7 @@ mod number_string;
 pub(crate) mod own_override_guard;
 pub(crate) mod patched_proto;
 mod promise_chain;
+pub(crate) mod read_first;
 mod static_dispatch;
 
 // Re-export the moved predicate / resolution helpers so the sibling modules
@@ -178,15 +179,18 @@ fn try_lower_tag_guarded_string_method(
     ctx.block().br(&merge_label);
 
     ctx.current_block = generic_idx;
-    let mut group = open_rooted_group(args.len() + 1);
-    let recv_collects = any_operand_may_collect(ctx, args.iter());
+    let mut group = open_rooted_group(args.len() + 2);
+    let first = crate::expr::method_site::args_may_observe_lookup(ctx, args);
+    let recv_collects = first || any_operand_may_collect(ctx, args.iter());
     let rooted_recv = group.adopt_emitted(ctx, Repr::Boxed, &recv_box, recv_collects);
+    let looked = first.then(|| emit_lookup_first(ctx, &mut group, property, &recv_box, args, None));
     for (i, arg) in args.iter().enumerate() {
         let collects = any_operand_may_collect(ctx, args[i + 1..].iter());
         group.lower(ctx, arg, collects)?;
     }
     let generic_recv = group.reread_emitted(ctx, rooted_recv);
     let generic_args = group.reread_all(ctx)?;
+    let looked = looked.map(|looked| looked.reread(ctx, &group));
     let generic_value = emit_tag_guarded_generic(
         ctx,
         property,
@@ -194,6 +198,7 @@ fn try_lower_tag_guarded_string_method(
         call_byte_offset,
         &generic_recv,
         &generic_args,
+        looked.as_ref(),
     );
     group.release(ctx);
     let generic_end = ctx.block().label.clone();
@@ -220,8 +225,92 @@ pub(crate) fn emit_is_string_tag(ctx: &mut FnCtx<'_>, recv_box: &str) -> String 
     blk.or(I1, &is_heap_string, &is_short_string)
 }
 
-/// The tag guard's non-string arm: the universal dispatcher (or, for an
-/// order-free `slice`, the shared Array-slice entry).
+/// `Get(recv, name)` of the tag guard's non-string arm, performed before the
+/// arguments: the value is rooted across them.
+struct LookupFirst {
+    site: crate::expr::method_site::SiteLookup,
+    method_id: String,
+    root: crate::rooting::EmittedValue,
+}
+
+/// A [`LookupFirst`] below the arguments.
+pub(crate) struct LookedUp {
+    site: crate::expr::method_site::SiteLookup,
+    method_id: String,
+    value: String,
+}
+
+impl LookupFirst {
+    fn reread(self, ctx: &mut FnCtx<'_>, group: &crate::rooting::RootedGroup<'_>) -> LookedUp {
+        let value = group.reread_emitted(ctx, self.root);
+        LookedUp {
+            site: self.site,
+            method_id: self.method_id,
+            value,
+        }
+    }
+}
+
+impl LookedUp {
+    fn call(
+        &self,
+        ctx: &mut FnCtx<'_>,
+        property: &str,
+        call_byte_offset: u32,
+        recv: &str,
+        args: &[String],
+    ) -> String {
+        super::console_promise::emit_split_call_half(
+            ctx,
+            &self.site,
+            super::console_promise::SplitCallOperands {
+                recv_box: recv,
+                value: &self.value,
+                lowered_args: args,
+            },
+            property,
+            call_byte_offset,
+            &self.method_id,
+        )
+    }
+}
+
+/// `skip`: an `i1` that is set when no arm will use the value.
+fn emit_lookup_first(
+    ctx: &mut FnCtx<'_>,
+    group: &mut crate::rooting::RootedGroup<'_>,
+    property: &str,
+    recv: &str,
+    args: &[Expr],
+    skip: Option<&str>,
+) -> LookupFirst {
+    use crate::expr::method_site::{emit_method_site_lookup, emit_method_site_lookup_unless};
+    ctx.map_kind_arm = false;
+    let key_idx = ctx.strings.intern(property);
+    let dispatch_global = ctx.strings.static_dispatch_global(key_idx);
+    let method_id = crate::strings::emit_static_dispatch_id(ctx.block(), &dispatch_global);
+    let families = crate::builtin_proto::builtin_method_families(property);
+    let skip = if families & crate::builtin_proto::ARRAY_FAMILY != 0 {
+        Some(read_first::emit_or_builtin_array(ctx, recv, skip))
+    } else {
+        skip.map(str::to_string)
+    };
+    let site = match skip.as_deref() {
+        Some(skip) => emit_method_site_lookup_unless(ctx, property, recv, &method_id, &[], skip),
+        None => emit_method_site_lookup(ctx, property, recv, &method_id, &[]),
+    };
+    let collects = any_operand_may_collect(ctx, args.iter());
+    let root = group.adopt_emitted(ctx, Repr::Boxed, &site.value, collects);
+    LookupFirst {
+        site,
+        method_id,
+        root,
+    }
+}
+
+/// The tag guard's non-string arm: the call half of the lookup made before the
+/// arguments, else the universal dispatcher (or, for an order-free `slice`,
+/// the shared Array-slice entry).
 fn emit_tag_guarded_generic(
     ctx: &mut FnCtx<'_>,
     property: &str,
@@ -229,7 +318,11 @@ fn emit_tag_guarded_generic(
     call_byte_offset: u32,
     generic_recv: &str,
     generic_args: &[String],
+    looked: Option<&LookedUp>,
 ) -> String {
+    if let Some(looked) = looked {
+        return looked.call(ctx, property, call_byte_offset, generic_recv, generic_args);
+    }
     // The receiver tag already selected the guarded builtin arm. Its miss
     // uses the same dispatcher-only fallback as the other builtin guards;
     // an ordinary method site here duplicates lookup code and a `this` root.
@@ -287,9 +380,9 @@ fn emit_tag_guarded_generic(
 /// same rooted operands: the string arm calls the entry, the other arm the
 /// dispatcher. With arguments whose evaluation could observe the method read
 /// (`StringProof::EntryPreRead`), the byte is read before them and a
-/// modified prototype sends a string receiver to the dispatcher too, which
-/// performs the real `Get` and call; the string arm then calls the unchecked
-/// body.
+/// modified prototype sends a string receiver to the other arm too; that arm's
+/// method is read before the arguments. The string arm then calls the
+/// unchecked body.
 fn lower_tag_guarded_string_entry(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
@@ -303,15 +396,22 @@ fn lower_tag_guarded_string_entry(
         (proof == crate::lower_string_method::StringProof::EntryPreRead).then(|| {
             crate::builtin_proto::emit_patched_test(ctx, crate::builtin_proto::BuiltinProto::String)
         });
-    let mut group = open_rooted_group(args.len() + 1);
-    let recv_collects = any_operand_may_collect(ctx, args.iter());
+    let mut group = open_rooted_group(args.len() + 2);
+    let recv_collects = patched_before.is_some() || any_operand_may_collect(ctx, args.iter());
     let rooted_recv = group.adopt_emitted(ctx, Repr::Boxed, &recv_box, recv_collects);
+    let looked = patched_before.as_ref().map(|patched| {
+        let is_string = emit_is_string_tag(ctx, &recv_box);
+        let pristine = ctx.block().xor(I1, patched, "true");
+        let skip = ctx.block().and(I1, &is_string, &pristine);
+        emit_lookup_first(ctx, &mut group, property, &recv_box, args, Some(&skip))
+    });
     for (i, arg) in args.iter().enumerate() {
         let collects = any_operand_may_collect(ctx, args[i + 1..].iter());
         group.lower(ctx, arg, collects)?;
     }
     let recv = group.reread_emitted(ctx, rooted_recv);
     let arg_vals = group.reread_all(ctx)?;
+    let looked = looked.map(|looked| looked.reread(ctx, &group));
     let value = emit_tag_guarded_string_call(
         ctx,
         StringMethodCall {
@@ -323,6 +423,7 @@ fn lower_tag_guarded_string_entry(
         &recv,
         &arg_vals,
         patched_before.as_deref(),
+        looked.as_ref(),
     )?;
     group.release(ctx);
     Ok(value)
@@ -349,6 +450,7 @@ pub(crate) fn emit_tag_guarded_string_call(
     recv: &str,
     arg_vals: &[String],
     patched_before: Option<&str>,
+    looked: Option<&LookedUp>,
 ) -> Result<String> {
     let string_idx = ctx.new_block("anystr.string");
     let generic_idx = ctx.new_cold_block("anystr.generic");
@@ -374,8 +476,15 @@ pub(crate) fn emit_tag_guarded_string_call(
     ctx.block().br(&merge_label);
 
     ctx.current_block = generic_idx;
-    let generic_value =
-        emit_tag_guarded_generic(ctx, property, args, call_byte_offset, recv, arg_vals);
+    let generic_value = emit_tag_guarded_generic(
+        ctx,
+        property,
+        args,
+        call_byte_offset,
+        recv,
+        arg_vals,
+        looked,
+    );
     let generic_end = ctx.block().label.clone();
     ctx.block().br(&merge_label);
 
@@ -521,9 +630,13 @@ fn lower_method_call_chain(
 
     // Number `.toFixed`/`.toPrecision`/`.toExponential`, Buffer/Number
     // `.toString(encoding|radix)`, and numeric `.toString()`.
-    if let Some(value) =
-        number_string::try_lower_number_string_methods(ctx, object, property, args)?
-    {
+    if let Some(value) = number_string::try_lower_number_string_methods(
+        ctx,
+        object,
+        property,
+        args,
+        call_byte_offset,
+    )? {
         return Ok(Some(value));
     }
 
@@ -541,6 +654,9 @@ fn lower_method_call_chain(
     if is_array_expr(ctx, object)
         && !is_inherited_object_prototype_method(property)
         && !(is_typed_array_expr(ctx, object) && typed_array_lacks_array_method(property))
+        // The own-override guard above asked before the arguments. A name it
+        // does not cover is read by the split site below.
+        && (own_override_guard::guards(ctx, object, property) || !read_first::needed(ctx, args))
     {
         return Ok(Some(lower_array_method(ctx, object, property, args)?));
     }

@@ -103,6 +103,11 @@ pub(crate) struct SocketFields {
     pub held_tls_writes: Vec<(Vec<u8>, u64)>,
     pub held_tls_end: Option<u64>,
     pub type_of_service: u8,
+    /// `writableHighWaterMark`, `None` for the default.
+    pub write_high_water: Option<usize>,
+    /// The program asked for the address of the peer, which outlives the
+    /// connection only then.
+    pub peer_asked: bool,
     pub bun: bool,
     /// Explicit-close cleanup for a separately owned protocol payload.
     /// This is a static code pointer, never JS or a heap address. Its target
@@ -156,6 +161,8 @@ pub(crate) trait TlsSessionOps {
     fn receive(&mut self, ciphertext: &[u8]);
     fn write(&mut self, plaintext: &[u8]);
     fn close_notify(&mut self);
+    /// The most plaintext of a record.
+    fn set_max_fragment(&mut self, size: usize);
     fn close_sent(&self) -> bool;
     /// Whether a write is not encrypted yet.
     fn writes_wait(&self) -> bool;

@@ -37,114 +37,164 @@ const ID_ENABLE_CONNECT_PROTOCOL: u16 = 0x8;
 
 unsafe extern "C" {
     fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
+    fn js_is_truthy(value: f64) -> i32;
+    fn js_process_emit_warning(warning: f64, type_name: f64, code: f64);
 }
 
-const U32_MAX: u64 = 0xFFFF_FFFF;
+const U32_MAX: u32 = u32::MAX;
 // maxFrameSize is constrained to [2^14, 2^24 - 1].
-const FRAME_MIN: u64 = 16_384;
-const FRAME_MAX: u64 = 16_777_215;
+const FRAME_MIN: u32 = 16_384;
+const FRAME_MAX: u32 = 16_777_215;
+const MAX_ADDITIONAL_SETTINGS: usize = 10;
+/// The records with a name, in the order in which Node writes them.
+const KNOWN_IDS: [u16; 7] = [
+    ID_HEADER_TABLE_SIZE,
+    ID_ENABLE_PUSH,
+    ID_MAX_CONCURRENT_STREAMS,
+    ID_INITIAL_WINDOW_SIZE,
+    ID_MAX_FRAME_SIZE,
+    ID_MAX_HEADER_LIST_SIZE,
+    ID_ENABLE_CONNECT_PROTOCOL,
+];
 
-/// `http2.getDefaultSettings()` — Node's default SETTINGS object. The JSON
-/// is hand-written so the key order survives the round trip through
-/// `js_json_parse_or_null` and matches Node's `Object.keys()` ordering.
+/// `http2.getDefaultSettings()`: Node's defaults, in Node's key order.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_http2_get_default_settings() -> *mut StringHeader {
-    const DEFAULTS: &str = concat!(
-        "{",
-        "\"headerTableSize\":4096,",
-        "\"enablePush\":true,",
-        "\"initialWindowSize\":65535,",
-        "\"maxFrameSize\":16384,",
-        "\"maxConcurrentStreams\":4294967295,",
-        "\"maxHeaderSize\":65535,",
-        "\"maxHeaderListSize\":65535,",
-        "\"enableConnectProtocol\":false",
-        "}"
-    );
-    alloc_string(DEFAULTS).as_raw()
+pub extern "C" fn js_node_http2_get_default_settings() -> f64 {
+    let number = |value: u32| JsValue::from_number(f64::from(value));
+    let defaults = perry_ffi::alloc_null_proto_object(&[
+        ("headerTableSize", number(4096)),
+        ("enablePush", JsValue::from_bool(true)),
+        ("initialWindowSize", number(65_535)),
+        ("maxFrameSize", number(16_384)),
+        ("maxConcurrentStreams", number(u32::MAX)),
+        ("maxHeaderSize", number(65_535)),
+        ("maxHeaderListSize", number(65_535)),
+        ("enableConnectProtocol", JsValue::from_bool(false)),
+    ]);
+    f64::from_bits(defaults.bits())
 }
 
-/// `http2.getPackedSettings(settings)` — pack a SETTINGS object into a
-/// Buffer. Validates each setting in identifier order; an out-of-range
-/// numeric value throws a `RangeError` and a non-boolean push/connect flag
-/// throws a `TypeError`, both with code `ERR_HTTP2_INVALID_SETTING_VALUE`.
+/// `http2.getPackedSettings(settings)`: the records of a SETTINGS frame.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http2_get_packed_settings(settings_bits: i64) -> *mut BufferHeader {
-    // Rooted: the JSON round trip allocates, and nonfinite values are read
-    // back from the object afterwards.
+    let value = JsValue::from_bits(settings_bits as u64);
+    // The codegen passes 0 for a missing argument.
+    if settings_bits == 0 || value.is_undefined() {
+        return alloc_buffer(b"");
+    }
+    super::http2_server::server_stream::assert_object("settings", f64::from_bits(value.bits()));
     let roots = TransientRootScope::enter();
-    let settings = roots.root_nanbox(f64::from_bits(settings_bits as u64));
-    let map = settings_to_map(JsValue::from_bits(settings.get().to_bits()));
-    let mut out: Vec<u8> = Vec::new();
-
-    if let Some(v) = map.get("headerTableSize") {
-        push_record(
-            &mut out,
-            ID_HEADER_TABLE_SIZE,
-            require_uint32(
-                "headerTableSize",
-                setting_number(&settings, "headerTableSize", v),
-            ),
-        );
-    }
-    if let Some(v) = map.get("enablePush") {
-        push_record(
-            &mut out,
-            ID_ENABLE_PUSH,
-            require_bool("enablePush", v) as u32,
-        );
-    }
-    if let Some(v) = map.get("maxConcurrentStreams") {
-        push_record(
-            &mut out,
+    let settings = roots.root_nanbox(f64::from_bits(value.bits()));
+    let mut records = custom_records(&settings);
+    // The order in which Node checks, which decides the error of two bad ones.
+    for (name, id, min, max) in [
+        ("headerTableSize", ID_HEADER_TABLE_SIZE, 0, U32_MAX),
+        // Flow-control windows end at 2^31 - 1.
+        (
+            "initialWindowSize",
+            ID_INITIAL_WINDOW_SIZE,
+            0,
+            i32::MAX as u32,
+        ),
+        ("maxFrameSize", ID_MAX_FRAME_SIZE, FRAME_MIN, FRAME_MAX),
+        (
+            "maxConcurrentStreams",
             ID_MAX_CONCURRENT_STREAMS,
-            require_uint32(
-                "maxConcurrentStreams",
-                setting_number(&settings, "maxConcurrentStreams", v),
-            ),
-        );
-    }
-    if let Some(v) = map.get("initialWindowSize") {
-        // HTTP/2 flow-control windows are limited to 2^31 - 1, not u32::MAX.
-        let v = setting_number(&settings, "initialWindowSize", v);
-        let size = match int_in_range(&v, 0, i32::MAX as u64) {
-            Some(size) => size,
-            None => throw_invalid_number("initialWindowSize", &v),
+            0,
+            U32_MAX,
+        ),
+        ("maxHeaderListSize", ID_MAX_HEADER_LIST_SIZE, 0, U32_MAX),
+        // The alias comes second and wins.
+        ("maxHeaderSize", ID_MAX_HEADER_LIST_SIZE, 0, U32_MAX),
+    ] {
+        let value = setting(&settings, name);
+        if value.is_undefined() {
+            continue;
+        }
+        let Some(number) = in_range(value, min, max) else {
+            throw_invalid_setting(name, value, ErrorKind::RangeError)
         };
-        push_record(&mut out, ID_INITIAL_WINDOW_SIZE, size);
+        records.insert(id, number);
     }
-    if let Some(v) = map.get("maxFrameSize") {
-        push_record(
-            &mut out,
-            ID_MAX_FRAME_SIZE,
-            require_frame_size("maxFrameSize", setting_number(&settings, "maxFrameSize", v)),
-        );
+    for (name, id) in [
+        ("enablePush", ID_ENABLE_PUSH),
+        ("enableConnectProtocol", ID_ENABLE_CONNECT_PROTOCOL),
+    ] {
+        let value = setting(&settings, name);
+        if value.is_bool() {
+            records.insert(id, value.to_bool() as u32);
+        } else if !value.is_undefined() {
+            throw_invalid_setting(name, value, ErrorKind::TypeError);
+        }
     }
-    // maxHeaderSize and maxHeaderListSize share identifier 6; when both are
-    // present Node lets maxHeaderSize win.
-    let max_header = map.get("maxHeaderSize");
-    let max_header_list = map.get("maxHeaderListSize");
-    if let Some(v) = max_header.or(max_header_list) {
-        let name = if max_header.is_some() {
-            "maxHeaderSize"
-        } else {
-            "maxHeaderListSize"
-        };
-        push_record(
-            &mut out,
-            ID_MAX_HEADER_LIST_SIZE,
-            require_uint32(name, setting_number(&settings, name, v)),
-        );
-    }
-    if let Some(v) = map.get("enableConnectProtocol") {
-        push_record(
-            &mut out,
-            ID_ENABLE_CONNECT_PROTOCOL,
-            require_bool("enableConnectProtocol", v) as u32,
-        );
+    let size = setting(&settings, "maxHeaderSize");
+    let list_size = setting(&settings, "maxHeaderListSize");
+    if size.is_number() && !(list_size.is_number() && size.to_number() == list_size.to_number()) {
+        warn_of_alias();
     }
 
+    let mut out = Vec::new();
+    for id in KNOWN_IDS {
+        if let Some(value) = records.remove(&id) {
+            push_record(&mut out, id, value);
+        }
+    }
+    for (id, value) in records {
+        push_record(&mut out, id, value);
+    }
     alloc_buffer(&out)
+}
+
+/// The checked `settings.customSettings`. A value that is no number is left out.
+fn custom_records(settings: &TransientRootedNanbox) -> BTreeMap<u16, u32> {
+    let mut records = BTreeMap::new();
+    let custom = setting(settings, "customSettings");
+    if custom.is_undefined() {
+        return records;
+    }
+    if !custom.is_pointer() {
+        let msg = format!(
+            "The \"customSettings\" argument must be an instance of Number. {}",
+            describe_received(custom)
+        );
+        throw_with_code(&msg, "ERR_INVALID_ARG_TYPE", ErrorKind::TypeError);
+    }
+    let entries = json_stringify(custom).and_then(|text| serde_json::from_str(&text).ok());
+    let Some(Value::Object(entries)) = entries else {
+        return records;
+    };
+    if entries.len() > MAX_ADDITIONAL_SETTINGS {
+        throw_with_code(
+            "Number of custom settings exceeds MAX_ADDITIONAL_SETTINGS",
+            "ERR_HTTP2_TOO_MANY_CUSTOM_SETTINGS",
+            ErrorKind::Error,
+        );
+    }
+    for (id, value) in &entries {
+        let Ok(number) = id.parse::<f64>() else {
+            throw_invalid("Range Error", "NaN", ErrorKind::RangeError)
+        };
+        if !(0.0..=65_535.0).contains(&number) {
+            throw_invalid("customSettings:id", id, ErrorKind::RangeError);
+        }
+        let Some(value) = value.as_f64() else {
+            continue;
+        };
+        if !(0.0..=f64::from(U32_MAX)).contains(&value) {
+            let text = fmt_number(value);
+            throw_invalid("customSettings:value", &text, ErrorKind::RangeError);
+        }
+        records.insert(number as u16, value as u32);
+    }
+    records
+}
+
+fn warn_of_alias() {
+    let undefined = f64::from_bits(JsValue::UNDEFINED.bits());
+    let text = alloc_string("settings.maxHeaderSize overwrite settings.maxHeaderListSize");
+    let text = f64::from_bits(JsValue::from_string_ptr(text.as_raw()).bits());
+    // SAFETY: a live string, and no type or code.
+    unsafe { js_process_emit_warning(text, undefined, undefined) };
 }
 
 /// `http2.getUnpackedSettings(buf)` — decode a packed SETTINGS Buffer into
@@ -152,7 +202,10 @@ pub extern "C" fn js_node_http2_get_packed_settings(settings_bits: i64) -> *mut 
 /// input and `ERR_HTTP2_INVALID_PACKED_SETTINGS_LENGTH` when the byte
 /// length is not a multiple of six.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_http2_get_unpacked_settings(buf_bits: i64) -> *mut StringHeader {
+pub extern "C" fn js_node_http2_get_unpacked_settings(
+    buf_bits: i64,
+    options_bits: i64,
+) -> *mut StringHeader {
     let value = JsValue::from_bits(buf_bits as u64);
     let len = perry_ffi::bytes::no_gc(|scope| value_byte_slice(value, scope).map(<[u8]>::len));
     let Some(len) = len else {
@@ -165,8 +218,9 @@ pub extern "C" fn js_node_http2_get_unpacked_settings(buf_bits: i64) -> *mut Str
             ErrorKind::RangeError,
         );
     }
-    let json = perry_ffi::bytes::no_gc(|scope| {
+    let (json, window, frame) = perry_ffi::bytes::no_gc(|scope| {
         let bytes = value_byte_slice(value, scope).expect("validated byte value");
+        let (mut window, mut frame) = (None, None);
         let mut parts: Vec<String> = Vec::new();
         let mut custom_settings = BTreeMap::new();
         let mut custom_position = None;
@@ -178,8 +232,14 @@ pub extern "C" fn js_node_http2_get_unpacked_settings(buf_bits: i64) -> *mut Str
                 ID_HEADER_TABLE_SIZE => parts.push(format!("\"headerTableSize\":{val}")),
                 ID_ENABLE_PUSH => parts.push(format!("\"enablePush\":{}", val != 0)),
                 ID_MAX_CONCURRENT_STREAMS => parts.push(format!("\"maxConcurrentStreams\":{val}")),
-                ID_INITIAL_WINDOW_SIZE => parts.push(format!("\"initialWindowSize\":{val}")),
-                ID_MAX_FRAME_SIZE => parts.push(format!("\"maxFrameSize\":{val}")),
+                ID_INITIAL_WINDOW_SIZE => {
+                    window = Some(val);
+                    parts.push(format!("\"initialWindowSize\":{val}"));
+                }
+                ID_MAX_FRAME_SIZE => {
+                    frame = Some(val);
+                    parts.push(format!("\"maxFrameSize\":{val}"));
+                }
                 ID_MAX_HEADER_LIST_SIZE => {
                     // Node populates both aliases from identifier 6.
                     parts.push(format!("\"maxHeaderSize\":{val}"));
@@ -208,8 +268,19 @@ pub extern "C" fn js_node_http2_get_unpacked_settings(buf_bits: i64) -> *mut Str
                 .collect();
             parts[position] = format!("\"customSettings\":{{{}}}", custom_parts.join(","));
         }
-        format!("{{{}}}", parts.join(","))
+        (format!("{{{}}}", parts.join(",")), window, frame)
     });
+    let options = JsValue::from_bits(options_bits as u64);
+    if options.is_pointer() && truthy(object_field_by_name(options, "validate")) {
+        // The only two that a u32 can break.
+        let window = window.filter(|&size| size > i32::MAX as u32);
+        let frame = frame.filter(|size| !(FRAME_MIN..=FRAME_MAX).contains(size));
+        for (name, bad) in [("initialWindowSize", window), ("maxFrameSize", frame)] {
+            if let Some(value) = bad {
+                throw_invalid(name, &value.to_string(), ErrorKind::RangeError);
+            }
+        }
+    }
     alloc_string(&json).as_raw()
 }
 
@@ -220,118 +291,35 @@ fn push_record(out: &mut Vec<u8>, id: u16, value: u32) {
     out.extend_from_slice(&value.to_be_bytes());
 }
 
-/// JSON-stringify the settings object and reparse it into a plain map.
-/// `undefined`/`null`/non-object inputs (including the `0` padding the
-/// codegen passes for a missing argument) yield an empty map, matching
-/// Node's default of `{}`.
-fn settings_to_map(value: JsValue) -> serde_json::Map<String, Value> {
-    if value.is_undefined() || value.is_null() {
-        return serde_json::Map::new();
-    }
-    match json_stringify(value).and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
-        Some(Value::Object(m)) => m,
-        _ => serde_json::Map::new(),
-    }
+fn setting(settings: &TransientRootedNanbox, name: &str) -> JsValue {
+    object_field_by_name(JsValue::from_bits(settings.get().to_bits()), name)
 }
 
-/// A numeric setting value. JSON erases NaN/±Infinity to `null`, so those
-/// are carried as the raw number read back from the settings object.
-enum SettingNumber<'a> {
-    Json(&'a Value),
-    NonFinite(f64),
+fn truthy(value: JsValue) -> bool {
+    // SAFETY: a plain call on a live value.
+    unsafe { js_is_truthy(f64::from_bits(value.bits())) != 0 }
 }
 
-fn setting_number<'a>(
-    settings: &TransientRootedNanbox,
-    name: &str,
-    v: &'a Value,
-) -> SettingNumber<'a> {
-    if v.is_null() {
-        let raw = object_field_by_name(JsValue::from_bits(settings.get().to_bits()), name);
-        let n = f64::from_bits(raw.bits());
-        // NaN-boxed tags are NaNs too; only the untagged bands are JS NaN.
-        let is_js_nan = n.is_nan() && (raw.bits() >> 48) & 0x7FFF < 0x7FFA;
-        if n.is_infinite() || is_js_nan {
-            return SettingNumber::NonFinite(n);
-        }
-    }
-    SettingNumber::Json(v)
-}
-
-/// Accept a number whose raw value lies in `[min, max]`, truncated to `u32`
-/// like Node's uint32 packing (`1.5` packs as `1`, `-0.5` is out of range).
-/// NaN fails neither comparison, so it packs as `0` like in Node.
-fn int_in_range(v: &SettingNumber, min: u64, max: u64) -> Option<u32> {
-    let n = match v {
-        SettingNumber::Json(v) => v.as_f64()?,
-        SettingNumber::NonFinite(n) => *n,
-    };
-    if n < min as f64 || n > max as f64 {
+/// A number whose raw value lies in `[min, max]`, truncated like Node's uint32
+/// packing (`1.5` packs as `1`, `-0.5` is out of range). NaN fails neither
+/// comparison, so it packs as `0` as in Node.
+fn in_range(value: JsValue, min: u32, max: u32) -> Option<u32> {
+    if !value.is_number() {
         return None;
     }
-    Some(n as u32)
+    let number = value.to_number();
+    (!(number < f64::from(min) || number > f64::from(max))).then_some(number as u32)
 }
 
-fn require_uint32(name: &str, v: SettingNumber) -> u32 {
-    match int_in_range(&v, 0, U32_MAX) {
-        Some(u) => u,
-        None => throw_invalid_number(name, &v),
-    }
+fn throw_invalid_setting(name: &str, value: JsValue, kind: ErrorKind) -> ! {
+    // SAFETY: a live value; the result is a live string.
+    let text = unsafe { js_jsvalue_to_string(f64::from_bits(value.bits())) };
+    throw_invalid(name, &read_js_string(JsValue::from_string_ptr(text)), kind)
 }
 
-fn require_frame_size(name: &str, v: SettingNumber) -> u32 {
-    match int_in_range(&v, FRAME_MIN, FRAME_MAX) {
-        Some(u) => u,
-        None => throw_invalid_number(name, &v),
-    }
-}
-
-fn throw_invalid_number(name: &str, v: &SettingNumber) -> ! {
-    match v {
-        SettingNumber::Json(v) => throw_invalid_setting(name, v, ErrorKind::RangeError),
-        SettingNumber::NonFinite(n) => {
-            // SAFETY: a plain number needs no rooting; the result is a live string.
-            let text = unsafe { js_jsvalue_to_string(*n) };
-            let msg = format!(
-                "Invalid value for setting \"{}\": {}",
-                name,
-                read_js_string(JsValue::from_string_ptr(text))
-            );
-            throw_with_code(
-                &msg,
-                "ERR_HTTP2_INVALID_SETTING_VALUE",
-                ErrorKind::RangeError,
-            );
-        }
-    }
-}
-
-fn require_bool(name: &str, v: &Value) -> bool {
-    match v {
-        Value::Bool(b) => *b,
-        _ => throw_invalid_setting(name, v, ErrorKind::TypeError),
-    }
-}
-
-fn throw_invalid_setting(name: &str, v: &Value, kind: ErrorKind) -> ! {
-    let msg = format!(
-        "Invalid value for setting \"{}\": {}",
-        name,
-        fmt_setting_value(v)
-    );
+fn throw_invalid(name: &str, value: &str, kind: ErrorKind) -> ! {
+    let msg = format!("Invalid value for setting \"{name}\": {value}");
     throw_with_code(&msg, "ERR_HTTP2_INVALID_SETTING_VALUE", kind);
-}
-
-/// Format a setting value the way Node's `String(value)` would for the
-/// error message (numbers without JSON quoting; strings bare).
-fn fmt_setting_value(v: &Value) -> String {
-    match v {
-        Value::Number(n) => n.to_string(),
-        Value::Bool(b) => b.to_string(),
-        Value::String(s) => s.clone(),
-        Value::Null => "null".to_string(),
-        other => other.to_string(),
-    }
 }
 
 fn throw_not_buffer(value: JsValue) -> ! {
@@ -342,17 +330,22 @@ fn throw_not_buffer(value: JsValue) -> ! {
     throw_with_code(&msg, "ERR_INVALID_ARG_TYPE", ErrorKind::TypeError);
 }
 
-/// `session.ping(payload)`'s payload: a Buffer, TypedArray or DataView of
-/// exactly eight bytes. Throws what Node throws otherwise.
-pub(crate) fn checked_ping_payload(value: JsValue) -> Vec<u8> {
+/// Node's `validateBuffer`: the bytes of a Buffer, TypedArray or DataView.
+pub(crate) fn checked_buffer(name: &str, value: JsValue) -> Vec<u8> {
     let bytes = perry_ffi::bytes::no_gc(|scope| value_byte_slice(value, scope).map(<[u8]>::to_vec));
-    let Some(bytes) = bytes else {
+    bytes.unwrap_or_else(|| {
         let msg = format!(
-            "The \"payload\" argument must be an instance of Buffer, TypedArray, or DataView. {}",
+            "The \"{name}\" argument must be an instance of Buffer, TypedArray, or DataView. {}",
             describe_received(value)
         );
         throw_with_code(&msg, "ERR_INVALID_ARG_TYPE", ErrorKind::TypeError);
-    };
+    })
+}
+
+/// `session.ping(payload)`'s payload, exactly eight bytes. Throws what Node
+/// throws otherwise.
+pub(crate) fn checked_ping_payload(value: JsValue) -> Vec<u8> {
+    let bytes = checked_buffer("payload", value);
     if bytes.len() != 8 {
         throw_with_code(
             "HTTP2 ping payload must be 8 bytes",
@@ -428,7 +421,7 @@ mod tests {
         }
         let buffer = alloc_buffer(&bytes);
         let result =
-            js_node_http2_get_unpacked_settings(JsValue::from_object_ptr(buffer).bits() as i64);
+            js_node_http2_get_unpacked_settings(JsValue::from_object_ptr(buffer).bits() as i64, 0);
         read_js_string(JsValue::from_string_ptr(result))
     }
 

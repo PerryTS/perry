@@ -450,6 +450,7 @@ mod promise_all_result_instance;
 mod proof_receivers;
 mod proto_call;
 mod proto_defined_key;
+mod proto_eq;
 mod proto_filled;
 mod proto_key_read;
 mod proto_lock_keys;

@@ -256,6 +256,7 @@ fn use_of(m: &Model, c: &Cons, fill_recv: bool, reads: &FxHashSet<NodeId>) -> Op
         | Cons::CallableValues { .. }
         | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
+        | Cons::PlainProto { .. }
         | Cons::NotInstance { .. }
         | Cons::MemberOf { .. }
         | Cons::Meet { .. }

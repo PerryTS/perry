@@ -6,7 +6,6 @@ use perry_ffi::{JsValue, TransientRootScope};
 
 unsafe extern "C" {
     fn js_is_truthy(value: f64) -> i32;
-    fn js_runtime_describe_received(value: f64) -> f64;
 }
 
 const KEY: &[u8] = b"blockList";
@@ -31,15 +30,7 @@ pub fn option(options: f64) -> Option<f64> {
     if JsValue::from_bits(crate::js_net_block_list_is_block_list(list).to_bits()).to_bool() {
         return Some(list);
     }
-    // SAFETY: the describer reads a live value and returns a string.
-    let received = crate::payload_lookup::display(unsafe { js_runtime_describe_received(list) });
-    perry_ffi::throw_with_code(
-        &format!(
-            "The \"options.blockList\" property must be an net.BlockList. Received {received}"
-        ),
-        "ERR_INVALID_ARG_TYPE",
-        perry_ffi::ErrorKind::TypeError,
-    )
+    crate::throw_invalid_type("options.blockList", "an net.BlockList", list)
 }
 
 /// Make `list` the `blockList` of `holder`, a server or a socket.
@@ -118,13 +109,12 @@ pub(crate) fn new_socket(options: f64, receiver: Option<f64>) -> f64 {
     let scope = TransientRootScope::enter();
     let options = scope.root_nanbox(options);
     let receiver = receiver.map(|it| scope.root_nanbox(it));
-    let list = option(options.get()).map(|list| scope.root_nanbox(list));
     let owner = scope.root_nanbox(crate::payload_socket::initialize_socket(
         crate::payload_io::ROUTE,
         options.get(),
         u64::MAX,
         receiver.map(|it| it.get()),
     ));
-    install(owner.get(), list.map(|list| list.get()));
+    install(owner.get(), option(options.get()));
     owner.get()
 }

@@ -523,7 +523,7 @@ pub(super) const HTTP_SERVER_ROWS: &[NativeModSig] = &[
         class_filter: Some("IncomingMessage"),
         runtime: "js_http_status_message",
         args: &[],
-        ret: NR_STR,
+        ret: NR_F64,
     },
     NativeModSig {
         module: "http",
@@ -591,7 +591,7 @@ pub(super) const HTTP_SERVER_ROWS: &[NativeModSig] = &[
         class_filter: Some("IncomingMessage"),
         runtime: "js_http_status_message",
         args: &[],
-        ret: NR_STR,
+        ret: NR_F64,
     },
     NativeModSig {
         module: "http",

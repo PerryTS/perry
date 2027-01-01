@@ -60,21 +60,37 @@ fn a_key_of_a_type_that_perry_cannot_use_is_still_a_public_key() {
     }
 }
 
-/// A block that nothing can read still says what it is.
 #[test]
-fn a_damaged_public_key_is_still_a_public_key() {
+fn a_damaged_public_key_is_refused_with_its_reason() {
+    let unread = |text: &str| {
+        assert_eq!(public_pem_from_text(text), None, "{text}");
+        assert_eq!(unsupported_public_key(text), None, "{text}");
+        public_key_refusal(text).1
+    };
     for text in [
         P256.replace("MFkw", "MF*w"),
         P256.replace('\n', "\\n"),
         CERTIFICATE_OF_P256.replace("-----END", "END"),
-        CERTIFICATE_OF_P256.replace("MII", "NII"),
+        P256.replace("PUBLIC", "RSA PUBLIC"),
+        "secret".to_string(),
     ] {
-        assert_eq!(public_pem_from_text(&text), None, "{text}");
-        assert_eq!(unsupported_public_key(&text), None, "{text}");
-        assert!(names_public_key(&text), "{text}");
+        assert_eq!(unread(&text), "ERR_OSSL_UNSUPPORTED", "{text}");
     }
-    for text in ["", "secret", "PUBLIC KEY", "-----BEGIN NOTHING-----\n"] {
-        assert!(!names_public_key(text), "{text}");
+    let wrong_tag = CERTIFICATE_OF_P256.replace("MII", "NII");
+    assert_eq!(unread(&wrong_tag), "ERR_OSSL_ASN1_WRONG_TAG");
+    // The first public key decides, whatever comes after it.
+    let block =
+        |body: &str| format!("-----BEGIN PUBLIC KEY-----\n{body}\n-----END PUBLIC KEY-----\n");
+    for (body, code) in [
+        ("AAAA", "ERR_OSSL_ASN1_WRONG_TAG"),
+        ("MAMCAQE=", "ERR_OSSL_ASN1_WRONG_TAG"),
+        ("MAA=", "ERR_OSSL_ASN1_FIELD_MISSING"),
+        ("MAIwAA==", "ERR_OSSL_ASN1_FIELD_MISSING"),
+        ("MA==", "ERR_OSSL_ASN1_HEADER_TOO_LONG"),
+        ("MIIB", "ERR_OSSL_ASN1_HEADER_TOO_LONG"),
+        ("MFkw", "ERR_OSSL_ASN1_TOO_LONG"),
+    ] {
+        assert_eq!(unread(&format!("{}{P256}", block(body))), code, "{body}");
     }
 }
 

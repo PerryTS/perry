@@ -859,6 +859,13 @@ pub enum Cons {
     /// primitive pass. The binding's other values pass all (a `Guard`,
     /// `guard::NOT_OBJECT_CTOR`, on the read of the global).
     NotObjectProto { dst: NodeId },
+    /// Rule PROTO-EQ: `ns.getPrototypeOf(x) === Object.prototype` true (`ns`
+    /// `Object` or `Reflect`): the values but the ones whose [[Prototype]]
+    /// is surely another object or null (`Model::plain_proto_drops`) flow
+    /// into `dst`; ⊤, a Proxy and every primitive pass. The other values of
+    /// the global `Object` pass all (a `Guard`, `guard::NOT_OBJECT_CTOR`,
+    /// on the read of the global).
+    PlainProto { ns: BuiltinNs, dst: NodeId },
     /// Values that pass IsCallable, including a proxy once its target supplies [[Call]].
     CallableValues { dst: NodeId },
     /// Values accepted by the runtime stack formatter closure check.
@@ -1914,6 +1921,7 @@ impl Cons {
                 | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
+                | Cons::PlainProto { .. }
                 | Cons::NotInstance { .. }
                 | Cons::MemberOf { .. }
                 | Cons::Meet { .. }
@@ -2026,6 +2034,7 @@ impl Cons {
                 | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
+                | Cons::PlainProto { .. }
                 | Cons::NotInstance { .. }
                 | Cons::MemberOf { .. }
                 | Cons::Meet { .. }
@@ -2116,6 +2125,7 @@ impl Cons {
             Cons::CallableValues { .. } => "callablevalues",
             Cons::StackOverride { .. } => "stackoverride",
             Cons::NotObjectProto { .. } => "notobjectproto",
+            Cons::PlainProto { .. } => "plainproto",
             Cons::NotInstance { .. } => "notinstance",
             Cons::MemberOf { .. } => "memberof",
             Cons::Meet { .. } => "meet",
@@ -2299,6 +2309,7 @@ impl Cons {
             | Cons::CallableValues { .. }
             | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
+            | Cons::PlainProto { .. }
             | Cons::NotInstance { .. }
             | Cons::MemberOf { .. }
             | Cons::Meet { .. }

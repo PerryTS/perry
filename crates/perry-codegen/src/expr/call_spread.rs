@@ -266,6 +266,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
 /// The by-name apply call of `recv.method(...args)`: the entry that takes the
 /// call's callee text when it has one, for the not-a-function TypeError.
+/// The id of a by-name spread call whose method was read before the arguments.
+pub(crate) fn looked_up_id(ctx: &mut FnCtx<'_>, method_id: &str) -> String {
+    let bit = (crate::runtime_abi::METHOD_SITE_LOOKED_UP as i64).to_string();
+    ctx.block().or(I64, method_id, &bit)
+}
+
 pub(crate) fn emit_method_apply_by_id(
     ctx: &mut FnCtx<'_>,
     recv: &str,
@@ -618,6 +624,7 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                                     ctx.block(),
                                     &dispatch_global,
                                 );
+                                let method_id = looked_up_id(ctx, &method_id);
                                 emit_method_apply_by_id(ctx, &p.recv, &method_id, &p.array)
                             },
                         );

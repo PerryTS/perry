@@ -77,7 +77,7 @@ pub(super) const HTTP_HTTP2_ROWS: &[NativeModSig] = &[
         class_filter: None,
         runtime: "js_node_http2_get_default_settings",
         args: &[],
-        ret: NR_OBJ_FROM_JSON_STR,
+        ret: NR_F64,
     },
     NativeModSig {
         module: "http2",
@@ -85,8 +85,7 @@ pub(super) const HTTP_HTTP2_ROWS: &[NativeModSig] = &[
         method: "getPackedSettings",
         class_filter: None,
         runtime: "js_node_http2_get_packed_settings",
-        // NA_JSV: pass the settings object's raw NaN-boxed bits (the runtime
-        // JSON-stringifies it); NR_PTR: return value is a Buffer pointer.
+        // The raw bits, so that the runtime can check the settings.
         args: &[NA_JSV],
         ret: NR_GCPTR,
     },
@@ -99,7 +98,7 @@ pub(super) const HTTP_HTTP2_ROWS: &[NativeModSig] = &[
         // NA_JSV: pass the Buffer's raw bits (runtime reads it via the
         // buffer-registry shim); NR_OBJ_FROM_JSON_STR: returns a settings
         // object reparsed from JSON.
-        args: &[NA_JSV],
+        args: &[NA_JSV, NA_JSV],
         ret: NR_OBJ_FROM_JSON_STR,
     },
     // `@perryts/google-auth` is not bundled in perry-stdlib; it is a standalone npm

@@ -307,6 +307,10 @@ pub(crate) fn link_parent(value: f64, parent: f64) -> f64 {
             dispatch(module.as_ptr(), module.len(), name.as_ptr(), name.len(), &proto.get_nanbox_f64(), 1);
         }
     }
+    if (module, name) == ("http", "Agent") {
+        let agent = crate::value::js_nanbox_get_pointer(ctor.get_nanbox_f64()) as usize;
+        crate::closure::closure_set_dynamic_prop(agent, "defaultMaxSockets", f64::INFINITY);
+    }
     if let Some(parent_value) = native_parent(module, name) {
         let parent = scope.root_nanbox_f64(parent_value());
         if module == "crypto" && matches!(name, "Hash" | "Hmac") {

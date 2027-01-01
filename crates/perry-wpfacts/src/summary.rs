@@ -731,6 +731,7 @@ impl Model {
                 | Cons::CallableValues { dst }
                 | Cons::StackOverride { dst }
                 | Cons::NotObjectProto { dst }
+                | Cons::PlainProto { dst, .. }
                 | Cons::NotInstance { dst, .. }
                 | Cons::MemberOf { dst, .. }
                 | Cons::NotRegExp { dst }

@@ -57,6 +57,7 @@ pub(crate) fn register_turnloop_server_session(
         turnloop_conn: 0,
         destroy_error: f64::from_bits(TAG_UNDEFINED),
         block_list: f64::from_bits(TAG_UNDEFINED),
+        origins: Default::default(),
     });
     if !encrypted {
         announce_session(server_handle, session_handle);

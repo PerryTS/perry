@@ -100,6 +100,7 @@ fn use_of(m: &Model, c: &Cons, reads: &FxHashSet<NodeId>) -> Option<String> {
         | Cons::CallableValues { .. }
         | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
+        | Cons::PlainProto { .. }
         | Cons::NotInstance { .. }
         | Cons::MemberOf { .. }
         | Cons::Meet { .. }

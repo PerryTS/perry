@@ -125,6 +125,13 @@ pub(super) fn not_instance_on() -> bool {
     *ON.get_or_init(|| std::env::var("PERRY_FACTS_NOT_INSTANCE").as_deref() != Ok("0"))
 }
 
+/// `PERRY_FACTS_PROTO_EQ=0`: rule PROTO-EQ off (`Object.getPrototypeOf(x)
+/// === Object.prototype` narrows nothing).
+pub(super) fn proto_eq_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_PROTO_EQ").as_deref() != Ok("0"))
+}
+
 /// `PERRY_FACTS_TYPEOF_CALL=0`: rule TYPEOF-CALL off (`Presence::ObjectOr`
 /// keeps every object, callable or not).
 pub(super) fn typeof_call_on() -> bool {

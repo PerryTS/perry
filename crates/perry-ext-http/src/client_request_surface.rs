@@ -9,6 +9,26 @@ pub(super) struct ClientRequestSurfaceState {
     /// The request-target where it is not the path of `url`
     /// ([`crate::request_target::Target::written`]).
     pub(super) written_target: Option<String>,
+    pub(super) parser: ParserOptions,
+}
+
+/// The options that a request only shows as properties, `None` for `undefined`.
+#[derive(Default)]
+pub(super) struct ParserOptions {
+    max_header_size: Option<f64>,
+    insecure: Option<bool>,
+    join_duplicates: Option<bool>,
+}
+
+impl ParserOptions {
+    pub(super) fn new(options: &serde_json::Value) -> Self {
+        let flag = |name: &str| options.get(name).and_then(|value| value.as_bool());
+        Self {
+            max_header_size: options.get("maxHeaderSize").and_then(|size| size.as_f64()),
+            insecure: flag("insecureHTTPParser"),
+            join_duplicates: flag("joinDuplicateHeaders"),
+        }
+    }
 }
 
 unsafe extern "C" {
@@ -755,6 +775,12 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "writable" => bool_value(true),
         "finished" => js_http_client_request_finished(handle),
         "reusedSocket" => js_http_client_request_reused_socket(handle),
+        "maxHeaderSize" => with_state_mut(handle, |state| state.parser.max_header_size)
+            .unwrap_or_else(undefined_value),
+        "insecureHTTPParser" => with_state_mut(handle, |state| state.parser.insecure)
+            .map_or_else(undefined_value, bool_value),
+        "joinDuplicateHeaders" => with_state_mut(handle, |state| state.parser.join_duplicates)
+            .map_or_else(undefined_value, bool_value),
         "maxHeadersCount" => js_http_client_request_max_headers_count(handle),
         "writableEnded" => js_http_client_request_writable_ended(handle),
         "writableFinished" => js_http_client_request_writable_finished(handle),

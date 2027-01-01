@@ -29,6 +29,9 @@ impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
     fn close_notify(&mut self) {
         Self::close_notify(self)
     }
+    fn set_max_fragment(&mut self, size: usize) {
+        Self::set_max_fragment(self, size)
+    }
     fn close_sent(&self) -> bool {
         Self::close_sent(self)
     }
@@ -214,6 +217,24 @@ pub(crate) unsafe extern "C" fn export_keying_material(
             perry_ffi::throw_with_code(error.message(), error.code(), perry_ffi::ErrorKind::Error)
         }
     }
+}
+
+/// `socket.setMaxSendFragment(size)`: whether the size is one of TLS.
+pub(crate) fn set_max_fragment(owner: f64, size: f64) -> bool {
+    let link = socket::link(owner);
+    let size = super::payload_options::int32("size", size, i32::MIN, i32::MAX);
+    if !(512..=16_384).contains(&size) {
+        return false;
+    }
+    // SAFETY: The projection checks family and lifecycle, and ends before any JS.
+    let payload = unsafe { p::socket_ptr(link) };
+    payload.is_ok_and(|payload| {
+        let layer = unsafe { (*payload).ext.tls.as_mut() };
+        layer.is_some_and(|layer| {
+            layer.session.set_max_fragment(size as usize);
+            true
+        })
+    })
 }
 
 pub(crate) fn installed(link: OwnerLink) -> bool {

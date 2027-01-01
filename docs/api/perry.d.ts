@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 2147 entries across 89 modules
+// Coverage: 2149 entries across 89 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -1763,9 +1763,13 @@ declare module "http" {
   /** stdlib */
   export class ClientRequest { [key: string]: any; }
   /** stdlib */
+  export class CloseEvent { [key: string]: any; }
+  /** stdlib */
   export class IncomingMessage { [key: string]: any; }
   /** stdlib */
   export class IncomingMessage { [key: string]: any; }
+  /** stdlib */
+  export class MessageEvent { [key: string]: any; }
   /** stdlib */
   export class OutgoingMessage { [key: string]: any; }
   /** stdlib */

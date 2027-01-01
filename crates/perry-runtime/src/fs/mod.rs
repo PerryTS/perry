@@ -643,35 +643,18 @@ fn read_file_open_options(options_value: f64) -> fs::OpenOptions {
         return open_options_from_flag_str("r").0;
     }
     let flag = unsafe { options_field_value(options_value, b"flag") };
-    let flag = match flag.filter(|flag| !flag.is_null() && !flag.is_undefined()) {
+    match flag.filter(|flag| !flag.is_null() && !flag.is_undefined()) {
         Some(flag) => {
             let given = f64::from_bits(flag.bits());
-            let text = checked_flag(given, "r");
-            if flag.is_number() {
-                return open_options_from_flags(given).0;
+            // `fs.promises` reads an empty one as "r"; the other two refuse it.
+            if js_string_value(given).is_some_and(|text| text.is_empty()) {
+                return open_options_from_flag_str("r").0;
             }
-            text
+            require_open_flag(given);
+            open_options_from_flags(given).0
         }
-        None => file_options_flag(options_value, "r"),
-    };
-    open_options_from_flag_str(&flag).0
-}
-
-/// A `flag` option that is present. As in node's `stringToFlags`, a value that
-/// is neither a string nor an integer throws.
-fn checked_flag(flag: f64, default_flag: &str) -> String {
-    if let Some(text) = js_string_value(flag) {
-        return if text.is_empty() {
-            default_flag.to_string()
-        } else {
-            text
-        };
+        None => open_options_from_flag_str(&file_options_flag(options_value, "r")).0,
     }
-    if crate::value::JSValue::from_bits(flag.to_bits()).is_number() {
-        crate::validators::validate_int32(flag, "flags", i32::MIN, i32::MAX);
-        return default_flag.to_string();
-    }
-    crate::validators::throw_invalid_arg_value_inspected("flags", "is invalid", flag)
 }
 
 // node writeFileSync: getOptions (encoding, signal), validateBoolean(flush),
@@ -1512,12 +1495,14 @@ pub(crate) fn given_flag(options_value: f64) -> Option<f64> {
     given(b"flag").or_else(|| given(b"flags"))
 }
 
-/// Throws, as node's `stringToFlags`, for a flag `open` does not know.
+/// Throws, as node's `stringToFlags`, for a flag that is neither one of its
+/// strings nor an integer.
 pub(crate) fn require_open_flag(flag: f64) {
-    if js_string_value(flag).is_some_and(|text| !is_open_flag(&text)) {
-        crate::validators::throw_invalid_arg_value_inspected("flags", "is invalid", flag);
+    if crate::value::JSValue::from_bits(flag.to_bits()).is_number() {
+        crate::validators::validate_int32(flag, "flags", i32::MIN, i32::MAX);
+    } else if !js_string_value(flag).is_some_and(|text| is_open_flag(&text)) {
+        crate::validators::throw_invalid_arg_value_inspected("flags", "is invalid", flag)
     }
-    checked_flag(flag, "r");
 }
 
 /// The strings node's `stringToFlags` knows.
