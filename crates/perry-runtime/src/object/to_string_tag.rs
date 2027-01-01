@@ -93,7 +93,7 @@ pub fn fetch_handle_property(addr: usize, name: &str, key: &[u8]) -> crate::valu
     crate::value::JSValue::from_bits(value.to_bits())
 }
 
-/// Remaining Web built-ins without a recorded prototype chain. Migrated
+/// Remaining Web and host built-ins without a tag property. Migrated
 /// event and text objects resolve their tags through their real prototypes.
 pub(crate) fn web_builtin_to_string_tag(value: f64) -> Option<&'static str> {
     let bits = value.to_bits();
@@ -132,6 +132,20 @@ pub(crate) fn web_builtin_to_string_tag(value: f64) -> Option<&'static str> {
     }
     if crate::url_hooks::shape_is_url_search_params(obj) {
         return Some("URLSearchParams");
+    }
+    if std::ptr::eq(obj, crate::object::global_this::thread_realm_global()) {
+        return Some("global");
+    }
+    if unsafe { (*obj).class_id } == crate::object::native_module::NATIVE_MODULE_CLASS_ID {
+        return match unsafe { crate::object::native_module::read_native_module_name(obj) }?
+            .as_str()
+        {
+            "process" => Some("process"),
+            "console" => Some("console"),
+            "crypto.webcrypto" => Some("Crypto"),
+            "crypto.subtle" => Some("SubtleCrypto"),
+            _ => None,
+        };
     }
     None
 }
@@ -626,8 +640,6 @@ fn native_module_to_string_tag(module: &str) -> Option<&'static str> {
         // `Object.prototype.toString.call(performance)` is
         // "[object Performance]" in Node.
         "perf_hooks" => Some("Performance"),
-        "crypto.webcrypto" => Some("Crypto"),
-        "crypto.subtle" => Some("SubtleCrypto"),
         _ => None,
     }
 }
