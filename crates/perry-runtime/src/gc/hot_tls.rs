@@ -78,11 +78,3 @@ pub(crate) fn arena_free_list_hot_addr() -> *mut u8 {
 pub(crate) fn arena_free_list_nonempty_hot_addr() -> *mut u8 {
     ARENA_FREE_LIST_NONEMPTY.with(|f| f as *const _ as *mut u8)
 }
-
-/// `ARENA_FREE_LIST_NONEMPTY` without a TLS resolution — the "is there anything
-/// to reuse?" probe every `arena_alloc_gc` pays.
-#[inline(always)]
-pub(crate) fn hot_arena_free_list_nonempty() -> &'static Cell<bool> {
-    // SAFETY: paired with `arena_free_list_nonempty_hot_addr` above.
-    unsafe { &*(crate::tls_hot::hot().arena_free_list_nonempty as *const Cell<bool>) }
-}

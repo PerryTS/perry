@@ -125,8 +125,7 @@ fn is_module_builtin_modules_expr(ctx: &LoweringContext, expr: &ast::Expr) -> bo
         return false;
     };
     let obj_name = obj_ident.sym.as_ref();
-    obj_name == "module"
-        || ctx.lookup_builtin_module_alias(obj_name) == Some("module")
+    ctx.is_builtin_module_namespace(obj_name, "module")
         || ctx
             .lookup_native_module(obj_name)
             .map(|(module_name, _)| module_name == "module")

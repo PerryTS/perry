@@ -7,9 +7,9 @@
 //! `js_native_call_method` whenever the fast path does not apply. For `WeakMap` / `WeakSet`
 //! the fast path is codegen's guard on the receiver's birth layout and pristine prototype
 //! (`perry-codegen/src/expr/method_site.rs`). For `WeakRef` / `FinalizationRegistry` it is an
-//! HIR fold keyed on a bare local NAME recorded by `pre_scan_weakref_locals`, so an array
-//! element, an object property, a call result, or a binding whose name the pre-scan did not
-//! record (a `const r = new WeakRef(x)` inside an *arrow function*: it descends into function
+//! HIR fold of the bindings `pre_scan_weakref_locals` recorded by their declaration, so an
+//! array element, an object property, a call result, or a binding the pre-scan did not record
+//! (a `const r = new WeakRef(x)` inside an *arrow function*: it descends into function
 //! DECLARATIONS only) takes the dynamic route.
 //!
 //! Three entries serve it:
@@ -21,21 +21,18 @@
 //!   `WeakRef.prototype.deref` / `FinalizationRegistry.prototype.{register,
 //!   unregister}` thunks, so the reflective path (`.call`/`.apply`, method
 //!   extraction, `typeof wr.deref`) works and brand-checks `this`;
-//! * `dispatch_foreign_weak_receiver` gives the *fold* a safe landing when its
-//!   name-keyed guess was wrong — see below.
+//! * `dispatch_foreign_weak_receiver` gives the *fold* a safe landing for a
+//!   receiver that is no weak wrapper — see below.
 //!
 //! ## The fold's landing pad (#7948)
 //!
-//! `pre_scan_weakref_locals` is name-keyed and scope-blind, so a module that
-//! binds `const r = new WeakRef(x)` anywhere folds EVERY `r.deref()` in that
-//! module onto `js_weakref_deref` — including an `r` that is a plain object, a
-//! user class instance, or a function parameter. The helpers brand-check
-//! their receiver and hand a foreign one to `dispatch_foreign_weak_receiver`,
-//! which re-enters ordinary dynamic method dispatch. A mis-fold therefore
-//! degrades to the correct slow path instead of a wrong answer. Recursion is
-//! impossible: `js_native_call_method` only routes back into these helpers when
-//! the receiver's `class_id` IS the weak wrapper's, which is exactly the case
-//! the brand check accepts.
+//! The fold reaches a receiver that is no weak wrapper when the constructor
+//! gave another object (a replaced `globalThis.WeakRef`). The helpers
+//! brand-check their receiver and hand a foreign one to
+//! `dispatch_foreign_weak_receiver`, which re-enters ordinary dynamic method
+//! dispatch. Recursion is impossible: `js_native_call_method` only routes back
+//! into these helpers when the receiver's `class_id` IS the weak wrapper's,
+//! which is exactly the case the brand check accepts.
 
 use super::*;
 use crate::weakref::{
@@ -165,8 +162,7 @@ pub fn weak_wrapper_class_id(receiver: f64) -> Option<u32> {
 }
 
 /// True when `receiver` is a genuine instance of the weak wrapper `class_id`.
-/// The brand check the folded fast-path helpers run before trusting the HIR's
-/// name-keyed guess (#7948).
+/// The brand check the folded fast-path helpers run on their receiver (#7948).
 pub fn is_weak_wrapper(receiver: f64, class_id: u32) -> bool {
     weak_wrapper_class_id(receiver) == Some(class_id)
 }
@@ -498,7 +494,7 @@ mod tests {
 
     /// #7947: `deref` / `register` / `unregister` must be reachable through the
     /// dynamic dispatch route, which is what every receiver shape the
-    /// name-keyed fold cannot see (array element, object property, call result,
+    /// fold of a declared binding cannot see (array element, object property, call result,
     /// `for…of` binding, parameter, arrow-function local) resolves through.
     #[test]
     fn dynamic_dispatch_reaches_weakref_and_finreg_methods() {

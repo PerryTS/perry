@@ -140,7 +140,7 @@ pub(crate) fn try_lower_number_string_methods(
                 )
             };
             if let Some(call) = read_first {
-                return lower_to_string_read_first(ctx, call, entry).map(Some);
+                return lower_to_string_read_first(ctx, call).map(Some);
             }
             let (v, arg_vals, enc_group) = lower_receiver_and_argument(ctx, object, &args[..1])?;
             let boxed = entry(ctx, &v, &arg_vals[0]);
@@ -190,7 +190,7 @@ pub(crate) fn try_lower_number_string_methods(
                 )
             };
             if let Some(call) = read_first {
-                return lower_to_string_read_first(ctx, call, entry).map(Some);
+                return lower_to_string_read_first(ctx, call).map(Some);
             }
             let (v, radix_vals, radix_group) =
                 lower_receiver_and_argument(ctx, object, &args[..1])?;
@@ -216,13 +216,13 @@ pub(crate) fn try_lower_number_string_methods(
 }
 
 /// `receiver.toString(arg)` whose argument calls code.
-fn lower_to_string_read_first(
-    ctx: &mut FnCtx<'_>,
-    call: read_first::Call<'_>,
-    entry: impl FnOnce(&mut FnCtx<'_>, &str, &str) -> String,
-) -> Result<String> {
+fn lower_to_string_read_first(ctx: &mut FnCtx<'_>, call: read_first::Call<'_>) -> Result<String> {
     read_first::lower(ctx, call, read_first::emit_builtin_text, |ctx, v, args| {
-        entry(ctx, v, &args[0])
+        ctx.block().call(
+            DOUBLE,
+            "js_builtin_to_string_arg",
+            &[(DOUBLE, v), (DOUBLE, &args[0])],
+        )
     })
 }
 

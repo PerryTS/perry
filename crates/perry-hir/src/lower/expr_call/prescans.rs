@@ -11,7 +11,7 @@ use swc_ecma_ast as ast;
 use crate::ir::Expr;
 use crate::lower_patterns::{
     pre_scan_fastify_handler_params, pre_scan_node_http_client_callback_params,
-    pre_scan_node_http_client_request_socket_params, pre_scan_node_http_create_server_params,
+    pre_scan_node_http_client_request_socket_params,
 };
 
 use super::super::{LoweringContext, try_desugar_reactive_animate, try_desugar_reactive_text};
@@ -70,19 +70,6 @@ pub(super) fn run_call_prescans(
         {
             ctx.protect_native_param(reply_name.clone());
         }
-    }
-
-    // Issue #577 — `http.createServer((req, res) => …)` /
-    // `https.createServer({...}, (req, res) => …)` /
-    // `http2.createSecureServer({...}, (req, res) => …)`. Register
-    // the (req, res) handler params as IncomingMessage /
-    // ServerResponse native instances BEFORE the arrow body is
-    // lowered, so `req.method` / `res.end(...)` inside the handler
-    // dispatch through NATIVE_MODULE_TABLE instead of falling
-    // through to generic property access.
-    if let Some((req_name, res_name)) = pre_scan_node_http_create_server_params(ctx, call) {
-        ctx.register_native_instance(req_name, "http".to_string(), "IncomingMessage".to_string());
-        ctx.register_native_instance(res_name, "http".to_string(), "ServerResponse".to_string());
     }
 
     // Issue #1124 followup — `http.get(url, (res) => …)` /

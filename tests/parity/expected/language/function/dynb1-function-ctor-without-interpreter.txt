@@ -12,7 +12,7 @@ call no args threw TypeError toString calls 0
 depd shape returned function toString calls 0
 async call threw TypeError toString calls 0
 async construct threw TypeError toString calls 0
-generator call returned undefined toString calls 0
-generator construct returned object toString calls 0
-async generator call returned undefined toString calls 0
-async generator construct returned object toString calls 0
+generator call threw TypeError toString calls 0
+generator construct threw TypeError toString calls 0
+async generator call threw TypeError toString calls 0
+async generator construct threw TypeError toString calls 0

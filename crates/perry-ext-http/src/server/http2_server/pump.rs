@@ -153,7 +153,6 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
         // An HTTP/1.1 request's body reaches its stream after the `'request'`
         // callbacks run, as on the HTTP path (`server::process_pending`).
         crate::server::http_server::deliver_heap_body(req_root.get(), connection.as_ref());
-        // A once-listener has left the session: only this list names it.
         let of_session = own_stream_listeners(pending.response_handle());
         let of_session = exchange_roots.root_addrs(&of_session);
         if !of_session.is_empty() && pending.h2_stream_handle == 0 {
@@ -261,7 +260,7 @@ fn own_stream_listeners(response: i64) -> Vec<i64> {
     if !listens {
         return Vec::new();
     }
-    super::emitter::take(session, "stream")
+    super::emitter::listeners_of(session, "stream")
 }
 
 /// A session's `'close'`, from its transport's close: a server session's
@@ -293,9 +292,7 @@ pub(super) fn emit_close_listeners(session_handle: i64) {
     };
     let uncaught = error.to_bits() != TAG_UNDEFINED && emit_destroy_error(session_handle, error);
     // Read after `'error'`, whose listener can add one.
-    let listeners = get_handle_mut::<Http2SessionHandle>(session_handle)
-        .map(|session| session.take_close_listeners())
-        .unwrap_or_default();
+    let listeners = super::emitter::listeners_of(session_handle, "close");
     if !uncaught {
         emit(handle_to_pointer_f64(session_handle), &listeners, || []);
     }
@@ -429,6 +426,7 @@ pub(super) fn event_handles(event: &Http2PendingEvent) -> (Option<i64>, Option<i
         | Http2PendingEvent::ClientClose { session_handle }
         | Http2PendingEvent::SessionSettingsEvent { session_handle, .. }
         | Http2PendingEvent::SessionSettingsCallback { session_handle, .. }
+        | Http2PendingEvent::SessionPing { session_handle, .. }
         | Http2PendingEvent::SessionPingCallback { session_handle, .. }
         | Http2PendingEvent::SessionExtension { session_handle, .. }
         | Http2PendingEvent::SessionGoaway { session_handle, .. }
@@ -498,11 +496,7 @@ fn judge_identity(session_handle: i64, peer: &perry_ext_net::turnloop_tls::PeerT
         conn::accept_server(id);
         return;
     }
-    let message = match perry_ffi::JsValue::from_bits(answer.get().to_bits()).is_pointer() {
-        true => unsafe { perry_ffi::runtime_get(answer.get(), b"message") },
-        false => f64::from_bits(TAG_UNDEFINED),
-    };
-    let message = jsvalue_to_owned_string(message);
+    let message = super::session::message_of(answer.get());
     if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
         session.mark_destroyed();
     }
@@ -549,6 +543,17 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             emit(handle_to_pointer_f64(server_handle), &listeners, || {
                 [handle_to_pointer_f64(session_handle)]
             });
+            // In Node the session is made by the first listener of it.
+            let secure = get_handle::<Http2SessionHandle>(session_handle)
+                .filter(|session| session.encrypted)
+                .map(|session| session.socket_value);
+            if let Some(socket) = secure {
+                crate::server::http_server::emit_to_listeners(
+                    server_handle,
+                    "secureConnection",
+                    &[socket],
+                );
+            }
         }
         Http2PendingEvent::ClientConnect { session_handle } => {
             // A session that closed first never connects.
@@ -561,7 +566,7 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
                 push_h2_event(Http2PendingEvent::ClientConnect { session_handle });
                 return;
             }
-            let listeners = super::emitter::take(session_handle, "connect");
+            let listeners = super::emitter::listeners_of(session_handle, "connect");
             let session = handle_to_pointer_f64(session_handle);
             emit(session, &listeners, || {
                 [session, dispatch::session_socket(session_handle)]
@@ -647,6 +652,15 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
                     emit(session, &listeners, || [settings_value(&settings)]);
                 }
             }
+        }
+        Http2PendingEvent::SessionPing {
+            session_handle,
+            payload,
+        } => {
+            let listeners = session_listeners(session_handle, "ping");
+            emit(handle_to_pointer_f64(session_handle), &listeners, || {
+                [buffer_value_from_bytes(&payload)]
+            });
         }
         Http2PendingEvent::SessionPingCallback {
             session_handle,
@@ -781,9 +795,8 @@ mod tests {
             authority: String::new(),
             local_settings: Http2SettingsState::default(),
             remote_settings: Http2SettingsState::default(),
-            local_window_size: 65_535,
             listeners: HashMap::new(),
-            close_callbacks: Vec::new(),
+            max_listeners: 10.0,
             close_emitted: false,
             ping_sent: Default::default(),
             settings_sent: Default::default(),
@@ -793,6 +806,7 @@ mod tests {
             turnloop_conn: 0,
             destroy_error: f64::from_bits(TAG_UNDEFINED),
             block_list: f64::from_bits(TAG_UNDEFINED),
+            settings_error: f64::from_bits(TAG_UNDEFINED),
             origins: Default::default(),
         }
     }

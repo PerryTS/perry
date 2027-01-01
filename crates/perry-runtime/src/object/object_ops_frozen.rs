@@ -268,6 +268,7 @@ pub extern "C" fn js_object_freeze(obj_value: f64) -> f64 {
     if is_symbol_primitive(obj_value) {
         return obj_value;
     }
+    crate::process::refuse_env_integrity(obj_value, "Cannot freeze");
     crate::array::subclass_elements::deopt_value(obj_value);
     if crate::proxy_hooks::proxy_is_proxy(obj_value) != 0 {
         return unsafe {
@@ -390,6 +391,7 @@ pub extern "C" fn js_object_seal(obj_value: f64) -> f64 {
     if is_symbol_primitive(obj_value) {
         return obj_value;
     }
+    crate::process::refuse_env_integrity(obj_value, "Cannot seal");
     crate::array::subclass_elements::deopt_value(obj_value);
     if crate::proxy_hooks::proxy_is_proxy(obj_value) != 0 {
         return unsafe {
@@ -490,6 +492,7 @@ pub extern "C" fn js_object_prevent_extensions(obj_value: f64) -> f64 {
     if is_symbol_primitive(obj_value) {
         return obj_value;
     }
+    crate::process::refuse_env_integrity(obj_value, "Cannot prevent extensions");
     crate::array::subclass_elements::deopt_value(obj_value);
     // A Proxy is a small registered id, not a heap object — `extract_obj_ptr`
     // yields the fake pointer and `gc_header_for` would deref unmapped memory.

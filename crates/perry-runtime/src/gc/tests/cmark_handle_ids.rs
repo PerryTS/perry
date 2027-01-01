@@ -25,6 +25,8 @@ thread_local! {
     static ARMED: Cell<bool> = const { Cell::new(false) };
     /// What the record of `ID` names.
     static EDGE: Cell<u64> = const { Cell::new(0) };
+    /// What a scanner of values reports.
+    static REPORTED: Cell<u64> = const { Cell::new(0) };
     /// What the record of `NEXT` names.
     static NEXT_EDGE: Cell<u64> = const { Cell::new(0) };
 }
@@ -142,6 +144,44 @@ fn an_id_in_a_young_object_at_the_start_reaches_its_provider() {
         },
         &|| js_shadow_slot_set(OTHER, UNDEFINED),
         &|| store(KEEP, BOXED),
+    );
+}
+
+/// At t0 only a list on the Rust heap names the id: an argument list, say, while a getter of
+/// a later argument runs. Its owner stores the value into an old object the marker is done
+/// with and drops the list, so neither names the id when the cycle ends.
+#[test]
+fn an_id_only_a_held_list_names_at_the_start_reaches_its_provider() {
+    let list = RefCell::new(HeldValues::new());
+    check(
+        &|| {
+            // The guard of the cycle took the scanner that reads the lists.
+            register_runtime_handle_root_scanner_for_tests();
+            list.borrow_mut().push(f64::from_bits(BOXED));
+        },
+        &|| {},
+        &|| {
+            let value = list.borrow_mut().pop().expect("the list held the id");
+            store(KEEP, value.to_bits());
+        },
+    );
+}
+
+/// The same for the older kind of root scanner, which reports values and no slots.
+#[test]
+fn an_id_only_a_value_scanner_names_at_the_start_reaches_its_provider() {
+    gc_register_root_scanner(|mark| {
+        let reported = REPORTED.with(Cell::get);
+        if reported != 0 {
+            mark(f64::from_bits(reported));
+        }
+    });
+    check(
+        &|| REPORTED.with(|reported| reported.set(BOXED)),
+        &|| {},
+        &|| {
+            store(KEEP, REPORTED.with(|reported| reported.replace(0)));
+        },
     );
 }
 

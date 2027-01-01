@@ -130,6 +130,8 @@ impl LoweringContext {
             closure_source_text: HashMap::new(),
             class_source_text: HashMap::new(),
             func_return_native_instances: Vec::new(),
+            mixed_class_locals: HashSet::new(),
+            returned_native_classes: HashMap::new(),
             pending_classes: Vec::new(),
             func_return_types: Vec::new(),
             resolved_types: None,

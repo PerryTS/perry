@@ -14,69 +14,6 @@
       "added": "2026-11-03",
       "category": "untriaged",
       "reason": ""
-    },
-    "language/typed-array/proto-member-late-at": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-28",
-      "category": "gap-categorical",
-      "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs."
-    },
-    "language/typed-array/proto-member-late-copy-within": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-28",
-      "category": "gap-categorical",
-      "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs."
-    },
-    "language/typed-array/proto-member-late-includes": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-28",
-      "category": "gap-categorical",
-      "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs."
-    },
-    "language/typed-array/proto-member-late-index-of": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-28",
-      "category": "gap-categorical",
-      "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs."
-    },
-    "language/typed-array/proto-member-late-last-index-of": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-28",
-      "category": "gap-categorical",
-      "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs."
-    },
-    "language/typed-array/proto-member-late-reduce-right": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-28",
-      "category": "gap-categorical",
-      "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs."
-    },
-    "language/typed-array/proto-member-late-slice": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-28",
-      "category": "gap-categorical",
-      "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs."
-    },
-    "language/typed-array/proto-member-late-to-reversed": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-28",
-      "category": "gap-categorical",
-      "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs."
-    },
-    "language/typed-array/proto-member-late-to-sorted": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-28",
-      "category": "gap-categorical",
-      "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs."
     }
   }
 }

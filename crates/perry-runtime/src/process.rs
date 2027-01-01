@@ -27,8 +27,8 @@ pub(crate) use env_misc::run_process_exit_sequence;
 pub(crate) use env_misc::{
     exit_after_current_thread_collection_teardown, exit_without_exit_listeners,
     memory_usage_rss_info, process_env_delete_field, process_env_get_field, process_env_has_field,
-    process_env_set_field, process_env_takes_store, refresh_process_env, run_fatal_exit_sequence,
-    scan_process_env_cache_roots_mut,
+    process_env_set_field, process_env_takes_store, refresh_process_env, refuse_env_integrity,
+    refuse_env_symbol, run_fatal_exit_sequence, scan_process_env_cache_roots_mut,
 };
 pub(crate) mod finalization;
 pub(crate) mod ipc;

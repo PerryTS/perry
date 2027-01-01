@@ -491,7 +491,8 @@ unsafe fn data_view_direct_fallback(recv: f64, method_name: &str, args: &[f64]) 
 /// (TAG_UNDEFINED when absent — truthiness matches the generic path's
 /// `args.len() >= 3 && truthy(args[2])`). `argc` is the source-level
 /// argument count, forwarded so a fallback dispatch preserves the
-/// callee-visible arity.
+/// callee-visible arity. With `DATA_VIEW_LOOKED_UP` in it, `recv` is a DataView
+/// whose member was the builtin before the arguments ran.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_data_view_get_direct(
     recv: f64,
@@ -505,7 +506,8 @@ pub extern "C" fn js_data_view_get_direct(
     };
     let mut name_buf = [0u8; 16];
     let method_name = data_view_method_name(&mut name_buf, "get", kind);
-    if data_view_direct_receiver(recv, method_name).is_some() {
+    let looked_up = argc & crate::codegen_abi::DATA_VIEW_LOOKED_UP != 0;
+    if looked_up || data_view_direct_receiver(recv, method_name).is_some() {
         let little = crate::value::js_is_truthy(little_value) != 0;
         return js_data_view_get(recv, offset, kind, little);
     }
@@ -529,7 +531,8 @@ pub extern "C" fn js_data_view_set_direct(
     };
     let mut name_buf = [0u8; 16];
     let method_name = data_view_method_name(&mut name_buf, "set", kind);
-    if data_view_direct_receiver(recv, method_name).is_some() {
+    let looked_up = argc & crate::codegen_abi::DATA_VIEW_LOOKED_UP != 0;
+    if looked_up || data_view_direct_receiver(recv, method_name).is_some() {
         let little = crate::value::js_is_truthy(little_value) != 0;
         return js_data_view_set(recv, offset, value, kind, little);
     }

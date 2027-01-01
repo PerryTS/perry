@@ -49,6 +49,35 @@ pub fn try_alloc_small(class: u8, finalize: bool) -> *mut u8 {
     alloc_small(class, finalize)
 }
 
+/// The class states of this thread, for a caller that makes many young cells
+/// in one go: the address is looked up once, the cursors are the shared ones.
+pub struct OpenRuns(*mut ClassState);
+
+impl OpenRuns {
+    #[inline]
+    pub fn of_thread() -> Self {
+        Self(state(0))
+    }
+
+    /// A cell of `class` (no finalize hook) from its open run, or null. It
+    /// opens nothing and asks nothing: a run was handed out behind the trigger.
+    #[inline(always)]
+    pub fn bump(&mut self, class: u8) -> *mut u8 {
+        let bytes = cell_bytes(class);
+        // SAFETY: a class is below `SMALL_CLASSES`, and the states are this
+        // thread's for as long as it runs (the raw pointer keeps `self` here).
+        unsafe {
+            let st = self.0.add(class as usize);
+            let o = (*st).offset;
+            if o + bytes > (*st).limit {
+                return std::ptr::null_mut();
+            }
+            (*st).offset = o + bytes;
+            (*st).data.add(o)
+        }
+    }
+}
+
 /// Give state `id` its next free run. False, with the state unchanged, when
 /// the nursery budget is spent.
 pub fn refill(id: usize) -> bool {

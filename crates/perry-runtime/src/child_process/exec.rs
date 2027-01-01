@@ -79,6 +79,14 @@ fn cp_sync_result(
     command: (&str, &str),
     mode: &CpOutput,
 ) -> Result<f64, CpSyncThrow> {
+    // A child that never started has no outputs.
+    if run.pid.is_none() {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        let output = f64::from_bits(crate::value::TAG_NULL);
+        return Err(CpSyncThrow::Error(cp_sync_error(
+            run, command, undefined, undefined, output,
+        )));
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let stdout_box = scope.root_nanbox_f64(cp_box_run_output(&run.stdout, run.stdout_piped, mode)?);
     let stderr_box = scope.root_nanbox_f64(cp_box_run_output(&run.stderr, run.stderr_piped, mode)?);

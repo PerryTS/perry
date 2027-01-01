@@ -431,12 +431,12 @@ pub(super) fn try_url_date_weakref_instance(
             let method_name = method_ident.sym.as_ref();
             if let ast::Expr::Ident(recv_ident) = member.obj.as_ref() {
                 let recv_name = recv_ident.sym.to_string();
-                if ctx.weakref_locals.contains(&recv_name) && method_name == "deref" {
+                if ctx.is_weakref_local(&recv_name) && method_name == "deref" {
                     return Ok(Ok(Expr::WeakRefDeref(Box::new(Expr::LocalGet(
                         ctx.lookup_local(&recv_name).unwrap_or(0),
                     )))));
                 }
-                if ctx.finreg_locals.contains(&recv_name) {
+                if ctx.is_finreg_local(&recv_name) {
                     let registry_id = ctx.lookup_local(&recv_name).unwrap_or(0);
                     match method_name {
                         "register" => {

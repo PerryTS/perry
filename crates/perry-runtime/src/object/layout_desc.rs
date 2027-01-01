@@ -894,8 +894,10 @@ unsafe fn finish_layout_object(
     );
     let fields = obj.cast::<u8>().add(slots_first as usize).cast::<u64>();
     for i in 0..slots as usize {
+        // Volatile, or the loop becomes a call to `memset_pattern16`, which
+        // costs more than the few slots of most layouts.
         // GC_STORE_AUDIT(POINTER_FREE): All three stores write the immediate TAG_HOLE to physical object slots. They introduce no pointer/child edge; allocation or rooted object custody surrounds the fill and shape publication follows.
-        *fields.add(i) = crate::value::TAG_HOLE;
+        fields.add(i).write_volatile(crate::value::TAG_HOLE);
     }
     if slots != 0 {
         debug_assert_word_admits(obj, 0, word);

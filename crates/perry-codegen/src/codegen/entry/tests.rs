@@ -210,6 +210,31 @@ fn nextjs_emitted_ir(output_type: &str) -> String {
         .expect("LLVM IR should be UTF-8")
 }
 
+/// The collector reads the frame of `main` while the event loop runs, so the
+/// program body needs a frame of its own. A program without a loop does not.
+#[test]
+fn the_body_of_a_program_with_an_event_loop_has_its_own_frame() {
+    let mut module = empty_module();
+    module.init.push(Stmt::Expr(Expr::ProcessUptime));
+    for synchronous in [false, true] {
+        let mut opts = entry_opts("executable");
+        opts.program_is_synchronous = synchronous;
+        let ir = String::from_utf8(compile_module(&module, opts).unwrap()).unwrap();
+        let main = &ir[ir.find("define i32 @main(").expect("main")..];
+        let main = &main[..main.find("\n}").unwrap()];
+        assert_eq!(main.contains("__init_body()"), !synchronous, "{main}");
+        assert_eq!(main.contains("js_process_uptime("), synchronous, "{main}");
+        assert!(ir.contains("call double @js_process_uptime("), "{ir}");
+        let body = ir
+            .lines()
+            .find(|line| line.starts_with("define ") && line.contains("__init_body("));
+        assert_eq!(
+            body.map(|line| line.contains(" noinline")),
+            (!synchronous).then_some(true)
+        );
+    }
+}
+
 #[test]
 fn executable_exit_releases_collection_side_allocations_last() {
     let ir = emitted_ir("executable");
@@ -1068,12 +1093,12 @@ fn module_stack_identity_is_static_without_startup_registration() {
     opts.target = Some("x86_64-unknown-linux-gnu".into());
     opts.app_metadata.module_source_path = Some("/app/main.mts".into());
     let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
-    assert!(ir.contains("@main$info ="), "{ir}");
-    assert!(ir.contains("@main$fnrec ="), "{ir}");
+    assert!(ir.contains("__init_body$info ="), "{ir}");
+    assert!(ir.contains("__init_body$fnrec ="), "{ir}");
     assert!(ir.contains("file:///app/main.mts"), "{ir}");
     let header = ir
         .lines()
-        .find(|line| line.starts_with("define ") && line.contains("@main("))
+        .find(|line| line.starts_with("define ") && line.contains("__init_body("))
         .unwrap();
     assert!(header.contains("section \"perry_js_text\""), "{header}");
     assert!(
@@ -1108,7 +1133,7 @@ fn no_function_record_is_a_link_root() {
         opts.target = Some(target.into());
         opts.app_metadata.module_source_path = Some("/app/main.mts".into());
         let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
-        assert!(ir.contains("@main$fnrec = "), "{ir}");
+        assert!(ir.contains("$fnrec = "), "{ir}");
         ir.lines()
             .find(|line| line.starts_with("@llvm.used = "))
             .is_some_and(|line| line.contains("$fnrec"))

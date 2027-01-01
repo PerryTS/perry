@@ -1,6 +1,6 @@
-// Known difference: `copyWithin` called by name, where the call's own argument replaces
-// the method. The method is read before the arguments run (ECMA-262 13.3.6.1), so
-// the call still runs the old function; compiled code reads it after them.
+// `copyWithin` called by name, where the call's own argument replaces the
+// method: it is read before the arguments run (ECMA-262 13.3.6.1), so the call
+// runs the old function.
 const TA: any = Object.getPrototypeOf(Uint8Array.prototype);
 const show = (n: string, v: any) =>
   console.log(n, ArrayBuffer.isView(v) ? "view " + Array.from(v as any).join() : typeof v + " " + String(v));

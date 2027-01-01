@@ -6,7 +6,7 @@ use perry_hir::{Expr, Stmt};
 use crate::temp_root_coverage::main_ir_for;
 
 const V: u32 = 1;
-const TEST: &str = "\ntostring.throw_nullish";
+const READ: &str = "@js_method_lookup(ptr %";
 
 fn to_string(arg: Expr) -> String {
     let value = Stmt::Let {
@@ -40,7 +40,7 @@ fn to_string(arg: Expr) -> String {
 }
 
 #[test]
-fn an_argument_that_can_run_code_waits_for_the_receiver_test() {
+fn an_argument_that_can_run_code_waits_for_the_read() {
     let getter = Expr::PropertyGet {
         byte_end: 0,
         object: Box::new(Expr::LocalGet(V)),
@@ -48,15 +48,16 @@ fn an_argument_that_can_run_code_waits_for_the_receiver_test() {
         byte_offset: 0,
     };
     let ir = to_string(getter);
-    assert!(ir.contains(TEST), "{ir}");
-    assert!(ir.contains("js_throw_type_error_property_access"), "{ir}");
+    let at = |text: &str| ir.rfind(text).unwrap_or_else(|| panic!("no {text}:\n{ir}"));
+    assert!(at(READ) < at("@js_object_get_field_value(i64 %"), "{ir}");
+    assert!(at(READ) < at("@js_builtin_to_string_arg(double %"), "{ir}");
 }
 
 /// The runtime entry tests the receiver itself; a literal needs no order.
 #[test]
-fn a_literal_argument_needs_no_receiver_test() {
+fn a_literal_argument_needs_no_read_before_it() {
     for arg in [Expr::Integer(16), Expr::String("hex".to_string())] {
         let ir = to_string(arg);
-        assert!(!ir.contains(TEST), "{ir}");
+        assert!(!ir.contains(READ), "{ir}");
     }
 }

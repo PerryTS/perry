@@ -136,7 +136,7 @@ fn advertised_settings_report_the_clamped_values() {
     let out = advertised_settings(&requested, Role::Server);
     assert_eq!(out.max_concurrent_streams, 10_000);
     assert_eq!(out.max_frame_size, 16_384);
-    assert_eq!(out.max_header_list_size, 4_096);
+    assert_eq!(out.max_header_list_size, 16);
     // A server never offers push.
     assert!(!out.enable_push);
     let unnamed = advertised_settings(&Http2SettingsState::default(), Role::Server);

@@ -1078,6 +1078,7 @@ pub fn lower_module_full_with_class_ids(
                             ctx.register_proxy_local(pre_id);
                         }
                         ctx.note_new_map_local(pre_id, decl.init.as_deref());
+                        ctx.record_local_source_span(pre_id, ident.id.span);
                         ctx.pre_registered_module_vars.insert(name);
                         if var_decl.kind == ast::VarDeclKind::Var {
                             // A nested `var` of the name writes this binding
@@ -1650,16 +1651,22 @@ pub fn lower_module_full_with_class_ids(
     module_decl::register_exported_local_variables(&ctx, &mut module);
 
     // Populate exported_native_instances by matching native_instances with exports
-    for (local_name, module_name, class_name) in &ctx.native_instances {
+    for tag in &ctx.native_instances {
+        if tag.module.is_empty()
+            || tag.owner != ctx.tag_owner(&tag.name)
+            || ctx.holds_mixed_classes(&tag.name)
+        {
+            continue;
+        }
         // Check if this native instance is exported
         for export in &module.exports {
             if let Export::Named { local, exported } = export
-                && local == local_name
+                && *local == tag.name
             {
                 module.exported_native_instances.push((
                     exported.clone(),
-                    module_name.clone(),
-                    class_name.clone(),
+                    tag.module.clone(),
+                    tag.class.clone(),
                 ));
             }
         }
@@ -1794,6 +1801,7 @@ pub fn lower_module_full_with_class_ids(
 
     module.local_source_spans = std::mem::take(&mut ctx.local_source_spans);
     module.module_lexical_ids = ctx.module_lexical_ids.clone();
+    module.mixed_class_locals = std::mem::take(&mut ctx.mixed_class_locals);
 
     Ok(module)
 }

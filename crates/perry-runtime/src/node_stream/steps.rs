@@ -159,7 +159,10 @@ fn succeeded(err: f64) -> bool {
 
 #[inline(always)]
 fn complete_seen(look: Look, len: f64) -> bool {
-    if !look.on(Slot::WritableSync) || count(look.bits(Slot::WritableBuffered)) != Some(0) {
+    if !look.on(Slot::WritableWriting)
+        || !look.on(Slot::WritableSync)
+        || count(look.bits(Slot::WritableBuffered)) != Some(0)
+    {
         return false;
     }
     let Some(state) = look.data(false) else {

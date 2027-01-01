@@ -70,6 +70,7 @@ pub(super) fn try_object_static_alias_call(
     {
         let name = ident.sym.to_string();
         if let Some(id) = ctx.lookup_local(&name)
+            && !ctx.mixed_class_locals.contains(&id)
             && let Some(method) = ctx.object_static_method_aliases.get(&id)
         {
             let byte_offset = crate::lower::call_token(call);
@@ -112,6 +113,7 @@ pub(super) fn try_array_static_alias_call(
     {
         let name = ident.sym.to_string();
         if let Some(id) = ctx.lookup_local(&name)
+            && !ctx.mixed_class_locals.contains(&id)
             && matches!(
                 ctx.array_static_method_aliases.get(&id).map(String::as_str),
                 Some("isArray")

@@ -124,6 +124,7 @@ fn lower_declarator(
 
             // Strict-mode early error + native-instance/module shadow
             // tombstones (extracted to `binding_guards`).
+            let tags_mark = ctx.native_instances.len();
             apply_binding_guards(ctx, decl, &name)?;
 
             // Plain-object tagging + declared/inferred type computation
@@ -182,7 +183,9 @@ fn lower_declarator(
                 && !ctx.pre_registered_module_vars.contains(&name)
                 && ctx.lookup_local(&name).is_none()
             {
-                Some(ctx.define_local(name.clone(), ty.clone()))
+                let id = ctx.define_local(name.clone(), ty.clone());
+                ctx.bind_native_instance_tags(tags_mark, &name, id);
+                Some(id)
             } else {
                 None
             };
@@ -301,6 +304,7 @@ fn lower_declarator(
             } else {
                 ctx.define_local(name.clone(), ty.clone())
             };
+            ctx.bind_native_instance_tags(tags_mark, &name, id);
             ctx.record_local_source_span(id, ident.id.span);
             if !mutable {
                 ctx.mark_local_immutable(id);

@@ -1,0 +1,1 @@
+A program on Windows that ends while a worker runs no longer waits for ever. The end of the process gave the heap of the main thread back and could ask for a lock that a worker held when the system ended it.

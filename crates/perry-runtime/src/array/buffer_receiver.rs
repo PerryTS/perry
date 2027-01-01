@@ -103,7 +103,7 @@ pub(crate) fn buffer_receiver_dispatch(
         && crate::buffer::is_node_buffer(addr)
     {
         return Some(unsafe {
-            crate::object::dispatch_buffer_method(addr, method, args.as_ptr(), args.len())
+            crate::object::buffer_dispatch::call_read_buffer_builtin(addr, method, args)
         });
     }
     unsafe {

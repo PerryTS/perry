@@ -108,7 +108,7 @@ Fastify:
 - `tls` and `http2` servers do not take `ipv6Only`, and cannot listen on a file descriptor or on the
   handle of another server.
 - `http2`: an `'error'` of a session that nobody listens to does not end the program, and
-  `setMaxListeners()` keeps no limit.
+  `setMaxListeners()` keeps the limit, but more listeners than that give no warning.
 - A connection of an `http2` server holds at most 10,000 streams at once, also with a larger
   `maxConcurrentStreams`; the next one is refused. `maxSessionMemory` bounds them, and the responses
   that wait for a client, as in Node.js. Request bodies that nobody reads stop the whole connection
@@ -118,6 +118,11 @@ Fastify:
 - `maxSessionInvalidFrames` of an `http2` server, 1000 by default, counts the requests above
   `maxConcurrentStreams`. A request with an invalid header ends its session at once, where Node.js
   counts it too.
+- `maxSettings` of an `http2` server or client, 32 by default, is the most entries that a SETTINGS frame
+  of the peer may have, as in Node.js. `http2.connect(url, { settings })` names the settings of the
+  client in its first frame. `session.setLocalWindowSize()` resizes the window of the connection.
+- `session.socket` of an `http2` client is a description of the socket at that moment: read it again
+  for the current `bytesRead` and `bytesWritten`.
 - `emit('connection', socket)` of an `http2` server serves a `net.Socket` that the program accepted
   itself, also after `unshift()` put its first bytes back. A TLS socket, another `Duplex` and a server
   of `createSecureServer` are not served: the call returns `false` when no listener of the program

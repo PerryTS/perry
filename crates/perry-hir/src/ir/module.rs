@@ -311,6 +311,9 @@ pub struct Module {
     /// moving a declaration without changing its HIR must not invalidate an
     /// otherwise reusable object file.
     pub local_source_spans: std::collections::HashMap<crate::types::LocalId, LocalSourceSpan>,
+    /// Locals that can hold values of more than one class: the passes that
+    /// route calls by the class of an initializer leave them alone.
+    pub mixed_class_locals: std::collections::HashSet<crate::types::LocalId>,
     /// Number of leading parameter-prologue statements (default-param guards +
     /// destructuring binding stmts) in each generator / async-generator
     /// function body, keyed by func_id. Per spec, generator parameter binding
@@ -551,6 +554,7 @@ impl Module {
             class_source_text: std::collections::HashMap::new(),
             async_generator_funcs: std::collections::HashSet::new(),
             local_source_spans: std::collections::HashMap::new(),
+            mixed_class_locals: std::collections::HashSet::new(),
             gen_param_prologue_len: std::collections::HashMap::new(),
             requested_modules: Vec::new(),
             locally_redeclared_imports: Vec::new(),

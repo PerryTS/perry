@@ -579,9 +579,9 @@ fn a_nullable_data_view_parameter_in_a_loop_gets_the_proof_and_null_takes_the_ru
 
 /// NULLDV: a nullish receiver throws before an argument that can run code
 /// (13.3.6.1 EvaluateCall). An argument that may run code gets the receiver
-/// test (`dv.nullish`, the runtime entry, `unreachable`) before it is
-/// evaluated, at proven, declared and unknown receivers alike; literals,
-/// plain locals and Number arithmetic over them get none.
+/// test before it is evaluated: `dv.nullish` at proven receivers, the lookup of
+/// the member at the others; literals, plain locals and Number arithmetic over
+/// them get none.
 #[test]
 fn a_nullish_receiver_is_tested_before_an_argument_that_can_run_code() {
     let add = |l: Expr, r: Expr| Expr::Binary {
@@ -623,15 +623,20 @@ fn a_nullish_receiver_is_tested_before_an_argument_that_can_run_code() {
                 proven,
                 ty.clone(),
             ));
+            let (test, cont) = if proven {
+                assert!(
+                    ir.contains(crate::nanbox::TAG_NULL_I64) && ir.contains("unreachable"),
+                    "{arg:?}: null test and no continuation:\n{ir}"
+                );
+                ("\ndv.nullish", "\ndv.recv")
+            } else {
+                ("\nmsite.lookup.", "\nmsite.lookup_join.")
+            };
             let test = ir
-                .find("\ndv.nullish")
+                .find(test)
                 .unwrap_or_else(|| panic!("{arg:?}: no receiver test:\n{ir}"));
-            assert!(
-                ir.contains(crate::nanbox::TAG_NULL_I64) && ir.contains("unreachable"),
-                "{arg:?}: null test and no continuation:\n{ir}"
-            );
             // The argument is lowered in the receiver's continuation.
-            let cont = ir.find("\ndv.recv").expect("continuation block");
+            let cont = ir.find(cont).expect("continuation block");
             assert!(test < cont, "{ir}");
         }
         let ir = body(&compile_typed(
@@ -643,7 +648,12 @@ fn a_nullish_receiver_is_tested_before_an_argument_that_can_run_code() {
             proven,
             ty.clone(),
         ));
-        assert!(ir.contains("dv.nullish"), "set:\n{ir}");
+        let test = if proven {
+            "dv.nullish"
+        } else {
+            "js_method_lookup"
+        };
+        assert!(ir.contains(test), "set:\n{ir}");
         assert!(ir.contains("js_data_view_set_direct"), "set:\n{ir}");
     }
 }

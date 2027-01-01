@@ -70,10 +70,12 @@ pub(crate) fn clamp_to_core(
     out.max_frame_size = requested
         .max_frame_size
         .clamp(16_384, advertised.max_frame_size);
-    out.max_header_list_size = requested
-        .max_header_list_size
-        .min(advertised.max_header_list_size);
-    out.max_header_size = out.max_header_list_size;
+    if out.names(6) {
+        out.max_header_list_size = out
+            .max_header_list_size
+            .min(conn::header_list_limit(advertised));
+        out.max_header_size = out.max_header_list_size;
+    }
     out.enable_push = advertised.enable_push;
     out
 }
@@ -329,6 +331,7 @@ mod tests {
             max_header_list_size: 32_768,
             enable_connect_protocol: false,
             given: 0,
+            custom: Default::default(),
         }
     }
 
@@ -338,6 +341,7 @@ mod tests {
         let mut requested = advertised();
         requested.max_concurrent_streams = 8;
         requested.max_header_list_size = 4_096;
+        requested.given = 1 << 6;
         let out = clamp_to_core(&requested, &advertised());
         assert_eq!(out.max_concurrent_streams, 8);
         assert_eq!(out.max_header_list_size, 4_096);

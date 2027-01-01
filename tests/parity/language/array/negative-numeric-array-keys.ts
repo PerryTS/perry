@@ -44,12 +44,14 @@ show(a, -1);
 Object.defineProperty(Array.prototype, '-1', { configurable: true, get() { return this[0] + 80; } });
 show(a, -1);
 delete (Array.prototype as any)[-1];
-(Object.prototype as any)[-1] = 101;
+const parent: any = Object.create(Array.prototype);
+Object.setPrototypeOf(a, Object.create(parent));
+parent[-1] = 101;
 show(a, -1);
-delete (Object.prototype as any)[-1];
-Object.defineProperty(Object.prototype, '-1', { configurable: true, get() { return this[0] + 100; } });
+delete parent[-1];
+Object.defineProperty(parent, '-1', { configurable: true, get() { return this[0] + 100; } });
 show(a, -1);
-delete (Object.prototype as any)[-1];
+delete parent[-1];
 show(a, -1);
 // Erased declared array receivers, and Proxy traps, cannot use the proof.
 show(({ '-1': 121 } as any), -1);

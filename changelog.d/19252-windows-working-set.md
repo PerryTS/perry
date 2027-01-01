@@ -1,0 +1,1 @@
+On Windows the memory of a process falls when the collector gives free heap pages back. The pages were only marked as unused and stayed in the working set: a program with a short peak of 120 MB goes on with 114 MB instead of 142 MB.

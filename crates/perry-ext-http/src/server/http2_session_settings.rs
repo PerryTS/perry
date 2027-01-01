@@ -1,4 +1,5 @@
 use perry_ffi::JsValue;
+use std::collections::BTreeMap;
 
 #[derive(Clone)]
 pub struct Http2SettingsState {
@@ -13,6 +14,8 @@ pub struct Http2SettingsState {
     /// The SETTINGS identifiers the caller named, as `1 << id`. Node puts only
     /// those on the wire; the fields above still report every value in force.
     pub given: u16,
+    /// `customSettings`, and whether this frame has the value.
+    pub custom: BTreeMap<u16, (u32, bool)>,
 }
 
 impl Default for Http2SettingsState {
@@ -23,10 +26,11 @@ impl Default for Http2SettingsState {
             initial_window_size: 65_535,
             max_frame_size: 16_384,
             max_concurrent_streams: u32::MAX,
-            max_header_size: 65_535,
-            max_header_list_size: 65_535,
+            max_header_size: u32::MAX,
+            max_header_list_size: u32::MAX,
             enable_connect_protocol: false,
             given: 0,
+            custom: BTreeMap::new(),
         }
     }
 }
@@ -36,7 +40,8 @@ impl Http2SettingsState {
         self.given & (1 << id) != 0
     }
 
-    /// The (identifier, value) pairs the caller named, in ascending order.
+    /// The (identifier, value) pairs the caller named, in the order in which Node
+    /// writes them.
     pub(crate) fn named(&self) -> Vec<(u16, u32)> {
         [
             (1, self.header_table_size),
@@ -49,26 +54,60 @@ impl Http2SettingsState {
         ]
         .into_iter()
         .filter(|&(id, _)| self.names(id))
+        .chain(
+            self.custom
+                .iter()
+                .filter(|(_, set)| set.1)
+                .map(|(&id, set)| (id, set.0)),
+        )
         .collect()
     }
 
-    pub(crate) fn apply_value(&mut self, value: f64) {
-        let v = JsValue::from_bits(value.to_bits());
-        if v.is_undefined() || v.is_null() || !v.is_pointer() {
-            return;
+    /// The next frame builds on these values and has only what is named from here on.
+    pub(crate) fn start_frame(&mut self) {
+        self.given = 0;
+        for set in self.custom.values_mut() {
+            set.1 = false;
         }
-        let Some(json) = perry_ffi::json_stringify(v) else {
-            return;
-        };
-        let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json) else {
-            return;
-        };
-        self.apply_json(&parsed);
     }
 
-    /// The same merge from an already-parsed object, for option surfaces that
-    /// reach Rust as JSON (`createServer({ settings })`) rather than as a
-    /// NaN-boxed value.
+    /// Takes the records of a SETTINGS payload.
+    pub(crate) fn apply_records(&mut self, payload: &[u8]) {
+        for &[a, b, value @ ..] in payload.as_chunks::<6>().0 {
+            let id = u16::from_be_bytes([a, b]);
+            let value = u32::from_be_bytes(value);
+            match id {
+                1 => self.header_table_size = value,
+                2 => self.enable_push = value != 0,
+                3 => self.max_concurrent_streams = value,
+                4 => self.initial_window_size = value,
+                5 => self.max_frame_size = value,
+                6 => {
+                    self.max_header_list_size = value;
+                    self.max_header_size = value;
+                }
+                8 => self.enable_connect_protocol = value != 0,
+                _ => {
+                    self.custom.insert(id, (value, true));
+                    continue;
+                }
+            }
+            self.given |= 1 << id;
+        }
+    }
+
+    /// Takes the settings object of a program. Throws what Node throws for a wrong one.
+    pub(crate) fn apply_value(&mut self, value: f64) {
+        let packed =
+            super::http2_settings::js_node_http2_get_packed_settings(value.to_bits() as i64);
+        let packed = JsValue::from_object_ptr(packed);
+        let records = perry_ffi::bytes::no_gc(|scope| {
+            perry_ffi::value_byte_slice(packed, scope).map(<[u8]>::to_vec)
+        });
+        self.apply_records(&records.unwrap_or_default());
+    }
+
+    /// The same for `createServer({ settings })`, whose options reach Rust as JSON.
     pub(crate) fn apply_json(&mut self, parsed: &serde_json::Value) {
         let Some(obj) = parsed.as_object() else {
             return;
@@ -109,6 +148,15 @@ impl Http2SettingsState {
     }
 
     pub(crate) fn to_json(&self) -> String {
+        let custom: Vec<String> = self
+            .custom
+            .iter()
+            .map(|(id, (value, _))| format!("\"{id}\":{value}"))
+            .collect();
+        let custom = match custom.is_empty() {
+            true => String::new(),
+            false => format!(",\"customSettings\":{{{}}}", custom.join(",")),
+        };
         format!(
             concat!(
                 "{{",
@@ -117,9 +165,9 @@ impl Http2SettingsState {
                 "\"initialWindowSize\":{},",
                 "\"maxFrameSize\":{},",
                 "\"maxConcurrentStreams\":{},",
-                "\"maxHeaderSize\":{},",
                 "\"maxHeaderListSize\":{},",
-                "\"enableConnectProtocol\":{}",
+                "\"maxHeaderSize\":{},",
+                "\"enableConnectProtocol\":{}{}",
                 "}}"
             ),
             self.header_table_size,
@@ -127,9 +175,10 @@ impl Http2SettingsState {
             self.initial_window_size,
             self.max_frame_size,
             self.max_concurrent_streams,
-            self.max_header_size,
             self.max_header_list_size,
-            self.enable_connect_protocol
+            self.max_header_size,
+            self.enable_connect_protocol,
+            custom
         )
     }
 }

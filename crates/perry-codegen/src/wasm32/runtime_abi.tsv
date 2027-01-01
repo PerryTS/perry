@@ -722,6 +722,7 @@ js_builtin_proto_generic_call2	f64	f64,i64,f64,f64
 js_builtin_proto_generic_call3	f64	f64,i64,f64,f64,f64
 js_builtin_prototype_method_value	f64	ptr,usize,ptr,usize
 js_builtin_subclass_construct	f64	i32u,ptr,usize,ptr,usize
+js_builtin_to_string_arg	f64	f64,f64
 js_builtin_write_check	void	f64,f64,f64
 js_builtin_write_guard_arm	void	ptr,usize
 js_bun_ant_get_peer_pid	f64	f64
@@ -4217,6 +4218,7 @@ js_string_trim	ptr	ptr
 js_string_trim_end	ptr	ptr
 js_string_trim_start	ptr	ptr
 js_string_utf16_unit_at_cursor	i32s	ptr,i32s,ptr
+js_string_utf16_unit_from_place	i64	ptr,i64,i64,i64
 js_string_value_of	f64	i64
 js_string_warn	void	ptr
 js_structured_clone	f64	f64

@@ -308,8 +308,8 @@ pub mod json_wide_birth {
 }
 
 crate::perry_thread_local! {
-    /// Read ONLY from the cold large-object branch of `arena_alloc_gc` (and its
-    /// `ConstructionBatch` twin), never from an allocation hot path.
+    /// Read ONLY from the cold large-object branch of `arena_alloc_gc`, never
+    /// from an allocation hot path.
     static JSON_WIDE_BIRTH_MASK: std::cell::Cell<u8> =
         const { std::cell::Cell::new(json_wide_birth::NONE) };
 }

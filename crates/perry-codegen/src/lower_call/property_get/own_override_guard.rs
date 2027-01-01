@@ -404,21 +404,9 @@ pub(super) fn emit_dispatcher(
     args: &[Expr],
     call_byte_offset: u32,
 ) -> Result<String> {
-    let mut operands: Vec<&Expr> = Vec::with_capacity(args.len() + 1);
-    operands.push(object);
-    operands.extend(args.iter());
-    // #11915: the shared generic path (see `builtin_proto::emit_generic_call`).
-    rooting::with_operands_rooted(ctx, &operands, |ctx, values| {
-        let (recv, arg_vals) = values.split_first().expect("the receiver is operand 0");
-        crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);
-        Ok(crate::builtin_proto::emit_generic_call(
-            ctx,
-            crate::builtin_proto::GenericRead::Receiver,
-            recv,
-            property,
-            arg_vals,
-        ))
-    })
+    let args: Vec<&Expr> = args.iter().collect();
+    crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);
+    crate::lower_call::lookup_first::lower_generic(ctx, object, property, &args, call_byte_offset)
 }
 
 /// Lower `object.property(args…)` under one own-override diamond.

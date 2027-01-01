@@ -1175,20 +1175,12 @@ pub(crate) unsafe fn closure_reads_this_from_capture(header: *const ClosureHeade
 /// `crates/perry-runtime/src/symbol.rs::js_object_set_symbol_method` — both use the LAST
 /// capture slot, i.e. `real_count - 1`, as the `this` slot for `captures_this` closures).
 pub(crate) fn clone_closure_rebind_this(closure_bits: u64, recv_box: f64) -> u64 {
-    let tag = closure_bits & 0xFFFF_0000_0000_0000;
-    if tag != 0x7FFD_0000_0000_0000 {
+    // A handle is no `POINTER_TAG` value, and such a value names an object with
+    // a header: its kind decides, without a search for the address.
+    if !is_closure_bits(closure_bits) {
         return closure_bits;
     }
     let ptr = (closure_bits & 0x0000_FFFF_FFFF_FFFF) as usize;
-    // Validate the payload is a real heap closure BEFORE any header read.
-    // `is_closure_ptr` rejects the native/fetch/proxy small-handle band, any
-    // address outside the platform heap range, misaligned pointers, AND
-    // confirms CLOSURE_MAGIC — so a mis-boxed POINTER_TAG value (a fetch handle,
-    // or an `i32 << 32` style value above the band) can't SIGSEGV the probe
-    // (#4740, #wall2). This subsumes the old hand-rolled band + magic checks.
-    if !is_closure_ptr(ptr) {
-        return closure_bits;
-    }
     unsafe {
         let header = ptr as *const ClosureHeader;
         if !closure_reads_this_from_capture(header) {

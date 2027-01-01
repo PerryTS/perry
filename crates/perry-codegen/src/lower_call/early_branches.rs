@@ -159,7 +159,7 @@ pub(crate) fn lower_computed_key_call(
             ctx,
             object,
             Key::Value(index),
-            Args::List(args),
+            Args::List(&args.iter().collect::<Vec<_>>()),
             |ctx, p| {
                 let key = p.key.as_deref().expect("computed key");
                 super::call_naming_callee(
