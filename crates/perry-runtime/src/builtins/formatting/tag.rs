@@ -131,6 +131,17 @@ fn sized_prefix(constructor: &str, size: &str, tag: &str) -> String {
     }
 }
 
+/// Whether the shape of `addr` names a class: an instance of a compiled class
+/// records no prototype, also where the cell is a RegExp or holds a Promise.
+fn is_class_instance(addr: usize) -> bool {
+    // SAFETY: the checked reader takes any word, and its header tells an object.
+    unsafe {
+        crate::value::addr_class::try_read_gc_header(addr)
+            .is_some_and(|header| crate::gc_type_is_object!(header.obj_type))
+            && crate::object::shapes::receiver_has_class_identity(addr as *const _)
+    }
+}
+
 /// What Node prints before the body of `value`, an instance of the built-in
 /// class `builtin` or of a subclass: `Table(1) [Map]`. `None` for an instance
 /// of `builtin` itself, which needs no search.
@@ -142,6 +153,7 @@ pub(super) fn builtin_name(
     let addr = crate::value::js_nanbox_get_pointer(value.get_nanbox_f64()) as usize;
     let symbol = crate::symbol::well_known_symbol_if_cached("toStringTag") as usize;
     if !crate::object::prototype_chain::has_recorded_prototype(addr)
+        && !is_class_instance(addr)
         && (symbol == 0 || crate::symbol::symbol_property_root_bits(addr, symbol).is_none())
     {
         return None;

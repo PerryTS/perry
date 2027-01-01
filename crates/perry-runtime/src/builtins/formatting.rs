@@ -808,7 +808,9 @@ unsafe fn format_array_value(
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let arr = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(ptr as i64));
-    let prefix = tag::builtin_name(&arr, "Array", &format!("({})", (*ptr).length));
+    let array = format!("Array({})", (*ptr).length);
+    let prefix = tag::builtin_name(&arr, "Array", &array["Array".len()..]);
+    let prefix = prefix.filter(|name| *name != array);
     let prefix = prefix.map_or_else(String::new, |name| name + " ");
     if past_depth(depth) {
         let live = value_repr::rooted_array(&arr);
