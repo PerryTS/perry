@@ -109,15 +109,17 @@ pub extern "C" fn js_blob_parts_sequence(parts: f64) -> f64 {
     if parts.to_bits() == TAG_UNDEFINED || blob_parts_array(parts).is_some() {
         return parts;
     }
-    if !crate::builtins::arithmetic::js_value_is_object(parts)
-        || !crate::collection_iter::is_iterable(parts)
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let parts = scope.root_nanbox_f64(parts);
+    if !crate::builtins::arithmetic::js_value_is_object(parts.get_nanbox_f64())
+        || !crate::collection_iter::is_iterable(parts.get_nanbox_f64())
     {
         crate::validators::received::throw_type_error_with_code(
             "Value cannot be converted to sequence.",
             "ERR_INVALID_ARG_TYPE",
         );
     }
-    crate::value::js_nanbox_pointer(crate::array::js_array_from_value(parts) as i64)
+    crate::value::js_nanbox_pointer(crate::array::js_array_from_value(parts.get_nanbox_f64()) as i64)
 }
 
 /// The first steps of the Blob constructor (node `lib/internal/blob.js`),

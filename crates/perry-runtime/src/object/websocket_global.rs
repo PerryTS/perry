@@ -269,15 +269,19 @@ pub extern "C" fn js_web_socket_fire_binary_message(
     let ptr = crate::value::js_nanbox_get_pointer(target.get_nanbox_f64()) as *mut ObjectHeader;
     let binary_type = to_string(state::get_slot(ptr, state::WEB_SOCKET_BINARY_TYPE));
     let data = if binary_type == "blob" {
-        let parts = scope.root_raw_mut_ptr(crate::array::js_array_alloc(1));
-        let parts = parts.with_mut_ptr(|array| {
-            let array = crate::array::js_array_push_f64(array, data.get_nanbox_f64());
-            crate::value::js_nanbox_pointer(array as i64)
-        });
+        let array_of = |value: &crate::gc::RuntimeHandle| {
+            let array = scope.root_raw_mut_ptr(crate::array::js_array_alloc(1));
+            scope.root_nanbox_f64(array.with_mut_ptr(|array| {
+                let array = crate::array::js_array_push_f64(array, value.get_nanbox_f64());
+                crate::value::js_nanbox_pointer(array as i64)
+            }))
+        };
+        // The one argument is the sequence of parts.
+        let args = array_of(&array_of(&data));
         let blob = scope.root_nanbox_f64(crate::object::builtin_constructor_value("Blob"));
         scope.root_nanbox_f64(crate::proxy::js_reflect_construct(
             blob.get_nanbox_f64(),
-            parts,
+            args.get_nanbox_f64(),
             blob.get_nanbox_f64(),
         ))
     } else {
