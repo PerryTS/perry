@@ -55,7 +55,7 @@ fn two_cache_dirs_dump_the_same_bytes() {
     std::fs::write(dir.join("a.cjs"), "exports.x = 41;\n").unwrap();
     let a = dump(dir, "cache-first");
     let b = dump(dir, "cache-second");
-    let text = String::from_utf8_lossy(&a);
+    let text = String::from_utf8_lossy(&a).replace(std::path::MAIN_SEPARATOR, "/");
     // The test can fail: the program does compile a synthetic module, and the
     // dump names it.
     assert!(

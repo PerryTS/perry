@@ -774,6 +774,10 @@ pub enum NamespaceEntryKind {
     /// Local class exported as a value. Codegen fetches the constructor
     /// function object that matches `Expr::ClassRef`.
     LocalClass { class_id: u32 },
+    /// A class of a namespace that is built before the class is defined: a
+    /// live accessor that reads the class function when the program does.
+    /// Codegen makes it from `LocalClass` (`entry::ns_populate`).
+    LiveClass { class_id: u32 },
     /// Re-exported variable from another module. Codegen calls
     /// `perry_fn_<source_prefix>__<source_local>()` as a 0-arg getter
     /// returning the f64 value.

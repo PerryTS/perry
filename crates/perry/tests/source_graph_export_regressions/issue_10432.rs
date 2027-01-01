@@ -21,7 +21,7 @@ fn named_node_builtin_exports_survive_local_modules() {
          import { pathJoin } from './local';\n\
          console.log(typeof createHash, typeof pathJoin);\n\
          console.log(createHash('sha256').update('x').digest('hex'));\n\
-         console.log(pathJoin('a', 'b'));\n",
+         console.log(pathJoin('a', 'b').replace('\\\\', '/'));\n",
     );
 
     assert_eq!(

@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 
-use crate::types::{DOUBLE, LlvmType, VOID};
+use crate::types::{DOUBLE, I32, LlvmType, VOID};
 
 use super::artifact_context::{ModuleArtifactsCtx, OptsView};
 use super::class_artifacts::{ClassArtifactsCtx, emit_class_artifacts};
@@ -543,6 +543,18 @@ pub(super) fn emit_module_artifacts(
                         Some(transfer) => blk.call(DOUBLE, &transfer.accessor, &[]),
                         None => blk.load(DOUBLE, &format!("@{global_name}")),
                     };
+                    blk.ret(DOUBLE, &value);
+                    continue;
+                }
+                crate::NamespaceEntryKind::LiveClass { class_id } => {
+                    let wrapper = llmod.define_function(
+                        &wrapper_name,
+                        DOUBLE,
+                        crate::expr::body_call::js_body_params(std::iter::empty::<String>()),
+                    );
+                    let _ = wrapper.create_block("entry");
+                    let blk = wrapper.block_mut(0).unwrap();
+                    let value = blk.call(DOUBLE, "js_class_value", &[(I32, &class_id.to_string())]);
                     blk.ret(DOUBLE, &value);
                     continue;
                 }

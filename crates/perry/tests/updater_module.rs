@@ -588,8 +588,17 @@ fn a_folder_without_write_permission_is_named_before_the_download() {
     let state = tempfile::tempdir().unwrap();
     let started = state.path().join("started");
     let _locked = Locked::new(app.dir.path());
-    if std::fs::write(app.dir.path().join("probe"), "").is_ok() {
-        // root may write everywhere.
+    let mut probe = std::fs::File::options();
+    probe.write(true).create(true);
+    #[cfg(windows)]
+    {
+        // FILE_FLAG_BACKUP_SEMANTICS, as the program opens: with it no rule of a
+        // folder holds back an administrator.
+        use std::os::windows::fs::OpenOptionsExt;
+        probe.custom_flags(0x0200_0000);
+    }
+    if probe.open(app.dir.path().join("probe")).is_ok() {
+        // root and an administrator may write everywhere.
         return;
     }
     let mut command = app.command(&[("MANIFEST", &bench.url("/manifest"))]);

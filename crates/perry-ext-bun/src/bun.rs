@@ -909,7 +909,12 @@ fn invoke_hook(session: Handle, resolve: bool, index: usize, args: f64) -> JsVal
 
 fn file_parts(file: &FileName) -> (String, String) {
     match file {
-        FileName::Real(path) => ("file".to_string(), path.to_string_lossy().into_owned()),
+        // The bundler gives canonical paths: `\\?\C:\entry.ts` on Windows.
+        FileName::Real(path) => {
+            let path = path.to_string_lossy();
+            let path = perry_ffi::without_verbatim_prefix(&path);
+            ("file".to_string(), path.into_owned())
+        }
         FileName::Custom(value) => {
             decode_plugin_file(value).unwrap_or_else(|| ("file".to_string(), value.to_string()))
         }
@@ -1407,6 +1412,16 @@ static BUN_BUILD_OUTPUT_TEXT_INFO: perry_ffi::JsFunctionInfo =
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_canonical_windows_path_keeps_its_loader() {
+        let (namespace, path) = file_parts(&FileName::Real(r"\\?\C:\app\entry.ts".into()));
+        assert_eq!(
+            (namespace.as_str(), path.as_str()),
+            ("file", r"C:\app\entry.ts")
+        );
+        assert!(BunLoader::for_path(&path).is_typescript());
+    }
 
     #[test]
     fn bundles_typescript_dependency_with_loader_resolution() {

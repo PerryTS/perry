@@ -460,6 +460,7 @@ pub fn initialize_runtime_fixture() {
 pub use perry_abi as __fn_info_abi;
 pub use perry_abi::STREAM_HIGH_WATER_MARK;
 pub use perry_abi::TLS_VERSIONS_NONE;
+pub use perry_abi::source_path::without_verbatim_prefix;
 /// Declare a provider body's immutable, externally named function-info record.
 /// The symbol derives from its fully qualified body path and ABI builders.
 #[macro_export]

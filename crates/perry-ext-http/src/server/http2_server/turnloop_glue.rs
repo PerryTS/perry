@@ -217,7 +217,20 @@ pub(crate) fn error_of_session(session_handle: i64) -> Option<f64> {
         .then_some(error)
 }
 
-/// Node's `NghttpError` for what a peer of a server did.
+/// Node's `NghttpError` for a session that failed with `code`.
+pub(crate) fn codec_error(code: &str) -> f64 {
+    use crate::server::turnloop_h2::conn::FLOODED;
+    match code {
+        "FLOW_CONTROL_ERROR" => nghttp_error("Flow control error", -524.0),
+        FLOODED => nghttp_error(
+            "Flooding was detected in this HTTP/2 session, and it must be closed",
+            -904.0,
+        ),
+        _ => nghttp_error("Protocol error", -505.0),
+    }
+}
+
+/// Node's `NghttpError` for what a peer did.
 pub(crate) fn nghttp_error(message: &str, errno: f64) -> f64 {
     let scope = perry_ffi::TransientRootScope::enter();
     let error = scope.root_nanbox(server_stream::stream_error(message, "ERR_HTTP2_ERROR"));
@@ -297,15 +310,10 @@ pub(crate) fn queue_turnloop_protocol_error(session_handle: i64, code: &str) {
         return;
     }
     mark_failed(session_handle);
-    let message = match code {
-        "FLOW_CONTROL_ERROR" => "Flow control error",
-        _ => "Protocol error",
-    };
-    push_h2_event(Http2PendingEvent::ClientError {
+    let reason = super::codec_error(code);
+    push_h2_event(Http2PendingEvent::ClientRefused {
         session_handle,
-        message: message.to_string(),
-        code: Some("ERR_HTTP2_ERROR".to_string()),
-        other_host: None,
+        reason,
     });
 }
 

@@ -2,6 +2,10 @@
 //! program has, in one module or in many, the code their copies add stops at
 //! the limit. `PERRY_INLINE_LOOP_HELPER=unlimited` is the control.
 
+// A compiler on Windows cannot name the frame of a copied helper (LLVM-C.dll has
+// no way to write the inline chains), so each helper stays a function there.
+#![cfg(not(windows))]
+
 use std::path::Path;
 use std::process::Command;
 

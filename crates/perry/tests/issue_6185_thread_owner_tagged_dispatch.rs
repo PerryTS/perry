@@ -101,7 +101,7 @@ fn main_agent_timers_intervals_and_microtasks_all_still_fire_in_order() {
     let out = compile_and_run(
         r#"
 const order: string[] = [];
-setTimeout(() => order.push("t100"), 100);
+setTimeout(() => order.push("t300"), 300);
 setTimeout(() => order.push("t0"), 0);
 setImmediate(() => order.push("immediate"));
 Promise.resolve().then(() => order.push("microtask"));
@@ -114,14 +114,15 @@ const iv = setInterval(() => {
 }, 20);
 const cancelled = setTimeout(() => order.push("SHOULD-NOT-FIRE"), 30);
 clearTimeout(cancelled);
-await new Promise<void>((r) => setTimeout(r, 250));
+await new Promise<void>((r) => setTimeout(r, 500));
 console.log(order.join(","));
 "#,
     );
-    // Same ordering `node --experimental-strip-types` produces for this program.
+    // Node's order. It gives none between a timer of 0 and an immediate that the
+    // main module sets: that depends on whether the first turn starts within 1 ms.
     assert_eq!(
-        out.trim(),
-        "microtask,qmt,t0,immediate,interval1,interval2,interval3,t100"
+        out.trim().replace("immediate,t0", "t0,immediate"),
+        "microtask,qmt,t0,immediate,interval1,interval2,interval3,t300"
     );
 }
 

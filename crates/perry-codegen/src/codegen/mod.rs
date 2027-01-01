@@ -380,6 +380,7 @@ fn lower_module(
     // VR-3a: the facts' record bindings are their fields by
     // value (`value_records`); every lowering below sees the rewritten body.
     let mut opts = opts;
+    entry::ns_populate::defer_classes(&mut opts);
     let records_hir = crate::value_records::rewrite_module(hir, &mut opts.program_facts.elision);
     let hir = records_hir.as_ref().unwrap_or(hir);
     // The driver supplies whole-program ownership in opts. Direct callers

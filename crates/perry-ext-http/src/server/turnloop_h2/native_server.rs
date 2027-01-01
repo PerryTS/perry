@@ -330,6 +330,7 @@ unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64
                 peer_settings: None,
                 pending_controls: Vec::new(),
                 budget,
+                acks: Default::default(),
                 broken: None,
                 file_reads: Default::default(),
             },
@@ -554,6 +555,9 @@ extern "C" fn sink(event: *const tl::NetCompletion) {
     let session = with_codec(&socket, |codec| {
         if matches!(event.kind, tl::NET_DATA | tl::NET_WROTE) {
             codec.idle.touch();
+        }
+        if event.kind == tl::NET_WROTE {
+            codec.acks.sent();
         }
         codec.session_handle
     });
