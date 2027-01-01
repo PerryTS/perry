@@ -159,7 +159,6 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `gen_rest/builtin_objects.rs:expr_rest_builtin_objects` | seed | typed-array elements: as above |
 | `gen_rest/builtin_objects.rs:expr_rest_builtin_objects` | seed | scalar controls of a generator instance: NUM\|BOOL, not NUM-only; codegen boxed_vars.rs i32/i1 slots, compiler-owned |
 | `gen_rest/builtin_objects.rs:expr_rest_builtin_objects` | seed | crypto.subtle.digest bytes: a Uint8Array of perry-stdlib webcrypto/util.rs alloc_uint8array_from_slice, elements u8 `as f64` |
-| `gen_rest/nodes.rs:typed_array_new` | seed | typed-array elements: NUM\|BIGINT, not NUM-only |
 | `gen_rest/collections.rs:expr_rest_collections` | seed | push(...spread) new length: array/push_pop.rs, `as f64` |
 | `gen_rest/collections.rs:expr_rest_collections` | seed | copyWithin operand ToNumber: operand conversion, not a value the program reads |
 | `gen_rest/collections.rs:expr_rest_collections` | seed | copyWithin end operand ToNumber: as above |
@@ -180,6 +179,7 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `solve/range_inputs.rs:to_number_range` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/range_inputs.rs:to_number_range` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/range_inputs.rs:range_input` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/own_read.rs:typed_array_birth_prim` | seed | elements a typed array is born with, where the fact of its kind is off: NUM\|BIGINT, not NUM-only; reads canonicalize NaN (typedarray/access.rs) |
 | `solve/store.rs:typed_array_elem_prim` | seed | Buffer element reads: Uint8 integer `as f64` (typedarray/access.rs) |
 | `solve/store.rs:typed_array_elem_prim` | seed | non-BigInt typed-array element reads: typed-array reads canonicalize NaN (typedarray/access.rs; t4/t5) |
 | `solve/store.rs:typed_array_elem_prim` | seed | typed-array element of an unknown kind: NUM\|BIGINT, not NUM-only |
