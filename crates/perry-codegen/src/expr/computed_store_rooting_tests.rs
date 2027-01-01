@@ -574,8 +574,9 @@ fn put_value_index_fast_path_preserves_explicit_module_strictness() {
 
 /// #7640 E follow-up — a cached `BufferViewSlot::data_slot` is safe across a
 /// collecting operand only when the construction proves fresh inline storage.
-/// View-backed reads/writes must decline before evaluating either operand and
-/// let the rooted runtime fallback resolve the current backing pointer.
+/// An access to an arena view must decline that path before it evaluates either
+/// operand. The guarded tier may take it: it tests for disposal afterwards, and
+/// the bytes of an arena stay where they are until then.
 #[test]
 fn collecting_native_view_operands_decline_the_cached_pointer_fast_path() {
     let inert_store = compile_body(
@@ -636,9 +637,15 @@ fn collecting_native_view_operands_decline_the_cached_pointer_fast_path() {
             0,
         )),
     );
+    // The index may dispose the arena, so the guarded tier must test that after
+    // the index ran and before the element load.
+    let coerce = collecting_load.rfind("call double @js_number_coerce(");
+    let detached = (u64::from(crate::runtime_abi::BYTES_DETACHED) << 16).to_string();
+    let test = collecting_load.find(&format!(", {detached}\n"));
+    let load = collecting_load.find("\npview.gget.load");
     assert!(
-        calls(&collecting_load, "js_typed_array_get"),
-        "a collecting proven index must not reuse a native view's cached raw data pointer:\n\
+        coerce.is_some() && coerce < test && test < load,
+        "a collecting proven index must be followed by the disposal test, then the load:\n\
          {collecting_load}"
     );
 }
