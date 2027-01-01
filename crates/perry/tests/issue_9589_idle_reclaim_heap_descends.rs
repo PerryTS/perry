@@ -77,8 +77,6 @@ fn compile_fixture(dir: &std::path::Path) -> PathBuf {
     let compile = compile
         .current_dir(dir)
         .env("PERRY_NO_AUTO_OPTIMIZE", "1")
-        // The `PERRY_GC_DIAG` lines are in the instrumented archives only.
-        .env("PERRY_GC_INSTRUMENTS", "1")
         .env("PERRY_NO_CACHE", "1")
         .arg("compile")
         .arg(&entry)
