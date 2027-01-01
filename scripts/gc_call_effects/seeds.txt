@@ -193,7 +193,7 @@ indirect regex ^<?once_cell::imp:: => regex ^<*once_cell::.*\{closure -- once_ce
 # without a type parameter that Perry's own objects get a copy of. `reserve_rehash`
 # alone makes that closure, around the hasher of its table. All of them are callees,
 # also one over a hasher that Perry may write for a `HashTable`.
-indirect exact <hashbrown::raw::RawTableInner>::rehash_in_place => regex ^<hashbrown::raw::RawTable<.*>>::reserve_rehash::<.*>::\{closure#0\}$ -- its one indirect call is the hasher that `reserve_rehash` passes: the closures of `make_hasher` over `PtrHasher`, `AHashState`, SipHash and the like, each judged by the graph
+indirect exact <hashbrown::raw::RawTableInner>::rehash_in_place => regex ^<hashbrown::raw::RawTable<.*>>::reserve_rehash::<.*>::\{closure#0\}$ -- it calls the hasher that `reserve_rehash` passes, and `drop` of an entry only if that hasher panics, which never returns to the caller. The hashers: the closures of `make_hasher` over `PtrHasher`, `AHashState`, SipHash and the like, each judged by the graph
 # std's OS layer calls libc through GOT-hoisted registers and weak!/dlsym
 # lookups (futex, clock_gettime, getrandom, statx, pidfd, open64), and std's
 # private OS_FUNCTIONS table. It takes no caller-provided callback: the ones
