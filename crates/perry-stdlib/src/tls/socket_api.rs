@@ -89,9 +89,12 @@ pub extern "C" fn js_tls_socket_get_certificate(handle: i64) -> f64 {
     certificate_object(&certificate)
 }
 
-/// rustls does not give out its sessions, so there is never one to return.
+/// Only a client has one: Perry's servers give out none.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_tls_socket_get_session(_handle: i64) -> f64 {
+pub extern "C" fn js_tls_socket_get_session(handle: i64) -> f64 {
+    if perry_runtime::tls::is_tls_client_handle(handle) {
+        return perry_runtime::tls::keying::js_tls_client_session(handle);
+    }
     undefined()
 }
 

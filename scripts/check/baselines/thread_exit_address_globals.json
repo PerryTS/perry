@@ -4041,10 +4041,11 @@
   {
    "file": "crates/perry-runtime/src/tls/keying.rs",
    "names": [
-    "EXPORTER"
+    "EXPORTER",
+    "SESSION"
    ],
    "verdict": "no_heap_address",
-   "why": "The code address of an extern \"C\" function of perry-ext-net, lent by js_tls_lend_exporter; a function pointer."
+   "why": "The code addresses of extern \"C\" functions of perry-ext-net, lent by js_tls_lend_exporter and js_tls_lend_session; function pointers."
   },
   {
    "file": "crates/perry-runtime/src/box.rs",

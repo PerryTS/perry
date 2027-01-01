@@ -151,6 +151,8 @@ pub struct TlsSession {
     accepted: Option<Arc<Accepted>>,
     /// What a client whose program judges the server's name asks it with.
     asked: Option<Box<Asked>>,
+    /// What `getSession()` gives out; only a client of `tls.connect` has it.
+    pub(crate) resumable: Option<Box<crate::tls::sessions::Resumable>>,
     exporter: Exporter,
     buffers: Buffers,
     handshaking: bool,
@@ -235,6 +237,7 @@ impl TlsSession {
             server_name,
             accepted: None,
             asked: None,
+            resumable: None,
             exporter,
             buffers: Buffers {
                 input: Vec::with_capacity(16 * 1024),
@@ -482,6 +485,8 @@ impl TlsSession {
         };
         if self.handshaking && !still && self.buffers.failed.is_none() {
             self.handshaking = false;
+            // TLS 1.3, or a server that issued none: let the configuration go.
+            self.resumable.take_if(|it| !it.has_session());
             if !self.handshake_reported {
                 self.handshake_reported = true;
                 progress.handshake_done = true;
