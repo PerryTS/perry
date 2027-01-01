@@ -33,135 +33,6 @@ pub(crate) fn for_each_live_object_at_sweep_start(
     });
 }
 
-/// The copying minor retains non-moving array-growth stubs. Other evacuation
-/// paths rewrite every forwarding alias before releasing moved originals.
-/// Carry that distinction through every verifier surface, including FFI roots.
-#[derive(Clone, Copy)]
-pub(super) struct EvacuationVerifier<'a> {
-    pub(super) valid_ptrs: &'a ValidPointerSet,
-    copying_minor: bool,
-    pub(super) context: Option<EvacuationVerifyCycleContext<'a>>,
-    pub(super) parent_header: Option<*mut GcHeader>,
-}
-
-impl<'a> EvacuationVerifier<'a> {
-    pub(super) fn all_forwarded(valid_ptrs: &'a ValidPointerSet) -> Self {
-        Self {
-            valid_ptrs,
-            copying_minor: false,
-            context: None,
-            parent_header: None,
-        }
-    }
-
-    /// Must run before the copying minor resets from-space and flips survivors.
-    pub(super) fn copying_minor(valid_ptrs: &'a ValidPointerSet) -> Self {
-        Self {
-            valid_ptrs,
-            copying_minor: true,
-            context: None,
-            parent_header: None,
-        }
-    }
-
-    pub(super) fn with_context(mut self, context: EvacuationVerifyCycleContext<'a>) -> Self {
-        self.context = Some(context);
-        self
-    }
-
-    fn with_parent(mut self, parent_header: *mut GcHeader) -> Self {
-        self.parent_header = Some(parent_header);
-        self
-    }
-
-    pub(super) fn stale_raw_addr(self, addr: usize) -> Option<usize> {
-        follow_forwarding_raw_addr(addr, self.valid_ptrs, |source, target| {
-            if !self.copying_minor {
-                return true;
-            }
-            // Only array growth creates permanent forwarding aliases. The
-            // copying minor neither moves nor frees these non-moving sources.
-            // Both ends must be retained arrays. An old -> young growth edge
-            // is forbidden even if the young target was never forwarded.
-            // Follow the whole chain so an indirect unsafe hop is also caught.
-            !self.retained_growth_array(source) || !self.retained_growth_array(target)
-        })
-    }
-
-    fn retained_growth_array(self, addr: usize) -> bool {
-        if !self.valid_ptrs.contains(&addr) {
-            return false;
-        }
-        let header = unsafe { header_from_user_ptr(addr as *const u8) };
-        (unsafe { crate::gc_type_is_array!((*header).obj_type) })
-            && matches!(
-                crate::arena::classify_heap_space(addr),
-                crate::arena::HeapSpace::Old
-                    | crate::arena::HeapSpace::Longlived
-                    | crate::arena::HeapSpace::PromotedYoung
-            )
-    }
-
-    pub(super) fn stale_value(self, bits: u64) -> Option<u64> {
-        let word = decode_root_word(bits)?;
-        Some(word.encode(self.stale_raw_addr(word.addr())?))
-    }
-
-    pub(super) fn stale_nanboxed_value(self, bits: u64) -> Option<u64> {
-        let word = decode_nanboxed_root_word(bits)?;
-        Some(word.encode(self.stale_raw_addr(word.addr())?))
-    }
-}
-
-#[cold]
-pub(super) fn panic_stale_forwarded_reference(
-    verifier: EvacuationVerifier<'_>,
-    surface: &str,
-    slot_addr: usize,
-    old_bits: u64,
-    new_bits: u64,
-) -> ! {
-    panic_stale_forwarded_reference_detailed(verifier, surface, slot_addr, old_bits, new_bits);
-}
-
-#[cfg(test)]
-#[inline]
-pub(super) unsafe fn verify_slot(
-    slot: *const u64,
-    verifier: EvacuationVerifier<'_>,
-    surface: &str,
-) {
-    let bits = *slot;
-    if let Some(new_bits) = verifier.stale_value(bits) {
-        panic_stale_forwarded_reference(verifier, surface, slot as usize, bits, new_bits);
-    }
-}
-
-#[inline]
-unsafe fn verify_mutable_slot(
-    slot: GcMutableSlot,
-    verifier: EvacuationVerifier<'_>,
-    surface: &str,
-) {
-    let bits = slot.read();
-    if let Some(new_bits) = verifier.stale_value(bits) {
-        panic_stale_forwarded_reference(verifier, surface, slot.slot as usize, bits, new_bits);
-    }
-}
-
-#[inline]
-pub(super) fn old_young_external_slot_covered(
-    snapshot: &RememberedDirtySnapshot,
-    parent_header: usize,
-    slot: *mut u64,
-) -> bool {
-    let page = crate::arena::generation_page_for_addr(slot as usize);
-    snapshot
-        .external_dirty_entries
-        .iter()
-        .any(|&(entry_page, entry_header)| entry_page == page && entry_header == parent_header)
-}
-
 /// Can the next minor's dirty scan actually REACH `slot`?
 ///
 /// Two coverage forms, and which one applies is a question of CONTAINMENT,
@@ -183,17 +54,12 @@ pub(super) fn old_young_external_slot_covered(
 /// (`runtime_write_barrier_gc_slot`) legitimately emits it.
 #[inline]
 pub(super) unsafe fn old_young_slot_covered(
-    snapshot: &RememberedDirtySnapshot,
+    _snapshot: &RememberedDirtySnapshot,
     parent_header: usize,
-    slot: *mut u64,
+    _slot: *mut u64,
 ) -> bool {
-    if old_young_external_slot_covered(snapshot, parent_header, slot) {
-        return true;
-    }
-    if slot_is_external_to(parent_header as *mut GcHeader, slot) {
-        return false;
-    }
-    crate::arena::remembered_slot_is_set(slot as usize)
+    // The page heap's record is the parent's REMEMBERED flag.
+    (*(parent_header as *const GcHeader)).gc_flags & crate::pheap::REMEMBERED != 0
 }
 
 #[inline]
@@ -247,7 +113,8 @@ pub(super) unsafe fn verify_old_young_slot_covered(
         return;
     }
     let child_addr = decode_heap_addr(mutable_slot.read());
-    if child_addr == 0 || !crate::gc::barrier::remembered_child_needs_tracking(child_addr) {
+    // On the page heap only a young page-heap child needs a record.
+    if child_addr <= GC_HEADER_SIZE || !crate::pheap::is_young_cell(child_addr - GC_HEADER_SIZE) {
         return;
     }
     stats.checked_old_to_young_edges = stats.checked_old_to_young_edges.saturating_add(1);
@@ -429,104 +296,11 @@ pub(super) fn verify_old_to_young_edges_covered() -> OldYoungEdgeVerifyStats {
     stats
 }
 
-/// A set remembered bit that does not lie on a remembered-bit slot of a live
-/// old arena object.
-#[cfg(any(test, debug_assertions))]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct StrayRememberedBits {
-    pub(super) bits: usize,
-    pub(super) stray: usize,
-    /// First stray slot, the header of the old object enclosing it (0 when
-    /// the word lies in no live object: a hole or a dead header) and its word.
-    pub(super) first: Option<(usize, usize, u64)>,
-}
-
-/// The live old objects as `(header, size)`, by address. The arena walk names
-/// them block by block, and a later block may lie below an earlier one.
-#[cfg(any(test, debug_assertions))]
-pub(super) struct LiveExtents(Vec<(usize, usize)>);
-
-#[cfg(any(test, debug_assertions))]
-impl LiveExtents {
-    pub(super) fn new(mut objects: Vec<(usize, usize)>) -> Self {
-        objects.sort_unstable();
-        Self(objects)
-    }
-
-    /// The header of the object `at` lies in.
-    pub(super) fn enclosing(&self, at: usize) -> Option<usize> {
-        let after = self.0.partition_point(|&(header, _)| header <= at);
-        let (header, size) = self.0[after.checked_sub(1)?];
-        (at < header + size).then_some(header)
-    }
-}
-
-/// The converse of [`verify_old_to_young_edges_collect`]: every set bit lies
-/// inside a live old arena object, on a slot the collector enumerates for it
-/// (`visit_gc_rewrite_slots`, or a growth stub's forwarding word) that may
-/// carry a bit (`slot_takes_remembered_bit`),
-/// or on one of its words that names no heap object. The last case is the
-/// designed lag: an overwritten or vacated slot (a number, `TAG_HOLE`) keeps
-/// its bit until the next minor drops it, and such a word decodes to nothing.
-/// Anything else is stray: a bit in a dead object's hole, or one over a word
-/// the collector does not trace that still names an object, which a full can
-/// free under it while the next minor follows the bit.
-#[cfg(any(test, debug_assertions))]
-pub(super) fn verify_remembered_bits_on_live_slots() -> StrayRememberedBits {
-    let mut slots: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    let mut objects: Vec<(usize, usize)> = Vec::new();
-    crate::arena::old_arena_walk_objects(|hp| unsafe {
-        let header = hp as *mut GcHeader;
-        objects.push((hp as usize, (*header).size as usize));
-        if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
-            // A growth stub's one slot is its forwarding word: a promotion
-            // that leaves it old while its target is young remembers that word
-            // (`leaf_service`: `repair_promoted_leaf_edges`,
-            // `remember_promoted_large_container_into`), and the minor's bit
-            // walk rewrites it as it rewrites any recorded slot.
-            let word = hp as usize + GC_HEADER_SIZE;
-            if super::barrier::slot_takes_remembered_bit(header, word) {
-                slots.insert(word, hp as usize);
-            }
-            return;
-        }
-        if crate::gc_type_is_object!((*header).obj_type)
-            && super::remembered::object_shape_row_faults(hp.add(GC_HEADER_SIZE).cast())
-        {
-            return;
-        }
-        visit_gc_rewrite_slots::<false>(header, |slot| {
-            let at = slot.slot as usize;
-            if super::barrier::mutable_slot_takes_remembered_bit(header, slot) {
-                slots.insert(at, hp as usize);
-            }
-        });
-    });
-    let objects = LiveExtents::new(objects);
-    let mut out = StrayRememberedBits::default();
-    super::barrier::for_each_remembered_slot(|slot| {
-        out.bits += 1;
-        let at = slot as usize;
-        if slots.contains_key(&at) {
-            return;
-        }
-        let owner = objects.enclosing(at);
-        if owner.is_some() && decode_heap_addr(unsafe { *slot }) == 0 {
-            return;
-        }
-        out.stray += 1;
-        if out.first.is_none() {
-            out.first = Some((at, owner.unwrap_or(0), unsafe { *slot }));
-        }
-    });
-    out
-}
-
-/// Test and debug builds, after every collection: the remembered set is
-/// exactly what the next minor may walk. After a minor, every in-body old slot
-/// naming a young child has its bit (forward); after any collection, every
-/// set bit lies on a live old object's slot (converse). Release builds do not
-/// compile the call.
+/// Test and debug builds, after every collection: the remembered list is
+/// exactly what the next minor may walk. After a minor, every old cell or
+/// malloc object that names a young cell is on it (forward); after any
+/// collection, every parent on it is still allocated (converse).
+/// Release builds do not compile the call.
 #[cfg(any(test, debug_assertions))]
 pub(super) fn verify_remembered_set_after_collection(minor: bool) {
     #[cfg(test)]
@@ -539,28 +313,12 @@ pub(super) fn verify_remembered_set_after_collection(minor: bool) {
             panic_old_young_edge_verifier_failed(forward);
         }
     }
-    let converse = verify_remembered_bits_on_live_slots();
-    if converse.stray != 0 {
-        let (slot, owner, word) = converse.first.unwrap_or_default();
-        let owner_type = if owner == 0 {
-            0
-        } else {
-            unsafe { (*(owner as *const GcHeader)).obj_type }
-        };
+    // Every listed parent's header is written by the next collection, so each
+    // is an allocated old cell or a tracked malloc object.
+    if let Some(parent) = super::pheap_cycle::stray_listed_parent() {
         panic!(
-            "remembered-bit verifier failed after a {}: {} of {} set bits lie on no live old slot; first: slot=0x{:x} word=0x{:x} enclosing_header=0x{:x} obj_type={} ({})",
+            "remembered-list verifier failed after a {}: listed parent 0x{parent:x} is no live old cell or malloc object",
             if minor { "minor" } else { "full" },
-            converse.stray,
-            converse.bits,
-            slot,
-            word,
-            owner,
-            owner_type,
-            if owner == 0 {
-                "no live object: a hole or a dead header"
-            } else {
-                "not a remembered-bit slot of it"
-            },
         );
     }
 }
@@ -664,7 +422,19 @@ pub(super) unsafe fn verify_marked_object_child_marks_reclaimed_by(
     }
     let parent = (header as *mut u8).add(GC_HEADER_SIZE) as usize;
     stats.checked_marked_objects = stats.checked_marked_objects.saturating_add(1);
+    // R-WORDS: the kind's answer where its slots lie. (An ObjectMeta hands out the words of
+    // its birth row as slots of its own.)
+    let kind = gc_type_rewrite_descriptor_kind((*header).obj_type);
+    let in_cell =
+        kind.slot_place() != GcSlotPlace::Outside && kind != GcRewriteDescriptorKind::ObjectMeta;
+    let cell = header as usize..header as usize + (*header).size as usize;
     visit_gc_rewrite_slots::<true>(header, |slot| unsafe {
+        if in_cell && !slot.is_runtime_root() && !cell.contains(&(slot.slot as usize)) {
+            panic!(
+                "gc verify: a slot of cell {:#x} ({kind:?}) lies outside it at {:#x}: slot_place is wrong, and the marker misses it",
+                cell.start, slot.slot as usize
+            );
+        }
         if crate::weakref::is_weak_target_trace_slot(header, slot.slot)
             && !super::ephemeron::value_slot_is_enabled(header, slot.slot, false)
         {
@@ -689,6 +459,7 @@ pub(super) unsafe fn verify_marked_object_child_marks_reclaimed_by(
 
 /// One array element the collector's own slot enumeration does not reach,
 /// even though the element holds a heap reference.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct UnenumeratedArraySlot {
     pub(super) array: usize,
@@ -698,6 +469,7 @@ pub(super) struct UnenumeratedArraySlot {
     pub(super) child: usize,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct ArraySlotEnumerationStats {
     pub(super) checked_arrays: usize,
@@ -728,6 +500,7 @@ pub(super) struct ArraySlotEnumerationStats {
 /// Arrays only, deliberately: an array's payload is `length` elements at a
 /// known offset, so "which words are supposed to be reachable" needs no layout
 /// interpretation and the check cannot inherit the bug it is looking for.
+#[cfg(test)]
 pub(super) unsafe fn verify_array_pointer_slots_enumerated_for(
     stats: &mut ArraySlotEnumerationStats,
     header: *mut GcHeader,
@@ -797,6 +570,7 @@ pub(super) unsafe fn verify_array_pointer_slots_enumerated_for(
 /// and not to the per-object check: liveness is only decidable while marks are
 /// final, and the per-object form is also asked about a specific array by
 /// tests, where nothing has marked anything.
+#[cfg(test)]
 unsafe fn array_is_sweep_eligible(header: *mut GcHeader) -> bool {
     let flags = crate::gc::mark_state::flags(header);
     flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) == 0
@@ -887,6 +661,7 @@ pub(super) fn verify_array_hole_tails_at_collection() {
 }
 
 /// [`verify_array_pointer_slots_enumerated_for`] over every live array.
+#[cfg(test)]
 pub(super) fn verify_array_pointer_slots_enumerated() -> ArraySlotEnumerationStats {
     let mut stats = ArraySlotEnumerationStats::default();
     crate::arena::arena_walk_objects(|hp| unsafe {
@@ -902,32 +677,6 @@ pub(super) fn verify_array_pointer_slots_enumerated() -> ArraySlotEnumerationSta
         }
     }
     stats
-}
-
-/// `PERRY_GC_VERIFY_MARK` report form. Non-fatal, like its two siblings: the
-/// point is to name the array, the element and the child at the cycle the
-/// invariant breaks, instead of leaving a garbage-header abort hundreds of
-/// collections downstream.
-pub(super) fn verify_array_pointer_slots_enumerated_report(phase: &str) {
-    let stats = verify_array_pointer_slots_enumerated();
-    match stats.first {
-        Some(missing) => eprintln!(
-            "[gc-array-slots:{}] UNENUMERATED slots={} arrays={} pointer_slots={} | first array=0x{:x} index={} length={} reserved=0x{:x} child=0x{:x}",
-            phase,
-            stats.unenumerated_slots,
-            stats.checked_arrays,
-            stats.checked_pointer_slots,
-            missing.array,
-            missing.index,
-            missing.length,
-            missing.reserved,
-            missing.child,
-        ),
-        None => eprintln!(
-            "[gc-array-slots:{}] OK arrays={} pointer_slots={}",
-            phase, stats.checked_arrays, stats.checked_pointer_slots,
-        ),
-    }
 }
 
 /// An image cell's own slots after a full mark: every collectable child is
@@ -981,8 +730,6 @@ pub(super) fn verify_marked_heap_no_unmarked_children() -> MarkInvariantVerifySt
     stats
 }
 
-/// The marked heap (arena, image cells, malloc) checked for unmarked children
-/// the cycle would reclaim; the walk behind the `PERRY_GC_VERIFY_MARK` report.
 pub(super) fn verify_marked_heap_stats(
     reclaims: &dyn Fn(usize) -> bool,
 ) -> MarkInvariantVerifyStats {
@@ -999,45 +746,6 @@ pub(super) fn verify_marked_heap_stats(
         }
     }
     stats
-}
-
-/// Non-fatal mark-invariant probe (`PERRY_GC_VERIFY_MARK`): walks the marked
-/// heap and, instead of panicking, logs the first marked→UNMARKED-child edge
-/// with parent/child obj_types. Lets the bundle be driven to reproduce a
-/// swept-live-child (freed Map value) without aborting. Diagnostic only.
-///
-/// `reclaims` names the children the cycle frees when unmarked (see
-/// [`verify_marked_object_child_marks_reclaimed_by`]).
-pub(super) fn verify_marked_heap_report_nonfatal(phase: &str, reclaims: impl Fn(usize) -> bool) {
-    let stats = verify_marked_heap_stats(&reclaims);
-    let tn = |t: u8| gc_type_info(t).map_or("?", |i| i.name);
-    if let Some(m) = stats.first_missing {
-        let (ptype, ctype) = unsafe {
-            let ph = (m.parent as *const u8).sub(GC_HEADER_SIZE) as *const GcHeader;
-            let ch = (m.child as *const u8).sub(GC_HEADER_SIZE) as *const GcHeader;
-            ((*ph).obj_type, (*ch).obj_type)
-        };
-        eprintln!(
-            "[gc-mark-verify:{}] marked->UNMARKED edges={} checked_marked={} checked_edges={} unreclaimed_children={} | first parent=0x{:x} ptype={}({}) slot=0x{:x} child=0x{:x} ctype={}({})",
-            phase,
-            stats.missing_edges,
-            stats.checked_marked_objects,
-            stats.checked_edges,
-            stats.unreclaimed_children,
-            m.parent,
-            tn(ptype),
-            ptype,
-            m.slot,
-            m.child,
-            tn(ctype),
-            ctype,
-        );
-    } else {
-        eprintln!(
-            "[gc-mark-verify:{}] OK (no marked->unmarked) checked_marked={} checked_edges={} unreclaimed_children={}",
-            phase, stats.checked_marked_objects, stats.checked_edges, stats.unreclaimed_children,
-        );
-    }
 }
 
 /// Non-fatal minor-sweep probe (`PERRY_GC_VERIFY_MARK`): at the minor's
@@ -1125,191 +833,4 @@ pub(super) fn verify_minor_unmarked_young_children_report(phase: &str) {
             phase, checked_parents, checked_edges,
         );
     }
-}
-
-pub(super) unsafe fn verify_heap_object_fields(
-    header: *mut GcHeader,
-    verifier: EvacuationVerifier<'_>,
-    surface: &'static str,
-) -> usize {
-    let flags = (*header).gc_flags;
-    if flags & GC_FLAG_FORWARDED != 0 {
-        return 0;
-    }
-    let verifier = verifier.with_parent(header);
-    let mut slots = 0usize;
-    visit_gc_rewrite_slot_descriptors::<true>(header, |descriptor| unsafe {
-        slots = slots.saturating_add(match descriptor {
-            GcMutableSlotDescriptor::Slot(_) => 1,
-            GcMutableSlotDescriptor::Range { range, .. } => range.slot_count(),
-            GcMutableSlotDescriptor::PointerFreeRange(_) => 0,
-        });
-        descriptor.visit_slots(&mut |slot| {
-            slot.record_layout_read();
-            verify_mutable_slot(slot, verifier, surface);
-        });
-    });
-    slots
-}
-
-pub(super) fn verify_mutable_root_slots(verifier: EvacuationVerifier<'_>) {
-    visit_mutable_root_slots(|slot| unsafe {
-        let bits = slot.read();
-        if bits == 0 {
-            return;
-        }
-        if let Some(new_bits) = slot
-            .pointer_word(bits)
-            .and_then(|_| verifier.stale_value(bits))
-        {
-            let surface = match slot.kind {
-                MutableRootSlotKind::ShadowStack => "shadow stack roots",
-                MutableRootSlotKind::NativeStack => "native stack-map roots",
-                MutableRootSlotKind::GlobalRoot => "global roots",
-            };
-            panic_stale_forwarded_reference(verifier, surface, slot.ptr as usize, bits, new_bits);
-        }
-    });
-}
-
-pub(super) fn verify_mutable_registered_roots(verifier: EvacuationVerifier<'_>) {
-    let scanners: Vec<MutableRootScannerEntry> =
-        MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().to_vec());
-    for entry in scanners {
-        let mut visitor = RuntimeRootVisitor::for_verify(verifier, entry.name);
-        (entry.scanner)(&mut visitor);
-    }
-    let mut visitor = RuntimeRootVisitor::for_verify(verifier, "ffi mutable root scanner");
-    visit_ffi_mutable_registered_roots(&mut visitor);
-}
-
-pub(super) fn verify_copy_only_scanner_bits(
-    bits: u64,
-    verifier: EvacuationVerifier<'_>,
-    surface: &'static str,
-) {
-    if let Some(new_bits) = verifier.stale_nanboxed_value(bits) {
-        panic_stale_forwarded_reference(verifier, surface, 0, bits, new_bits);
-    }
-}
-
-pub(super) extern "C" fn perry_ffi_verify_root(value: f64, ctx: *mut c_void) {
-    if ctx.is_null() {
-        return;
-    }
-    let verifier = unsafe { *(ctx as *const EvacuationVerifier<'_>) };
-    verify_copy_only_scanner_bits(value.to_bits(), verifier, "ffi copy-only root scanner");
-}
-
-pub(super) fn verify_copy_only_registered_roots(verifier: EvacuationVerifier<'_>) {
-    let scanners: Vec<fn(&mut dyn FnMut(f64))> = ROOT_SCANNERS.with(|s| s.borrow().clone());
-    for scanner in scanners {
-        scanner(&mut |value: f64| {
-            verify_copy_only_scanner_bits(value.to_bits(), verifier, "copy-only root scanner");
-        });
-    }
-
-    let ffi_scanners: Vec<PerryFfiRootScanner> = FFI_ROOT_SCANNERS.with(|s| s.borrow().clone());
-    let mut ctx = verifier;
-    let ctx = &mut ctx as *mut EvacuationVerifier<'_> as *mut c_void;
-    for scanner in ffi_scanners {
-        scanner(perry_ffi_verify_root, ctx);
-    }
-}
-
-pub(super) fn verify_remembered_dirty_ranges(verifier: EvacuationVerifier<'_>) {
-    let snapshot = remembered_dirty_snapshot::<true>();
-    let mut stats = RememberedSetTraceStats::default();
-    let mut seen_headers = crate::fast_hash::new_ptr_hash_set();
-    let mut verify_header = |header: *mut GcHeader| unsafe {
-        if !seen_headers.insert(header as usize) {
-            return;
-        }
-        let parent_verifier = verifier.with_parent(header);
-        let mut verify_dirty_slot = |slot: GcMutableSlot, _stats: &mut RememberedSetTraceStats| {
-            verify_mutable_slot(slot, parent_verifier, "remembered dirty ranges");
-        };
-        scan_dirty_header_once::<true>(
-            header,
-            &snapshot.dirty_pages,
-            verifier.valid_ptrs,
-            &mut stats,
-            &mut verify_dirty_slot,
-        );
-    };
-    for &(_, header) in &snapshot.external_dirty_entries {
-        verify_header(header as *mut GcHeader);
-    }
-    for_each_remembered_slot(|slot| unsafe {
-        verify_mutable_slot(GcMutableSlot::new(slot, None), verifier, "remembered slots");
-    });
-
-    for header_addr in snapshot.fallback_headers {
-        let user_ptr = header_addr + GC_HEADER_SIZE;
-        if !verifier.valid_ptrs.contains(&user_ptr) {
-            continue;
-        }
-        unsafe {
-            verify_heap_object_fields(
-                header_addr as *mut GcHeader,
-                verifier,
-                "remembered fallback headers",
-            );
-        }
-    }
-}
-
-pub(super) fn verify_heap_objects(verifier: EvacuationVerifier<'_>) -> EvacuationVerifyStats {
-    let mut stats = EvacuationVerifyStats::default();
-    let mut verify_one = |header: *mut GcHeader| unsafe {
-        let flags = crate::gc::mark_state::flags(header);
-        if flags & GC_FLAG_FORWARDED != 0 {
-            return;
-        }
-        // Mirror rewrite_heap_objects: only unmarked NURSERY objects are
-        // dead this cycle. Unmarked old/longlived/malloc objects survive a
-        // minor and must hold no stale forwarded references either (#5029: dangling old→old
-        // slots that `PERRY_GC_VERIFY_EVACUATION` must see).
-        if flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) == 0 {
-            let user = (header as *mut u8).add(GC_HEADER_SIZE) as usize;
-            if crate::arena::pointer_in_nursery(user) {
-                return;
-            }
-        }
-        stats.parents = stats.parents.saturating_add(1);
-        stats.slots =
-            stats
-                .slots
-                .saturating_add(verify_heap_object_fields(header, verifier, "heap fields"));
-    };
-    crate::arena::arena_walk_objects(|hp| verify_one(hp as *mut GcHeader));
-    for header in malloc_headers_for_verification() {
-        verify_one(header);
-    }
-    // WRT: every realm image cell, remembered or not, is live and must name
-    // no forwarded object. A forwarded image cell is a live stub, not a dead
-    // original: its forwarding word must name the head's current address.
-    let mut forwarded_cells = 0usize;
-    super::image_cells::for_each_image_cell(|header| unsafe {
-        match super::image_cells::forwarded_cell_slot(header) {
-            Some(slot) => {
-                forwarded_cells += 1;
-                verify_mutable_slot(slot, verifier.with_parent(header), "image forwarding word");
-            }
-            None => verify_one(header),
-        }
-    });
-    stats.parents = stats.parents.saturating_add(forwarded_cells);
-    stats.slots = stats.slots.saturating_add(forwarded_cells);
-    stats
-}
-
-pub(super) fn verify_evacuated_no_stale_forwarded_refs(
-    verifier: EvacuationVerifier<'_>,
-) -> EvacuationVerifyStats {
-    verify_mutable_root_slots(verifier);
-    verify_mutable_registered_roots(verifier);
-    verify_copy_only_registered_roots(verifier);
-    verify_remembered_dirty_ranges(verifier);
-    verify_heap_objects(verifier)
 }

@@ -331,14 +331,14 @@ fn root_cells(minor_only: bool) -> Vec<*mut GcHeader> {
 }
 
 /// Does a full trace have to visit the program cell `header` for its shape's
-/// sake? Only an object carries a shape record the layout visitor notes
-/// (`gc_type_is_object`); every other heap word of any cell is a slot the
-/// barrier remembers when it is stored. A closure's ShapeId is never traced
-/// through the closure (its visit is captures and `props`): a keyed Function
-/// shape is an external carrier the shape table roots (`closure::shape`'s
-/// mint), and its own values and keys live in its bag, installed with the
-/// barrier.
+/// sake? Only an object and a function carry a shape record the layout visitor
+/// notes; every other heap word of any cell is a slot the barrier remembers
+/// when it is stored. A function on a family word needs no visit.
 unsafe fn program_cell_shape_needs_visit(header: *mut GcHeader) -> bool {
+    if (*header).obj_type == GC_TYPE_CLOSURE {
+        let closure = (header as *mut u8).add(GC_HEADER_SIZE);
+        return crate::object::shapes::closure_shape_record(closure.cast()).is_some();
+    }
     crate::gc_type_is_object!((*header).obj_type) && cell_shape_needs_visit(header)
 }
 
@@ -411,12 +411,16 @@ pub(super) fn mark_image_roots(valid_ptrs: &ValidPointerSet, minor_only: bool) -
     if sabotage::knocked(sabotage::ROOTS) {
         return 0;
     }
+    // The start rule: the marker is owed every word a full reads here, old children included.
+    let young_only = minor_only && !crate::pheap::cmark::start_scans_whole_tables();
+    #[cfg(test)]
+    let young_only = young_only || minor_only && sabotage::knocked(sabotage::START);
     let mut marked = 0usize;
-    for header in root_cells(minor_only) {
+    for header in root_cells(young_only) {
         unsafe {
             visit_cell_slots(header, &mut |slot| {
                 let bits = slot.read();
-                let newly = if minor_only {
+                let newly = if young_only {
                     try_mark_young_value_as_seed(bits, valid_ptrs)
                 } else if bits >> 48 == 0 {
                     // A raw pointer word (a closure's `props`, a meta record):
@@ -432,74 +436,15 @@ pub(super) fn mark_image_roots(valid_ptrs: &ValidPointerSet, minor_only: bool) -
     marked
 }
 
-/// The copying minor's root pass over the remembered image cells: each young
-/// child is copied and the slot rewritten; nothing is re-remembered (the cell
-/// stays in this set). Returns the number of slots that changed.
-#[cold]
-#[inline(never)]
-pub(super) unsafe fn visit_image_roots_copying<const DIAGNOSTICS: bool>(
-    collector: &mut CopyingNurseryCollector,
-) -> usize {
-    #[cfg(test)]
-    if sabotage::knocked(sabotage::COPY) {
-        return 0;
-    }
-    let mut rewritten = 0usize;
-    for header in image_remembered_headers() {
-        let mut changed = false;
-        visit_cell_slots(header, &mut |slot| {
-            let before = slot.read();
-            collector.visit_image_root_slot::<DIAGNOSTICS>(slot, header);
-            changed |= slot.read() != before;
-            rewritten += usize::from(slot.read() != before);
-        });
-        if changed && (*header).gc_flags & GC_FLAG_FORWARDED == 0 {
-            run_gc_rewrite_hook(
-                (*header).obj_type,
-                (header as *mut u8).add(GC_HEADER_SIZE) as usize,
-            );
-        }
-    }
-    rewritten
-}
-
-/// The copying minor's pinned-young preflight over the same slots.
-#[cold]
-#[inline(never)]
-pub(super) unsafe fn preflight_image_roots(checker: &mut CopyingNurseryPreflight) {
-    for header in image_remembered_headers() {
-        visit_cell_slots(header, &mut |slot| checker.check_bits(slot.read()));
-    }
-}
-
-/// After a collection that moved objects without the copying minor's own
-/// rewrite (evacuating cycles, old-generation defragmentation, idle
-/// compaction): rewrite the forwarded slots of the cells a full trace visits
-/// ([`root_cells`]): the visit also rewrites the shape record's keys
-/// word an image object may be the only carrier of.
-#[cold]
-#[inline(never)]
-pub(super) fn rewrite_image_roots(valid_ptrs: &ValidPointerSet) {
-    #[cfg(test)]
-    if sabotage::knocked(sabotage::REWRITE) {
-        return;
-    }
-    for header in root_cells(false) {
-        unsafe {
-            // `rewrite_heap_object_fields` skips a forwarded header (a heap
-            // original is dead); a forwarded image cell is a live root whose
-            // forwarding word must follow its head.
-            match forwarded_cell_slot(header) {
-                Some(slot) => rewrite_mutable_slot(slot, valid_ptrs),
-                None => rewrite_heap_object_fields::<{ cfg!(test) }>(header, valid_ptrs),
-            }
-        }
-    }
-}
-
 /// Every image cell, remembered or not, for the verifiers: a verifier must
 /// not trust the set it checks.
 pub(super) fn for_each_image_cell(mut visit: impl FnMut(*mut GcHeader)) {
+    // A wasm program without objects stores nothing into the image, does not
+    // mark it and has no walk for its cells (`gc::object_support`).
+    #[cfg(target_family = "wasm")]
+    if super::object_support::IMAGE_MARK.get().is_none() {
+        return;
+    }
     if agent_uses_image() {
         crate::value::addr_class::realm::for_each_cell(&mut visit);
         crate::value::addr_class::program_image::for_each_cell(&mut visit);
@@ -548,12 +493,6 @@ pub(crate) fn forget_for_tests() {
     IMAGE_REMEMBERED.with(|set| set.borrow_mut().clear());
 }
 
-pub(super) unsafe fn visit_leaf_service_roots(mut visit: impl FnMut(u64)) {
-    for header in image_remembered_headers() {
-        visit_cell_slots(header, &mut |slot| visit(slot.read()));
-    }
-}
-
 /// Visit only the words owned by the image cell, by offset from its header.
 /// Shape and prototype roots live outside the bytes copied into the image.
 ///
@@ -593,10 +532,9 @@ pub(crate) mod sabotage {
 
     pub(crate) const BARRIER: u8 = 1 << 0;
     pub(crate) const ROOTS: u8 = 1 << 1;
-    pub(crate) const COPY: u8 = 1 << 2;
-    pub(crate) const REWRITE: u8 = 1 << 3;
+    /// The collection that starts a marking cycle reads the young children only.
+    pub(crate) const START: u8 = 1 << 2;
     pub(crate) const RECONSTRUCT: u8 = 1 << 4;
-    pub(crate) const FORWARD: u8 = 1 << 5;
     /// The full trace's shape selection: no cell is visited for its shape.
     pub(crate) const DYNAMIC: u8 = 1 << 6;
     /// The weak target rule (`weakref::weak_target_is_immortal`): back to

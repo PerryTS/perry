@@ -3,8 +3,7 @@
 // objects of those layouts read, write, grow, enumerate and cross agents by
 // value the same way in both, before and after the worker ran.
 // The worker also collects: seed-shaped objects it allocates are kept
-// across forced collections in that agent (moving ones under
-// PERRY_GC_FORCE_EVACUATE), traced through the records the worker birthed.
+// across forced collections in that agent, traced through the records the worker birthed.
 import { Worker, isMainThread, parentPort } from "node:worker_threads";
 const work = (tag: string) => {
     const a = { alpha: 1, beta: "b", gamma: true };

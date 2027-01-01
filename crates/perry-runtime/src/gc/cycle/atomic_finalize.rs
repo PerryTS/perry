@@ -84,9 +84,8 @@ impl GcCycleState {
                 // bounded by the newly-reachable graph, which a root installed
                 // after the initial scan can make arbitrarily large. Measured
                 // rather than claimed — `final_remark_max_us` in
-                // `[gc-step-bounds]`; docs/src/internals/gc-step-bounds.md has
-                // the bound and rejected alternatives (#7903).
-                // consider_evacuation is false: pinning was decided already.
+                // `[gc-step-bounds]` (#7903).
+
                 {
                     let _remark_timer = instruments::FinalRemarkTimer::start();
                     let valid_ptrs = self.valid_ptrs.as_ref().expect("valid pointer set built");
@@ -98,7 +97,6 @@ impl GcCycleState {
                     while !remark_scan.step_current_subphase::<DIAGNOSTICS>(
                         valid_ptrs,
                         &mut self.trace,
-                        /* consider_evacuation = */ false,
                         usize::MAX,
                         /* allow_synchronous_scanners = */ true,
                         minor_only,
@@ -255,16 +253,19 @@ impl GcCycleState {
     }
 
     pub(super) fn atomic_finalize_minor_prelude<const DIAGNOSTICS: bool>(&mut self) {
-        let valid_ptrs = self.valid_ptrs.as_ref().expect("valid pointer set built");
-        if DIAGNOSTICS && gc_verify_evacuation_enabled() {
+        if DIAGNOSTICS && crate::gc::gc_verify_evacuation_enabled() {
             let phase_start = if DIAGNOSTICS {
-                trace_phase_start(&self.trace)
+                crate::gc::telemetry::trace_phase_start(&self.trace)
             } else {
                 None
             };
-            let old_young_edge_verifier = verify_old_to_young_edges_covered();
+            let old_young_edge_verifier = crate::gc::verify::verify_old_to_young_edges_covered();
             if DIAGNOSTICS {
-                trace_phase_record(&mut self.trace, "old_young_edge_verify", phase_start)
+                crate::gc::telemetry::trace_phase_record(
+                    &mut self.trace,
+                    "old_young_edge_verify",
+                    phase_start,
+                )
             };
             if let Some(trace) = self.trace.as_mut().filter(|_| DIAGNOSTICS) {
                 trace.old_young_edge_verifier = old_young_edge_verifier;
@@ -282,119 +283,5 @@ impl GcCycleState {
                 super::verify_honest::verify_honest_pointers("minor-prelude");
             };
         }
-
-        let active_elapsed_us = self.active_elapsed_us();
-        let progress_kind = self.progress_kind;
-        let minor = self.minor.as_mut().expect("minor context exists");
-        if minor.evacuation_policy.considered {
-            let snapshot = evacuation_policy_snapshot_after_mark(
-                minor.evacuation_policy.snapshot,
-                minor.evacuation_policy.force,
-                active_elapsed_us,
-                &minor.old_page_selection,
-            );
-            minor.evacuation_policy =
-                evacuation_policy_final_decision(minor.evacuation_policy, snapshot);
-        } else {
-            minor.evacuation_policy.snapshot.pre_evac_pause_us = active_elapsed_us;
-        }
-        if let Some(trace) = self.trace.as_mut().filter(|_| DIAGNOSTICS) {
-            trace.evacuation_policy = minor.evacuation_policy;
-        }
-        assert!(
-            !progress_kind.is_budgeted() || !minor.evacuation_policy.enabled,
-            "budgeted low-pause minor GC must remain non-moving"
-        );
-
-        let mut evacuation = EvacuationTraceStats::default();
-        let mut evacuation_sticky = StickyRememberedSet::default();
-        if minor.evacuation_policy.enabled {
-            let _heap_change = crate::gc::heap_generation::HeapChange::begin(
-                crate::gc::heap_generation::HeapChangeKind::Evacuation,
-            );
-            let phase_start = if DIAGNOSTICS {
-                trace_phase_start(&self.trace)
-            } else {
-                None
-            };
-            let mut evacuated_new_headers = Vec::new();
-            let mut evacuated_original_headers = Vec::new();
-            evacuation = evacuate_tenured_nursery_objects_collecting(
-                minor.evacuation_policy.force,
-                &mut evacuated_new_headers,
-                &mut evacuated_original_headers,
-            );
-            let old_page_evacuation = {
-                let _compaction = crate::gc::heap_generation::HeapChange::begin(
-                    crate::gc::heap_generation::HeapChangeKind::Compaction,
-                );
-                evacuate_selected_old_pages_collecting(
-                    &minor.old_page_selection.pages,
-                    &mut evacuated_new_headers,
-                    &mut evacuated_original_headers,
-                )
-            };
-            evacuation.objects = evacuation
-                .objects
-                .saturating_add(old_page_evacuation.objects);
-            evacuation.bytes = evacuation.bytes.saturating_add(old_page_evacuation.bytes);
-            evacuation.moved_objects = evacuation
-                .moved_objects
-                .saturating_add(old_page_evacuation.moved_objects);
-            evacuation.moved_bytes = evacuation
-                .moved_bytes
-                .saturating_add(old_page_evacuation.moved_bytes);
-            evacuation.old_page_moved_objects = old_page_evacuation.old_page_moved_objects;
-            evacuation.old_page_moved_bytes = old_page_evacuation.old_page_moved_bytes;
-            if DIAGNOSTICS {
-                trace_phase_record(&mut self.trace, "evacuation", phase_start)
-            };
-            if evacuation.objects > 0 {
-                let phase_start = if DIAGNOSTICS {
-                    trace_phase_start(&self.trace)
-                } else {
-                    None
-                };
-                match self.trace.as_mut().filter(|_| DIAGNOSTICS) {
-                    Some(trace) => rewrite_forwarded_references::<DIAGNOSTICS>(
-                        valid_ptrs,
-                        Some(&mut trace.shadow_roots),
-                        Some(&mut trace.root_sources),
-                    ),
-                    None => rewrite_forwarded_references::<DIAGNOSTICS>(valid_ptrs, None, None),
-                }
-                evacuation_sticky = rebuild_evacuated_old_to_young_remembered_set::<DIAGNOSTICS>(
-                    &evacuated_new_headers,
-                );
-                if DIAGNOSTICS {
-                    trace_phase_record(&mut self.trace, "reference_rewrite", phase_start)
-                };
-                if DIAGNOSTICS && gc_verify_evacuation_enabled() {
-                    let phase_start = if DIAGNOSTICS {
-                        trace_phase_start(&self.trace)
-                    } else {
-                        None
-                    };
-                    let context = begin_evacuation_verify_cycle(self.trigger_kind, None);
-                    verify_evacuated_no_stale_forwarded_refs(
-                        EvacuationVerifier::all_forwarded(valid_ptrs).with_context(context),
-                    );
-                    if DIAGNOSTICS {
-                        trace_phase_record(&mut self.trace, "evacuation_verify", phase_start)
-                    };
-                }
-                let released =
-                    release_evacuated_original_forwarding_stubs(&evacuated_original_headers);
-                evacuation.released_original_objects = released.released_original_objects;
-                evacuation.released_original_bytes = released.released_original_bytes;
-                evacuation.released_original_reusable_bytes =
-                    released.released_original_reusable_bytes;
-                evacuation.released_original_returned_bytes =
-                    released.released_original_returned_bytes;
-            }
-        }
-
-        minor.evacuation = evacuation;
-        minor.evacuation_sticky = evacuation_sticky;
     }
 }

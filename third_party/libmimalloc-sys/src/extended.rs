@@ -233,6 +233,18 @@ extern "C" {
     /// resource usage by calling this every once in a while.
     pub fn mi_collect(force: bool);
 
+    /// Perry: the half of [`mi_collect`] that only the calling thread can do:
+    /// its own pages go to the arenas. No memory goes back to the OS.
+    pub fn mi_collect_thread(force: bool);
+
+    /// Perry: the other half, for any thread: about `max_slices` free slices
+    /// (64 KiB) of the arenas go back to the OS, those whose purge delay is over
+    /// or, with `force`, any. Returns whether more may be left.
+    pub fn mi_arenas_purge(force: bool, max_slices: usize) -> bool;
+
+    /// Perry: in a child of `fork`: the thread that purged did not come along.
+    pub fn mi_arenas_purge_after_fork();
+
     /// Checked free: If `p` came from mimalloc's heap (as decided by
     /// [`mi_is_in_heap_region`]), this is [`mi_free(p)`](crate::mi_free), but
     /// otherwise it is a no-op.

@@ -14,7 +14,6 @@ fn lazy_json_ic_leaf_declines_without_materializing_under_moving_minors() {
     }
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let input = br#"[{"text":"live"},[1,2],"tail"]"#;
@@ -45,13 +44,11 @@ fn lazy_json_ic_leaf_declines_without_materializing_under_moving_minors() {
     for _ in 0..3 {
         let witness = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 1));
         let original = witness.get_raw_mut_ptr::<ObjectHeader>();
-        let trace = collect_minor_trace(GcTriggerKind::ArenaBytes);
-        assert!(trace.copying_nursery.eligible);
+        collect_minor_trace(GcTriggerKind::ArenaBytes);
         assert!(
-            trace.copying_nursery.copied_objects + trace.copying_nursery.promoted_objects > 0,
-            "the test must actually move live objects"
+            crate::gc::kept_in_place(original, witness.get_raw_mut_ptr::<ObjectHeader>()),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
-        assert_ne!(original, witness.get_raw_mut_ptr::<ObjectHeader>());
         let before = gc_collection_count();
         let raw = lazy.get_raw_mut_ptr::<crate::json_tape::LazyArrayHeader>();
         unsafe {
@@ -93,7 +90,10 @@ fn lazy_json_ic_leaf_declines_without_materializing_under_moving_minors() {
     assert!(!crate::array::clean_arr_ptr(raw.cast()).is_null());
     assert_eq!(hook.fired_ptr(), raw as usize);
     assert!(gc_collection_count() > before);
-    assert_ne!(original, witness.get_raw_mut_ptr::<ObjectHeader>());
+    assert!(
+        crate::gc::kept_in_place(original, witness.get_raw_mut_ptr::<ObjectHeader>()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     lazy.with_const_ptr::<crate::json_tape::LazyArrayHeader, _>(|p| unsafe {
         assert!(!crate::json_tape::is_lazy_array(p));
     });

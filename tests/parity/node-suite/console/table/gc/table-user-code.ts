@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_SCHEDULE_SEED=17625 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_VERIFY_EVACUATION=1
+// parity-gc: stress
 // #17625: a cell's inspect hook, a row's getter or a column's `toString` can
 // collect and move the table's data. The cells after it still print.
 import * as util from "node:util";

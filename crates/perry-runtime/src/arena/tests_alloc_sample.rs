@@ -6,9 +6,9 @@ const INTERVAL: usize = 4096;
 const BIRTHS: usize = 200_000;
 const TOTAL: usize = (GC_HEADER_SIZE + 40 + 7) & !7;
 
-/// One birth the way codegen's inline allocator places it: bump the inline
-/// state's offset when the next offset stays within the limit it loads from
-/// memory, else `js_inline_arena_slow_alloc`.
+/// One birth the way generated code places it: bump the class state of the
+/// size when the cell stays within the open run, else
+/// `js_inline_arena_slow_alloc`.
 unsafe fn inline_birth(state: *mut InlineArenaState) {
     let at = (*state).offset;
     let raw = if !(*state).data.is_null() && at + TOTAL <= (*state).size {
@@ -35,14 +35,15 @@ fn inline_samples(sabotage: u8) -> (u64, u64, u64) {
     let o = out.clone();
     tests::run_with_fresh_arenas(move || unsafe {
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let state = js_inline_arena_state();
-        sync_inline_arena_state();
+        let class = crate::pheap::class_of(TOTAL);
+        assert_eq!(crate::pheap::cell_bytes(class), TOTAL, "the bump is a cell");
+        let state = crate::pheap::class_state(class).cast::<InlineArenaState>();
+        // A run opened before the sampler was on keeps its births to itself.
+        crate::pheap::retire_all();
         alloc_sample::set_test_interval(INTERVAL, sabotage);
-        refresh_inline_allocation_limit();
         for _ in 0..BIRTHS {
             inline_birth(state);
         }
-        sync_inline_arena_state();
         *o.lock().unwrap() = alloc_sample::test_counts();
         alloc_sample::set_test_interval(0, 0);
     });
@@ -94,30 +95,15 @@ fn sampler_cap_composes_with_the_assist_quantum() {
         alloc_sample::set_test_interval(INTERVAL, 0);
         assert_eq!(alloc_sample::quantum_point(data, 100, q), 1100);
         // A sample trip at 600: the refresh keeps the quantum's point.
-        let lim = alloc_sample::quantum_trip_limit(data, 600);
-        assert_eq!(lim, 1100);
-        assert!(
-            !allocators::quantum_tripped(600, TOTAL, lim, end),
-            "sample trip"
-        );
         assert_eq!(alloc_sample::quantum_point(data, 640, q), 1100);
-        // The quantum's own trip.
-        let lim = alloc_sample::quantum_trip_limit(data, 1100);
-        assert!(
-            allocators::quantum_tripped(1090, TOTAL, lim, end),
-            "quantum trip"
-        );
-        alloc_sample::quantum_trip_taken();
+        // The point was given up: the next refresh starts a new one.
+        alloc_sample::no_quantum();
         assert_eq!(alloc_sample::quantum_point(data, 1140, q), 2140);
         // Another block: a new point.
         assert_eq!(alloc_sample::quantum_point(data + end, 0, q), 1000);
-        // No quantum in force: nothing kept, no trip.
-        alloc_sample::no_quantum();
-        assert_eq!(alloc_sample::quantum_trip_limit(data, 600), usize::MAX);
         // Twin: sampler off, the limit itself and a point relative to the refresh.
         alloc_sample::set_test_interval(0, 0);
         assert_eq!(alloc_sample::quantum_point(data, 100, q), 1100);
         assert_eq!(alloc_sample::quantum_point(data, 640, q), 1640);
-        assert_eq!(alloc_sample::quantum_trip_limit(data, 600), 600);
     });
 }

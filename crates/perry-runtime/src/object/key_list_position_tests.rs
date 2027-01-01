@@ -350,7 +350,7 @@ fn no_operation_on_a_wide_parsed_object_walks_its_keys() {
 }
 
 /// Reads, deletes and stores against a model, with collections between them:
-/// before an index exists, while it answers, and after its keys moved.
+/// before an index exists and while it answers.
 #[test]
 fn deletes_stores_and_collections_agree_with_a_model() {
     let _lock = crate::gc::global_side_table_test_lock();
@@ -359,10 +359,7 @@ fn deletes_stores_and_collections_agree_with_a_model() {
     // The realm is born with them, so the shape tables are not cleared below:
     // each seed has names of its own.
     crate::gc::initialize_runtime_fixture();
-    // A minor moves only where the program says that it emits write barriers.
-    crate::gc::js_gc_write_barriers_emitted(1);
-    let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
-    let mut moves = 0;
+    let mut collections = 0;
     for seed in 1u64..=12 {
         let scope = crate::gc::RuntimeHandleScope::new();
         let n = [33usize, 64, 180][seed as usize % 3];
@@ -394,7 +391,8 @@ fn deletes_stores_and_collections_agree_with_a_model() {
             match next(12) {
                 0 => {
                     crate::gc::gc_collect_minor();
-                    moves += usize::from(place() != before);
+                    assert!(crate::gc::testing::kept(place(), before), "seed {seed}");
+                    collections += 1;
                 }
                 1 if step % 5 == 0 => crate::gc::js_gc_collect(),
                 2 => {
@@ -419,8 +417,7 @@ fn deletes_stores_and_collections_agree_with_a_model() {
             }
         }
     }
-    crate::gc::js_gc_write_barriers_emitted(0);
-    assert!(moves > 0, "no collection moved the object");
+    assert!(collections > 0, "no collection ran between the reads");
 }
 
 /// A name found on a prototype past a wide receiver, and one found nowhere.

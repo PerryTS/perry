@@ -1119,6 +1119,10 @@ pub struct TransportPayload<E> {
     /// The binding's own fields.
     pub ext: E,
 }
+/// A transport: a descriptor, TLS state and the driver's records.
+impl<E: 'static> crate::native_stream::Payload for TransportPayload<E> {
+    const RELEASE: crate::native_stream::ReleaseKind = crate::native_stream::ReleaseKind::Foreign;
+}
 
 impl<E> TransportPayload<E> {
     /// An idle transport for the link sink `route`, plus the binding's fields.

@@ -405,6 +405,8 @@ fn lazy_family_birth_defers_a_due_collection_to_its_exit() {
         );
 
         arm_collection_reachable_by_next_allocation();
+        // So that a birth inside the window asks the trigger.
+        crate::pheap::retire_all();
         let collections_before = gc_collection_count();
         let exit_probe = &crate::gc::policy::window_exit_probe::COLLECTIONS_AT_WINDOW_EXIT;
         exit_probe.with(|c| c.set(None));
@@ -431,6 +433,10 @@ fn lazy_family_birth_defers_a_due_collection_to_its_exit() {
         assert!(
             collections_after > collections_before || pending_collection_still_owed(),
             "the birth dropped the collection that fell due inside it"
+        );
+        assert!(
+            collections_after > collections_before,
+            "the owed collection ran as the window closed"
         );
         assert!(
             !crate::gc::gc_is_suppressed(),

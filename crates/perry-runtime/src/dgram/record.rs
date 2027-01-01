@@ -257,6 +257,7 @@ mod tests {
     /// and the test fails for the wrong reason).
     #[test]
     fn record_values_survive_collections() {
+        crate::pheap::scan::test_force_scan();
         let _lock = crate::gc::global_side_table_test_lock();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         let scope = crate::gc::RuntimeHandleScope::new();

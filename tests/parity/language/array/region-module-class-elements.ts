@@ -1,9 +1,7 @@
+// parity-gc: stress
 // Element-only COUNTER reads of module const arrays of class instances.
 // Each slice is a fresh young array immediately before its loop: the setup
 // loop may have tenured the original array under the schedule instrument.
-// With PERRY_GC_INSTRUMENTS=1 at compilation, run with
-// PERRY_GC_SCHEDULE_SEED=1 PERRY_GC_SCHEDULE_RATE=1
-// PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_PROTECT_FROMSPACE=1.
 // quiet has no body call: its poll refresh is the only way to update the
 // cached element base after collection. Dropping emit_poll_refresh's base
 // store must fail this test under that stress (or gc-root-dominance).

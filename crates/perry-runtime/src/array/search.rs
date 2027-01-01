@@ -392,7 +392,7 @@ pub extern "C" fn js_array_indexOf_jsvalue(
         // `from_index`'s conversion can collect: a BigInt needle moves, and the
         // receiver (which does not) stays alive.
         let scope = crate::gc::RuntimeHandleScope::new();
-        scope.root_raw_const_ptr(arr);
+        let _kept = scope.root_raw_const_ptr(arr);
         let value = scope.root_nanbox_f64(value);
         if len == 0 {
             return -1;
@@ -489,7 +489,7 @@ pub extern "C" fn js_array_last_index_of_jsvalue(
         // `from_index`'s conversion can collect: a BigInt needle moves, and the
         // receiver (which does not) stays alive.
         let scope = crate::gc::RuntimeHandleScope::new();
-        scope.root_raw_const_ptr(arr);
+        let _kept = scope.root_raw_const_ptr(arr);
         let value = scope.root_nanbox_f64(value);
         let length = tlen as i64;
         if length == 0 {
@@ -626,7 +626,7 @@ pub extern "C" fn js_array_includes_jsvalue(
         // `from_index`'s conversion can collect: a BigInt needle moves, and the
         // receiver (which does not) stays alive.
         let scope = crate::gc::RuntimeHandleScope::new();
-        scope.root_raw_const_ptr(arr);
+        let _kept = scope.root_raw_const_ptr(arr);
         let value = scope.root_nanbox_f64(value);
         if len == 0 {
             return 0;

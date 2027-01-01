@@ -211,14 +211,19 @@ pub(super) fn scan(host: &mut Host, visitor: &mut perry_ffi::GcRootVisitor<'_>) 
     }
 }
 
-fn read_items(value: f64) -> Vec<f64> {
+/// The items of a list. An element read can run the program: not to be called
+/// with the core borrowed, and each item is rooted before the next is read.
+fn read_items(scope: &perry_ffi::TransientRootScope, value: f64) -> Vec<f64> {
     if unsafe { js_array_is_array(value) }.to_bits() != TAG_TRUE {
         return Vec::new();
     }
     let array = JsValue::from_bits(value.to_bits()).as_pointer::<ArrayHeader>();
     let len = unsafe { perry_ffi::js_array_length(array) };
     (0..len)
-        .map(|i| f64::from_bits(unsafe { perry_ffi::js_array_get(array, i) }.bits()))
+        .map(|i| {
+            let item = f64::from_bits(unsafe { perry_ffi::js_array_get(array, i) }.bits());
+            scope.root_nanbox(item).get()
+        })
         .collect()
 }
 
@@ -286,6 +291,8 @@ pub(super) fn forget(container: i64) {
 pub(super) fn reconcile(container: i64, value: f64) {
     let mut value = value;
     loop {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let items = read_items(&scope, value);
         let entered = with_core(|core| {
             let host = core.keyed.get_mut(&container)?;
             if host.busy {
@@ -294,9 +301,10 @@ pub(super) fn reconcile(container: i64, value: f64) {
                 return None;
             }
             host.busy = true;
-            host.items = read_items(value);
+            host.items = items;
             Some((host.key_closure, host.render_closure))
         });
+        drop(scope);
         let Some((key_closure, render_closure)) = entered else {
             return;
         };

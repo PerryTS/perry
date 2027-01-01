@@ -34,9 +34,6 @@ type Case<'a> = (&'static str, &'a [f64], Option<f64>, &'a [u64]);
 fn object_mutators_follow_the_receiver_across_a_collecting_length_getter() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     // (method, args, returned value or None for "the receiver", final elements)
@@ -82,9 +79,9 @@ fn object_mutators_follow_the_receiver_across_a_collecting_length_getter() {
             args.len(),
         );
         let current = receiver.get_nanbox_u64();
-        assert_ne!(
-            current, before,
-            "{method}: the getter must relocate the receiver"
+        assert!(
+            crate::gc::kept_in_place(current, before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         match expected {
             Some(v) => assert_eq!(returned, v, "{method}: returned value"),
@@ -176,9 +173,6 @@ extern "C" fn collecting_index(
 fn object_mutators_follow_object_values_across_a_collection() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     // shift: element 0 is an object; reading element 1 collects.
@@ -204,15 +198,13 @@ fn object_mutators_follow_object_values_across_a_collection() {
     let before = (receiver.get_nanbox_u64(), element.get_nanbox_u64());
     let returned =
         crate::array::array_proto_mutator(receiver.get_nanbox_f64(), "shift", std::ptr::null(), 0);
-    assert_ne!(
-        receiver.get_nanbox_u64(),
-        before.0,
-        "shift: the getter must relocate the receiver"
+    assert!(
+        crate::gc::kept_in_place(receiver.get_nanbox_u64(), before.0),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        element.get_nanbox_u64(),
-        before.1,
-        "shift: the getter must relocate the element"
+    assert!(
+        crate::gc::kept_in_place(element.get_nanbox_u64(), before.1),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         returned.to_bits(),
@@ -233,10 +225,9 @@ fn object_mutators_follow_object_values_across_a_collection() {
     let before = argument.get_nanbox_u64();
     let args = [argument.get_nanbox_f64()];
     crate::array::array_proto_mutator(receiver.get_nanbox_f64(), "unshift", args.as_ptr(), 1);
-    assert_ne!(
-        argument.get_nanbox_u64(),
-        before,
-        "unshift: the getter must relocate the argument"
+    assert!(
+        crate::gc::kept_in_place(argument.get_nanbox_u64(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         index(receiver.get_nanbox_u64(), 0).to_bits(),
@@ -252,9 +243,6 @@ fn object_mutators_follow_object_values_across_a_collection() {
 fn restricted_array_mutators_return_the_live_receiver() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     fn restricted(scope: &RuntimeHandleScope) -> crate::gc::RuntimeHandle<'_> {
@@ -278,9 +266,9 @@ fn restricted_array_mutators_return_the_live_receiver() {
     let before = receiver.get_nanbox_u64();
     let returned = crate::array::js_array_reverse(raw(before));
     let current = receiver.get_nanbox_u64();
-    assert_ne!(
-        current, before,
-        "reverse: the getter must relocate the receiver"
+    assert!(
+        crate::gc::kept_in_place(current, before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         returned as usize,
@@ -294,9 +282,9 @@ fn restricted_array_mutators_return_the_live_receiver() {
     let mut out: *mut crate::array::ArrayHeader = std::ptr::null_mut();
     crate::array::js_array_splice(raw(before), 0, 1, std::ptr::null(), 0, &mut out);
     let current = receiver.get_nanbox_u64();
-    assert_ne!(
-        current, before,
-        "splice: the getter must relocate the receiver"
+    assert!(
+        crate::gc::kept_in_place(current, before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         out as usize,
@@ -316,9 +304,9 @@ fn restricted_array_mutators_return_the_live_receiver() {
         0,
     );
     let current = receiver.get_nanbox_u64();
-    assert_ne!(
-        current, before,
-        "proto reverse: the getter must relocate the receiver"
+    assert!(
+        crate::gc::kept_in_place(current, before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         returned.to_bits(),
@@ -337,9 +325,6 @@ type Receiver = (&'static str, fn() -> usize);
 fn concat_appends_the_live_arguments() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     let receivers: [Receiver; 2] = [
@@ -366,10 +351,9 @@ fn concat_appends_the_live_arguments() {
             2,
         );
         let result = scope.root_nanbox_f64(result);
-        assert_ne!(
-            argument.get_nanbox_u64(),
-            before,
-            "{kind}: the getter must relocate the argument"
+        assert!(
+            crate::gc::kept_in_place(argument.get_nanbox_u64(), before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         let last = if kind == "array" { 0 } else { 1 };
         assert_eq!(
@@ -451,9 +435,6 @@ fn assert_filled_hole(
 fn concat_fills_a_hole_from_a_collecting_inherited_getter() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     // concat births realm intrinsics lazily inside the window
     // (%TypedArray%.prototype, prototype chain records): the production
     // scanner set, handles included, rewrites that runtime state as it does
@@ -476,10 +457,9 @@ fn concat_fills_a_hole_from_a_collecting_inherited_getter() {
         let result =
             crate::array::array_proto_mutator(receiver, "concat", args.as_ptr(), args.len());
         let result = scope.root_nanbox_f64(result);
-        assert_ne!(
-            last.get_nanbox_u64(),
-            before,
-            "{kind}: the getter must relocate the elements"
+        assert!(
+            crate::gc::kept_in_place(last.get_nanbox_u64(), before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert_filled_hole(kind, &result, &first, &last);
     }
@@ -493,9 +473,6 @@ fn concat_fills_a_hole_from_a_collecting_inherited_getter() {
 fn searches_find_the_live_value_past_a_collecting_inherited_getter() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     for method in ["indexOf", "includes", "lastIndexOf"] {
@@ -513,10 +490,9 @@ fn searches_find_the_live_value_past_a_collecting_inherited_getter() {
             }
             _ => crate::array::js_array_last_index_of_jsvalue(arr, first.get_nanbox_f64(), 0.0, 0),
         });
-        assert_ne!(
-            first.get_nanbox_u64(),
-            before,
-            "{method}: the getter must relocate the elements"
+        assert!(
+            crate::gc::kept_in_place(first.get_nanbox_u64(), before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         let expected = match method {
             "indexOf" => 2,
@@ -559,9 +535,6 @@ extern "C" fn collecting_setter(
 fn reverse_value_follows_the_receiver_across_a_collection() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     let scope = RuntimeHandleScope::new();
@@ -587,15 +560,13 @@ fn reverse_value_follows_the_receiver_across_a_collection() {
     SET_VALUE.with(|slot| slot.set(0));
     let before = (receiver.get_nanbox_u64(), element.get_nanbox_u64());
     let returned = crate::array::js_array_reverse_value(receiver.get_nanbox_f64());
-    assert_ne!(
-        receiver.get_nanbox_u64(),
-        before.0,
-        "reverse: the getter must relocate the receiver"
+    assert!(
+        crate::gc::kept_in_place(receiver.get_nanbox_u64(), before.0),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        element.get_nanbox_u64(),
-        before.1,
-        "reverse: the getter must relocate the element"
+    assert!(
+        crate::gc::kept_in_place(element.get_nanbox_u64(), before.1),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         returned.to_bits(),
@@ -621,9 +592,6 @@ fn reverse_value_follows_the_receiver_across_a_collection() {
 fn push_appends_the_live_arguments() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     let scope = RuntimeHandleScope::new();
@@ -641,10 +609,9 @@ fn push_appends_the_live_arguments() {
     let args = [1.0, argument.get_nanbox_f64()];
     let length =
         crate::array::array_proto_mutator(receiver.get_nanbox_f64(), "push", args.as_ptr(), 2);
-    assert_ne!(
-        argument.get_nanbox_u64(),
-        before,
-        "push: the setter must relocate the argument"
+    assert!(
+        crate::gc::kept_in_place(argument.get_nanbox_u64(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(length, 2.0, "push: returned length");
     assert_eq!(
@@ -714,8 +681,6 @@ fn plain_array<'s>(
 struct CollectingWindow {
     _guard: CopyingNurseryTestGuard,
     _triggers: GcTriggerThresholdTestGuard,
-    _evacuation: ForcedEvacuationTestGuard,
-    _protection: crate::arena::ProtectionModeGuard,
 }
 
 impl CollectingWindow {
@@ -723,10 +688,6 @@ impl CollectingWindow {
         let window = Self {
             _guard: CopyingNurseryTestGuard::new(0),
             _triggers: GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
-            _evacuation: ForcedEvacuationTestGuard::on(),
-            _protection: crate::arena::ProtectionModeGuard::set(
-                crate::arena::FromSpaceProtection::PoisonOnly,
-            ),
         };
         crate::gc::gc_init();
         window
@@ -756,10 +717,9 @@ fn slice_reads_an_own_index_getter_with_the_arrays_rooted() {
         crate::array::js_array_slice(arr, 0, i32::MAX)
     });
     let result = scope.root_nanbox_u64(ptr_bits(result as usize));
-    assert_ne!(
-        last.get_nanbox_u64(),
-        before,
-        "slice: the getter must relocate the elements"
+    assert!(
+        crate::gc::kept_in_place(last.get_nanbox_u64(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_filled_hole("slice", &result, &first, &last);
 }
@@ -783,10 +743,9 @@ fn slice_coerces_its_start_with_the_receiver_rooted() {
         )
     });
     let result = scope.root_nanbox_u64(ptr_bits(result as usize));
-    assert_ne!(
-        last.get_nanbox_u64(),
-        before,
-        "slice: valueOf must relocate the elements"
+    assert!(
+        crate::gc::kept_in_place(last.get_nanbox_u64(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     for k in [0, 1] {
         assert_eq!(
@@ -844,10 +803,9 @@ fn arraylike_searches_coerce_from_index_with_the_array_rooted() {
                 ) as i64
             }
         };
-        assert_ne!(
-            last.get_nanbox_u64(),
-            before,
-            "{method}: valueOf must relocate the elements"
+        assert!(
+            crate::gc::kept_in_place(last.get_nanbox_u64(), before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert_eq!(found, 1, "{method}: must find the live element");
     }
@@ -875,10 +833,9 @@ fn copy_within_coerces_its_target_with_the_receiver_rooted() {
         )
     });
     let returned = scope.root_nanbox_u64(ptr_bits(returned as usize));
-    assert_ne!(
-        first.get_nanbox_u64(),
-        before,
-        "copyWithin: valueOf must relocate the elements"
+    assert!(
+        crate::gc::kept_in_place(first.get_nanbox_u64(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         returned.get_nanbox_u64(),
@@ -913,10 +870,9 @@ fn copy_within_spec_loop_follows_the_receiver_across_a_collecting_getter() {
         crate::array::js_array_copy_within(arr, target.get_nanbox_f64(), 0.0, 1, 2.0)
     });
     let returned = scope.root_nanbox_u64(ptr_bits(returned as usize));
-    assert_ne!(
-        first.get_nanbox_u64(),
-        before,
-        "copyWithin: the getter must relocate the elements"
+    assert!(
+        crate::gc::kept_in_place(first.get_nanbox_u64(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         returned.get_nanbox_u64(),
@@ -967,10 +923,9 @@ fn generic_copy_within_follows_the_receiver_across_its_coercion() {
         0,
         f64::from_bits(crate::value::TAG_UNDEFINED),
     );
-    assert_ne!(
-        receiver.get_nanbox_u64(),
-        before,
-        "copyWithin: valueOf must relocate the receiver"
+    assert!(
+        crate::gc::kept_in_place(receiver.get_nanbox_u64(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         returned.to_bits(),

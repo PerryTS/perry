@@ -204,50 +204,6 @@ define double @perry_method_C_score$pshape(double %x) {{
     }
 
     #[test]
-    fn gc_relocation_and_exception_bodies_remain_intact() {
-        let context = Context::create();
-        let body = r#"
-entry:
-  %token = invoke token (i64, i32, ptr, i32, i32, ...) @llvm.experimental.gc.statepoint.p0(i64 0, i32 0, ptr elementtype(void ()) @collect, i32 0, i32 0, i32 0, i32 0) [ "gc-live"(ptr addrspace(1) %root) ] to label %ok unwind label %fail
-ok:
-  %moved = call ptr addrspace(1) @llvm.experimental.gc.relocate.p1(token %token, i32 0, i32 0)
-  ret ptr addrspace(1) %moved
-fail:
-  %pad = landingpad token cleanup
-  %unwound = call ptr addrspace(1) @llvm.experimental.gc.relocate.p1(token %pad, i32 0, i32 0)
-  ret ptr addrspace(1) %unwound
-"#;
-        let ir = format!(
-            r#"
-declare void @collect()
-declare i32 @personality(...)
-declare token @llvm.experimental.gc.statepoint.p0(i64 immarg, i32 immarg, ptr, i32 immarg, i32 immarg, ...)
-declare ptr addrspace(1) @llvm.experimental.gc.relocate.p1(token, i32 immarg, i32 immarg)
-define ptr addrspace(1) @perry_method_C_keep(ptr addrspace(1) %root) gc "statepoint-example" personality ptr @personality {{ {body} }}
-define ptr addrspace(1) @perry_method_C_keep$pshape(ptr addrspace(1) %root) gc "statepoint-example" personality ptr @personality {{ {body} }}
-"#
-        );
-        let module = super::super::parse_ir_text(&context, &ir, "rooted_shape").unwrap();
-        module.verify().unwrap();
-        let before = module
-            .get_function("perry_method_C_keep")
-            .unwrap()
-            .print_to_string()
-            .to_string();
-        apply(&module);
-        module.verify().unwrap();
-        assert!(module.get_function("perry_method_C_keep$pshape").is_none());
-        assert_eq!(
-            before,
-            module
-                .get_function("perry_method_C_keep")
-                .unwrap()
-                .print_to_string()
-                .to_string()
-        );
-    }
-
-    #[test]
     fn direct_call_passing_its_own_callee_is_an_address_use() {
         let context = Context::create();
         let module = super::super::parse_ir_text(
@@ -266,6 +222,43 @@ define void @caller() {
         apply(&module);
         module.verify().unwrap();
         assert!(module.get_function("perry_method_C_visit$pshape").is_some());
+    }
+
+    /// The proven-shape clone of a body with an exception edge is folded into the
+    /// ordinary body, which stays as it was, edge and landing pad included.
+    #[test]
+    fn exception_bodies_remain_intact() {
+        let context = Context::create();
+        let body = r#"
+entry:
+  %value = invoke double @collect(double %x) to label %ok unwind label %fail
+ok:
+  ret double %value
+fail:
+  %pad = landingpad { ptr, i32 } cleanup
+  %again = call double @collect(double 0.0)
+  resume { ptr, i32 } %pad
+"#;
+        let ir = format!(
+            r#"
+declare double @collect(double)
+declare i32 @personality(...)
+define double @perry_method_C_keep(double %x) personality ptr @personality {{ {body} }}
+define double @perry_method_C_keep$pshape(double %x) personality ptr @personality {{ {body} }}
+"#
+        );
+        let module = super::super::parse_ir_text(&context, &ir, "exception_shape").unwrap();
+        module.verify().unwrap();
+        let kept = |module: &inkwell::module::Module<'_>| {
+            let kept = module.get_function("perry_method_C_keep").unwrap();
+            kept.print_to_string().to_string()
+        };
+        let before = kept(&module);
+        assert!(before.contains("invoke") && before.contains("landingpad"));
+        apply(&module);
+        module.verify().unwrap();
+        assert!(module.get_function("perry_method_C_keep$pshape").is_none());
+        assert_eq!(before, kept(&module));
     }
 
     #[test]

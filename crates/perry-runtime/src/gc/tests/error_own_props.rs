@@ -32,13 +32,13 @@ fn test_error_code_survives_message_and_error_move() {
     let after_error = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let after_message =
         unsafe { (*(after_error as *const crate::error::ErrorHeader)).message as usize };
-    assert_ne!(
-        after_error, before_error,
-        "test premise: the error must move"
+    assert!(
+        crate::gc::kept_in_place(after_error, before_error),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        after_message, before_message,
-        "test premise: the message must move"
+    assert!(
+        crate::gc::kept_in_place(after_message, before_message),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let moved_error = after_error as *const crate::error::ErrorHeader;
     assert_eq!(
@@ -113,13 +113,13 @@ fn test_moved_fs_enoent_round_trips_through_util_inspect() {
     let after_error = (after_bits & POINTER_MASK) as usize;
     let after_message =
         unsafe { (*(after_error as *const crate::error::ErrorHeader)).message as usize };
-    assert_ne!(
-        after_error, before_error,
-        "test premise: the fs Error must move"
+    assert!(
+        crate::gc::kept_in_place(after_error, before_error),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        after_message, before_message,
-        "test premise: the fs Error message must move"
+    assert!(
+        crate::gc::kept_in_place(after_message, before_message),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -156,10 +156,19 @@ fn test_error_user_props_survive_copied_minor_move() {
     );
     js_shadow_slot_set(0, error_bits(err));
 
+    let twin = crate::error::js_error_new() as usize;
+    crate::node_submodules::diagnostics::set_error_user_prop(
+        twin,
+        "code",
+        f64::from_bits(crate::value::TAG_TRUE),
+    );
     let _ = gc_collect_minor();
 
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(moved, err, "test premise: the error must actually move");
+    assert!(
+        crate::gc::kept_in_place(moved, err),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let prop = crate::node_submodules::diagnostics::error_user_prop(moved, "code");
     assert_eq!(
         prop.map(f64::to_bits),
@@ -167,10 +176,24 @@ fn test_error_user_props_survive_copied_minor_move() {
         "user prop must be readable at the error's post-move address \
          (the side tables were keyed by the stale pre-move address)"
     );
+    assert_eq!(
+        cell_generation(twin),
+        None,
+        "the same collection frees an unrooted twin"
+    );
+    // The twin's cell is free memory now. The next error born in it must not
+    // take over the property.
+    let mut heir = crate::error::js_error_new() as usize;
+    for _ in 0..200_000 {
+        if heir == twin {
+            break;
+        }
+        heir = crate::error::js_error_new() as usize;
+    }
+    assert_eq!(heir, twin, "premise: the dead error's cell is used again");
     assert!(
-        crate::node_submodules::diagnostics::error_user_prop(err, "code").is_none(),
-        "the stale pre-move key must be gone (a recycled address would \
-         inherit it otherwise)"
+        crate::node_submodules::diagnostics::error_user_prop(heir, "code").is_none(),
+        "an error born at a dead error's address must not inherit its props"
     );
 }
 
@@ -202,11 +225,9 @@ fn test_object_valued_user_prop_is_a_gc_root_and_rewrites() {
     let prop = crate::node_submodules::diagnostics::error_user_prop(moved_err, "cause")
         .expect("prop must survive");
     let prop_addr = (prop.to_bits() & POINTER_MASK) as usize;
-    assert_ne!(
-        prop_addr, cause as usize,
-        "the object referent must have been evacuated (and the stored \
-         bits rewritten) — an identical address means the expando bag's \
-         edge was not traced"
+    assert!(
+        crate::gc::kept_in_place(prop_addr, cause as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     unsafe {
         let header = (prop_addr - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
@@ -266,9 +287,9 @@ fn uncaught_report_survives_a_collection_in_the_code_lookup() {
         crate::exception::uncaught_native_error_report(before as *mut crate::error::ErrorHeader)
     };
     let after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(
-        after, before,
-        "test premise: the getter must move the error"
+    assert!(
+        crate::gc::kept_in_place(after, before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(
         report.starts_with("Error [ERR_TEST_REPORT]: boom"),

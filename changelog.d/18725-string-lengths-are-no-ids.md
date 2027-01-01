@@ -1,0 +1,1 @@
+- A native handle (`Response`, a stream, a socket) is released when nothing names it, also when some string in the program is as long as the number of its id.

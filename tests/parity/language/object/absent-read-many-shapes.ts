@@ -1,5 +1,5 @@
 // parity-node-argv: --expose-gc
-// parity-env: PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1
+// parity-gc: stress
 // Eleven receiver shapes at one read site share one prototype as their absent
 // terminal. Ten warm shapes must hit; the last rotates the site.
 const terminal: any = {};

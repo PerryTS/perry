@@ -64,7 +64,6 @@ extern "C-unwind" fn read(
 fn c_task_frames_restore_their_own_als_and_checkpoint_independently_after_moving_gc() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let global = scope.root_nanbox_f64(crate::object::js_get_global_this());
@@ -215,7 +214,6 @@ extern "C-unwind" fn throw_job(
 fn uncaught_task_jobs_preserve_the_original_error_without_exiting_the_host_or_failing_a_sibling() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     unsafe {
         let a = perry_component_frame_task_new();
@@ -299,7 +297,6 @@ pub(super) extern "C-unwind" fn record_unowned_job(
 fn readiness_notices_unowned_jobs_without_an_owner_hint_and_delivers_them_once() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     unsafe {
         let a = perry_component_frame_task_new();

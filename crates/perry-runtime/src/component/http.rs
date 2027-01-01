@@ -27,6 +27,10 @@ struct NativeHandle {
     pointer: *mut c_void,
     release: unsafe extern "C" fn(*mut c_void),
 }
+/// Its drop calls the component engine's release function.
+impl crate::native_payload::Payload for NativeHandle {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Foreign;
+}
 impl Drop for NativeHandle {
     fn drop(&mut self) {
         // No JS, allocation, TLS lookup, or fallible engine-table lookup.
@@ -39,6 +43,10 @@ struct Operation {
     invoked: bool,
     failed: bool,
     delegated: bool,
+}
+/// Holds a [`NativeHandle`].
+impl crate::native_payload::Payload for Operation {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Foreign;
 }
 
 fn server_pointer(server: f64) -> *mut c_void {

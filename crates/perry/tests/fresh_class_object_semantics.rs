@@ -18,6 +18,9 @@
 //! class object is created, given its own properties and filled with statics
 //! while the collector may move it.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -96,9 +99,6 @@ fn evaluations_built_from_the_template_shapes_own_their_members() {
 
 #[test]
 fn the_whole_program_matches_node_while_every_minor_evacuates() {
-    let stdout = run(&[
-        ("PERRY_GC_FORCE_EVACUATE", "1"),
-        ("PERRY_GC_POISON_FROMSPACE", "1"),
-    ]);
+    let stdout = run(&[gc_stress::STRESS, gc_stress::POISON]);
     assert_eq!(EXPECTED, stdout);
 }

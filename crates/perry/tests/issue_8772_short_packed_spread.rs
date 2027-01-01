@@ -2,11 +2,12 @@
 //! the spread call is the plain call's dispatch tower (method selected before
 //! the arguments, a proven array read in place).
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
 #[path = "support/runtime_archive.rs"]
 mod runtime_archive;
 
@@ -16,8 +17,8 @@ const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GC_SCAVENGE_NURSERY_MB",
     "PERRY_GC_MOVING_SAFEPOINT",
     "PERRY_GC_MOVING_LOOP_POLLS",
-    "PERRY_GC_FORCE_EVACUATE",
-    "PERRY_GC_VERIFY_EVACUATION",
+    "PHEAP_STRESS",
+    "PHEAP_POISON",
     "PERRY_CONSERVATIVE_STACK_SCAN",
     "PERRY_WRITE_BARRIERS",
     "PERRY_GC_INCREMENTAL",
@@ -77,7 +78,6 @@ fn compile(dir: &Path, entry: &str) -> PathBuf {
         .env("PERRY_NO_AUTO_OPTIMIZE", "1")
         .env("PERRY_RUNTIME_DIR", runtime_archive::runtime_dir());
     remove_gc_env_overrides(&mut command);
-    command.envs(gc_verify::COMPILE_ENV);
     let compiled = command.output().expect("compile fixture");
     assert_success("perry compile", &compiled);
     output
@@ -91,14 +91,13 @@ fn run(binary: &Path, dir: &Path, moving_gc: bool) -> String {
         command
             .env("PERRY_GC_SCAVENGE", "1")
             .env("PERRY_GC_SCAVENGE_NURSERY_MB", "1")
-            .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .envs(gc_verify::RUN_ENV)
+            .envs(gc_stress::ENV)
             .env("PERRY_GC_INCREMENTAL", "0");
     }
     let output = command.output().expect("run compiled fixture");
     assert_success("compiled fixture", &output);
     if moving_gc {
-        gc_verify::assert_verified(&String::from_utf8_lossy(&output.stderr), "moving GC");
+        gc_stress::assert_ran(&String::from_utf8_lossy(&output.stderr), "moving GC");
     }
     String::from_utf8(output.stdout).expect("fixture stdout is UTF-8")
 }
@@ -126,8 +125,7 @@ fn run_failure(binary: &Path, dir: &Path, moving_gc: bool) -> Output {
         command
             .env("PERRY_GC_SCAVENGE", "1")
             .env("PERRY_GC_SCAVENGE_NURSERY_MB", "1")
-            .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .envs(gc_verify::RUN_ENV)
+            .envs(gc_stress::ENV)
             .env("PERRY_GC_INCREMENTAL", "0");
     }
     let output = command.output().expect("run failing compiled fixture");
@@ -136,7 +134,7 @@ fn run_failure(binary: &Path, dir: &Path, moving_gc: bool) -> Output {
         "compiled fixture unexpectedly passed"
     );
     if moving_gc {
-        gc_verify::assert_verified(&String::from_utf8_lossy(&output.stderr), "moving GC");
+        gc_stress::assert_ran(&String::from_utf8_lossy(&output.stderr), "moving GC");
     }
     output
 }

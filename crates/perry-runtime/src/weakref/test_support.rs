@@ -24,7 +24,6 @@ fn cancellation_releases_finalization_records_without_delivering_cleanup_callbac
     use super::*;
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     extern "C" fn forbidden(
         _: *const crate::closure::ClosureHeader,
@@ -45,8 +44,12 @@ fn cancellation_releases_finalization_records_without_delivering_cleanup_callbac
         callback.get_nanbox_f64(),
     ) as i64));
     let owner = crate::async_context::job_domain::JobDomain::new();
+    // The targets stay alive: only the seeded records are pending.
+    let mut targets = crate::gc::RootedSlice::new();
     for held in [41.0, 42.0] {
-        let target = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+        let target = scope
+            .root_raw_mut_ptr(crate::object::js_object_alloc(0, 0))
+            .held(&mut targets);
         js_finreg_register(
             registry.get_nanbox_f64(),
             crate::value::js_nanbox_pointer(target.get_raw_mut_ptr::<ObjectHeader>() as i64),
@@ -63,7 +66,10 @@ fn cancellation_releases_finalization_records_without_delivering_cleanup_callbac
     assert_eq!(pending_finalization_jobs_count(), 1);
     let before = registry.get_nanbox_f64().to_bits();
     crate::gc::gc_collect_minor();
-    assert_ne!(before, registry.get_nanbox_f64().to_bits());
+    assert!(
+        crate::gc::kept_in_place(before, registry.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     owner.cancel();
     discard_cancelled_finalization_jobs();
     assert_eq!(pending_finalization_jobs_count(), 0);
@@ -179,7 +185,7 @@ pub(crate) fn reserve_weak_storage_for_tests(map: f64, capacity: u32) {
             if !table.is_null() && (*table).capacity >= capacity {
                 break;
             }
-            super::storage::grow(map);
+            super::storage::grow(&map);
         }
     }
 }
@@ -311,4 +317,40 @@ pub(crate) fn finreg_cell_held_bits(registry: f64, index: u32) -> u64 {
     let record = super::js_array_get_f64(entries, index);
     let record = (record.to_bits() & super::POINTER_MASK) as *mut super::ObjectHeader;
     unsafe { super::object_field_bits(record, super::FINREG_RECORD_HELD_FIELD) }
+}
+
+/// The key words of the live entries, read without the weak read barrier.
+pub(crate) fn raw_entry_keys(obj: *const crate::ObjectHeader) -> Vec<u64> {
+    unsafe {
+        let store = super::storage::owned_storage(obj);
+        if store.is_null() {
+            return Vec::new();
+        }
+        (0..(*store).len)
+            .map(|i| (*(*store).entries().add(i as usize)).key)
+            .filter(|&key| key != crate::value::TAG_UNDEFINED)
+            .collect()
+    }
+}
+
+/// The value word of `key`'s entry, read without the weak read barrier that
+/// `weak_collection_entries` runs: a look at a word must not mark its cell.
+pub(crate) fn raw_entry_value(obj: *const crate::ObjectHeader, key: u64) -> Option<u64> {
+    unsafe {
+        let store = super::storage::owned_storage(obj);
+        if store.is_null() {
+            return None;
+        }
+        (0..(*store).len)
+            .map(|i| &*(*store).entries().add(i as usize))
+            .find(|entry| entry.key == key)
+            .map(|entry| entry.value)
+    }
+}
+
+/// Take the oldest recorded cleanup job off the list, as its delivery does.
+pub(crate) fn take_recorded_registry() -> Option<u64> {
+    super::PENDING_FINALIZATION_JOBS
+        .with(|jobs| jobs.borrow_mut().pop_front())
+        .map(|job| job.registry.to_bits())
 }

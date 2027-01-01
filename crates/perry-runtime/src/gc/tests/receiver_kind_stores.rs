@@ -47,7 +47,9 @@ fn young_value_survives(key: &str, store: Store, placed: &dyn Fn(usize) -> bool)
         "{key}: the store went to the old container"
     );
     let _ = collect_minor_trace(GcTriggerKind::Direct);
-    if read(key) == child {
+    // The page heap ages a cell in place: the value is where it was, and the
+    // young collection reached it only through the old container's record.
+    if read(key) != child || !collection_reached(child) {
         return false;
     }
     unsafe { assert_string_bytes(read(key) as *const _, text.as_bytes()) };
@@ -135,6 +137,8 @@ fn young_values_survive(address: usize, indices: bool) {
 
 fn with_guards(run: impl FnOnce()) {
     let _guard = CopyingNurseryTestGuard::new(1);
+    // The stack must not name the young value: only the old container does.
+    let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
     clear_marks();

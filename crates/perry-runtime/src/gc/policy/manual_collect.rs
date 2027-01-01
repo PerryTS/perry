@@ -68,7 +68,14 @@ fn js_gc_collect_body() {
     super::instruments::note_full_collect_us(start.elapsed().as_micros() as u64);
     // gc() is a declared precise safepoint and stays synchronous: the native
     // releases its collection queued run now, after it, outside it.
-    while crate::native_handle::drain_deferred_releases() {}
+    // Foreign releases only when no no-collect region or root lock is open
+    // above this call (R-RELEASE-FREE); otherwise they stay owed.
+    if super::safepoint::foreign_release_point_is_free() {
+        while crate::native_handle::drain_deferred_releases() {}
+    } else {
+        while crate::native_handle::drain_leaf_releases() {}
+        super::safepoint::drain_leaf_releases_and_rearm();
+    }
     crate::snap_census::explicit_gc_done();
 }
 
@@ -128,6 +135,7 @@ fn js_gc_collect_body() {
 /// that it must not be *deferred* to a safepoint stands, because
 /// `gc(); assertFreed()` is the shape every test and every ratchet probe uses.
 /// This changes the root set, not the timing.
+#[inline(never)]
 pub(super) fn manual_gc_collect_now() {
     // NOTE: pending finalization jobs are NOT delivered here. A cleanup
     // callback is its own later job (spec: HostEnqueueFinalizationRegistry
@@ -170,14 +178,25 @@ pub(super) fn manual_gc_collect_now() {
     // escalation here costs nothing it was protecting.
     //
     // Default-off knob, so nothing about an ordinary `gc()` changes.
-    if super::gc_force_evacuate_enabled() {
-        super::gc_collect_forced_evacuating_minor(GcTriggerSnapshot::capture(
-            GcTriggerKind::Manual,
-        ))
-        .emit_after_current();
-    }
-    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Manual))
-        .emit_after_current();
+    // The entry of a manual `gc()`, taken before the frame that holds the outcome.
+    crate::pheap::scan::from_entry(manual_gc_collect_from_entry);
+}
+
+/// The collection of [`manual_gc_collect_now`], its frame below the scan origin. The outcome
+/// is several hundred words, most of them written only when the call returns: in a scanned
+/// frame the collection read what the call before had left there, and `gc()` after `gc()`
+/// kept the same dead cell, with everything it named.
+#[inline(never)]
+fn manual_gc_collect_from_entry() {
+    let collect = || {
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Manual))
+    };
+    let outcome = if crate::pheap::scan::sabotage() & crate::pheap::scan::OWNFRAMES != 0 {
+        crate::pheap::scan::from_entry(collect)
+    } else {
+        collect()
+    };
+    outcome.emit_after_current();
 }
 
 /// `perry/gc` `collect()` — explicit full collection, same semantics as the
@@ -202,8 +221,11 @@ pub extern "C" fn js_gc_module_minor() -> f64 {
     if manual_gc_blocked_by_unsafe_zone() {
         return 0.0;
     }
-    let _scan =
-        super::roots::ManualGcScanGuard::force_full_scan(super::ConservativeScanSite::ManualMinor);
+    // Compiled code calls this symbol and has stored what it holds: where the
+    // scan cannot run (wasm) that is a precise point.
+    let _scan = super::roots::conservative_scan_is_effective().then(|| {
+        super::roots::ManualGcScanGuard::force_full_scan(super::ConservativeScanSite::ManualMinor)
+    });
     super::gc_collect_minor() as f64
 }
 
@@ -216,11 +238,17 @@ pub extern "C" fn js_gc_module_minor() -> f64 {
 pub extern "C" fn js_gc_module_idle_hint() -> f64 {
     let before = gc_total_collection_count();
     gc_check_trigger();
+    // Compiled code calls this symbol: a point for what was only noted there.
+    super::compiled_allocation_point();
     let ran = gc_total_collection_count() != before;
     f64::from_bits(crate::value::JSValue::bool(ran).bits())
 }
 
 pub(in crate::gc) fn gc_blocked_by_unsafe_zone() -> bool {
+    // Collection off (see `pheap::COLLECTION_OFF`).
+    if crate::pheap::collection_off() {
+        return true;
+    }
     #[cfg(test)]
     if let Some(blocked) = unsafe_zone_test_override::OVERRIDE.with(std::cell::Cell::get) {
         return blocked;
@@ -237,6 +265,9 @@ pub(in crate::gc) fn manual_gc_blocked_by_unsafe_zone() -> bool {
 }
 
 pub(in crate::gc) fn unsafe_zone_manual_gc_warning() {
+    if crate::pheap::collection_off() {
+        return;
+    }
     if !GC_UNSAFE_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         // One-shot warning — user likely has `setInterval(() => gc(), N)`
         // in a server; we don't want to print every 30s.

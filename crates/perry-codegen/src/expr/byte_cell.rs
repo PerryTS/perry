@@ -938,8 +938,7 @@ mod tests {
                         .unwrap();
                     let slot = format!("%{slot}");
                     assert!(
-                        roots.contains_key(&slot)
-                            || ir.contains(&format!("{slot} = alloca ptr addrspace(1)")),
+                        roots.contains_key(&slot) || ir.contains(&format!("{slot} = alloca i64")),
                         "{mode}: {field}{slot} must be a statepoint root"
                     );
                 }
@@ -1055,8 +1054,7 @@ mod tests {
                     .unwrap()
             );
             assert!(
-                roots.contains_key(&slot)
-                    || body.contains(&format!("{slot} = alloca ptr addrspace(1)")),
+                roots.contains_key(&slot) || body.contains(&format!("{slot} = alloca i64")),
                 "{mode}: receiver {slot} must be a statepoint root"
             );
         });
@@ -1205,7 +1203,3 @@ mod tests {
         );
     }
 }
-
-#[cfg(test)]
-#[path = "byte_cell_identity_tests.rs"]
-mod rooted_identity_tests;

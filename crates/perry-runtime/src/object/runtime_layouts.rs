@@ -859,9 +859,7 @@ unsafe extern "C" fn perry_build_runtime_record(
     let roots = crate::gc::RuntimeHandleScope::new();
     let count = (*desc).slot_count as usize;
     let cells = std::slice::from_raw_parts(values.cast::<std::cell::UnsafeCell<f64>>(), count);
-    for cell in cells {
-        roots.root_nanbox_cell(cell);
-    }
+    let _cells = roots.root_cells(cells);
     let object = roots.root_raw_mut_ptr(super::layout_desc::perry_alloc_layout(desc));
     for (slot, cell) in cells.iter().enumerate() {
         // The field-store funnel does not allocate or poll the collector.
@@ -903,7 +901,9 @@ impl<'a> RuntimeRecordBuilder<'a> {
         assert_eq!((*desc).slot_count as usize, fields.len());
         let roots = crate::gc::RuntimeHandleScope::new();
         for cell in fields {
-            roots.root_nanbox_cell(cell);
+            // `runtime_record!` makes the cells a local array of the caller:
+            // where the stack is scanned they are read there.
+            let _ = roots.root_nanbox_cell(cell);
         }
         Self {
             desc,

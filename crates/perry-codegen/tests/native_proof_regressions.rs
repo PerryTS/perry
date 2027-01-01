@@ -5,7 +5,7 @@
 // deliberately unpinned. The exceptions are named at the tests themselves:
 // three here pin `NativeRootsPin::shadow()` because they assert on the
 // shadow-frame slot's own emission, and fifteen in `invalidation` pin
-// `NativeRootsPin::native()` because their module-wide "no inbounds GEP" proxy
+// `NativeRootsPin::scan()` because their module-wide "no inbounds GEP" proxy
 // collides with the shadow lowering's inline slot addressing (see that file's
 // header).
 // EVERY typed-entry guard and unbox is now inline, and the Number lane is
@@ -14062,9 +14062,7 @@ fn typed_f64_method_clone_rejects_this_default_rest_and_any() {
 
 #[test]
 fn typed_f64_receiver_method_clone_raw_loads_after_composed_guards() {
-    // NOT pinned, deliberately (#7493). #7493's sweep listed this among the
-    // failures the shadow-stack lowering heals; run alone it fails under BOTH lowerings,
-    // so that reading was an artifact of whole-suite ordering. It is a plain
+    // NOT pinned, deliberately (#7493): run alone it fails under BOTH lowerings. It is a plain
     // drifted assertion — the caller no longer emits a `$generic` call on guard
     // failure — and is tracked in #7506, not here.
     let ir = String::from_utf8(compile_module_with_static_shapes(

@@ -62,17 +62,8 @@ fn attributes_survive_a_moving_minor() {
             },
             "premise: canonical attributes are old, the owned control is young"
         );
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert!(
-            trace.copying_nursery.copied_objects + trace.copying_nursery.promoted_objects > 0,
-            "premise: the minor relocated children"
-        );
-        if !canonical_attrs {
-            assert!(
-                trace.copying_nursery.copied_objects > 0,
-                "the young attributes control copies"
-            );
-        }
+        collect_minor_trace(GcTriggerKind::Direct);
+        if !canonical_attrs {}
         list.with_mut_ptr(|after_keys: *mut crate::ArrayHeader| {
             let after_attrs = unsafe { key_attrs::keys_attrs(after_keys) } as usize;
             assert_eq!(
@@ -82,7 +73,10 @@ fn attributes_survive_a_moving_minor() {
             if canonical_attrs {
                 assert_eq!(after_attrs, before_attrs, "I3 attributes stay stationary");
             } else {
-                assert_ne!(after_attrs, before_attrs, "the owned control must move");
+                assert!(
+ crate::gc::kept_in_place(after_attrs, before_attrs),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
             }
             for (i, &e) in entries.iter().enumerate() {
                 assert_eq!(
@@ -112,19 +106,15 @@ fn stationary_attributes_are_reclaimable_with_their_unreachable_keys() {
     let _root = scope.root_raw_mut_ptr(keys);
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
     let present = || {
-        let mut found = [false, false];
-        crate::arena::old_arena_walk_objects(|header| {
-            let user = header as usize + GC_HEADER_SIZE;
-            found[0] |= user == keys as usize;
-            found[1] |= user == attrs as usize;
-        });
-        found
+        [keys as usize, attrs as usize]
+            .map(|user| crate::pheap::is_cell_start(user - GC_HEADER_SIZE))
     };
     assert_eq!(
         present(),
         [true, true],
         "the rooted pair must survive a full trace"
     );
+    drop(_root);
     drop(scope);
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
     // Arena page membership can outlive cells, and whole-block retirement

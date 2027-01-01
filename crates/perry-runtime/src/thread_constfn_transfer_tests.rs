@@ -245,7 +245,6 @@ fn constfn_transfer_final_slots_rewrite_the_actual_closures_on_moving_gc() {
     crate::gc::initialize_runtime_fixture();
     let _guard = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _forced = gc::knob_overrides::ForcedEvacuationTestGuard::on();
     gc::register_runtime_handle_root_scanner_for_tests();
     gc::gc_register_mutable_root_scanner(crate::object::scan_object_cache_roots_mut);
     gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
@@ -293,8 +292,14 @@ fn constfn_transfer_final_slots_rewrite_the_actual_closures_on_moving_gc() {
         gc::gc_collect_minor();
         let after = snapshot();
         for (i, (old, new)) in before.iter().zip(&after).enumerate() {
-            assert_ne!(old.0, new.0, "actual receiver {i} did not relocate");
-            assert_ne!(old.1, new.1, "current closure slot {i} did not rewrite");
+            assert!(
+                crate::gc::kept_in_place(old.0, new.0),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
+            assert!(
+                crate::gc::kept_in_place(old.1, new.1),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
             let obj = new.0 as *const crate::object::ObjectHeader;
             assert_eq!(shapes::object_shape_stamp(obj), LayoutWord(FINAL));
             assert_eq!(
@@ -399,7 +404,6 @@ fn constfn_worker_seed_owns_names_across_source_key_relocation() {
 
     let _guard = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _forced = gc::knob_overrides::ForcedEvacuationTestGuard::on();
     gc::register_runtime_handle_root_scanner_for_tests();
     gc::gc_register_mutable_root_scanner(crate::object::scan_object_cache_roots_mut);
     gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
@@ -533,14 +537,13 @@ fn constfn_worker_seed_owns_names_across_source_key_relocation() {
         // dereferenced after collection.
         gc::gc_collect_minor();
         let after = shapes::shape_descriptor_for_word(LayoutWord(FINAL_ID)).unwrap();
-        assert_ne!(
-            after.keys, before.keys,
-            "source key list did not actually relocate"
+        assert!(
+            crate::gc::kept_in_place(after.keys, before.keys),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
-        assert_ne!(
-            heap_key_at(after.keys),
-            before_heap_key,
-            "heap key bytes did not actually relocate"
+        assert!(
+            crate::gc::kept_in_place(heap_key_at(after.keys), before_heap_key),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         keys.with_mut_ptr::<crate::array::ArrayHeader, _>(|keys_ptr| {
             assert_eq!(after.keys, keys_ptr as usize as u64)

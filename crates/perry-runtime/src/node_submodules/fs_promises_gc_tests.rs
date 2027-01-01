@@ -34,9 +34,6 @@ extern "C" fn collecting_init_hook(
 fn fs_promise_value_stays_put_when_the_promise_hook_asks_for_a_minor() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
-    let _poison =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
     crate::gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
@@ -67,10 +64,11 @@ fn fs_promise_value_stays_put_when_the_promise_hook_asks_for_a_minor() {
         "the hook must not move"
     );
     assert!(HOOK_CALLS.with(Cell::get) >= 1, "the init hook must run");
-    assert_eq!(
-        value.get_nanbox_f64().to_bits(),
-        before,
-        "nothing may move inside the hook"
+    // The minor the hook asked for: owed to the safepoint, never run inside.
+    crate::gc::gc_safepoint_moving_minor();
+    assert!(
+        crate::gc::kept_in_place(value.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let promise = crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64())
         as *mut crate::promise::Promise;

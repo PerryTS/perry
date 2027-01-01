@@ -1,14 +1,16 @@
 //! Regression coverage for #9254 phase 3: ordinary `i < arr.length` loops can
-//! validate a numeric receiver once, then carry its refreshed address through
-//! loop polls instead of repeating the full structural guard at every read.
+//! validate a numeric receiver once, then carry its address through the loop
+//! instead of repeating the full structural guard at every read.
+//!
+//! On native targets due collector work is served at the allocations
+//! themselves, so the loop holds no poll (and this subject allocates nothing
+//! in it). On WASI the loop keeps its poll, and the address is refreshed there.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-#[path = "support/gc_schedule.rs"]
-mod gc_schedule;
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
@@ -21,7 +23,6 @@ fn compile(dir: &Path, source: &str) -> (PathBuf, String) {
 
     let compile = Command::new(perry_bin())
         .current_dir(dir)
-        .envs(gc_schedule::compile_env())
         .arg("compile")
         .arg(&entry)
         .arg("-o")
@@ -54,6 +55,36 @@ fn kept_ir(stderr: &str) -> String {
     std::fs::read_to_string(path).expect("read kept LLVM IR")
 }
 
+/// The LLVM IR of `source` compiled for WASI, compile only. There an
+/// allocation only notes that collector work is due, so loops keep their poll.
+#[cfg(feature = "target-wasi")]
+fn wasi_ir(source: &str) -> String {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("main.ts"), source).expect("write entry");
+    let out = Command::new(perry_bin())
+        .current_dir(dir.path())
+        .args(["compile", "main.ts", "--target", "wasi", "--no-link"])
+        .args(["--no-auto-optimize", "--no-cache", "--trace", "llvm"])
+        .args(["-o", "main.o"])
+        .env_remove("PERRY_GC_MOVING_LOOP_POLLS")
+        .output()
+        .expect("run compile-only WASI");
+    assert!(
+        out.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut ir = String::new();
+    for entry in std::fs::read_dir(dir.path().join(".perry-trace/llvm")).expect("traced IR") {
+        let path = entry.expect("dir entry").path();
+        if path.extension().is_some_and(|x| x == "ll") {
+            ir.push_str(&std::fs::read_to_string(path).expect("read traced IR"));
+        }
+    }
+    ir
+}
+
 fn run(bin: &Path, dir: &Path, scheduled_gc: bool) -> Output {
     let mut command = Command::new(bin);
     command.current_dir(dir);
@@ -61,38 +92,19 @@ fn run(bin: &Path, dir: &Path, scheduled_gc: bool) -> Output {
         "PERRY_GC_SCHEDULE_SEED",
         "PERRY_GC_SCHEDULE_RATE",
         "PERRY_GC_SCHEDULE_ALLOC_KB",
-        "PERRY_GC_FORCE_EVACUATE",
-        "PERRY_GC_VERIFY_EVACUATION",
-        "PERRY_GC_PROTECT_FROMSPACE",
-        "PERRY_GC_PROTECT_FROMSPACE_DEPTH",
+        "PHEAP_STRESS",
+        "PHEAP_POISON",
     ] {
         command.env_remove(key);
     }
     if scheduled_gc {
-        command
-            .envs(gc_schedule::run_env(9254))
-            .env("PERRY_GC_SCHEDULE_ALLOC_KB", "0")
-            .env("PERRY_GC_PROTECT_FROMSPACE", "1")
-            .env("PERRY_GC_PROTECT_FROMSPACE_DEPTH", "64");
+        command.envs(gc_stress::ENV);
     }
     let out = command.output().expect("run compiled binary");
     if scheduled_gc {
-        gc_verify::assert_verified(&String::from_utf8_lossy(&out.stderr), "scheduled gc");
+        gc_stress::assert_output_ran(&out, "scheduled gc");
     }
     out
-}
-
-fn verdict_field(stderr: &str, field: &str) -> u64 {
-    let verdict = stderr
-        .lines()
-        .rev()
-        .find(|line| line.contains("[gc-schedule] forced_collections="))
-        .unwrap_or_else(|| panic!("scheduled run emitted no exercise verdict\n{stderr}"));
-    verdict
-        .split_ascii_whitespace()
-        .find_map(|part| part.strip_prefix(&format!("{field}=")))
-        .and_then(|value| value.parse().ok())
-        .unwrap_or_else(|| panic!("scheduled verdict has no numeric {field}\n{verdict}"))
 }
 
 const VALUES: &str = "[0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5, 10.5, 11.5, 12.5, \
@@ -104,7 +116,7 @@ fn admitted_source() -> &'static str {
 }
 
 #[test]
-fn ordinary_counted_loop_consumes_the_descriptor_and_refreshes_it_at_real_polls() {
+fn ordinary_counted_loop_consumes_the_descriptor_and_holds_no_native_poll() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (bin, compile_stderr) = compile(dir.path(), admitted_source());
     let ir = kept_ir(&compile_stderr);
@@ -131,8 +143,8 @@ fn ordinary_counted_loop_consumes_the_descriptor_and_refreshes_it_at_real_polls(
         "receiver-only numeric validation was not emitted in the preheader\n{ir}"
     );
     assert!(
-        ir.contains("call void @js_gc_loop_safepoint"),
-        "the subject has no real poll and cannot prove refresh safety\n{ir}"
+        !ir.contains("call void @js_gc_loop_safepoint"),
+        "a native loop polls although every allocation serves due collector work\n{ir}"
     );
 
     let plain = run(&bin, dir.path(), false);
@@ -151,13 +163,20 @@ fn ordinary_counted_loop_consumes_the_descriptor_and_refreshes_it_at_real_polls(
         String::from_utf8_lossy(&scheduled.stderr)
     );
     assert_eq!(scheduled.stdout, plain.stdout);
-    let scheduled_stderr = String::from_utf8_lossy(&scheduled.stderr);
-    for field in ["copying_minors", "moved_objects", "loop_polls"] {
-        assert!(
-            verdict_field(&scheduled_stderr, field) > 0,
-            "scheduled run did not exercise {field}\n{scheduled_stderr}"
-        );
-    }
+}
+
+#[cfg(feature = "target-wasi")]
+#[test]
+fn counted_loop_descriptor_is_refreshed_at_the_wasi_poll() {
+    let ir = wasi_ir(admitted_source());
+    assert!(
+        ir.contains("\nbidx.num.receiver_region.fast"),
+        "the ordinary bounded read did not consume a descriptor\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @js_gc_loop_safepoint"),
+        "the subject has no real poll and cannot prove refresh safety\n{ir}"
+    );
 }
 
 #[test]

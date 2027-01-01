@@ -178,11 +178,16 @@ fn error_cause_clone_snapshots_data_before_a_collecting_stack_getter() {
         text("stack"),
         crate::value::js_nanbox_pointer(descriptor.get_raw_mut_ptr::<u8>() as i64),
     );
-    let before = crate::gc::moved_objects_total();
+    let before = crate::gc::testing::collections();
+    let source = original.get_raw_mut_ptr::<u8>() as usize;
     let message = unsafe { serialize_message(error.get_nanbox_u64(), &[], None).unwrap() };
     assert!(
-        crate::gc::moved_objects_total() > before,
-        "the getter must collect live cells"
+        crate::gc::testing::collections() > before,
+        "the getter must collect"
+    );
+    assert!(
+        crate::gc::testing::kept(original.get_raw_mut_ptr::<u8>() as usize, source),
+        "the collection inside the getter reached the live cells"
     );
     assert_eq!(get(error.get_nanbox_f64(), "cause"), 99.0);
     let restored = scope.root_nanbox_u64(unsafe { deserialize_nanbox_on_current_thread(&message) });

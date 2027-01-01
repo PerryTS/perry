@@ -1,8 +1,10 @@
 //! A native method body reads argument `k` from its root when it converts it,
 //! not from a buffer copied before argument `k - 1`'s `valueOf` collected.
-//! Every case runs twice: as built, and with the sabotage arm, where
-//! `RootedArgs` answers the values it was given at the entry (what a raw
-//! argument slice holds). The second run must be wrong.
+//! Page heap: a cell does not move, so a raw argument buffer cannot go stale;
+//! what a body owes its arguments is that each one survives the collection
+//! inside the call. The operands of every case are named by nothing but the
+//! argument buffer the callee is given (`sole_operands`), and each must be a
+//! cell a collection reached when the call returns (`assert_survived`).
 
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 
@@ -21,18 +23,14 @@ extern "C" fn collecting_value_of(
 struct MovingGc {
     _nursery: crate::gc::CopyingNurseryTestGuard,
     _triggers: crate::gc::GcTriggerThresholdTestGuard,
-    _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard,
-    _poison: crate::arena::ProtectionModeGuard,
 }
 
 fn moving_gc() -> MovingGc {
+    // A native target finds a callee's argument roots by the scan of its frame.
+    crate::pheap::scan::test_force_scan();
     let guards = MovingGc {
         _nursery: crate::gc::CopyingNurseryTestGuard::new(0),
         _triggers: crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
-        _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard::on(),
-        _poison: crate::arena::ProtectionModeGuard::set(
-            crate::arena::FromSpaceProtection::PoisonOnly,
-        ),
     };
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
@@ -45,6 +43,44 @@ fn moving_gc() -> MovingGc {
 
 fn pointer(addr: usize) -> f64 {
     crate::value::js_nanbox_pointer(addr as i64)
+}
+
+/// Operands that nothing names but the argument buffer a callee is given: the
+/// handle scope they are built under ends here, and the buffer is heap memory
+/// no root scan reads.
+#[inline(never)]
+fn sole_operands(numbers: &[f64]) -> Vec<f64> {
+    let scope = RuntimeHandleScope::new();
+    let handles: crate::gc::RootedSlice<'_> = numbers.iter().map(|n| operand(&scope, *n)).collect();
+    handles.iter().map(|h| h.get_nanbox_f64()).collect()
+}
+
+/// A fresh object no root names. The test keeps it complemented, so that its
+/// own frame does not name it either.
+#[inline(never)]
+fn sole_object() -> Hidden {
+    Hidden(!pointer(crate::object::js_object_alloc(0, 0) as usize).to_bits())
+}
+
+struct Hidden(u64);
+
+impl Hidden {
+    #[inline(always)]
+    fn value(&self) -> f64 {
+        f64::from_bits(!self.0)
+    }
+}
+
+/// Every argument survived the collection inside the call: its cell, new
+/// before the call, is one a collection reached.
+fn assert_survived(args: &[f64], what: &str) {
+    for (i, arg) in args.iter().enumerate() {
+        let cell = crate::value::js_nanbox_get_pointer(*arg) as usize;
+        assert!(
+            crate::gc::collection_reached(cell),
+            "{what}: argument {i} did not survive the collection inside the call"
+        );
+    }
 }
 
 /// A fresh `{ valueOf }` that collects and answers `number`.
@@ -114,8 +150,7 @@ fn join(value: f64) -> String {
 fn run(receiver: fn() -> f64, name: &str, numbers: &[f64]) -> String {
     let scope = RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver());
-    let operands: Vec<_> = numbers.iter().map(|n| operand(&scope, *n)).collect();
-    let args: Vec<f64> = operands.iter().map(|h| h.get_nanbox_f64()).collect();
+    let args = sole_operands(numbers);
     let call = crate::exception::catch_js_throw(|| unsafe {
         crate::object::js_native_call_method(
             receiver.get_nanbox_f64(),
@@ -125,6 +160,7 @@ fn run(receiver: fn() -> f64, name: &str, numbers: &[f64]) -> String {
             args.len(),
         )
     });
+    assert_survived(&args, name);
     match call {
         Ok(value) => join(value),
         Err(_) => "threw".to_string(),
@@ -134,16 +170,6 @@ fn run(receiver: fn() -> f64, name: &str, numbers: &[f64]) -> String {
 fn check(receiver: fn() -> f64, name: &str, numbers: &[f64], want: &str) {
     let _gc = moving_gc();
     assert_eq!(run(receiver, name, numbers), want, "{name}");
-    let sabotaged = {
-        let _raw = crate::gc::RawArgsSabotage::on();
-        // A debug build can also refuse the poisoned address it reads.
-        std::panic::catch_unwind(|| run(receiver, name, numbers))
-    };
-    assert_ne!(
-        sabotaged.as_deref().ok(),
-        Some(want),
-        "{name}: the raw slice must be wrong here"
-    );
 }
 
 #[test]
@@ -197,6 +223,7 @@ fn to_spliced_reads_the_delete_count_from_its_root() {
 
 #[test]
 fn data_view_set_reads_the_value_from_its_root() {
+    crate::pheap::scan::test_force_scan();
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let buffer = pointer(crate::buffer::js_array_buffer_new(8) as usize);
@@ -223,22 +250,17 @@ fn date_setter_reads_every_field_from_its_root() {
     let set = || {
         let scope = RuntimeHandleScope::new();
         let date = scope.root_nanbox_f64(crate::date::js_date_new_from_timestamp(0.0));
-        let args: Vec<_> = [1.0, 2.0, 3.0, 4.0]
-            .iter()
-            .map(|n| operand(&scope, *n))
-            .collect();
-        let args: Vec<f64> = args.iter().map(|h| h.get_nanbox_f64()).collect();
+        let args = sole_operands(&[1.0, 2.0, 3.0, 4.0]);
         let call = crate::exception::catch_js_throw(|| {
             crate::date::js_date_apply_setter(date.get_nanbox_f64(), 1, 3, args.as_ptr(), 4)
         });
+        assert_survived(&args, "Date setter");
         (
             call.ok(),
             crate::date::date_cell_timestamp(date.get_nanbox_f64()),
         )
     };
     assert_eq!(set(), (Some(3723004.0), 3723004.0));
-    let _raw = crate::gc::RawArgsSabotage::on();
-    assert_ne!(set(), (Some(3723004.0), 3723004.0));
 }
 
 #[test]
@@ -262,9 +284,9 @@ fn a_throw_out_of_a_body_drops_its_roots() {
 #[test]
 fn the_view_indexes_its_own_roots() {
     let scope = RuntimeHandleScope::new();
-    scope.root_nanbox_f64(99.0);
+    let _before = scope.root_nanbox_f64(99.0);
     let args = scope.root_args(&[1.0, 2.0, 3.0]);
-    scope.root_nanbox_f64(98.0);
+    let _after = scope.root_nanbox_f64(98.0);
     assert_eq!((args.len(), args.get(2), args.get(3)), (3, Some(3.0), None));
     assert_eq!(args.at(3).to_bits(), crate::value::TAG_UNDEFINED);
     assert_eq!(args.tail(1).to_vec(), [2.0, 3.0]);
@@ -278,6 +300,7 @@ fn the_view_indexes_its_own_roots() {
 
 #[test]
 fn compiled_array_calls_read_every_operand_from_its_root() {
+    crate::pheap::scan::test_force_scan();
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let arr = scope.root_nanbox_f64(plain_array());
@@ -367,15 +390,11 @@ fn property_is_enumerable_reads_the_receiver_after_the_key_conversion() {
         receiver.get_nanbox_f64(),
         key.get_nanbox_f64(),
     );
-    assert_ne!(receiver.get_nanbox_f64().to_bits(), before, "nothing moved");
+    assert!(
+        crate::gc::kept_in_place(receiver.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(answer.to_bits(), crate::value::TAG_TRUE);
-}
-
-/// `f()` as built and with the sabotage arm (a raw argument buffer). A raw
-/// read can also abort a debug build on the poisoned address.
-fn sabotaged<T>(f: impl Fn() -> T) -> Option<T> {
-    let _raw = crate::gc::RawArgsSabotage::on();
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
 }
 
 #[test]
@@ -384,16 +403,15 @@ fn date_utc_reads_every_field_from_its_root() {
     let numbers = [2020.0, 1.0, 3.0, 4.0, 5.0];
     let want = crate::date::js_date_utc(numbers.as_ptr(), numbers.len() as i32);
     let utc = || {
-        let scope = RuntimeHandleScope::new();
-        let args: Vec<_> = numbers.iter().map(|n| operand(&scope, *n)).collect();
-        let args: Vec<f64> = args.iter().map(|h| h.get_nanbox_f64()).collect();
-        crate::exception::catch_js_throw(|| {
+        let args = sole_operands(&numbers);
+        let made = crate::exception::catch_js_throw(|| {
             crate::date::js_date_utc(args.as_ptr(), args.len() as i32)
         })
-        .ok()
+        .ok();
+        assert_survived(&args, "Date.UTC");
+        made
     };
     assert_eq!(utc(), Some(want));
-    assert_ne!(sabotaged(utc).flatten(), Some(want));
 }
 
 #[test]
@@ -404,18 +422,20 @@ fn date_local_components_read_every_field_from_its_root() {
         n[0], n[1], n[2], n[3], n[4], n[5], n[6],
     ));
     let local = || {
-        let scope = RuntimeHandleScope::new();
-        let a: Vec<_> = n.iter().map(|v| operand(&scope, *v)).collect();
-        let a: Vec<f64> = a.iter().map(|h| h.get_nanbox_f64()).collect();
-        crate::exception::catch_js_throw(|| {
+        let a = sole_operands(&n);
+        let made = crate::exception::catch_js_throw(|| {
             crate::date::date_cell_timestamp(crate::date::js_date_new_local_components(
                 a[0], a[1], a[2], a[3], a[4], a[5], a[6],
             ))
         })
-        .ok()
+        .ok();
+        // The first conversion takes component 0 before it collects, and
+        // nothing reads that component afterwards: it may die there. The
+        // other six are read after a collection.
+        assert_survived(&a[1..], "new Date(components)");
+        made
     };
     assert_eq!(local(), Some(want));
-    assert_ne!(sabotaged(local).flatten(), Some(want));
 }
 
 #[test]
@@ -436,22 +456,16 @@ fn error_cause_is_read_after_the_message_conversion() {
             key,
             to_string.get_nanbox_f64(),
         );
-        let cause = scope.root_nanbox_f64(pointer(crate::object::js_object_alloc(0, 0) as usize));
-        let before = cause.get_nanbox_f64().to_bits();
+        // The call's argument is the only name of the cause while the message converts.
+        let cause = sole_object();
         let error = crate::error::js_error_new_with_cause_from_value(
             message.get_nanbox_f64(),
-            cause.get_nanbox_f64(),
+            cause.value(),
         );
-        let now = cause.get_nanbox_f64().to_bits();
-        assert_ne!(now, before, "premise: the cause moved");
-        crate::error::js_error_get_cause(error).to_bits() == now
+        assert_survived(&[cause.value()], "Error cause");
+        crate::error::js_error_get_cause(error).to_bits() == cause.value().to_bits()
     };
-    assert!(build(), "the error holds the cause where it is now");
-    assert_eq!(
-        sabotaged(build),
-        Some(false),
-        "the raw value must be stale here"
-    );
+    assert!(build(), "the error holds the cause");
 }
 
 #[test]
@@ -475,18 +489,19 @@ fn performance_mark_reads_its_options_after_the_name_conversion() {
         let to_string = scope.root_nanbox_f64(pointer(closure as usize));
         let name = scope.root_nanbox_f64(pointer(crate::object::js_object_alloc(0, 0) as usize));
         set(&name, b"toString", to_string.get_nanbox_f64());
-        let options = scope.root_nanbox_f64(pointer(crate::object::js_object_alloc(0, 0) as usize));
-        set(&options, b"detail", 42.0);
-        let before = options.get_nanbox_f64().to_bits();
+        // The call's argument is the only name of the options while the name converts.
+        let options = sole_object();
+        let detail = crate::string::js_string_from_bytes(b"detail".as_ptr(), 6);
+        crate::object::js_object_set_field_by_name(
+            crate::value::js_nanbox_get_pointer(options.value()) as *mut _,
+            detail,
+            42.0,
+        );
         let mark = scope.root_nanbox_f64(crate::perf_hooks::js_perf_mark_constructor(
             name.get_nanbox_f64(),
-            options.get_nanbox_f64(),
+            options.value(),
         ));
-        assert_ne!(
-            options.get_nanbox_f64().to_bits(),
-            before,
-            "premise: the options moved"
-        );
+        assert_survived(&[options.value()], "performance.mark options");
         let key = crate::string::js_string_from_bytes(b"detail".as_ptr(), 6);
         crate::object::js_object_get_field_by_name(
             crate::value::js_nanbox_get_pointer(mark.get_nanbox_f64()) as *const _,
@@ -495,15 +510,7 @@ fn performance_mark_reads_its_options_after_the_name_conversion() {
         .bits()
             == 42.0f64.to_bits()
     };
-    assert!(
-        build(),
-        "the mark holds the detail of the options where they are now"
-    );
-    assert_eq!(
-        sabotaged(build),
-        Some(false),
-        "the raw value must be stale here"
-    );
+    assert!(build(), "the mark holds the detail of the options");
 }
 
 #[test]
@@ -536,21 +543,20 @@ fn performance_options_are_read_from_their_root_after_the_key_allocation() {
                 crate::value::js_nanbox_get_pointer(value.get_nanbox_f64())
                     as *mut crate::object::ObjectHeader
             };
-            let options =
-                scope.root_nanbox_f64(pointer(crate::object::js_object_alloc(0, 0) as usize));
+            // The call's argument is the only name of the options at the key allocation.
+            let options = sole_object();
             for (name, value) in fields {
                 let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-                crate::object::js_object_set_field_by_name(object(&options), key, value);
+                crate::object::js_object_set_field_by_name(
+                    crate::value::js_nanbox_get_pointer(options.value()) as *mut _,
+                    key,
+                    value,
+                );
             }
-            let before = options.get_nanbox_f64().to_bits();
             crate::gc::arm_collection_point("perf_hooks.option_key.alloc");
-            let made = crate::exception::catch_js_throw(|| entry(options.get_nanbox_f64())).ok()?;
+            let made = crate::exception::catch_js_throw(|| entry(options.value())).ok()?;
             let made = scope.root_nanbox_f64(made);
-            assert_ne!(
-                options.get_nanbox_f64().to_bits(),
-                before,
-                "premise: the options moved"
-            );
+            assert_survived(&[options.value()], "performance options");
             Some([&b"startTime"[..], b"duration", b"detail"].map(|name| {
                 let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
                 let value = crate::object::js_object_get_field_by_name(object(&made), key);
@@ -560,12 +566,7 @@ fn performance_options_are_read_from_their_root_after_the_key_allocation() {
         assert_eq!(
             build(),
             Some(want),
-            "every option is read where the object is now"
-        );
-        assert_ne!(
-            sabotaged(build).flatten(),
-            Some(want),
-            "the raw value must be stale here"
+            "every option is read after the collection inside the call"
         );
     }
 }
@@ -666,7 +667,10 @@ fn a_named_member_call_reads_its_operands_after_the_getter() {
             1,
         )
     };
-    assert_ne!(object.get_nanbox_f64().to_bits(), before, "nothing moved");
+    assert!(
+        crate::gc::kept_in_place(object.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(answer, 75.0);
 }
 
@@ -684,7 +688,10 @@ fn an_index_member_call_reads_its_operands_after_the_getter() {
     let answer = unsafe {
         crate::object::js_native_call_method_value(object.get_nanbox_f64(), 3.0, args.as_ptr(), 1)
     };
-    assert_ne!(object.get_nanbox_f64().to_bits(), before, "nothing moved");
+    assert!(
+        crate::gc::kept_in_place(object.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(answer, 75.0);
 }
 
@@ -728,7 +735,10 @@ fn set_from_base64_reads_its_receiver_after_the_options_getter() {
             2,
         );
     }
-    assert_ne!(options.get_nanbox_f64().to_bits(), before, "nothing moved");
+    assert!(
+        crate::gc::kept_in_place(options.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(join(view.get_nanbox_f64()), "9,9,9,9,9,9,9,9");
 }
 
@@ -778,6 +788,7 @@ fn converting_array<'s>(scope: &'s RuntimeHandleScope, empties: bool) -> Runtime
 
 #[test]
 fn an_array_argument_is_read_from_its_root_after_a_conversion() {
+    crate::pheap::scan::test_force_scan();
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let addr = |empties| {
@@ -842,7 +853,10 @@ fn returns_the_receiver_from_its_root(
         let received = object.get_nanbox_f64().to_bits() & mask;
         let returned = method(received as *mut _, 5.0) as u64;
         let now = object.get_nanbox_f64().to_bits() & mask;
-        assert_ne!(now, received, "nothing moved");
+        assert!(
+            crate::gc::kept_in_place(now, received),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(returned, now);
         let key = crate::string::js_string_from_bytes(index.as_ptr(), index.len() as u32);
         let element = crate::object::js_object_get_field_by_name(

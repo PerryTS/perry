@@ -36,7 +36,6 @@
 //! `gc::tests::static_scan` proves the check fires on a sabotaged plan and that
 //! both collectors take the path.
 
-use super::copying_parent_facts::ParentRemembering;
 use super::*;
 
 /// One object's scan: the explicit edges and the payload mask.
@@ -109,42 +108,15 @@ unsafe fn static_scan_body<const BASE: usize, const META: bool>(
     Some(scan)
 }
 
-impl<const PAR: bool> CopyingNurseryCollector<PAR> {
-    /// The copying minor's walk of a [`StaticScan`].
-    #[inline(always)]
-    pub(super) unsafe fn visit_static_scan<const DIAGNOSTICS: bool>(
-        &mut self,
-        scan: &StaticScan,
-        header: *mut GcHeader,
-        weak: bool,
-        remembering: ParentRemembering,
-    ) {
-        if let Some(slot) = scan.meta_edge {
-            self.visit_slot_with_parent_facts::<DIAGNOSTICS>(
-                GcMutableSlot::pointer(slot.cast()),
-                header,
-                weak,
-                remembering,
-            );
-        }
-        let mut word = scan.mask;
-        while word != 0 {
-            let index = word.trailing_zeros() as usize;
-            word &= word - 1;
-            self.visit_slot_with_parent_facts::<DIAGNOSTICS>(
-                GcMutableSlot::new(scan.payload.add(index), None),
-                header,
-                weak,
-                remembering,
-            );
-        }
-    }
-}
-
-/// The edges of a [`StaticScan`] for the full mark, with the layout kinds the
-/// generic walk labels them with (the trace statistics count by kind).
+/// The two explicit edges of a [`StaticScan`] for the mark loop, with the
+/// layout kind the generic walk labels them with (the trace statistics count
+/// by kind). The payload slots of the mask are walked by the mark loop itself
+/// (`mark::mark_slots`, kind `Masked`), which expands its visit in that loop.
 #[inline(always)]
-pub(super) unsafe fn for_each_mark_slot(scan: &StaticScan, mut visit: impl FnMut(GcMutableSlot)) {
+pub(super) unsafe fn for_each_mark_prefix_slot(
+    scan: &StaticScan,
+    mut visit: impl FnMut(GcMutableSlot),
+) {
     if let Some(slot) = scan.prototype {
         let mut slot = GcMutableSlot::runtime_root(slot);
         slot.layout_kind = Some(HeapChildSlotReadKind::Prefix);
@@ -154,29 +126,6 @@ pub(super) unsafe fn for_each_mark_slot(scan: &StaticScan, mut visit: impl FnMut
         let mut slot = GcMutableSlot::pointer(slot.cast());
         slot.layout_kind = Some(HeapChildSlotReadKind::Prefix);
         visit(slot);
-    }
-    // The generic walk hands an all-`Any` payload over as one range, whose
-    // pointer children are prefetched before the first is marked: each is a
-    // cold header read the mark would otherwise take one at a time.
-    let mut word = scan.mask;
-    while word != 0 {
-        let index = word.trailing_zeros() as usize;
-        word &= word - 1;
-        let bits = *scan.payload.add(index);
-        if crate::value::is_heap_ref_bits(bits) {
-            super::prefetch::prefetch_read(
-                (crate::value::heap_ref_addr(bits)).wrapping_sub(GC_HEADER_SIZE),
-            );
-        }
-    }
-    let mut word = scan.mask;
-    while word != 0 {
-        let index = word.trailing_zeros() as usize;
-        word &= word - 1;
-        visit(GcMutableSlot::new(
-            scan.payload.add(index),
-            Some(HeapChildSlotReadKind::Masked),
-        ));
     }
 }
 

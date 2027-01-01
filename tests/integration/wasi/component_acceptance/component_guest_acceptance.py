@@ -9,12 +9,13 @@ actual exit status and a separate log; compilation alone is not acceptance.
 import argparse
 import json
 import os
-import re
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import time
+
+import gc_stress
 
 
 def prepare_rust_host_manifest(path, root):
@@ -92,10 +93,10 @@ def main():
             status = 1
         if status == 0 and (moving or guest_moving):
             contents = log.read_text()
-            moved = sum(int(n) for n in re.findall(r"\[gc-copy-minor\][^\n]*\bcopied_objects=(\d+)", contents))
-            if moved == 0 or (moving and "[gc-fromspace-protect]" not in contents):
+            if (moving and not gc_stress.collections(contents)["passed"]
+                    or guest_moving and not gc_stress.guest_quarantined(contents)):
                 with log.open("a") as stream:
-                    stream.write("FAIL: copying-GC witness (and native quarantine when applicable) was not observed\n")
+                    stream.write("FAIL: the stress run did not collect\n")
                 status = 1
         results.append({"name": name, "exitCode": status,
                         "seconds": round(time.monotonic() - start, 3), "log": str(log)})
@@ -154,13 +155,7 @@ def main():
         expected="PASS canonical values: 14 import/export calls")
     resources = output / "resources"
     shutil.copytree(fixture.parent / "guest-resources", resources, dirs_exist_ok=True)
-    # The moving run's guest knobs (perry-component-host `--resources-moving`)
-    # include PERRY_GC_DIAG, whose `[gc-copy-minor]` witness the GC diagnostics
-    # print; a program installs them only when the knob is set while compiling.
-    guest_env = env.copy()
-    if args.guest_moving_gc:
-        guest_env.update(PERRY_GC_FORCE_EVACUATE="1", PERRY_GC_VERIFY_EVACUATION="1", PERRY_GC_DIAG="1")
-    resource_component = build_guest(resources, "resources-", guest_env)
+    resource_component = build_guest(resources, "resources-")
     run("run-resources", [host, resource_component, "--resources"], timeout=120,
         expected="PASS Perry guest resources: imported ownership, rollback, nested transfers, exported payload GC, expired borrows, 51 explicit destructions, deferred cleanup, trap")
     if args.guest_moving_gc:
@@ -182,9 +177,7 @@ def main():
             executable = directory / (source + suffix)
             host_env = native_env.copy()
             if moving:
-                for knob in ["PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION",
-                             "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_DIAG", "PERRY_GC_INSTRUMENTS"]:
-                    host_env[knob] = "1"
+                host_env.update(gc_stress.ENV)
             run(source + "-compile", [args.perry.resolve(), "compile", directory / (source + ".ts"),
                 "--no-auto-optimize", "--no-cache", "-o", executable], environment=host_env)
             run(source + "-run", [executable, guest, *extra], expected=marker,

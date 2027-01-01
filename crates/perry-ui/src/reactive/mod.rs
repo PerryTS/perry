@@ -32,7 +32,7 @@ pub use update::{
 };
 
 #[cfg(test)]
-mod gc_roots_tests;
+pub(crate) mod gc_roots_tests;
 #[cfg(test)]
 mod tests;
 
@@ -236,6 +236,8 @@ pub fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
 
 /// Create a state cell.
 pub fn state_create(initial: f64) -> i64 {
+    // A program makes its states before it opens the app window.
+    crate::ensure_gc_scanner_registered();
     with_core(|core| {
         let initial = persist::on_create(core.states.len(), initial);
         core.states.push(initial);

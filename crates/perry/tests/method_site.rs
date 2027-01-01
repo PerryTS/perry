@@ -12,8 +12,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
@@ -28,12 +28,11 @@ fn compile_and_run(source: &str, envs: &[(&str, &str)]) -> (String, String) {
     compile_and_run_with(source, &[], envs)
 }
 
-/// [`compile_and_run`] with the evacuation verifier compiled in and run (`gc_verify`); fails
-/// unless it printed its pass line and reported nothing.
+/// [`compile_and_run`] as a stress run (`gc_stress`); fails unless it collected.
 fn compile_and_run_verified(source: &str, envs: &[(&str, &str)]) -> (String, String) {
-    let run_envs: Vec<(&str, &str)> = gc_verify::RUN_ENV.iter().chain(envs).copied().collect();
-    let out = compile_and_run_with(source, &gc_verify::COMPILE_ENV, &run_envs);
-    gc_verify::assert_verified(&out.1, "moving gc");
+    let run_envs: Vec<(&str, &str)> = gc_stress::ENV.iter().chain(envs).copied().collect();
+    let out = compile_and_run_with(source, &[], &run_envs);
+    gc_stress::assert_ran(&out.1, "moving gc");
     out
 }
 
@@ -227,23 +226,9 @@ for (let i = 0; i < 3000; i++) {
 }
 console.log(sum, call(o, 7));
 "#,
-        &[
-            ("PERRY_GC_FORCE_EVACUATE", "1"),
-            ("PERRY_GC_POISON_FROMSPACE", "1"),
-        ],
+        &[gc_stress::STRESS, gc_stress::POISON],
     );
     assert_eq!(stdout, "9499500 21", "{stderr}");
-    let moved: u64 = stderr
-        .lines()
-        .filter_map(|line| line.strip_prefix("[gc-copy-minor] ran "))
-        .filter(|line| !line.split_whitespace().any(|f| f == "in_place=true"))
-        .flat_map(|line| line.split_whitespace())
-        .filter_map(|f| {
-            f.strip_prefix("copied_objects=")
-                .and_then(|v| v.parse::<u64>().ok())
-        })
-        .sum();
-    assert!(moved > 0, "no copying minor relocated an object: {stderr}");
 }
 
 /// Starting a worker gates every process-global site without clearing a
@@ -286,10 +271,7 @@ async function main(): Promise<void> {
 }
 main();
 "#,
-        &[
-            ("PERRY_GC_FORCE_EVACUATE", "1"),
-            ("PERRY_GC_POISON_FROMSPACE", "1"),
-        ],
+        &[gc_stress::STRESS, gc_stress::POISON],
     );
     assert_eq!(stdout, "500500 999000 500500 6", "{stderr}");
 }

@@ -1239,7 +1239,7 @@ void _mi_arenas_page_unabandon(mi_page_t* page, mi_theap_t* current_theapx) {
   Arena free
 ----------------------------------------------------------- */
 static void mi_arena_schedule_purge(mi_arena_t* arena, size_t slice_index, size_t slices);
-static void mi_arenas_try_purge(bool force, bool visit_all, mi_subproc_t* subproc, size_t tseq);
+static bool mi_arenas_try_purge(bool force, bool visit_all, mi_subproc_t* subproc, size_t tseq, size_t max_slices);
 
 void _mi_arenas_free(void* p, size_t size, mi_memid_t memid) {
   if (p==NULL) return;
@@ -1300,7 +1300,14 @@ void _mi_arenas_free(void* p, size_t size, mi_memid_t memid) {
 
 // Purge the arenas; if `force_purge` is true, amenable parts are purged even if not yet expired
 void _mi_arenas_collect(bool force_purge, bool visit_all, mi_tld_t* tld) {
-  mi_arenas_try_purge(force_purge, visit_all, tld->subproc, tld->thread_seq);
+  // Perry: a purge nobody forced runs inside an allocation or a free, so it gives back one range.
+  mi_arenas_try_purge(force_purge, visit_all, tld->subproc, tld->thread_seq, (force_purge ? SIZE_MAX : 1));
+}
+
+// Perry: the arena half of `mi_collect`, for any thread. Stops once `max_slices` slices went back
+// (a range, at most MI_BFIELD_BITS slices, is not split); true if more may be left.
+bool mi_arenas_purge(bool force, size_t max_slices) mi_attr_noexcept {
+  return mi_arenas_try_purge(force, true, _mi_subproc_main(), 0, max_slices);
 }
 
 
@@ -2083,6 +2090,8 @@ static void mi_arena_schedule_purge(mi_arena_t* arena, size_t slice_index, size_
 }
 
 typedef struct mi_purge_visit_info_s {
+  size_t left;        // Perry: slices this purge may still give back
+  bool stopped;       // Perry: it met a range it had no slices left for
   mi_msecs_t now;
   mi_msecs_t delay;
   bool all_purged;
@@ -2107,6 +2116,13 @@ static bool mi_arena_try_purge_range(mi_arena_t* arena, size_t slice_index, size
 
 static bool mi_arena_try_purge_visitor(size_t slice_index, size_t slice_count, mi_arena_t* arena, void* arg) {
   mi_purge_visit_info_t* vinfo = (mi_purge_visit_info_t*)arg;
+  if (vinfo->left == 0) {
+    // Perry: not in this purge; the range stays scheduled
+    mi_bitmap_setN(arena->slices_purge, slice_index, slice_count, NULL);
+    vinfo->stopped = true;
+    return false;
+  }
+  vinfo->left -= (slice_count < vinfo->left ? slice_count : vinfo->left);
   // try to purge: first claim the free blocks
   if (mi_arena_try_purge_range(arena, slice_index, slice_count)) {
     vinfo->any_purged = true;
@@ -2130,7 +2146,7 @@ static bool mi_arena_try_purge_visitor(size_t slice_index, size_t slice_count, m
 // -1 = nothing was purged
 // 0  = nothing was purged yet because have not yet reached the expire time
 // 1  = some pages in the arena were purged
-static int mi_arena_try_purge(mi_arena_t* arena, mi_msecs_t now, bool force)
+static int mi_arena_try_purge(mi_arena_t* arena, mi_msecs_t now, bool force, size_t* left, bool* stopped)
 {
   // check pre-conditions
   if (arena->memid.is_pinned) return -1;
@@ -2149,34 +2165,47 @@ static int mi_arena_try_purge(mi_arena_t* arena, mi_msecs_t now, bool force)
   // go through all purge info's  (with max MI_BFIELD_BITS ranges at a time)
   // this also clears those ranges atomically (so any newly freed blocks will get purged next
   // time around)
-  mi_purge_visit_info_t vinfo = { now, mi_arena_purge_delay(), true /*all?*/, false /*any?*/};
+  mi_purge_visit_info_t vinfo = { *left, false, now, mi_arena_purge_delay(), true /*all?*/, false /*any?*/};
 
   // we purge by at least `minslices` to not fragment transparent huge pages for example
   const size_t minslices = mi_slice_count_of_size(_mi_os_minimal_purge_size());
   _mi_bitmap_forall_setc_rangesn(arena->slices_purge, minslices, &mi_arena_try_purge_visitor, arena, &vinfo);
+  *left = vinfo.left;
+  if (vinfo.stopped) {
+    // Perry: the rest is due as this part was
+    mi_atomic_storei64_release(&arena->purge_expire, (expire == 0 ? now : expire));
+    *stopped = true;
+  }
 
   return (vinfo.any_purged ? 1 : -1);
 }
 
 
-static void mi_arenas_try_purge(bool force, bool visit_all, mi_subproc_t* subproc, size_t tseq)
+// Perry: allow only one thread to purge at a time. A child of `fork` has no other thread to wait for.
+static mi_atomic_guard_t mi_purge_guard;
+void mi_arenas_purge_after_fork(void) mi_attr_noexcept {
+  mi_atomic_store_release(&mi_purge_guard, (uintptr_t)0);
+}
+
+// Perry: gives back about `max_slices` slices, and returns if more may be left.
+static bool mi_arenas_try_purge(bool force, bool visit_all, mi_subproc_t* subproc, size_t tseq, size_t max_slices)
 {
   // try purge can be called often so try to only run when needed
   const long delay = mi_arena_purge_delay();
-  if (_mi_preloading() || delay <= 0) return;  // nothing will be scheduled
+  if (_mi_preloading() || delay <= 0) return false;  // nothing will be scheduled
 
   // check if any arena needs purging?
   const mi_msecs_t now = _mi_clock_now();
   const mi_msecs_t arenas_expire = mi_atomic_loadi64_acquire(&subproc->purge_expire);
-  if (!visit_all && !force && (arenas_expire == 0 || arenas_expire > now)) return;
+  if (!visit_all && !force && (arenas_expire == 0 || arenas_expire > now)) return false;
 
   const size_t max_arena = mi_arenas_get_count(subproc);
-  if (max_arena == 0) return;
+  if (max_arena == 0) return false;
 
-  // allow only one thread to purge at a time (todo: allow concurrent purging?)
-  static mi_atomic_guard_t purge_guard;
-  mi_atomic_guard(&purge_guard)
+  bool stopped = true;   // another thread purges
+  mi_atomic_guard(&mi_purge_guard)
   {
+    stopped = false;
     // increase global expire: at most one purge per delay cycle
     if (arenas_expire > now) { mi_atomic_storei64_release(&subproc->purge_expire, now + (delay/10)); }
     const size_t arena_start = tseq % max_arena;
@@ -2188,7 +2217,13 @@ static void mi_arenas_try_purge(bool force, bool visit_all, mi_subproc_t* subpro
       if (i >= max_arena) { i -= max_arena; }
       mi_arena_t* arena = mi_arena_from_index(subproc,i);
       if (arena != NULL) {
-        const int purged = mi_arena_try_purge(arena, now, force);
+        const int purged = mi_arena_try_purge(arena, now, force, &max_slices, &stopped);
+        if (stopped) {
+          // the next purge nobody forces: a hundredth of the delay from now
+          mi_atomic_storei64_release(&subproc->purge_expire, now + (delay/100));
+          all_visited = false;
+          break;
+        }
         if (purged >= 0) {      // purged, or arena expire is not yet reached
           any_purged = true;
           if (purged >= 1) {    // purged
@@ -2205,6 +2240,7 @@ static void mi_arenas_try_purge(bool force, bool visit_all, mi_subproc_t* subpro
       mi_atomic_storei64_release(&subproc->purge_expire, (mi_msecs_t)0);
     }
   }
+  return stopped;
 }
 
 

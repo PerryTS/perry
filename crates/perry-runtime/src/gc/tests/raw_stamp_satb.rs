@@ -143,6 +143,9 @@ fn raw_birth_after_remark(sabotaged: bool) -> bool {
 
         // The raw birth on the held word.
         SATB_LOG_SABOTAGED.with(|s| s.set(sabotaged));
+        // Inside a cycle the birth may decline new memory; this one must not.
+        let _served =
+            crate::arena::sabotage::Guard::arm(crate::arena::sabotage::NO_COLLECT_DECLINES);
         let born = crate::object::try_object_from_prevalidated_one_field(
             held,
             crate::value::JSValue::from_bits(NUMBER),

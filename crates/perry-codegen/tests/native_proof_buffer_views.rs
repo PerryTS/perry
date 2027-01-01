@@ -4,7 +4,7 @@
 // toolkit stays whole.
 //
 // LOWERING (#7493): one test here — `loop_length_bound_does_not_prove_
-// multibyte_buffer_read_inbounds` — pins `NativeRootsPin::native()`. It proves
+// multibyte_buffer_read_inbounds` — pins `NativeRootsPin::scan()`. It proves
 // the absence of a native buffer GEP with a module-wide
 // `!ir.contains("getelementptr inbounds i8")`, and the shadow-stack lowering's
 // own inline slot addressing emits that instruction for unrelated reasons, so
@@ -785,7 +785,7 @@ fn loop_length_bound_does_not_prove_multibyte_buffer_read_inbounds() {
     ] {
         let ir = {
             let _pin = if pin_native {
-                NativeRootsPin::native()
+                NativeRootsPin::scan()
             } else {
                 NativeRootsPin::shadow()
             };
@@ -1258,9 +1258,9 @@ fn artifact_records_native_owned_typed_array_facts() {
         }),
         "expected native-owned f64 typed-array store record:\n{artifact:#}"
     );
-    // Each access records its view and its element: the store once, the read
-    // once in each copy of its loop (generic and poll-free).
-    assert_eq!(artifact["summary"]["native_owned_view_count"], 2 * (1 + 2));
+    // Each access records its view and its element: the store once and the
+    // read once (its loop has one copy).
+    assert_eq!(artifact["summary"]["native_owned_view_count"], 2 * (1 + 1));
 }
 
 #[test]

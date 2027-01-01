@@ -1843,15 +1843,15 @@ fn cp_reactor_pump_inner() {
     // every item's abort signal, listener and exec callback is rooted for the
     // whole drain and handed on from the roots.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let held: Vec<_> = to_finish
+    let held: crate::gc::RootedSlice = to_finish
         .iter()
-        .map(|item| {
+        .flat_map(|item| {
             let cb_bits = item.exec.as_ref().map_or(0, |exec| exec.cb_bits);
             [item.abort_signal_bits, item.abort_listener_bits, cb_bits]
                 .map(|bits| scope.root_nanbox_u64(bits))
         })
         .collect();
-    for (mut item, held) in to_finish.into_iter().zip(&held) {
+    for (mut item, held) in to_finish.into_iter().zip(held.chunks_exact(3)) {
         item.abort_signal_bits = held[0].get_nanbox_u64();
         item.abort_listener_bits = held[1].get_nanbox_u64();
         if let Some(exec) = item.exec.as_mut() {
@@ -1974,6 +1974,16 @@ struct CpCloseItem {
     pipe_ids: [crate::async_hook_slots::AsyncResourceIds; 3],
     refed: bool,
     close: bool,
+}
+
+impl CpCloseItem {
+    /// Holds what the item took out of the live table, which was its root.
+    fn held(&self) -> crate::gc::PinnedValues {
+        let callback = self.exec.as_ref().map_or(0, |exec| exec.cb_bits);
+        crate::gc::PinnedValues::new(
+            [self.abort_signal_bits, self.abort_listener_bits, callback].map(f64::from_bits),
+        )
+    }
 }
 
 /// #11471: drop every live child registered by a thread whose arena is being

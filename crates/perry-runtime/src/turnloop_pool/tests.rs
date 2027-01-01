@@ -565,6 +565,37 @@ fn a_parked_js_value_survives_a_collection_and_reaches_the_delivery() {
     assert_eq!(fixture.delta(), (1, 1, 0, 0));
 }
 
+/// A completion can allocate before it reads its values: a list on the native heap is no root.
+#[test]
+fn the_values_of_a_job_outlive_a_collection_inside_its_completion() {
+    std::thread::spawn(|| {
+        crate::gc::gc_init();
+        let texts: Vec<String> = (0..64)
+            .map(|i| format!("pool-root-delivered-{i}"))
+            .collect();
+        let roots = texts
+            .iter()
+            .map(|t| {
+                let cell = crate::string::js_string_from_bytes(t.as_ptr(), t.len() as u32);
+                crate::value::js_nanbox_string(cell as i64).to_bits()
+            })
+            .collect();
+        deliver_rooted(roots, |roots| {
+            crate::gc::js_gc_collect();
+            for (root, text) in roots.iter().zip(&texts) {
+                let cell = (root & crate::value::POINTER_MASK) as usize;
+                assert!(
+                    crate::gc::cell_generation(cell).is_some(),
+                    "{text} was freed"
+                );
+                assert_eq!(&read_js_string(*root), text);
+            }
+        });
+    })
+    .join()
+    .unwrap();
+}
+
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
 #[test]

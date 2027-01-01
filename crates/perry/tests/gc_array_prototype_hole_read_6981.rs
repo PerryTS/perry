@@ -47,6 +47,9 @@
 //! runs a copying minor and passes in the arms that never relocate. With the
 //! fix both are node-exact everywhere.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -108,8 +111,8 @@ const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GC_SCAVENGE_NURSERY_MB",
     "PERRY_GC_MOVING_SAFEPOINT",
     "PERRY_GC_MOVING_LOOP_POLLS",
-    "PERRY_GC_FORCE_EVACUATE",
-    "PERRY_GC_VERIFY_EVACUATION",
+    "PHEAP_STRESS",
+    "PHEAP_POISON",
     "PERRY_CONSERVATIVE_STACK_SCAN",
     "PERRY_WRITE_BARRIERS",
     "PERRY_GC_INCREMENTAL",
@@ -152,12 +155,13 @@ fn run_arms(binary: &std::path::Path, dir: &std::path::Path, oracle: &str, what:
             ],
         ),
         (
-            "force_evacuate",
+            "stress",
             vec![
                 ("PERRY_GC_HEAP_LIMIT", "8"),
                 ("PERRY_GC_INCREMENTAL", "0"),
                 ("PERRY_CONSERVATIVE_STACK_SCAN", "off"),
-                ("PERRY_GC_FORCE_EVACUATE", "1"),
+                gc_stress::STRESS,
+                gc_stress::POISON,
             ],
         ),
         // Control: full mark-sweep never runs a copying minor. The `grow` arm

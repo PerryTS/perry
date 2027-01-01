@@ -7,13 +7,14 @@ import json
 import os
 from pathlib import Path
 import queue
-import re
 import shutil
 import socket
 import ssl
 import subprocess
 import threading
 import time
+
+import gc_stress
 
 
 async def client(case, address, body, tls, certificates):
@@ -222,7 +223,7 @@ def main():
     payload = bytes((n * 23 + 59) % 256 for n in range(3 * 1024 * 1024 + 137))
     for moving in ([False, True] if args.moving_gc else [False]):
         mode = 'moving' if moving else 'ordinary'
-        knobs = {k: '1' for k in ['PERRY_GC_INSTRUMENTS', 'PERRY_GC_FORCE_EVACUATE', 'PERRY_GC_VERIFY_EVACUATION', 'PERRY_GC_PROTECT_FROMSPACE', 'PERRY_GC_DIAG']} if moving else {}
+        knobs = dict(gc_stress.ENV) if moving else {}
         run_env = env | knobs
         executable = out / ('host-' + mode)
         run('compile-' + mode, [args.perry.resolve(), 'compile', out / 'host.ts', '--no-cache', '--no-auto-optimize', '-o', executable], run_env)
@@ -267,20 +268,20 @@ def main():
                 finally:
                     process.stdout.close(); reader.join(timeout=1)
             diagnostics = (out / (name + '-stderr.log')).read_text()
-            copied = sum(map(int, re.findall(r'\[gc-copy-minor\][^\n]*\bcopied_objects=(\d+)', diagnostics)))
-            if moving and (copied == 0 or 'evacuation_ok' not in diagnostics or not re.search(r'mode=ProtectPages retired_set=#\d+[^\n]*\bbytes_protected=[1-9]\d*', diagnostics)):
-                status, failure = 1, 'moving GC and protected from-space witnesses required'
-            record(name, status, failure=failure, responses=responses, copiedObjects=copied)
+            collections = gc_stress.collections(diagnostics)
+            if moving and not collections['passed']:
+                status, failure = 1, 'the stress run did not collect'
+            record(name, status, failure=failure, responses=responses, collections=collections)
         concurrent_executable = out / ('concurrent-' + mode)
         run('compile-concurrent-' + mode, [args.perry.resolve(), 'compile', out / 'concurrent.ts', '--no-cache', '--no-auto-optimize', '-o', concurrent_executable], run_env)
         for tls in [False, True]:
             name = ('tls-' if tls else 'plain-') + 'concurrent-' + mode
             status, failure, responses = concurrent_case(concurrent_executable, out, run_env, tls, certificates, name)
             diagnostics = (out / (name + '-stderr.log')).read_text()
-            copied = sum(map(int, re.findall(r'\[gc-copy-minor\][^\n]*\bcopied_objects=(\d+)', diagnostics)))
-            if moving and (copied == 0 or 'evacuation_ok' not in diagnostics or not re.search(r'mode=ProtectPages retired_set=#\d+[^\n]*\bbytes_protected=[1-9]\d*', diagnostics)):
-                status, failure = 1, 'moving GC and protected from-space witnesses required'
-            record(name, status, failure=failure, responses=responses, copiedObjects=copied)
+            collections = gc_stress.collections(diagnostics)
+            if moving and not collections['passed']:
+                status, failure = 1, 'the stress run did not collect'
+            record(name, status, failure=failure, responses=responses, collections=collections)
 
 
 if __name__ == '__main__':

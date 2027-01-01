@@ -113,7 +113,8 @@ static void mi_theap_merge_stats(mi_theap_t* theap) {
   _mi_stats_merge_into(&_mi_theap_heap(theap)->stats, &theap->stats);
 }
 
-static void mi_theap_collect_ex(mi_theap_t* theap, mi_collect_t collect)
+// Perry: `arenas`: also purge the arenas (program wide)
+static void mi_theap_collect_ex(mi_theap_t* theap, mi_collect_t collect, bool arenas)
 {
   if (theap==NULL || !mi_theap_is_initialized(theap)) return;
   mi_assert_expensive(mi_theap_is_valid(theap));
@@ -132,18 +133,23 @@ static void mi_theap_collect_ex(mi_theap_t* theap, mi_collect_t collect)
 
   // collect arenas (this is program wide so don't force purges on abandonment of threads)
   //mi_atomic_storei64_release(&theap->tld->subproc->purge_expire, 1);
-  _mi_arenas_collect(collect == MI_FORCE /* force purge? */, collect >= MI_FORCE /* visit all? */, theap->tld);
+  if (arenas) _mi_arenas_collect(collect == MI_FORCE /* force purge? */, collect >= MI_FORCE /* visit all? */, theap->tld);
 
   // merge statistics
   mi_theap_merge_stats(theap);
 }
 
 void _mi_theap_collect_abandon(mi_theap_t* theap) {
-  mi_theap_collect_ex(theap, MI_ABANDON);
+  mi_theap_collect_ex(theap, MI_ABANDON, true);
 }
 
 void mi_theap_collect(mi_theap_t* theap, bool force) mi_attr_noexcept {
-  mi_theap_collect_ex(theap, (force ? MI_FORCE : MI_NORMAL));
+  mi_theap_collect_ex(theap, (force ? MI_FORCE : MI_NORMAL), true);
+}
+
+// Perry: the half of `mi_collect` only the calling thread can do: its own pages, no arena purge.
+void mi_collect_thread(bool force) mi_attr_noexcept {
+  mi_theap_collect_ex(_mi_theap_default(), (force ? MI_FORCE : MI_NORMAL), false);
 }
 
 void mi_collect(bool force) mi_attr_noexcept {

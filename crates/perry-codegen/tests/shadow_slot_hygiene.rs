@@ -1520,3 +1520,103 @@ fn declared_string_self_append_keeps_dynamic_lie_arm() {
         "a non-string destination must use the actual runtime `+` operator:\n{fn_ir}"
     );
 }
+
+/// The 64-bit native targets of perry, as the compile driver names them.
+const SCANNED: [&str; 12] = [
+    "macos",
+    "ios",
+    "tvos",
+    "visionos",
+    "linux",
+    "linux-aarch64",
+    "windows-x86_64",
+    "windows-aarch64",
+    "android",
+    "android-x86_64",
+    "harmonyos",
+    "harmonyos-simulator",
+];
+
+/// Every spelling of precise root bookkeeping in a module.
+const ROOT_BOOKKEEPING: [&str; 5] = [
+    "js_shadow_",
+    "js_gc_temp_root_",
+    "js_gc_loop_safepoint",
+    "PERRY_GC_POLL_ARMED",
+    "ptr addrspace(1)",
+];
+
+/// No target of the list emits a frame, a root slot or a poll. The same module
+/// compiled for the same target under the shadow pin emits a frame, so the
+/// module has values to root and the search can find them.
+#[test]
+fn a_64_bit_native_target_emits_no_root_bookkeeping() {
+    for name in SCANNED {
+        let ir_of = |module: Module| {
+            let mut opts = entry_opts();
+            opts.target = perry_codegen::resolve_target_triple(name);
+            assert!(opts.target.is_some(), "{name} is not a target");
+            String::from_utf8(compile_module(&module, opts).expect("compile")).expect("utf8")
+        };
+        for module in [
+            shadow_hygiene_module as fn() -> Module,
+            top_level_loop_shadow_module,
+            closure_captured_write_shadow_module,
+        ] {
+            let ir = ir_of(module());
+            let calls: Vec<&str> = ir
+                .lines()
+                .filter(|line| !line.starts_with("declare "))
+                .filter(|line| ROOT_BOOKKEEPING.iter().any(|word| line.contains(word)))
+                .collect();
+            assert!(calls.is_empty(), "{name}: {calls:#?}");
+            assert!(
+                ir.contains("\"frame-pointer\"=\"non-leaf\""),
+                "{name}: not the scan lowering"
+            );
+            let _pin = NativeRootsPin::shadow();
+            assert!(
+                ir_of(module()).contains("call ptr @js_shadow_frame_enter("),
+                "{name}: the module has nothing to root, so this test asserts nothing"
+            );
+        }
+    }
+}
+
+/// The same through the backend: the object of an Android, OpenHarmony or
+/// Windows ARM64 module refers to no frame function, and under the shadow pin
+/// it does.
+#[test]
+fn an_object_for_a_cross_target_refers_to_no_shadow_frame() {
+    fn holds(object: &[u8], name: &str) -> bool {
+        object
+            .windows(name.len())
+            .any(|window| window == name.as_bytes())
+    }
+    for name in [
+        "android",
+        "android-x86_64",
+        "harmonyos",
+        "harmonyos-simulator",
+        "windows-aarch64",
+    ] {
+        let object_of = |module: Module| {
+            let mut opts = entry_opts();
+            opts.target = perry_codegen::resolve_target_triple(name);
+            opts.emit_ir_only = false;
+            compile_module(&module, opts).expect("compile")
+        };
+        for module in [
+            shadow_hygiene_module as fn() -> Module,
+            top_level_loop_shadow_module,
+            closure_captured_write_shadow_module,
+        ] {
+            let object = object_of(module());
+            assert!(holds(&object, "js_gc_init"), "{name}: not an entry object");
+            assert!(!holds(&object, "js_shadow_"), "{name}");
+            assert!(!holds(&object, "js_gc_loop_safepoint"), "{name}");
+            let _pin = NativeRootsPin::shadow();
+            assert!(holds(&object_of(module()), "js_shadow_"), "{name}");
+        }
+    }
+}

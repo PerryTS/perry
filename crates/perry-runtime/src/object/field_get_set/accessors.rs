@@ -756,6 +756,8 @@ pub(crate) fn accessor_receiver_override_clear() {
 /// runtime enters a function body.
 #[inline(always)]
 pub(crate) fn debug_assert_accessor_receiver_disarmed() {
+    #[cfg(feature = "pheap-audit")]
+    crate::pheap::audit::held::entering();
     debug_assert!(
         !accessor_receiver_override_armed(),
         "a function body is entered with an accessor receiver armed"

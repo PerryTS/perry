@@ -9,6 +9,12 @@ sabotage plants a Proven Dropped fate on a parameter the callee keeps: the run
 must exit 86 with one JSON line naming the expected holder. The `fatebet:`
 sabotage must print one PERRY_BET_FAILED line, rc 0 and node's output.
 
+The named gap: compiled code has no root records, so a wrong claim whose only
+holder is a local of a running function cannot be proven wrong. The
+`STACK_ONLY` sabotages pin that: rc 0, node's output, and the claim counted in
+`stack_only`, never silently passed. A control there that starts to exit 86
+is an improvement: move it to SABOTAGES.
+
 The life hooks live only in the instrumented runtime variant, which a
 compile with an instrument knob (PERRY_GC_INSTRUMENTS=1, compile time only)
 links; the default archives carry neither the hooks nor the life check. Offered under the instrumented names (the default
@@ -35,14 +41,19 @@ FIXTURES = [
     ("c10_bet", False, False),
     ("c11_returned", False, False),
     ("c12_exit", True, True),
+    ("c13_local_box", False, False),
 ]
 EXIT_DEATH = b'"death":{"at":"exit"'
 # (fixture, sabotage, holder phase the report must name), written before any run.
 SABOTAGES = [
     ("c1_global", "fate:keep#0", ("global_root",)),
-    ("c3_other_param", "fate:put#1", ("worklist_drain", "remembered_set", "global_root")),
-    ("c5_pass_on", "fate:outer#0", ("worklist_drain", "remembered_set", "global_root")),
-    ("c11_returned", "fate:id#0", ("native_stack", "shadow_stack")),
+    ("c3_other_param", "fate:put#1", ("worklist_drain",)),
+    ("c5_pass_on", "fate:outer#0", ("worklist_drain",)),
+]
+# (fixture, sabotage): the only holder is a local of a running function.
+STACK_ONLY = [
+    ("c11_returned", "fate:id#0"),
+    ("c13_local_box", "fate:put#1"),
 ]
 BET = ("c10_bet", "fatebet:keep#0")
 
@@ -116,6 +127,16 @@ def main():
         if not ok:
             failures.append(name + ":" + sabotage)
             (out / (name + ".sabotage.stderr")).write_bytes(r.stderr)
+    for name, sabotage in STACK_ONLY:
+        want = (fixtures / (name + ".node.txt")).read_bytes()
+        r, _ = build(name, sabotage)
+        t = totals(r.stderr)
+        ok = (r.returncode == 0 and r.stdout == want and t
+              and t["exact_at_death"] > 0 and t["stack_only"] > 0)
+        print(f"stack-only {name} {sabotage}: rc={r.returncode} out_eq={r.stdout == want} totals={t} "
+              f"{'OK' if ok else 'FAIL'}")
+        if not ok:
+            failures.append(name + ":" + sabotage)
     name, sabotage = BET
     want = (fixtures / (name + ".node.txt")).read_bytes()
     r, _ = build(name, sabotage)

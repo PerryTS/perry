@@ -116,12 +116,13 @@ pub(super) unsafe fn enumerate_function(function: f64, kind: Enumeration) -> *mu
         return enumerate_own(function, kind);
     }
     let scope = crate::gc::RuntimeHandleScope::new();
+    let mut values = crate::gc::RootedSlice::new();
     let properties: Vec<_> = crate::closure::closure_dynamic_props_snapshot(addr)
         .into_iter()
         .filter(|(name, _)| {
             !matches!(name.as_str(), "length" | "name") && enumerable(name).unwrap_or(true)
         })
-        .map(|(name, value)| (name, scope.root_nanbox_f64(value)))
+        .map(|(name, value)| (name, scope.root_nanbox_f64(value).held(&mut values)))
         .collect();
     let result_h = scope.root_raw_mut_ptr(crate::array::js_array_alloc(properties.len() as u32));
     let key_h = scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));

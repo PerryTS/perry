@@ -1144,14 +1144,14 @@ fn module_loader_build_hook_chain(
 /// Perry's static import model.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_module_dynamic_import_apply_hooks(specifier: f64) -> f64 {
-    let entries = MODULE_LOADER_HOOKS.with(|hooks| {
-        hooks
-            .borrow()
-            .iter()
-            .copied()
-            .filter(|entry| entry.active)
-            .collect::<Vec<_>>()
-    });
+    let active = || {
+        MODULE_LOADER_HOOKS.with(|hooks| {
+            let hooks = hooks.borrow();
+            let active = hooks.iter().copied().filter(|entry| entry.active);
+            active.collect::<Vec<_>>()
+        })
+    };
+    let entries = active();
     if entries.is_empty() {
         return specifier;
     }
@@ -1189,8 +1189,10 @@ pub extern "C" fn js_module_dynamic_import_apply_hooks(specifier: f64) -> f64 {
         "nextLoad",
         crate::fn_info!(module_loader_next_load, 2; with_declared(2), with_length(2)),
     );
+    // Read again: a resolve hook can deregister hooks, which releases their
+    // functions, and those do not load.
     let load_chain = scope.root_nanbox_f64(module_loader_build_hook_chain(
-        &entries,
+        &active(),
         load_terminal,
         false,
     ));

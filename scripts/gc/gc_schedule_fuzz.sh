@@ -246,7 +246,7 @@ for i in "${!FAILED_SEEDS[@]}"; do
   echo "  PERRY_GC_SCHEDULE_ALLOC_KB=$ALLOC_KB $BIN ${TARGET_ARGS[*]:-}"
   echo "  #   log: $OUTDIR/seed-$seed.log"
   echo "  #   for a precise fault site, add:"
-  echo "  #     PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_PROTECT_FROMSPACE_DEPTH=800"
+  echo "  #     PHEAP_VERIFY=1 PHEAP_POISON=1"
   echo
 done
 exit 1

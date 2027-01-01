@@ -162,6 +162,9 @@ struct HookRecord {
     track_promises: bool,
     occupied: bool,
     order: u64,
+    /// The hook object while it is enabled: the program may keep no reference
+    /// to it, and its death would retire the hook. 0: not enabled.
+    object: u64,
 }
 
 thread_local! {
@@ -186,9 +189,17 @@ thread_local! {
 pub struct AsyncHookPayload {
     index: usize,
 }
+/// Its drop retires the hook in this thread's hook registry.
+impl crate::native_payload::Payload for AsyncHookPayload {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Foreign;
+}
 
 pub struct AsyncResourcePayload {
     ids: AsyncResourceIds,
+}
+/// Two ids.
+impl crate::native_payload::Payload for AsyncResourcePayload {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Leaf;
 }
 
 impl Drop for AsyncHookPayload {
@@ -795,6 +806,7 @@ fn register_hook(callbacks: HookCallbacks, track_promises: bool) -> usize {
             track_promises,
             occupied: true,
             order,
+            object: 0,
         };
         if index == hooks.len() {
             hooks.push(record);
@@ -856,6 +868,11 @@ pub extern "C" fn js_async_hook_enable(receiver: i64) -> f64 {
     )) else {
         return receiver.get_nanbox_f64();
     };
+    HOOKS.with(|hooks| {
+        if let Some(record) = hooks.borrow_mut().get_mut(index) {
+            record.object = receiver.get_nanbox_u64();
+        }
+    });
     if HOOK_CALLBACK_DEPTH.with(Cell::get) != 0 {
         PENDING_HOOK_STATES.with(|pending| {
             pending.borrow_mut().insert(index, true);
@@ -872,6 +889,9 @@ fn set_hook_enabled(index: usize, enabled: bool) {
         let Some(record) = hooks.get_mut(index) else {
             return;
         };
+        if !enabled {
+            record.object = 0;
+        }
         if record.enabled == enabled {
             return;
         }
@@ -896,6 +916,7 @@ fn retire_hook(index: usize) {
         record.enabled = false;
         record.callbacks = HookCallbacks::empty();
         record.occupied = false;
+        record.object = 0;
         while hooks.last().is_some_and(|record| !record.occupied) {
             hooks.pop();
         }
@@ -971,7 +992,7 @@ fn with_hook_callbacks(
     // The snapshot is rooted for a host heap: the window holds back only
     // Perry's own collector.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let rooted: Vec<_> = callbacks
+    let rooted: crate::gc::RootedSlice<'_> = callbacks
         .iter()
         .map(|callbacks| callbacks.for_phase(phase))
         .filter(|callback| !callback.is_null())
@@ -979,7 +1000,7 @@ fn with_hook_callbacks(
         .collect();
     crate::gc::HookWindow::run(
         || {
-            for callback in &rooted {
+            for callback in rooted.iter() {
                 callback.with_const_ptr(&mut f);
             }
         },
@@ -1153,9 +1174,7 @@ fn emit_init(async_id: u64, type_name: &str, trigger_async_id: u64, resource: f6
     let scope = crate::gc::RuntimeHandleScope::new();
     // A native context can have no JavaScript resource owner. Retain its
     // newborn cell through the init hook until the caller publishes it.
-    if let Some(state) = resource_state::get(async_id) {
-        scope.root_raw_mut_ptr(state);
-    }
+    let _state = resource_state::get(async_id).map(|state| scope.root_raw_mut_ptr(state));
     let resource_handle = scope.root_nanbox_f64(resource);
     let type_ptr = js_string_from_bytes(type_name.as_ptr(), type_name.len() as u32);
     let type_value_handle = scope.root_nanbox_f64(box_string(type_ptr as *const u8));
@@ -1905,6 +1924,7 @@ pub fn scan_async_hooks_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_
             visitor.visit_raw_const_ptr_slot(&mut hook.callbacks.after);
             visitor.visit_raw_const_ptr_slot(&mut hook.callbacks.destroy);
             visitor.visit_raw_const_ptr_slot(&mut hook.callbacks.promise_resolve);
+            visitor.visit_nanbox_u64_slot(&mut hook.object);
         }
     });
     CURRENT_EXECUTION_ID.with(|current| {

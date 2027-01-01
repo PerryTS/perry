@@ -1,10 +1,11 @@
+// parity-gc: stress
 // `const masks = opts?.masks ?? null` lost its GC root.
 //
 // Reduced from a Three.js world builder (`Accum.add`): an array-valued option
 // is read through `?.` + `??` into a local before a long allocating loop and
 // indexed inside it. Under the moving nursery the compiled program died with a
-// from-space read on the first copying minor — SIGBUS under
-// `PERRY_GC_PROTECT_FROMSPACE=1`, garbage colours or a crash otherwise.
+// from-space read on the first copying minor — SIGBUS with
+// from-space protected, garbage colours or a crash otherwise.
 //
 // WHAT IT CATCHES. Optional chaining lowers `opts?.masks` to an `Any`-typed
 // conditional, and the `??` inference rule answered the RIGHT operand's type

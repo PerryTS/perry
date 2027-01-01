@@ -51,7 +51,7 @@ fn fixture(spooled: bool) -> LlModule {
 fn spooled_functions_preserve_pre_repair_comparisons_and_exact_final_units() {
     for native in [false, true] {
         let _pin = if native {
-            crate::codegen::helpers::NativeRootsPin::native()
+            crate::codegen::helpers::NativeRootsPin::scan()
         } else {
             crate::codegen::helpers::NativeRootsPin::shadow()
         };
@@ -122,7 +122,7 @@ fn spooled_shell_replacement_and_late_linkage_remain_authoritative() {
 
 #[test]
 fn spooled_late_leaf_fixed_point_pruning_and_eh_finish_match() {
-    let _pin = crate::codegen::helpers::NativeRootsPin::native();
+    let _pin = crate::codegen::helpers::NativeRootsPin::scan();
     let mut modules = Vec::new();
     for spool in [false, true] {
         let mut m = LlModule::new("x86_64-pc-windows-msvc");
@@ -186,7 +186,7 @@ fn spooled_late_leaf_fixed_point_pruning_and_eh_finish_match() {
 
 #[test]
 fn spooled_capture_get_rematerialization_preserves_call_effects_and_ir() {
-    let _pin = crate::codegen::helpers::NativeRootsPin::native();
+    let _pin = crate::codegen::helpers::NativeRootsPin::scan();
     let mut modules = Vec::new();
     for spool in [false, true] {
         let mut m = LlModule::new("x86_64-pc-windows-msvc");

@@ -1,3 +1,4 @@
+// parity-gc: stress
 // #7564 rooting half: four of the five runtime `make_iter_result` copies built
 // the `{ value, done }` object with every intermediate in a bare Rust local:
 //
@@ -26,11 +27,8 @@
 // `Iterator.from(...).map(...)` helper chain — while allocating hard enough
 // that a copying minor lands inside the constructor.
 //
-// Run under `PERRY_GC_SCHEDULE_SEED=1 PERRY_GC_SCHEDULE_RATE=1
-// PERRY_GC_PROTECT_FROMSPACE=1`, compiled with
-// `PERRY_GC_MOVING_LOOP_POLLS=1`, and confirm `PERRY_GC_DIAG=1` prints a
-// `[gc-fromspace-protect] mode=... retired_set=#N` line — a run with zero
-// copying minors protects nothing and proves nothing.
+// The `[poison]` line on stderr counts the collections: a run with none of
+// them protects nothing and proves nothing.
 
 const N = 4000;
 

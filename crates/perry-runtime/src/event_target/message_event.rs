@@ -138,7 +138,7 @@ fn default_data(data: f64) -> f64 {
 pub(crate) fn construct(args: &[f64]) -> f64 {
     required(args.len(), "MessageEvent constructor");
     let scope = crate::gc::RuntimeHandleScope::new();
-    let args: Vec<_> = args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
+    let args: crate::gc::RootedSlice<'_> = args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
     let options = args
         .get(1)
         .map_or(undefined_value(), |v| v.get_nanbox_f64());
@@ -161,7 +161,7 @@ pub(crate) fn construct(args: &[f64]) -> f64 {
         flags[index] = crate::value::js_is_truthy(option(options.get_nanbox_f64(), name)) != 0;
     }
     let data = scope.root_nanbox_f64(default_data(option(options.get_nanbox_f64(), b"data")));
-    let mut strings = Vec::new();
+    let mut strings = crate::gc::RootedSlice::new();
     for name in [b"lastEventId".as_slice(), b"origin"] {
         let value = option(options.get_nanbox_f64(), name);
         strings.push(scope.root_string_ptr(if is_undefined(value) {
@@ -275,7 +275,7 @@ extern "C" fn init(_: *const ClosureHeader, this: JsThis, args: f64) -> f64 {
         js_array_length(array()) as usize,
         "MessageEvent.initMessageEvent",
     );
-    let values: Vec<_> = (0..8)
+    let values: crate::gc::RootedSlice<'_> = (0..8)
         .map(|i| scope.root_nanbox_f64(crate::array::js_array_get_f64(array(), i)))
         .collect();
     let options = scope.root_raw_mut_ptr(js_object_alloc(0, 0));

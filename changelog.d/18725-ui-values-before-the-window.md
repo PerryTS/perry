@@ -1,0 +1,1 @@
+The value of a `State`, a key handler and a media player callback are visible to the garbage collector as soon as they are given. Before, those set before the app window was opened could be collected.

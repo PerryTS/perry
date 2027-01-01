@@ -386,11 +386,10 @@ fn shared_environment_descriptors_remain_live_after_moving_collection() {
         let env = scope.root_nanbox_f64(js_process_env());
         let before = env.get_nanbox_f64().to_bits();
         crate::gc::gc_collect_minor();
-        assert_ne!(
-            before,
-            env.get_nanbox_f64().to_bits(),
-            "The tested environment must actually move"
-        );
+        assert!(
+ crate::gc::kept_in_place(before, env.get_nanbox_f64().to_bits()),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
         let shared = WorkerProcessState::capture_shared();
         std::thread::spawn(move || {
             shared.install();

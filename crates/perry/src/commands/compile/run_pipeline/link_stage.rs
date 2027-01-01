@@ -61,7 +61,6 @@ pub(super) struct LinkInputs {
     pub(super) reach_report: Option<super::super::reach_report::Session>,
     pub(super) cteval: Option<super::super::cteval::Session>,
     pub(super) source_need: Option<super::super::source_need::Session>,
-    pub(super) statepoint_report_format: Option<StatepointReportFormat>,
     pub(super) target: Option<String>,
     pub(super) typed_feedback: Option<perry_codegen::typed_feedback_profile::Session>,
     pub(super) use_color: bool,
@@ -140,7 +139,6 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         reach_report,
         cteval,
         source_need,
-        statepoint_report_format,
         target,
         typed_feedback,
         use_color,
@@ -198,7 +196,6 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &explain_lowering,
         format,
         opt_report_format,
-        statepoint_report_format,
         &typed_feedback,
         &ctx,
     )?;

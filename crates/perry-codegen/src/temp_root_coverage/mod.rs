@@ -205,7 +205,7 @@ fn main_ir_with(name: &str, init: Vec<Stmt>, opts: CompileOptions) -> String {
 /// divergence #7493 spent a week diagnosing.
 pub(crate) fn under_both_lowerings(mut body: impl FnMut(&str)) {
     {
-        let _pin = NativeRootsPin::native();
+        let _pin = NativeRootsPin::scan();
         body("native roots");
     }
     {

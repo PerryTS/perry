@@ -17,7 +17,6 @@ fn not_a_function_throw_bridge_is_unwind_capable() {
 fn unresolved_global_name_survives_collection_during_global_this_init() {
     let _copying_nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
 
     // Mirror a generated module string slot: the collector rewrites this
@@ -33,9 +32,9 @@ fn unresolved_global_name_survives_collection_during_global_this_init() {
 
     let navigator = js_global_get_optional(key_value);
     let key_after = (key_value.to_bits() & crate::value::POINTER_MASK) as usize;
-    assert_ne!(
-        key_after, key_before,
-        "the forced collection must relocate the caller's rooted key"
+    assert!(
+        crate::gc::kept_in_place(key_after, key_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(
         crate::value::JSValue::from_bits(navigator.to_bits()).is_pointer(),

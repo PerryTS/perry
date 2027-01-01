@@ -15,6 +15,9 @@ pub(super) fn shrink_sparse_map<V>(map: &mut crate::fast_hash::PtrHashMap<usize,
 /// escape the RefCell borrows; classifiers cache page facts, not bucket addresses.
 /// Pending registrations must be published before sizing their directories.
 pub(crate) fn shrink_page_tables() {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     flush_deferred_old_page_registrations();
     OLD_GEN_PAGE_OBJECTS.with(|m| m.borrow_mut().shrink_directory());
     OLD_GEN_PAGE_PROMOTED_RUNS.with(|m| shrink_sparse_map(&mut m.borrow_mut()));

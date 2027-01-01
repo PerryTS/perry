@@ -115,7 +115,7 @@ pub(crate) unsafe fn serialize_message_with_ports(
         validate_message_buffer(buffer, &transfer[..index])?;
     }
     let scope = gc::RuntimeHandleScope::new();
-    let _roots: Vec<_> = transfer
+    let _roots: crate::gc::RootedSlice<'_> = transfer
         .iter()
         .map(|&addr| scope.root_raw_mut_ptr(addr as *mut u8))
         .collect();
@@ -236,6 +236,7 @@ unsafe fn write_value(
             uncloneable,
             scope: &scope,
             sources: Vec::new(),
+            roots: gc::RootedSlice::new(),
             seen: PtrHashMap::default(),
             resizable: PtrHashMap::default(),
             layouts: PtrHashMap::default(),
@@ -253,6 +254,7 @@ unsafe fn write_value(
                 let caught = thrown.caught();
                 drop(value);
                 drop(writer);
+                drop(root);
                 drop(scope);
                 crate::exception::rethrow_caught(caught);
             }
@@ -296,7 +298,7 @@ enum Pending {
 #[optimize(size)]
 unsafe fn build_pending(pending: &[Pending]) {
     let scope = gc::RuntimeHandleScope::new();
-    let handles: Vec<_> = pending
+    let handles: crate::gc::RootedSlice = pending
         .iter()
         .map(|item| match *item {
             Pending::LazyArray(bits) | Pending::ErrorStack(bits) => scope.root_nanbox_u64(bits),
@@ -334,8 +336,11 @@ const CHANGED_CLASS: &str =
 struct Writer<'a> {
     scope: &'a RuntimeHandleScope,
     sources: Vec<Option<(RuntimeHandle<'a>, usize)>>,
-    layouts: PtrHashMap<(usize, u32), (u32, RuntimeHandle<'a>)>,
-    strings: PtrHashMap<usize, (u32, RuntimeHandle<'a>)>,
+    // The rooted handles: a copy of each `sources` handle, and the layout
+    // key arrays and strings the two maps below name by their index here.
+    roots: gc::RootedSlice<'a>,
+    layouts: PtrHashMap<(usize, u32), (u32, usize)>,
+    strings: PtrHashMap<usize, (u32, usize)>,
     /// [`gc::forwarding_epoch`] the identity maps are keyed under.
     epoch: u64,
     data: CloneMessage,
@@ -383,8 +388,14 @@ impl Writer<'_> {
             self.seen.insert(key, self.next_index);
         }
         if self.mode == CloneMode::Message {
-            self.sources
-                .push(key.map(|key| (self.scope.root_raw_mut_ptr((key & !1) as *mut u8), key & 1)));
+            self.sources.push(key.map(|key| {
+                (
+                    self.scope
+                        .root_raw_mut_ptr((key & !1) as *mut u8)
+                        .held(&mut self.roots),
+                    key & 1,
+                )
+            }));
         }
         self.next_index += 1;
         Ok(())
@@ -425,11 +436,12 @@ impl Writer<'_> {
                 );
             }
         }
+        let roots = &self.roots;
         self.layouts = std::mem::take(&mut self.layouts)
             .into_iter()
             .map(|((_, count), (index, root))| {
-                let addr =
-                    root.with_const_ptr::<u8, _>(|p| crate::value::resolve_forwarding(p as usize));
+                let addr = roots[root]
+                    .with_const_ptr::<u8, _>(|p| crate::value::resolve_forwarding(p as usize));
                 ((addr, count), (index, root))
             })
             .collect();
@@ -437,7 +449,7 @@ impl Writer<'_> {
             .into_values()
             .map(|(index, handle)| {
                 (
-                    handle.with_const_ptr::<u8, _>(|p| p as usize),
+                    roots[handle].with_const_ptr::<u8, _>(|p| p as usize),
                     (index, handle),
                 )
             })
@@ -512,8 +524,9 @@ impl Writer<'_> {
                 } else {
                     let index = self.data.strings.len() as u32;
                     self.data.strings.push(string_bytes(ptr));
-                    self.strings
-                        .insert(addr, (index, self.scope.root_raw_const_ptr(ptr)));
+                    let root = self.roots.len();
+                    self.roots.push(self.scope.root_raw_const_ptr(ptr));
+                    self.strings.insert(addr, (index, root));
                     index
                 };
                 return SerializedValue::StringRef(index);
@@ -1243,8 +1256,9 @@ impl Writer<'_> {
                     positions,
                 });
                 let key = (keys.arr() as usize, keys.count());
-                self.layouts
-                    .insert(key, (shape, self.scope.root_raw_mut_ptr(keys.arr())));
+                let root = self.roots.len();
+                self.roots.push(self.scope.root_raw_mut_ptr(keys.arr()));
+                self.layouts.insert(key, (shape, root));
                 shape
             };
             let count = self.data.shapes[shape as usize].keys.len();

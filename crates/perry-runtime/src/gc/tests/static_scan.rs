@@ -122,9 +122,9 @@ fn collect_over_a_family_object(cycle: Cycle, sabotaged: bool) -> Result<(u32, b
         let intact = children.iter().enumerate().all(|(i, (old, bytes))| {
             let word = unsafe { *fields_after.add(i) };
             let now = (word & POINTER_MASK) as usize;
-            // A minor evacuates the child; a full mark leaves it where it is.
+            // No collection moves a child; it must be the same cell, reached.
             // Either way the word must name a live string with the same bytes.
-            (matches!(cycle, Cycle::FullMark) || now != *old) && string_bytes(now) == *bytes
+            now == *old && collection_reached(now) && string_bytes(now) == *bytes
         });
         (hits, intact)
     })
@@ -147,7 +147,7 @@ fn a_minor_scans_a_family_object_through_its_static_plan_and_moves_every_child()
     );
     assert!(
         intact,
-        "every field's young child must be evacuated and rewritten"
+        "every field's young child must be reached through the plan"
     );
 }
 

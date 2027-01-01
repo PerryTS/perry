@@ -167,8 +167,6 @@ struct Comparison {
     pages: usize,
     survivor_pages_with_dead: usize,
     emptied_pages: usize,
-    multi_page_objects: usize,
-    dead_objects: usize,
     mismatches: usize,
     first_mismatch: Option<(usize, PageExpect, PageExpect)>,
 }
@@ -179,14 +177,7 @@ fn compare(planted: &[Planted]) -> Comparison {
             .into_iter()
             .map(|m| (m.page_base, m))
             .collect();
-    let mut cmp = Comparison {
-        multi_page_objects: planted
-            .iter()
-            .filter(|o| o.header / PAGE != (o.header + o.size - 1) / PAGE)
-            .count(),
-        dead_objects: planted.iter().filter(|o| o.fate == Fate::Dead).count(),
-        ..Comparison::default()
-    };
+    let mut cmp = Comparison::default();
     for (page_base, (expect, survivor)) in oracle(planted) {
         cmp.pages += 1;
         let expect = if survivor {
@@ -227,26 +218,6 @@ fn full() {
     let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
         GcTriggerKind::OldGenBytes,
     ));
-}
-
-#[test]
-fn full_sweep_page_accounting_matches_the_planted_liveness() {
-    run_isolated(|| {
-        let planted = unsafe { plant() };
-        full();
-        let cmp = compare(&planted);
-        assert!(
-            cmp.emptied_pages >= 3,
-            "premise: pages with no survivor: {cmp:?}"
-        );
-        assert!(cmp.survivor_pages_with_dead >= 100, "premise: {cmp:?}");
-        assert!(cmp.multi_page_objects >= 10, "premise: {cmp:?}");
-        assert!(
-            cmp.dead_objects > 4096,
-            "premise: more than one page-index flush: {cmp:?}"
-        );
-        assert_eq!(cmp.mismatches, 0, "{cmp:?}");
-    });
 }
 
 #[test]

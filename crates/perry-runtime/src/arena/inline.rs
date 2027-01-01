@@ -29,8 +29,9 @@ const _: () = assert!(
 
 /// Generic ThreadHeap entry: resolve this thread's cursor, proving and
 /// initializing it when necessary. Runtime callers can use it before gc_init.
-/// Compiled ELF executable entries take the same storage's native TLS address
-/// after gc_init; other output kinds and targets retain this generic entry.
+/// Compiled code asks only for a cell without a size class: an ELF executable
+/// through the same storage's native TLS address after gc_init, every other
+/// image here. Its other births bump `pheap::js_pheap_states`.
 /// The address is stable for the lifetime of the thread, across refills and GC.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_inline_arena_state() -> *mut InlineArenaState {
@@ -85,6 +86,12 @@ crate::cteval!(pure);
 /// Returns the raw pointer (the codegen writes the GcHeader at this
 /// address and the ObjectHeader at +8 — same layout the inline path
 /// produces).
+///
+/// This symbol is compiled code's alone: a runtime function that needs the
+/// same allocation enters [`slow_alloc_shared`] or the allocators below it.
+/// That is what lets its first statement run the foreign native releases a
+/// scan target owes (`gc::compiled_allocation_point`): the caller is compiled
+/// code, which holds no runtime state.
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")))]
 #[unsafe(no_mangle)]
 pub extern "C" fn js_inline_arena_slow_alloc(
@@ -92,14 +99,18 @@ pub extern "C" fn js_inline_arena_slow_alloc(
     size: usize,
     align: usize,
 ) -> *mut u8 {
-    js_inline_arena_slow_alloc_body(state, size, align)
+    crate::gc::compiled_allocation_point();
+    let _ = align;
+    slow_alloc_body(state, size, crate::gc::gc_check_trigger)
 }
 
 crate::cteval!(pure);
-/// x86-64 Linux: an allocation slow path JS calls directly, entered through a
-/// shim that hands its caller's frame to the collections it can run
-/// (`gc::roots::walk_origin`). Allocation runs no JS, which is what lets it
-/// offer.
+/// x86-64 Linux: an allocation slow path JS calls directly. The birth from the open page
+/// ([`slow_alloc_open_page`]) cannot collect and answers first. Otherwise the entry records
+/// its caller's stack pointer and callee-saved registers as a `ScanOrigin` before any frame
+/// of the runtime's exists, for the collection the birth may run
+/// (`pheap::scan::from_compiled`), and hands on its return address
+/// (`gc::roots::walk_origin`). Allocation runs no JS, which is what lets it offer.
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
@@ -108,78 +119,123 @@ pub extern "C" fn js_inline_arena_slow_alloc(
     size: usize,
     align: usize,
 ) -> *mut u8 {
-    crate::gc::offering_entry_asm!(3, js_inline_arena_slow_alloc_from)
+    core::arch::naked_asm!(
+        // Naked functions get no CFI region from rustc. The registers pushed below keep
+        // their values, so their rules stay as they are.
+        ".cfi_startproc",
+        "push rdi",
+        ".cfi_adjust_cfa_offset 8",
+        "push rsi",
+        ".cfi_adjust_cfa_offset 8",
+        "sub rsp, 8",
+        ".cfi_adjust_cfa_offset 8",
+        "call {open}",
+        "add rsp, 8",
+        ".cfi_adjust_cfa_offset -8",
+        "pop rsi",
+        ".cfi_adjust_cfa_offset -8",
+        "pop rdi",
+        ".cfi_adjust_cfa_offset -8",
+        "test rax, rax",
+        "je 2f",
+        "ret",
+        "2:",
+        // `ScanOrigin`: rsp, then rbx, rbp, r12..r15.
+        "push r15",
+        ".cfi_adjust_cfa_offset 8",
+        "push r14",
+        ".cfi_adjust_cfa_offset 8",
+        "push r13",
+        ".cfi_adjust_cfa_offset 8",
+        "push r12",
+        ".cfi_adjust_cfa_offset 8",
+        "push rbp",
+        ".cfi_adjust_cfa_offset 8",
+        "push rbx",
+        ".cfi_adjust_cfa_offset 8",
+        "lea rax, [rsp + 56]",
+        "push rax",
+        ".cfi_adjust_cfa_offset 8",
+        "mov rdx, rsp",
+        "mov rcx, qword ptr [rsp + 56]",
+        "call {birth}",
+        "add rsp, 56",
+        ".cfi_adjust_cfa_offset -56",
+        "ret",
+        ".cfi_endproc",
+        open = sym slow_alloc_open_page,
+        birth = sym slow_alloc_of_compiled,
+    )
+}
+
+/// A birth from the open page of `state`, or null. It cannot collect: it needs no origin.
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+extern "C" fn slow_alloc_open_page(state: *mut InlineArenaState, size: usize) -> *mut u8 {
+    let Some(id) = crate::pheap::state_index(state as *const u8) else {
+        return std::ptr::null_mut();
+    };
+    if !crate::pheap::next_run_of_page(id) {
+        return std::ptr::null_mut();
+    }
+    let raw = crate::pheap::alloc_small(id as u8, false);
+    super::alloc_sample::inline_birth(raw, size);
+    crate::snap_census::birth(raw, (size + 7) & !7);
+    raw
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
-extern "C" fn js_inline_arena_slow_alloc_from(
+extern "C" fn slow_alloc_of_compiled(
     state: *mut InlineArenaState,
     size: usize,
-    align: usize,
+    origin: &crate::pheap::scan::ScanOrigin,
     pc: usize,
-    sp: usize,
-    fp: usize,
 ) -> *mut u8 {
-    let origin = crate::gc::WalkOrigin { pc, sp, fp };
-    let _origin = crate::gc::EntryWalkOrigin::enter(&origin);
-    js_inline_arena_slow_alloc_body(state, size, align)
+    // regs[1] is rbp.
+    let (sp, fp) = (origin.rsp, origin.regs[1] as usize);
+    let walk = crate::gc::WalkOrigin { pc, sp, fp };
+    let _walk = crate::gc::EntryWalkOrigin::enter(&walk);
+    crate::gc::compiled_allocation_point();
+    slow_alloc_body(state, size, || crate::gc::gc_check_trigger_of(origin))
 }
 
-fn js_inline_arena_slow_alloc_body(
-    state: *mut InlineArenaState,
-    size: usize,
-    align: usize,
-) -> *mut u8 {
-    #[cfg(feature = "external-gc")]
-    assert!(
-        !crate::gc::host_active(),
-        "standalone arena operation under external GC"
-    );
-    // The nursery arena through the hot cache (`hot_arena`), not
-    // `ARENA.with`: std's `LocalKey::with` reads the arena through the key's
-    // accessor *pointer*, and wherever rustc leaves that instantiation out of
-    // line (prod's 16 codegen units do) the GC call-effects analyzer sees an
-    // indirect call that may reach JS — this AllocOnly entry and every
-    // generated allocation site would pay statepoints for it.
-    let arena_ptr = super::block::hot_arena();
-    unsafe {
-        // Sync inline-state offset back to underlying block (so
-        // arena_walk_objects and the slow-path GC trigger see the
-        // post-burst offset). Borrows stay short-lived: the GC inside
-        // `arena_cell_alloc` mutates this same arena (#7022).
-        let offset = (*state).offset;
-        let quantum_trip = {
-            let arena = &mut *arena_ptr;
-            let current = arena.current;
-            arena.note_allocation(offset.saturating_sub(arena.blocks[current].offset), false);
-            super::alloc_sample::note_inline_sync(arena.blocks[current].offset, offset);
-            arena.blocks[current].offset = offset;
-            super::allocators::quantum_tripped(
-                offset,
-                size,
-                super::alloc_sample::quantum_trip_limit((*state).data as usize, (*state).size),
-                arena.blocks[current].bump_end,
-            )
-        };
-        if quantum_trip {
-            super::alloc_sample::quantum_trip_taken();
-            crate::gc::gc_assist_quantum_trip();
+/// `trigger` asks for the collection that is due before new memory is taken.
+#[inline(always)]
+fn slow_alloc_body(state: *mut InlineArenaState, size: usize, trigger: impl FnOnce()) -> *mut u8 {
+    // Generated code passes the state it bumps: a class state of the page
+    // heap, or the shared state (sizes without a class).
+    let raw = if let Some(id) = crate::pheap::state_index(state as *const u8) {
+        debug_assert_eq!(id, crate::pheap::state_of((size + 7) & !7, false));
+        super::allocators::small_collecting_with(id as u8, false, || {
+            crate::pheap::trigger_asked();
+            trigger();
+        })
+    } else {
+        trigger();
+        super::allocators::paged_raw(size)
+    };
+    super::alloc_sample::inline_birth(raw, size);
+    crate::snap_census::birth(raw, (size + 7) & !7);
+    raw
+}
+
+crate::cteval!(pure);
+/// The refill entry of generated code: `state` is a class state of the page
+/// heap, and the emitted arm tries again after this call. A new page is opened
+/// only while the trigger's published "nothing is due" holds; otherwise the
+/// state stays closed and the runtime birth asks the trigger
+/// (`allocators::small_collecting`).
+#[unsafe(no_mangle)]
+pub extern "C" fn js_pheap_refill(state: *mut InlineArenaState) {
+    // The startup census logs each birth with its size, which this entry does
+    // not know: the state stays closed and the runtime birth logs it.
+    if crate::snap_census::logs_births() {
+        return;
+    }
+    if let Some(id) = crate::pheap::state_index(state as *const u8) {
+        if !crate::pheap::next_run_of_page(id) && crate::gc::birth_trigger_quiet() {
+            crate::pheap::refill_quiet(id);
         }
-        // Allocate via existing path (may push a new block + run GC).
-        let ptr = crate::arena::arena_cell_alloc(arena_ptr, size, align);
-        #[cfg(perry_gc_instruments)]
-        super::alloc_sample::inline_slow_alloc(ptr, size);
-        // Resync inline state to the (possibly new) current block.
-        let (data, block_offset, bump_end) = {
-            let arena = &*arena_ptr;
-            let block = &arena.blocks[arena.current];
-            (block.data, block.offset, block.bump_end)
-        };
-        let state_ref = &mut *state;
-        state_ref.data = data;
-        state_ref.offset = block_offset;
-        state_ref.size = super::inline::allocation_limit(data, block_offset, bump_end);
-        ptr
+        super::alloc_sample::inline_run(unsafe { &*state.cast::<crate::pheap::ClassState>() });
     }
 }
 
@@ -253,7 +309,9 @@ pub fn arena_start_fresh_general_block() {
 /// extent and the existing coloring/seeding path.
 #[inline(always)]
 pub(crate) fn allocation_limit(data: *mut u8, offset: usize, bump_end: usize) -> usize {
-    if crate::snap_census::inline_bump_closed() {
+    // The shared inline state never bumps (limit 0 for ever);
+    // generated code bumps the page heap's class states instead.
+    if crate::pheap::ALL_CELLS_PAGED {
         return 0;
     }
     // GCCONC slice 3: while a cycle marks, the first time the inline bump
@@ -287,6 +345,7 @@ pub(crate) fn allocation_limit(data: *mut u8, offset: usize, bump_end: usize) ->
 /// mark bit: compiled code writes its header image without a birth colour, so
 /// the cell was a birth the mark neither traced nor counted live.
 #[inline]
+#[cfg(test)]
 pub(crate) fn note_cycle_entry(data: *mut u8, offset: usize) {
     if crate::gc::gc_birth_extra_flags() != 0 && !data.is_null() {
         unsafe { super::MarkBits::of(data as usize).note_tams(data as usize + offset) };

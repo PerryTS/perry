@@ -1226,14 +1226,14 @@ pub(crate) fn names_array<N: AsRef<[u8]>>(names: &[N]) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let out = scope.root_raw_mut_ptr(crate::array::js_array_alloc(names.len() as u32));
     for name in names {
-        push_name(out, name.as_ref());
+        push_name(&out, name.as_ref());
     }
-    names_value(out)
+    names_value(&out)
 }
 
 /// Append the string `name` to the rooted array `out`: the string is one more
 /// allocation, and it can move the array.
-pub(crate) fn push_name(out: crate::gc::RuntimeHandle<'_>, name: &[u8]) {
+pub(crate) fn push_name(out: &crate::gc::RuntimeHandle<'_>, name: &[u8]) {
     let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
     let grown = out.with_mut_ptr::<ArrayHeader, _>(|out| {
         crate::array::js_array_push(out, JSValue::string_ptr(key))
@@ -1241,7 +1241,7 @@ pub(crate) fn push_name(out: crate::gc::RuntimeHandle<'_>, name: &[u8]) {
     out.set_raw_mut_ptr(grown);
 }
 
-pub(crate) fn names_value(out: crate::gc::RuntimeHandle<'_>) -> f64 {
+pub(crate) fn names_value(out: &crate::gc::RuntimeHandle<'_>) -> f64 {
     out.with_mut_ptr::<ArrayHeader, _>(|out| crate::value::js_nanbox_pointer(out as i64))
 }
 
@@ -1454,7 +1454,7 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
                             continue;
                         }
                     }
-                    push_name(out, s.as_bytes());
+                    push_name(&out, s.as_bytes());
                 }
                 let mut named: Vec<String> = Vec::new();
                 if is_array {
@@ -1479,13 +1479,13 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
                     super::canonical_array_index(a).cmp(&super::canonical_array_index(b))
                 });
                 for name in &far {
-                    push_name(out, name.as_bytes());
+                    push_name(&out, name.as_bytes());
                 }
-                push_name(out, b"length");
+                push_name(&out, b"length");
                 for name in &named {
-                    push_name(out, name.as_bytes());
+                    push_name(&out, name.as_bytes());
                 }
-                return names_value(out);
+                return names_value(&out);
             }
         }
 

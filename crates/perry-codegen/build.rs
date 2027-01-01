@@ -4,8 +4,13 @@ fn main() {
     println!("cargo:rerun-if-env-changed=LLVM_SYS_231_PREFIX");
     println!("cargo:rerun-if-changed=src/wasm32/target_options.cpp");
     println!("cargo:rerun-if-changed=src/inprocess/unique_sections.cpp");
-    println!("cargo:rerun-if-changed=src/inprocess/direct_gc_map.cpp");
+    println!("cargo:rerun-if-changed=src/inprocess/inline_frames.cpp");
     println!("cargo:rerun-if-changed=src/inprocess/cpu_features.cpp");
+    println!("cargo:rerun-if-changed=src/inprocess/loop_reduce.cpp");
+    println!("cargo:rerun-if-changed=src/inprocess/dead_words.cpp");
+    println!("cargo:rerun-if-changed=src/inprocess/owner_check.cpp");
+    println!("cargo:rerun-if-changed=src/inprocess/owner_marks.cpp");
+    println!("cargo:rerun-if-changed=src/inprocess/dead_words.h");
     let llvm_config = linked_llvm();
     let prefix_var = "LLVM_SYS_231_PREFIX";
     let wasi = std::env::var_os("CARGO_FEATURE_TARGET_WASI").is_some();
@@ -45,8 +50,12 @@ fn main() {
             build.file("src/inprocess/unique_sections.cpp");
             // LLVM's C++ API: a Windows host links LLVM-C.dll, which has none.
             if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-                build.file("src/inprocess/direct_gc_map.cpp");
+                build.file("src/inprocess/inline_frames.cpp");
                 build.file("src/inprocess/cpu_features.cpp");
+                build.file("src/inprocess/loop_reduce.cpp");
+                build.file("src/inprocess/dead_words.cpp");
+                build.file("src/inprocess/owner_check.cpp");
+                build.file("src/inprocess/owner_marks.cpp");
             }
         }
         build.compile("perry_llvm_target_options");

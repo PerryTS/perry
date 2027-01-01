@@ -67,13 +67,6 @@ impl StickyRememberedSet {
         }
     }
 
-    /// Forget the owners that are young now.
-    pub(super) fn drop_young_owners(&mut self) {
-        self.external_pages.retain(|&(header, _)| {
-            !crate::arena::pointer_in_nursery(header + super::GC_HEADER_SIZE)
-        });
-    }
-
     /// [`Self::restore`], reporting how many entries were NOT already in the
     /// remembered set — the owner entries this restore genuinely added (#9754).
     pub(super) fn restore_counted(&self) -> usize {
@@ -113,34 +106,5 @@ impl StickyRememberedSet {
             return true;
         }
         crate::arena::remembered_slot_record(slot)
-    }
-
-    /// Test/debug check of the copying minor's post-drain pass. `self` is the
-    /// probe walk over every moved object: an owner entry must already be in
-    /// `drained` (what the drain remembered) or `walked` (the pass's own
-    /// weak-storage walk), and an eligible old slot naming a young child must
-    /// already have its bit (a missing bit shows up here as an extra entry).
-    #[cfg(any(test, debug_assertions))]
-    pub(super) fn assert_covered_by(&self, drained: &Self, walked: &Self) {
-        let covered: std::collections::HashSet<&(usize, usize)> = drained
-            .external_pages
-            .iter()
-            .chain(walked.external_pages.iter())
-            .collect();
-        let missing_external = self
-            .external_pages
-            .iter()
-            .filter(|entry| !covered.contains(entry))
-            .count();
-        assert!(
-            missing_external == 0,
-            "copying minor: the drain left {missing_external} slot bit(s) or external page(s) \
-             of promoted parents unremembered that the full post-drain walk would remember"
-        );
-    }
-
-    pub(super) fn extend(&mut self, other: StickyRememberedSet) {
-        self.old_slots += other.old_slots;
-        self.external_pages.extend(other.external_pages);
     }
 }

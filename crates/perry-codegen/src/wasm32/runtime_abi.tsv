@@ -1756,6 +1756,7 @@ js_gc_memory_pressure	i32u	i32u
 js_gc_module_collect	f64	
 js_gc_module_idle_hint	f64	
 js_gc_module_minor	f64	
+js_gc_native_entry	void	
 js_gc_note_slot_layout	void	i64,i32u,i64
 js_gc_note_slot_layout_aware	void	i64,i32u,i64,i64
 js_gc_pause_stats	void	ptr,ptr,ptr,ptr
@@ -1772,6 +1773,7 @@ js_gc_temp_root_push	i32u	i64
 js_gc_temp_root_set	void	i32u,i64
 js_gc_temp_root_truncate	void	i32u
 js_gc_write_barriers_emitted	void	i32u
+js_gc_write_barriers_omitted	void	
 js_ge	i64	i64,i64
 js_generator_attach_closure_prototype	f64	f64,ptr
 js_generator_attach_prototype	f64	f64,i32s
@@ -3213,6 +3215,8 @@ js_perry_tui_use_state_slot	f64	f64
 js_perry_tui_use_state_tuple	i64	f64
 js_perry_tui_use_stdout	i64	
 js_perry_tui_wait_until_exit	f64	
+js_pheap_refill	void	ptr
+js_pheap_states	ptr	
 js_pod_scalar_write_compatible	i32s	f64,i32s
 js_pointer_event_new	f64	f64,f64,i32u,i32u
 js_private_brand_add	f64	f64,i32u
@@ -5267,13 +5271,18 @@ perry_enqueue_host_microtask_v1	bool	usize,ptr,ptr
 perry_family_run_admits	i32s	ptr,i64,i64,i32u,i32u,i32u
 perry_family_slot_verify	void	i64,i64,i32u
 perry_ffi_callback_dispatch	i64	usize,ptr,ptr
+perry_ffi_gc_cycle_starts	bool	
+perry_ffi_gc_free_handle_ids	bool	i32u
+perry_ffi_gc_handle_birth_point	void	
+perry_ffi_gc_handle_born	void	
+perry_ffi_gc_judged_edges_of	void	i64
 perry_ffi_gc_register_fetch_trace	void	ptr,ptr,ptr
 perry_ffi_gc_register_mutable_root_scanner	void	ptr
 perry_ffi_gc_register_mutable_root_scanner_named	void	ptr,usize,usize,ptr
 perry_ffi_gc_register_pool_handle_liveness	void	ptr
 perry_ffi_gc_register_pool_handle_trace	void	ptr,ptr
 perry_ffi_gc_register_root_scanner	void	ptr
-perry_ffi_gc_request_handle_collection	void	
+perry_ffi_gc_request_handle_collection	void	usize,usize
 perry_ffi_gc_root_visitor_is_full_mark	bool	ptr
 perry_ffi_gc_thread_is_mutator	bool	
 perry_ffi_native_async_attach_handle	i32s	ptr,i64,i32u

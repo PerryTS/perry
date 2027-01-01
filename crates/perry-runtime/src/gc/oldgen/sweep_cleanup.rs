@@ -19,14 +19,16 @@ impl ArenaSweepCleanupState {
         reclaim_dead_old_blocks: bool,
         targeted_old_blocks: Option<&crate::fast_hash::PtrHashSet<usize>>,
     ) -> Self {
-        let survivor = reclaim_dead_old_blocks.then(|| {
+        let survivor = (crate::arena::BLOCKS && reclaim_dead_old_blocks).then(|| {
             crate::arena::SurvivorArenaReclaimDeadBlocksState::new(
                 block_has_live,
                 block_snapshots,
                 bases,
             )
         });
-        let old = if reclaim_dead_old_blocks {
+        let old = if !crate::arena::BLOCKS {
+            None
+        } else if reclaim_dead_old_blocks {
             Some(crate::arena::OldArenaReclaimDeadBlocksState::new_full(
                 block_has_live,
                 block_snapshots,
@@ -52,6 +54,9 @@ impl ArenaSweepCleanupState {
     }
 
     pub(super) fn step(&mut self, budget: usize) -> bool {
+        if !crate::arena::BLOCKS {
+            return true;
+        }
         match self.subphase {
             ArenaSweepCleanupSubphase::General => {
                 if self.general.step(budget) {

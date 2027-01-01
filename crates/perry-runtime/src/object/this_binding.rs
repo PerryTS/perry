@@ -338,7 +338,7 @@ pub(crate) fn new_target_restore_after_throw(bits: u64) {
 /// An explicit Reflect.construct target must win, even if its class differs.
 /// A throw is covered by the bridge's landing-pad restore.
 pub(crate) struct SuperNewTargetScope<'scope> {
-    previous: crate::gc::RuntimeHandle<'scope>,
+    previous: crate::gc::NewTargetSave<'scope>,
 }
 
 impl<'scope> SuperNewTargetScope<'scope> {

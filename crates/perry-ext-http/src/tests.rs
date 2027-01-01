@@ -8,7 +8,6 @@ pub(crate) static GC_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 struct GcTestGuard {
     _roots: perry_runtime::gc::RuntimeHandleScope,
-    previous_force_evacuation: i32,
     _lock: MutexGuard<'static, ()>,
 }
 
@@ -17,15 +16,11 @@ impl GcTestGuard {
         let lock = GC_TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        // Rewriting is observable only when the collector moves the root.
-        // Keep that test policy thread-local so unrelated test threads do not
-        // observe a process-wide environment mutation.
-        let previous_force_evacuation = perry_runtime::gc::js_gc_force_evacuation_test_override(1);
+        perry_runtime::gc::testing::poison();
         perry_runtime::gc::js_gc_write_barriers_emitted(1);
         let roots = perry_runtime::gc::RuntimeHandleScope::new();
         Self {
             _roots: roots,
-            previous_force_evacuation,
             _lock: lock,
         }
     }
@@ -34,7 +29,6 @@ impl GcTestGuard {
 impl Drop for GcTestGuard {
     fn drop(&mut self) {
         perry_runtime::gc::js_gc_write_barriers_emitted(0);
-        perry_runtime::gc::js_gc_force_evacuation_test_override(self.previous_force_evacuation);
     }
 }
 
@@ -42,9 +36,8 @@ fn young_gc_root() -> i64 {
     perry_runtime::arena::arena_alloc_gc(32, 8, perry_runtime::gc::GC_TYPE_STRING) as i64
 }
 
-fn assert_rewritten(before: i64, after: i64) {
-    assert_ne!(after, before);
-    assert!(perry_runtime::arena::pointer_in_nursery(after as usize));
+fn assert_kept(before: i64, after: i64) {
+    assert!(perry_runtime::gc::testing::kept(after, before));
 }
 
 #[test]
@@ -137,28 +130,28 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
         http_version: (1, 1),
     });
 
-    let _ = perry_runtime::gc::gc_collect_minor();
+    let _ = perry_runtime::gc::testing::rooted_only(perry_runtime::gc::gc_collect_minor);
 
     {
         let req = get_handle::<ClientRequestHandle>(request_handle)
             .expect("request handle should remain live");
-        assert_rewritten(response_callback, req.listeners["response"][0].callback);
-        assert_rewritten(request_socket, req.socket_handle);
-        assert_rewritten(pool_agent, (req.pool_agent_bits & PTR_MASK) as i64);
-        assert_rewritten(
+        assert_kept(response_callback, req.listeners["response"][0].callback);
+        assert_kept(request_socket, req.socket_handle);
+        assert_kept(pool_agent, (req.pool_agent_bits & PTR_MASK) as i64);
+        assert_kept(
             response_raw_wrapper,
             req.listeners["response"][0].raw_wrapper,
         );
-        assert_rewritten(request_listener, req.listeners["error"][0].callback);
-        assert_rewritten(request_once_callback, req.listeners["timeout"][0].callback);
-        assert_rewritten(
+        assert_kept(request_listener, req.listeners["error"][0].callback);
+        assert_kept(request_once_callback, req.listeners["timeout"][0].callback);
+        assert_kept(
             request_once_wrapper,
             req.listeners["timeout"][0].raw_wrapper,
         );
         let msg = get_handle::<IncomingMessageHandle>(incoming_handle)
             .expect("incoming message handle should remain live");
-        assert_rewritten(incoming_listener, msg.listeners["data"][0]);
-        assert_rewritten(incoming_socket, msg.socket_handle);
+        assert_kept(incoming_listener, msg.listeners["data"][0]);
+        assert_kept(incoming_socket, msg.socket_handle);
         assert_eq!(msg.request_handle, request_handle);
         assert_eq!(
             js_http_incoming_message_req(incoming_handle).to_bits(),
@@ -168,13 +161,13 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
     }
     let agent = get_handle::<agent::AgentHandle>(agent_handle).unwrap();
     for (before, list) in [active_socket, free_socket, queue].iter().zip(agent.lists) {
-        assert_rewritten(*before, (list.unwrap().to_bits() & PTR_MASK) as i64);
+        assert_kept(*before, (list.unwrap().to_bits() & PTR_MASK) as i64);
     }
     for list in &agent.unread {
         let socket = list[0].1[0].to_bits() & PTR_MASK;
-        assert_rewritten(unread_socket, socket as i64);
+        assert_kept(unread_socket, socket as i64);
     }
-    assert_rewritten(
+    assert_kept(
         agent_options,
         (agent.options.unwrap().to_bits() & PTR_MASK) as i64,
     );
@@ -185,7 +178,7 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
         .unwrap();
     let event = queue.remove(index);
     if let PendingHttpEvent::Upgrade { socket_handle, .. } = event.1 {
-        assert_rewritten(upgrade_socket, socket_handle);
+        assert_kept(upgrade_socket, socket_handle);
     }
     drop(queue);
     drop_handle(request_handle);
