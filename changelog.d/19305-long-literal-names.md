@@ -1,0 +1,1 @@
+A property whose name is longer than 64 bytes and is spelled in the program (`{ "a long name…": 1 }`, a class member, an export, an entry of `require.cache`) is found again when the name is made at run time: `obj[name]`, `in` and `Object.hasOwn` answered as if the property did not exist. The reverse, a name stored at run time and read by its literal, works too.

@@ -1,5 +1,25 @@
 use super::*;
 
+/// The walks find a listed atom by its address, and a text made at run time
+/// by the atom table: an atom in a list that the table does not name is a
+/// property that `obj[text]` answers `undefined` for. Every way of adding a
+/// key ends in a list, so this holds for all of them.
+#[cfg(any(test, debug_assertions))]
+pub(super) unsafe fn assert_atom_is_tabled(bits: u64, hash: u64) {
+    if !crate::value::is_heap_string_bits(bits) {
+        return;
+    }
+    let atom = (bits & POINTER_MASK) as *const crate::StringHeader;
+    let text =
+        std::slice::from_raw_parts(crate::string::string_data(atom), (*atom).byte_len as usize);
+    let tabled = crate::string::atom_lookup(text, hash);
+    assert!(
+        tabled == Some(atom),
+        "a key list holds an atom of {:?} that the atom table does not name ({tabled:?})",
+        String::from_utf8_lossy(text)
+    );
+}
+
 pub(super) unsafe fn derive_word(rec: &ShapeRecord) -> u64 {
     let count = rec.logical_key_count;
     if !positional_layout(rec) {
@@ -38,6 +58,8 @@ pub(super) unsafe fn derive_word(rec: &ShapeRecord) -> u64 {
             continue;
         }
         if let Some(h) = key_word_hash(bits) {
+            #[cfg(any(test, debug_assertions))]
+            assert_atom_is_tabled(bits, h);
             canon.push((bits, Some(h), false));
             continue;
         }

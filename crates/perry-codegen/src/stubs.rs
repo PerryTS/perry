@@ -1988,7 +1988,8 @@ pub fn key_record_spelling(symbol: &str) -> Option<(bool, Vec<u8>)> {
         ("1_", hex) => (true, hex),
         _ => return None,
     };
-    if hex.is_empty() || hex.len() % 2 != 0 || hex.len() > 128 {
+    if hex.is_empty() || hex.len() % 2 != 0 || hex.len() > 2 * crate::codegen::KEY_SPELLED_MAX_BYTES
+    {
         return None;
     }
     let bytes = (0..hex.len())
@@ -1996,6 +1997,22 @@ pub fn key_record_spelling(symbol: &str) -> Option<(bool, Vec<u8>)> {
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
         .collect::<Option<Vec<u8>>>()?;
     Some((wtf8, bytes))
+}
+
+/// The image string and the hash that the key record of a text of more than
+/// 64 bytes gives: `perry_key_h<hash>_<name of the image string>`. `None` for
+/// any other name.
+pub fn long_key_record(symbol: &str) -> Option<(String, u64)> {
+    let rest = symbol
+        .strip_prefix('_')
+        .unwrap_or(symbol)
+        .strip_prefix("perry_key_h")?;
+    let (hash, text) = rest.split_once('_')?;
+    if hash.len() != 16 || text.is_empty() {
+        return None;
+    }
+    let hash = u64::from_str_radix(hash, 16).ok()?;
+    Some((format!("perry_image_literal_{text}"), hash))
 }
 
 /// SEEDLINK S1: what the runtime archive a program links says about its atom
@@ -2091,7 +2108,8 @@ fn colour_image_global(
 /// R-SEED-IMAGE P2: `@perry_program_atom_image`, the program's key atoms as
 /// the agent's atom table takes them at birth (`perry_abi::PerryAtomImageV5`;
 /// perry-runtime `string/intern_birth.rs` `seed_from_image`). `keys` is every
-/// key record the program's objects define. A one-byte spelling has no entry
+/// key record of at most 64 bytes the program's objects define, `long_keys`
+/// every longer one's ([`long_key_record`]). A one-byte spelling has no entry
 /// (the runtime's one-character string is its atom) but counts as covered.
 /// Entries name the image strings the records name, under the hash the
 /// image stores after the bytes (FNV-1a).
@@ -2105,7 +2123,7 @@ fn colour_image_global(
 /// `perry_abi::atom_slot_indices`.
 ///
 /// R-ATOM-PLACED: and the runtime atoms: one row per `named` spelling that
-/// is neither one byte nor an entry's nor longer than the table keeps, the
+/// is neither one byte nor an entry's, the
 /// address of its record `@perry_atom_<hex>` (whichever definition the link
 /// keeps: the atom of that spelling as the section's first record of it is
 /// today), placed after the entries. Birth writes each at its slot from the
@@ -2113,6 +2131,7 @@ fn colour_image_global(
 /// `complete`.
 pub fn atom_image_ll(
     keys: &std::collections::BTreeSet<(bool, Vec<u8>)>,
+    long_keys: &std::collections::BTreeSet<(String, u64)>,
     verify: bool,
     runtime_atoms: Option<RuntimeAtoms>,
     triple: Option<&str>,
@@ -2131,13 +2150,18 @@ pub fn atom_image_ll(
     let mut entries = Vec::new();
     let mut hashes = Vec::new();
     let mut declared = std::collections::BTreeSet::new();
-    for (wtf8, bytes) in keys.iter().filter(|(_, bytes)| bytes.len() > 1) {
-        let image = crate::codegen::image_record_symbol_of(bytes, *wtf8);
+    let spelled = keys
+        .iter()
+        .filter(|(_, bytes)| bytes.len() > 1)
+        .map(|(wtf8, bytes)| {
+            let image = crate::codegen::image_record_symbol_of(bytes, *wtf8);
+            (image, crate::strings::fnv1a(bytes))
+        });
+    for (image, hash) in spelled.chain(long_keys.iter().cloned()) {
         llmod.add_raw_global(format!("@{image} = external global i8"));
-        declared.insert(image.clone());
-        let hash = crate::strings::fnv1a(bytes);
         entries.push(row(hash, &image));
         hashes.push(hash);
+        declared.insert(image);
     }
     let n = entries.len();
     let mut runtime_rows = Vec::new();
@@ -2148,8 +2172,8 @@ pub fn atom_image_ll(
             keys.iter().map(|(_, bytes)| bytes.as_slice()).collect();
         for bytes in runtime.named.iter().filter(|bytes| {
             bytes.len() > 1
-                && bytes.len() <= crate::codegen::KEY_MAX_BYTE_LEN
                 && !entry_spellings.contains(bytes.as_slice())
+                && !declared.contains(&crate::codegen::image_record_symbol_of(bytes, false))
         }) {
             let record: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
             llmod.add_raw_global(format!("@perry_atom_{record} = external global i8"));
@@ -2213,7 +2237,7 @@ pub fn atom_image_ll(
     llmod.add_raw_global(format!(
         "@{} = constant {{ i32, i32, i32, i32, i32, i32, i32, i32, ptr, ptr, ptr, ptr, [{n} x {{ i64, ptr }}] }} {{ i32 {n}, i32 {}, i32 {}, i32 {slot_count}, i32 {slot_bytes}, i32 {slot_align}, i32 {r}, i32 {}, {slots}, {rows}, {colours}, [{n} x {{ i64, ptr }}] [{}] }}, align 8",
         perry_abi::PROGRAM_ATOM_IMAGE_SYMBOL,
-        keys.len(),
+        keys.len() + long_keys.len(),
         u32::from(verify),
         u32::from(runtime_complete),
         entries.join(", ")
@@ -2226,13 +2250,14 @@ pub fn atom_image_ll(
 /// Compile [`atom_image_ll`] to an object for the link.
 pub fn generate_atom_image_object(
     keys: &std::collections::BTreeSet<(bool, Vec<u8>)>,
+    long_keys: &std::collections::BTreeSet<(String, u64)>,
     verify: bool,
     runtime_atoms: Option<RuntimeAtoms>,
     target: Option<&str>,
 ) -> Result<Vec<u8>> {
     let triple = target.and_then(crate::resolve_target_triple);
     compile_ll_to_object(
-        &atom_image_ll(keys, verify, runtime_atoms, triple.as_deref()),
+        &atom_image_ll(keys, long_keys, verify, runtime_atoms, triple.as_deref()),
         triple.as_deref(),
     )
 }

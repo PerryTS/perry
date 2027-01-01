@@ -879,10 +879,11 @@ pub fn expected_argument_count(params: &[Param]) -> u32 {
         .count() as u32
 }
 
-/// Longest key spelling that is an atom (the runtime's `INTERN_MAX_BYTE_LEN`).
+/// Longest key a static layout names. A longer literal is an atom too, but its
+/// key has no fixed slot.
 pub const ATOM_MAX_BYTES: usize = 64;
 
-/// Whether `key` spells an atom: what a static layout can name.
+/// Whether a static layout can name `key`.
 pub fn key_is_atom(key: &str) -> bool {
     !key.is_empty() && key.len() <= ATOM_MAX_BYTES
 }

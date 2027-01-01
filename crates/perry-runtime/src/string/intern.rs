@@ -767,7 +767,8 @@ fn atom_lookup_here(bytes: &[u8], hash: u64) -> Option<*const StringHeader> {
 }
 
 /// The atom with `key`'s text, if one exists. `hash` is the FNV-1a hash of
-/// `key`'s bytes (`key_bytes_hash`). Allocation-free, GC-free.
+/// `key`'s bytes (`key_bytes_hash`). Allocation-free, GC-free. `None` for a text
+/// of more than [`INTERN_MAX_BYTE_LEN`] bytes, which can have an atom too.
 ///
 /// # Safety
 /// `key` is a live heap `StringHeader`.
@@ -792,14 +793,14 @@ pub(crate) unsafe fn atom_for_key(
 /// Mint (or find) the atom for a pooled literal: the one string object this
 /// agent uses for that text from now on. Called from `__perry_init_strings_*`
 /// in place of `js_string_from_bytes` for pool entries that can be property
-/// keys (at most `INTERN_MAX_BYTE_LEN` bytes). `hash` is the pool's
+/// keys (any text but the empty one). `hash` is the pool's
 /// precomputed FNV-1a hash of the bytes — the same function as every other
 /// key hash here.
 ///
 /// An image allocation: the atom is not interned and does not adopt the
 /// weak intern cache's string (see
-/// `AtomTable`: identity, never eligibility). Longer literals are not keys
-/// worth an atom entry use image space without a table entry.
+/// `AtomTable`: identity, never eligibility). A text of any length can be a
+/// key, and the site that spells it compares its own string with the list's.
 ///
 /// The minted atom is a program property atom, exactly as a literal image
 /// registered by `js_string_register_property_atom` is (§3.5): it carries its
@@ -807,18 +808,20 @@ pub(crate) unsafe fn atom_for_key(
 /// same spelling (JSON.parse, a computed key) meets the program's literal at
 /// one address. A tabled string that is not a property atom (legacy layout
 /// seeding) is replaced by it, as registration replaces one.
+///
+/// `_is_wtf8` is part of the emitted call only: the bytes say it themselves.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_pool_atom(
     bytes: *const u8,
     len: u32,
     hash: u64,
-    is_wtf8: i32,
+    _is_wtf8: i32,
 ) -> *mut StringHeader {
-    if len == 0 && is_wtf8 == 0 {
+    if len == 0 {
         // The empty text's atom is the runtime image seeded at birth.
         return crate::object::runtime_layouts::empty_string_atom() as *mut StringHeader;
     }
-    if is_wtf8 != 0 || len == 0 || len > INTERN_MAX_BYTE_LEN || bytes.is_null() {
+    if bytes.is_null() {
         return image_string(bytes, len);
     }
     let input = unsafe { std::slice::from_raw_parts(bytes, len as usize) };
@@ -853,6 +856,13 @@ pub extern "C" fn js_string_pool_atom(
         }
     });
     atom as *mut StringHeader
+}
+
+/// Test hook: an atom of `text` that no way of making one has tabled.
+#[cfg(test)]
+pub(crate) fn test_untabled_atom(text: &str) -> *const StringHeader {
+    let hash = crate::object::key_bytes_hash(text.as_ptr(), text.len());
+    program_atom_image(text.as_ptr(), text.len() as u32, hash)
 }
 
 /// An image string laid out as a property atom: the payload, its NUL, then

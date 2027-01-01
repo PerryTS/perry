@@ -88,3 +88,44 @@ fn a_name_is_found_once_an_object_has_it() {
         }
     });
 }
+
+/// A name the program spells and the same name made at run time are one key,
+/// whatever its length and whichever of the two was stored first.
+#[test]
+fn a_spelled_name_and_a_late_one_are_one_key() {
+    on_a_fresh_thread(|| unsafe {
+        for name in
+            [5, 64, 65, 98, 256, 257, 5000].map(|n| "aLongName".repeat(600)[..n].to_string())
+        {
+            let hash = crate::object::key_bytes_hash(name.as_ptr(), name.len());
+            let (early, late) = (
+                crate::object::js_object_alloc_plain(4),
+                crate::object::js_object_alloc_plain(4),
+            );
+            let made = JSValue::from_bits(heap(&name));
+            crate::object::js_object_set_field_by_name(late, made.as_string_ptr(), 1.0);
+            let spelled =
+                crate::string::js_string_pool_atom(name.as_ptr(), name.len() as u32, hash, 0);
+            crate::object::js_object_set_field_by_name(early, spelled, 1.0);
+            let site = STRING_TAG | spelled as u64;
+            for obj in [early, late] {
+                for key in [site, heap(&name)] {
+                    assert_eq!(found(obj, key), Some(true), "{} bytes", name.len());
+                    assert_eq!(probe_has(POINTER_TAG | obj as u64, key, true), 1);
+                }
+            }
+        }
+    });
+}
+
+/// The check every derived key list makes ([`derive_word`]) sees an atom that
+/// its maker did not put in the table.
+#[test]
+#[should_panic(expected = "that the atom table does not name")]
+fn a_listed_atom_without_a_table_entry_is_refused() {
+    let atom = crate::string::test_untabled_atom(&"forgotten".repeat(11));
+    unsafe {
+        let hash = crate::string::property_atom_hash(atom);
+        derive_word::assert_atom_is_tabled(STRING_TAG | atom as u64, hash);
+    }
+}

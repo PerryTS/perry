@@ -282,6 +282,7 @@ pub use html::{
     js_string_strike, js_string_sub, js_string_sup,
 };
 pub(crate) use intern::IMAGE_ATOM_FLAGS;
+#[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
 pub(crate) use intern::INTERN_MAX_BYTE_LEN;
 pub(crate) use intern::discard_weak_interns;
 pub(crate) use intern::existing_property_atom;
@@ -293,6 +294,8 @@ pub(crate) use intern::property_atom_from_bytes;
 pub(crate) use intern::static_key_atom;
 #[cfg(test)]
 pub(crate) use intern::test_evict_interned;
+#[cfg(test)]
+pub(crate) use intern::test_untabled_atom;
 pub(crate) use intern::{
     agent_atoms_born, atom_colour, atom_for_key, atom_lookup, program_colour_image, set_atom_colour,
 };

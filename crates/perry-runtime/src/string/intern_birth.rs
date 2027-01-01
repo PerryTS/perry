@@ -34,7 +34,7 @@ impl AtomTable {
 
     /// The runtime's one-character strings, the atoms section (the
     /// runtime's own image strings and the program's key atoms), then the
-    /// key records: one per short image string codegen emitted (the
+    /// key records: one per image string codegen emitted (the
     /// program's literals, realm values and layout keys). The first image of
     /// a spelling is its atom; the linker folds equal images under one symbol
     /// anyway.
@@ -51,12 +51,11 @@ impl AtomTable {
         for atom in image_atoms() {
             if let Some(bytes) = atom_bytes(atom)
                 && !bytes.is_empty()
-                && bytes.len() <= INTERN_MAX_BYTE_LEN as usize
             {
                 self.seed_if_absent(bytes, (*atom).hash, (*atom).string);
             }
         }
-        // Codegen writes a key record only for a string of 1..=64 bytes
+        // Codegen writes a key record for every string but the empty one
         // (`string_pool/image.rs`); zero words are the sentinel, COFF's
         // markers and padding.
         for &string in keys.iter().filter(|s| !s.is_null()) {
@@ -145,7 +144,6 @@ impl AtomTable {
             for atom in image_atoms() {
                 if let Some(bytes) = atom_bytes(atom)
                     && !bytes.is_empty()
-                    && bytes.len() <= INTERN_MAX_BYTE_LEN as usize
                 {
                     self.seed_if_absent(bytes, (*atom).hash, (*atom).string);
                 }
@@ -163,7 +161,7 @@ impl AtomTable {
                 self.seed_if_absent(bytes, property_atom_hash(string), string);
             }
         }
-        // The image's names are 1..=64 bytes: the empty text is absent and
+        // The image has no record of the empty text, so it is absent and
         // placed without a probe.
         self.insert(
             crate::object::runtime_layouts::atom_hash(&[]),
@@ -585,11 +583,7 @@ mod tests {
             let Some(bytes) = (unsafe { crate::object::layout_desc::atom_bytes(atom) }) else {
                 continue;
             };
-            if bytes.len() > 1
-                && bytes.len() <= INTERN_MAX_BYTE_LEN as usize
-                && !entries.contains(bytes)
-                && seen.insert(bytes)
-            {
+            if bytes.len() > 1 && !entries.contains(bytes) && seen.insert(bytes) {
                 rows.push((unsafe { (*atom).hash }, atom as u64));
             }
         }

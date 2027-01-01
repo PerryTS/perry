@@ -184,7 +184,7 @@ const STRING_HEADER_FLAGS_OFFSET: &str = "16";
 /// perry-runtime `string/intern.rs` `PROPERTY_ATOM`: the one atom of its text
 /// in this agent.
 const STRING_FLAG_PROPERTY_ATOM: &str = "8";
-/// perry-runtime `string/intern.rs` `INTERN_MAX_BYTE_LEN`.
+/// Longest literal whose comparison asks a string's atom flag first.
 const STRING_INTERN_MAX_BYTE_LEN: usize = 64;
 
 /// The SSO (`SHORT_STRING_TAG`) immediate for `bytes`, or `None` when the
@@ -378,9 +378,8 @@ pub(crate) fn lower_string_literal_strict_eq_with_others(
     let hp_ok = ctx.block().icmp_ugt(I64, &hp, "4095");
     let heap_ok = ctx.block().and(I1, &is_heap, &hp_ok);
     let not_heap_l = growing_idx.map_or_else(|| false_l.clone(), |i| ctx.block_label(i));
-    // A literal the pool atomises (non-empty UTF-8 of at most
-    // `INTERN_MAX_BYTE_LEN` bytes, `js_string_pool_atom`) IS the one property
-    // atom of its spelling in this agent. A heap string that is also a
+    // A non-empty literal IS the one property atom of its spelling in this
+    // agent (`js_string_pool_atom`). A heap string that is also a
     // property atom but failed the identity test above therefore has
     // different bytes: unequal on one flags load, before the length and byte
     // compares.

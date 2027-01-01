@@ -1,6 +1,8 @@
 use super::*;
 use crate::stubs::SeedImage;
 
+static NO_LONG_KEYS: std::collections::BTreeSet<(String, u64)> = std::collections::BTreeSet::new();
+
 #[test]
 fn key_record_names_spell_their_keys() {
     assert_eq!(
@@ -32,7 +34,13 @@ fn atom_image_names_the_records_strings_and_counts_one_byte_keys() {
     ]
     .into_iter()
     .collect();
-    let ll = atom_image_ll(&keys, false, None, Some("x86_64-unknown-linux-gnu"));
+    let ll = atom_image_ll(
+        &keys,
+        &NO_LONG_KEYS,
+        false,
+        None,
+        Some("x86_64-unknown-linux-gnu"),
+    );
     assert!(ll.contains("@perry_image_literal_0_6c656e677468 = external global i8"));
     assert!(!ll.contains("perry_image_literal_0_61 "));
     assert!(ll.contains(&format!(
@@ -43,10 +51,53 @@ fn atom_image_names_the_records_strings_and_counts_one_byte_keys() {
         "@perry_program_atom_image = constant { i32, i32, i32, i32, i32, i32, i32, i32, ptr, ptr, ptr, ptr, [2 x { i64, ptr }] } { i32 2, i32 3, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, ptr null, ptr null, ptr null, ptr null,"
     ));
     assert!(!ll.contains("perry_atom_slots"));
-    let verify = atom_image_ll(&keys, true, None, Some("x86_64-unknown-linux-gnu"));
+    let verify = atom_image_ll(
+        &keys,
+        &NO_LONG_KEYS,
+        true,
+        None,
+        Some("x86_64-unknown-linux-gnu"),
+    );
     assert!(verify.contains(
         "{ i32 2, i32 3, i32 1, i32 0, i32 0, i32 0, i32 0, i32 0, ptr null, ptr null, ptr null,"
     ));
+}
+
+/// A text of more than 64 bytes is an entry like any other, by the image
+/// string and the hash its record's name gives; an atom record of the same
+/// text is no second row.
+#[test]
+fn a_long_key_is_an_entry_and_no_runtime_row() {
+    let text = [b'x'; 98];
+    let hash = crate::strings::fnv1a(&text);
+    let image = crate::codegen::image_record_symbol_of(&text, false);
+    let long = [(image.clone(), hash)].into_iter().collect();
+    let runtime = RuntimeAtoms {
+        bound: 1,
+        entry_bytes: 16,
+        entry_align: 8,
+        named: [text.to_vec(), vec![b'y'; 98]].into_iter().collect(),
+        complete: true,
+        colours: None,
+    };
+    let ll = atom_image_ll(
+        &Default::default(),
+        &long,
+        false,
+        Some(runtime),
+        Some("x86_64-unknown-linux-gnu"),
+    );
+    assert!(ll.contains(&format!(
+        "{{ i64 {}, ptr getelementptr (i8, ptr @{image}, i64 8) }}",
+        hash as i64
+    )));
+    assert!(
+        ll.contains("{ i32 1, i32 1, i32 0,"),
+        "one entry, one record"
+    );
+    assert!(
+        ll.contains("@perry_atom_runtime_rows = internal constant [1 x ptr] [ptr @perry_atom_7979")
+    );
 }
 
 /// SEEDLINK S1: the slot array is zero-initialised storage (no file
@@ -72,6 +123,7 @@ fn atom_slots_are_zero_storage_and_slot_of_follows_the_runtime_rule() {
     };
     let ll = atom_image_ll(
         &keys,
+        &NO_LONG_KEYS,
         false,
         runtime(1000),
         Some("x86_64-unknown-linux-gnu"),
@@ -89,6 +141,7 @@ fn atom_slots_are_zero_storage_and_slot_of_follows_the_runtime_rule() {
     // the same slots, rows of its size.
     let wide = atom_image_ll(
         &keys,
+        &NO_LONG_KEYS,
         false,
         Some(RuntimeAtoms {
             bound: 1000,
@@ -124,7 +177,13 @@ fn atom_slots_are_zero_storage_and_slot_of_follows_the_runtime_rule() {
     for s in &slot_of {
         assert!(seen.insert(s.clone()));
     }
-    let macho = atom_image_ll(&keys, false, runtime(0), Some("arm64-apple-macosx15.0"));
+    let macho = atom_image_ll(
+        &keys,
+        &NO_LONG_KEYS,
+        false,
+        runtime(0),
+        Some("arm64-apple-macosx15.0"),
+    );
     assert!(!macho.contains("section"));
     assert!(
         macho.contains("[8192 x i8] zeroinitializer"),
@@ -132,9 +191,8 @@ fn atom_slots_are_zero_storage_and_slot_of_follows_the_runtime_rule() {
     );
 }
 
-/// R-ATOM-PLACED: every named atom spelling that is not an entry's, one
-/// byte or past the table's longest key is a row naming its record,
-/// placed after the entries by the runtime's rule; the image says how
+/// R-ATOM-PLACED: every named atom spelling that is not an entry's nor one
+/// byte is a row naming its record, placed after the entries by the runtime's rule; the image says how
 /// many and whether they are complete. Without a runtime archive there
 /// are no rows.
 #[test]
@@ -143,18 +201,17 @@ fn runtime_atoms_are_rows_naming_their_records_after_the_entries() {
         [(false, b"length".to_vec()), (false, b"name".to_vec())]
             .into_iter()
             .collect();
-    let long = vec![b'x'; 65];
     let named: std::collections::BTreeSet<Vec<u8>> = [
         b"length".to_vec(),
         b"q".to_vec(),
         b"highWaterMark".to_vec(),
         b"cwd".to_vec(),
-        long,
     ]
     .into_iter()
     .collect();
     let ll = atom_image_ll(
         &keys,
+        &NO_LONG_KEYS,
         false,
         Some(RuntimeAtoms {
             bound: 4,
@@ -179,10 +236,6 @@ fn runtime_atoms_are_rows_naming_their_records_after_the_entries() {
         !ll.contains("@perry_atom_71 "),
         "a one-byte spelling is no row"
     );
-    assert!(
-        !ll.contains("@perry_atom_7878"),
-        "past the longest key: no row"
-    );
     assert!(ll.contains(
         "@perry_atom_runtime_rows = internal constant [2 x ptr] [ptr @perry_atom_637764, ptr @perry_atom_6869676857617465724d61726b], align 8"
     ));
@@ -201,7 +254,13 @@ fn runtime_atoms_are_rows_naming_their_records_after_the_entries() {
         "@perry_atom_slot_of = internal constant [132 x i32] [{}], align 4",
         slot_of.join(", ")
     )));
-    let none = atom_image_ll(&keys, false, None, Some("x86_64-unknown-linux-gnu"));
+    let none = atom_image_ll(
+        &keys,
+        &NO_LONG_KEYS,
+        false,
+        None,
+        Some("x86_64-unknown-linux-gnu"),
+    );
     assert!(!none.contains("perry_atom_runtime_rows"));
 }
 
@@ -232,6 +291,7 @@ fn colour_image_names_the_entries_strings_and_indexes_flagless_bits() {
     let image = |colours| {
         atom_image_ll(
             &keys,
+            &NO_LONG_KEYS,
             false,
             Some(RuntimeAtoms {
                 bound: 0,

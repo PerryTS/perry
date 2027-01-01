@@ -13,7 +13,7 @@ use perry_hir::expected_argument_count;
 
 mod class_birth_image;
 mod image;
-pub(crate) use image::KEY_MAX_BYTE_LEN;
+pub(crate) use image::KEY_SPELLED_MAX_BYTES;
 mod metadata_constants;
 #[cfg(feature = "native-frontend-host")]
 pub(super) mod native_definitions;
@@ -591,10 +591,8 @@ pub(super) fn emit_string_pool(
         } else {
             let bytes_ref = format!("@{}", entry.bytes_global);
             let len_str = entry.byte_len.to_string();
-            // Every pool literal is an immortal image string. Short UTF-8
-            // keys share the agent's atom identity; long, empty and WTF-8
-            // literals use the same image allocation funnel without entering
-            // the atom index.
+            // Every pool literal is an immortal image string and the agent's
+            // atom of its text.
             let hash = crate::nanbox::i64_literal(entry.dispatch_hash);
             let wtf8 = if entry.is_wtf8 { "1" } else { "0" };
             let handle = blk.call(

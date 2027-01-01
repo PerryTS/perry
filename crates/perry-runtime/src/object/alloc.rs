@@ -615,10 +615,8 @@ pub(crate) unsafe fn build_keys_source_array(
 }
 
 /// Mint (or find) the atom a module pool mints for key literal `name`: a
-/// pool gives one to every non-empty UTF-8 literal of at most
-/// `INTERN_MAX_BYTE_LEN` bytes (a WTF-8 literal holds a lone surrogate, is
-/// not UTF-8, and gets none). Nothing is held across the allocation; the
-/// atom table roots the atom.
+/// pool gives one to every non-empty literal. Nothing is held across the
+/// allocation; the atom table roots the atom.
 fn mint_pool_atom(name: &[u8]) {
     pool_atom_of(name);
 }
@@ -626,10 +624,7 @@ fn mint_pool_atom(name: &[u8]) {
 /// The pool atom of key literal `name` (minted on first use), `None` for a
 /// literal no pool gives one to.
 fn pool_atom_of(name: &[u8]) -> Option<*mut crate::StringHeader> {
-    if name.is_empty()
-        || name.len() > crate::string::INTERN_MAX_BYTE_LEN as usize
-        || std::str::from_utf8(name).is_err()
-    {
+    if name.is_empty() {
         return None;
     }
     let hash = super::key_bytes_hash(name.as_ptr(), name.len());

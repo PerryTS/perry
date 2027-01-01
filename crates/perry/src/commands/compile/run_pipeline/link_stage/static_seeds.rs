@@ -186,6 +186,7 @@ pub(super) fn write_atom_image(
             };
             perry_codegen::stubs::generate_atom_image_object(
                 &image.keys,
+                &image.long_keys,
                 seed_image_verify(),
                 image.runtime_atoms,
                 target.as_deref(),
@@ -204,6 +205,7 @@ pub(super) fn write_atom_image(
 #[derive(Debug)]
 struct AtomImage {
     keys: BTreeSet<(bool, Vec<u8>)>,
+    long_keys: BTreeSet<(String, u64)>,
     runtime_atoms: Option<perry_codegen::stubs::RuntimeAtoms>,
 }
 
@@ -216,11 +218,18 @@ fn atom_image(
     let Some(mut census) = inputs.into_census()? else {
         return Ok(None);
     };
-    if !census.add_objects(since, &[], None)? || census.objects.keys.is_empty() {
+    if !census.add_objects(since, &[], None)?
+        || census.objects.keys.is_empty() && census.objects.long_keys.is_empty()
+    {
         return Ok(None);
     }
     let LinkCensus {
-        objects: ObjectCensus { atoms, keys },
+        objects:
+            ObjectCensus {
+                atoms,
+                keys,
+                long_keys,
+            },
         entry_layout,
         row_colours,
         ..
@@ -260,6 +269,7 @@ fn atom_image(
     });
     Ok(Some(AtomImage {
         keys,
+        long_keys,
         runtime_atoms,
     }))
 }
@@ -403,8 +413,11 @@ fn read_census(
 #[derive(Default, Debug, PartialEq)]
 pub(crate) struct ObjectCensus {
     atoms: AtomCensus,
-    /// Every key record the objects define (none of an archive's).
+    /// Every key record the objects define (none of an archive's), by the
+    /// spelling of its text.
     keys: BTreeSet<(bool, Vec<u8>)>,
+    /// The key records of longer texts: the image string and its hash.
+    long_keys: BTreeSet<(String, u64)>,
 }
 
 /// What each link input says, kept by a `perry dev` session under the input's
@@ -423,12 +436,13 @@ impl ObjectCensus {
         };
         self.atoms.add_object(&file);
         for symbol in file.symbols().filter(|s| s.is_definition()) {
-            if let Some(key) = symbol
-                .name()
-                .ok()
-                .and_then(perry_codegen::stubs::key_record_spelling)
-            {
+            let Ok(name) = symbol.name() else {
+                continue;
+            };
+            if let Some(key) = perry_codegen::stubs::key_record_spelling(name) {
                 self.keys.insert(key);
+            } else if let Some(key) = perry_codegen::stubs::long_key_record(name) {
+                self.long_keys.insert(key);
             }
         }
         true
@@ -442,6 +456,7 @@ impl ObjectCensus {
                 self.keys.insert(key.clone());
             }
         }
+        self.long_keys.extend(next.long_keys.iter().cloned());
     }
 }
 
@@ -1035,8 +1050,8 @@ fn record_is_string<'d, 'f, R: object::ReadRef<'d>>(
                 .any(|&b| b != 0))
 }
 
-/// The longest spelling an atom table keeps (perry-runtime
-/// `string::INTERN_MAX_BYTE_LEN`): a longer image string is no key's atom.
+/// The longest spelling the program colours (perry-codegen
+/// `layout_families_colouring`).
 const KEY_MAX_BYTES: usize = 64;
 
 /// R-COLOUR-CONST: the colour `(bit, slot)` of the coloured atom record at
