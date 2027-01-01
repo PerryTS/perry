@@ -110,7 +110,7 @@ fn build_and_run(file: &str) -> Built {
         .output()
         .expect("run Node oracle");
     assert_success("Node oracle", &node);
-    let stem = file.trim_end_matches(".ts").replace('.', "_");
+    let stem = file.trim_end_matches(".ts").replace(['.', '-'], "_");
     let ir = std::fs::read_to_string(dir.path().join(format!(".perry-trace/llvm/{stem}_ts.ll")))
         .or_else(|_| {
             std::fs::read_to_string(dir.path().join(format!(".perry-trace/llvm/{stem}.ll")))

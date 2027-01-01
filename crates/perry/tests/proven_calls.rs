@@ -197,7 +197,7 @@ fn virtual_dispatch_over_proven_classes_is_a_class_id_switch() {
             assert!(!call.contains(gone), "{gone} in\n{call}");
         }
         let call_n = body(&ll, "callN");
-        assert!(call_n.contains("proven_recv.class_id"), "{call_n}");
+        assert!(call_n.contains("switch i32"), "{call_n}");
         assert!(call_n.contains("idispatch.generic"), "{call_n}");
     }
 }

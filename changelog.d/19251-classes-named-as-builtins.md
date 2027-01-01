@@ -1,1 +1,2 @@
 A class expression in a function that is named as a built-in parent, such as `class Error extends Base`, no longer takes the place of that built-in for the other classes of the module. `structuredClone` of a value nested too deep throws `RangeError` instead of ending the program. The `error` event of a web `Worker` has its `message` and `error`.
+The facts know `destroySoon`, `unshift`, `setDefaultEncoding`, `errored` and six more members of `net.Socket.prototype`; a program that read one of them from a prototype the facts follow could take it as `undefined`.

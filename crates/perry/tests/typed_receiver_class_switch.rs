@@ -100,17 +100,19 @@ fn annotated_and_this_receivers_use_the_proven_class_switch() {
     for whole in [true] {
         let (ll, out) = compile_and_run(d.path(), PROVEN, whole);
         assert_eq!(out, "18\n", "whole={whole}");
-        for (what, f) in [
-            ("main loop s.describe()", "perry_fn_main_ts__total"),
+        // Every class takes `describe` from Shape, so its site needs no switch.
+        for (what, f, dispatch) in [
             (
-                "this.area() in describe",
-                "perry_method_main_ts__Shape__describe",
+                "main loop s.describe()",
+                TOTAL,
+                "call double @perry_method_main_ts__Shape__describe(",
             ),
+            ("this.area() in describe", DESCRIBE, "idispatch.case"),
         ] {
             let b = body(&ll, f);
             assert!(
-                b.contains("idispatch.case"),
-                "{what} (whole={whole}) is a class-id switch:\n{b}"
+                b.contains(dispatch),
+                "{what} (whole={whole}) has `{dispatch}`:\n{b}"
             );
             for gone in ["method_direct.guard", "js_native_call_method_by_id"] {
                 assert!(
