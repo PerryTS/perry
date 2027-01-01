@@ -50,6 +50,10 @@ pub(super) fn configure(
     if perry_codegen::life_census_enabled() {
         unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
     }
+    // `PERRY_OWNER_CHECK` writes its report from codegen in the same way.
+    if std::env::var_os("PERRY_OWNER_CHECK").is_some() {
+        unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
+    }
     if perry_codegen::fallback_diag::enabled() {
         perry_codegen::fallback_diag::reset();
     }
