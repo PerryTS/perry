@@ -228,6 +228,7 @@ pub(super) fn build_class_birth_tables(
                 if !class_name.starts_with("__AnonShape_")
                     || imported_stub_names.contains(class_name.as_str())
                     || class.extends_name.is_some()
+                    || !crate::layout_desc::create_families::literal_add_is_plain(first)
                 {
                     continue;
                 }
@@ -241,7 +242,9 @@ pub(super) fn build_class_birth_tables(
                     .filter(|id| opts.program_layouts.families.contains_key(id))
                 {
                     let family = &opts.program_layouts.families[&class_id];
-                    if let Some(add) = laid_out_add(family, class, added) {
+                    if let Some(add) = laid_out_add(family, class, added).filter(|add| {
+                        crate::layout_desc::create_families::literal_add_is_plain(&add.key)
+                    }) {
                         adds.insert(class_name.clone(), add);
                     }
                     continue;

@@ -1628,16 +1628,23 @@ fn get_field_by_name_past_data_probe(
                         let receiver = f64::from_bits(
                             crate::value::JSValue::pointer(addr as *const u8).bits(),
                         );
+                        let scope = crate::gc::RuntimeHandleScope::new();
+                        let cell = scope.root_nanbox_f64(receiver);
+                        let key = scope.root_string_ptr(key);
                         let proto = crate::date_hook_slots::date_cell_prototype(receiver);
-                        let pv = JSValue::from_bits(proto.to_bits());
-                        if pv.is_pointer() {
-                            let proto_ptr = pv.as_pointer::<ObjectHeader>();
-                            if !proto_ptr.is_null() {
-                                let m = js_object_get_field_by_name(proto_ptr, key);
-                                if !m.is_undefined() {
-                                    return JSValue::from_bits(m.bits());
-                                }
-                            }
+                        // An accessor found on the way runs on the cell
+                        // (10.1.8.1 step 8), not on the prototype.
+                        let addr =
+                            crate::value::js_nanbox_get_pointer(cell.get_nanbox_f64()) as usize;
+                        let found = key.with_const_ptr(|key| {
+                            crate::object::prototype_chain::resolve_inherited_field_from_prototype(
+                                addr,
+                                proto.to_bits(),
+                                key,
+                            )
+                        });
+                        if let Some(value) = found {
+                            return value;
                         }
                     }
                 }

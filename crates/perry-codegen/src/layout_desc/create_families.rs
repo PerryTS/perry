@@ -148,6 +148,15 @@ fn add_free(key: &str) -> bool {
         && !crate::proto_constants::is_prototype_name(key)
 }
 
+/// Is adding `key` to an object literal a plain slot store (10.1.9.2)? The
+/// literal's chain is `%Object.prototype%` alone, and that takes no new key
+/// from the program (`perry_abi::lock`), so only one of the keys it is born
+/// with can meet an accessor or a read-only property there, and only where
+/// the program has a definition that can make one.
+pub(crate) fn literal_add_is_plain(key: &str) -> bool {
+    !OBJECT_PROTOTYPE_KEYS.contains(&key) || crate::proto_constants::create_add_free(key)
+}
+
 /// The closed-literal class `e` allocates, if any.
 fn literal_class<'a>(classes: &[&'a perry_hir::Class], e: &Expr) -> Option<&'a perry_hir::Class> {
     let Expr::New { class_name, .. } = e else {

@@ -1,0 +1,1 @@
+Getters and setters that a program puts on a built-in prototype (`Date`, `Error`, typed arrays, functions) run on the object that was read or written. `in` runs no getter and finds inherited keys through an array on the prototype chain, and `for-in` lists them.
