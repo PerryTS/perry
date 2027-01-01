@@ -54,6 +54,13 @@ pub(crate) fn storage_set_field(
     true
 }
 
+/// Does a store on `addr` belong to [`storage_set_field`]? `false` for this
+/// module's own mirror writes.
+pub(crate) fn storage_takes_store(addr: usize) -> bool {
+    storage_kind_from_value(crate::value::js_nanbox_pointer(addr as i64)).is_some()
+        && !MIRROR_WRITE.with(|m| m.get())
+}
+
 /// A program [[Delete]] of String key `key` on a storage object: WebIDL
 /// 3.9.4 legacy platform object [[Delete]]: a key the area holds (a visible
 /// named property: not one of the prototype's member names) is
@@ -204,10 +211,11 @@ fn storage_set_item_impl(kind: StorageKind, key: f64, value: f64) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `false`: over quota, nothing stored. Callers throw outside this borrow,
-/// because a wasm exception would leave the store borrowed.
+/// `false`: over quota, nothing stored. A throw runs no Rust drop and would
+/// leave the store borrowed, so the caller throws and the mirror is written
+/// (which can throw) after the borrow.
 fn store_item(kind: StorageKind, key: &str, value: &str) -> bool {
-    with_store_mut(kind, |store| {
+    let len = with_store_mut(kind, |store| {
         let old_value_len = store.get(key).map(|v| v.len()).unwrap_or(0);
         let current_size = storage_size(store);
         let new_size = current_size
@@ -219,32 +227,38 @@ fn store_item(kind: StorageKind, key: &str, value: &str) -> bool {
             .saturating_add(key.len())
             .saturating_add(value.len());
         if new_size > STORAGE_QUOTA_BYTES {
-            return false;
+            return None;
         }
         store.insert(key.to_owned(), value.to_owned());
         #[cfg(target_os = "wasi")]
         if kind == StorageKind::Local {
             write_page_storage(crate::web_host::STORAGE_SET, &[key, value]);
         }
-        sync_named_property(kind, key, Some(value));
-        update_length(kind, store.len());
-        true
-    })
+        Some(store.len())
+    });
+    let Some(len) = len else {
+        return false;
+    };
+    sync_named_property(kind, key, Some(value));
+    update_length(kind, len);
+    true
 }
 
 fn storage_remove_item_impl(kind: StorageKind, key: f64) -> f64 {
     let key = js_string(key);
-    with_store_mut(kind, |store| {
-        if store.remove(&key).is_some() {
-            #[cfg(target_os = "wasi")]
-            if kind == StorageKind::Local {
-                write_page_storage(crate::web_host::STORAGE_REMOVE, &[&key]);
-            }
-            sync_named_property(kind, &key, None);
-            update_length(kind, store.len());
+    let len = with_store_mut(kind, |store| {
+        store.remove(&key)?;
+        #[cfg(target_os = "wasi")]
+        if kind == StorageKind::Local {
+            write_page_storage(crate::web_host::STORAGE_REMOVE, &[&key]);
         }
-        f64::from_bits(TAG_UNDEFINED)
-    })
+        Some(store.len())
+    });
+    if let Some(len) = len {
+        sync_named_property(kind, &key, None);
+        update_length(kind, len);
+    }
+    f64::from_bits(TAG_UNDEFINED)
 }
 
 fn storage_key_impl(kind: StorageKind, index: f64) -> f64 {
@@ -343,20 +357,27 @@ pub(crate) fn test_read_storage_globals() {
     storage_global_value(StorageKind::Session);
 }
 
+/// The area's own record of `key`, not the mirror.
+#[cfg(test)]
+pub(crate) fn test_local_item(key: &str) -> Option<String> {
+    with_store(StorageKind::Local, |store| store.get(key).cloned())
+}
+
 fn storage_clear_impl(kind: StorageKind) -> f64 {
-    with_store_mut(kind, |store| {
+    let keys = with_store_mut(kind, |store| {
         let keys: Vec<String> = store.keys().cloned().collect();
         store.clear();
         #[cfg(target_os = "wasi")]
         if kind == StorageKind::Local {
             write_page_storage(crate::web_host::STORAGE_CLEAR, &[]);
         }
-        for key in keys {
-            sync_named_property(kind, &key, None);
-        }
-        update_length(kind, 0);
-        f64::from_bits(TAG_UNDEFINED)
-    })
+        keys
+    });
+    for key in keys {
+        sync_named_property(kind, &key, None);
+    }
+    update_length(kind, 0);
+    f64::from_bits(TAG_UNDEFINED)
 }
 
 /// `Storage.prototype`'s members, part of the family's birth.
@@ -587,23 +608,31 @@ fn storage_size(store: &BTreeMap<String, String>) -> usize {
     store.iter().map(|(k, v)| k.len() + v.len()).sum()
 }
 
+/// Write the mirror of `key`: a definition of its own property, so that no
+/// inherited setter runs (as in node, where a store on an area runs none).
 fn sync_named_property(kind: StorageKind, key: &str, value: Option<&str>) {
-    if reserved_storage_name(key) {
+    if reserved_storage_name(key) || storage_object(kind).is_null() {
         return;
     }
-    let obj = storage_object(kind);
-    if obj.is_null() {
-        return;
-    }
-    let key_hdr = string(key);
-    MIRROR_WRITE.with(|m| m.set(true));
-    match value {
-        Some(value) => crate::object::js_object_set_field_by_name(obj, key_hdr, boxed_str(value)),
-        None => {
-            crate::object::js_object_delete_field(obj, key_hdr);
-        }
-    }
-    MIRROR_WRITE.with(|m| m.set(false));
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = value.map(|value| scope.root_nanbox_f64(boxed_str(value)));
+    let key = scope.root_string_ptr(string(key));
+    MIRROR_WRITE.with(|writing| {
+        crate::exception::with_flag_set(writing, || {
+            key.with_const_ptr::<crate::StringHeader, _>(|key| match &value {
+                Some(value) => unsafe {
+                    crate::object::object_ops::define_property_force_store_value(
+                        storage_object(kind),
+                        key,
+                        value.get_nanbox_f64(),
+                    );
+                },
+                None => {
+                    crate::object::js_object_delete_field(storage_object(kind), key);
+                }
+            })
+        })
+    });
 }
 
 fn update_length(kind: StorageKind, len: usize) {
