@@ -823,6 +823,9 @@ _MACRO_ITEM_ARG_RE = re.compile(r'^[ \t]+(js_\w+)\s*(?:=>|=(?!=)|[,)])')
 # after '='. Recognize its syntax, independent of the macro or method name.
 _MACRO_ITEM_PAIR_RE = re.compile(
     r'^[ \t]*(js_\w+)\s*/\s*(js_\w+)\s*=')
+# A row of an export list handed to a consumer macro: the symbol as an
+# identifier, then the JavaScript name as a string.
+_MACRO_ROW_RE = re.compile(r'(?m)^[ \t]+\((js_\w+),\s*"\w+",')
 
 # The runtime crates that export the C-ABI surface perry-codegen calls.
 SYMBOL_ROOTS = (
@@ -830,7 +833,30 @@ SYMBOL_ROOTS = (
     # The default stdlib archive bundles this provider after zlib's move out
     # of perry-stdlib. --verify-symbols found 47 otherwise invisible exports.
     "crates/perry-ext-zlib/src",
+    # So does it these three (`perry-stdlib-static`'s dependencies).
+    "crates/perry-ext-http/src", "crates/perry-ext-net/src",
+    "crates/perry-ext-ws/src",
 )
+
+# One export per member of a Node module, named from a table at build time: no
+# source spells the names, so they are known by their form. The templates are
+# the builder's; if one changes there, its family is unseen again.
+_NATIVE_EXPORT_SOURCE = "crates/perry-dispatch/src/native_callable_exports.rs"
+_NATIVE_EXPORT_FAMILIES = ("js_native_export", "js_native_value")
+
+
+def table_generated_symbols(names, source=_NATIVE_EXPORT_SOURCE):
+    """The members of `names` that the native export table generates."""
+    try:
+        with open(source, encoding="utf-8") as fh:
+            code = fh.read()
+    except OSError:
+        return set()
+    families = [f for f in _NATIVE_EXPORT_FAMILIES if f'"{f}_{{}}_{{}}"' in code]
+    if not families:
+        return set()
+    form = re.compile(rf"(?:{'|'.join(families)})_(?:[0-9a-f]{{2}})+_(?:[0-9a-f]{{2}})+\Z")
+    return {name for name in names if form.match(name)}
 
 
 def _macro_declaration_code(text):
@@ -878,6 +904,8 @@ def _macro_defined_symbols(text):
                 break
         else:
             i += 1
+    if "macro_rules!" in text:
+        out.update(_MACRO_ROW_RE.findall(text))
     return out
 
 
@@ -1258,10 +1286,12 @@ def verify_symbols_against_archives(archives, roots=SYMBOL_ROOTS):
         return 2
     print(f"=== verify-symbols: read with {reader}")
     scanner = runtime_symbols(roots)
-    unseen = sorted(nm - scanner)
+    table = table_generated_symbols(nm)
+    unseen = sorted(nm - scanner - table)
     macro = macro_generated_symbols(roots)
     print(f"=== verify-symbols: nm defines {len(nm)}, scanner sees "
-          f"{len(scanner)} ({len(macro)} of them macro-generated)")
+          f"{len(scanner)} ({len(macro)} of them macro-generated), "
+          f"{len(table)} come from the native export table")
     if unseen:
         print(f"error: {len(unseen)} symbol(s) the archives DEFINE that the "
               "scanner cannot see. Every consumer of `runtime_symbols` is "
