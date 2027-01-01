@@ -137,8 +137,8 @@ impl StagingDir {
     /// Keep the directory instead of removing it on drop, and report the path
     /// so the caller can name it.
     ///
-    /// The one caller is `--keep-intermediates`; the failure paths use it to
-    /// name the directory in the error they are about to return.
+    /// Only [`StagingDir::create`] calls it: under [`STAGING_PREFIX`] the next
+    /// compile would still delete a kept directory.
     pub(super) fn keep(&self) -> &Path {
         self.remove_on_drop.store(false, Ordering::Relaxed);
         &self.path
@@ -306,8 +306,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// `--keep-intermediates` (and the failure paths, which use the same call)
-    /// must actually keep the directory, and must report the path so the caller
+    /// `--keep-intermediates` must actually keep the directory, and must report the path so the caller
     /// can name it. A retention hatch that silently deletes is worse than none.
     #[test]
     fn keep_retains_the_directory_and_reports_its_path() {
