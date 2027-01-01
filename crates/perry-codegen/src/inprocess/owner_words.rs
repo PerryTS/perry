@@ -1048,8 +1048,8 @@ impl Function {
     }
 
     /// Adds the places behind the calls that can collect on a way from `owner`
-    /// to one of `uses`, the last one of each block. `owner` is made ahead of every way to a use,
-    /// so it is ahead of each of these places too.
+    /// to one of `uses`, the last one of each block. `owner` is made ahead of
+    /// every way to a use, so it is ahead of each of these places too.
     unsafe fn behind_calls(
         &self,
         owner: Root,
