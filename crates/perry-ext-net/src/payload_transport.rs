@@ -158,6 +158,8 @@ pub(crate) struct SocketAsking {
 /// functions create a session, so a program without TLS reaches none of them.
 pub(crate) trait TlsSessionOps {
     fn retained_bytes(&self) -> usize;
+    /// What `getSession()` gives out, kept for a connection with these terms.
+    fn keep_session(&mut self, terms: crate::tls::sessions::Terms) -> Option<[u8; 32]>;
     fn receive(&mut self, ciphertext: &[u8]);
     fn write(&mut self, plaintext: &[u8]);
     fn close_notify(&mut self);

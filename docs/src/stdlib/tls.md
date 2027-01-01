@@ -181,11 +181,26 @@ session.
 (TLS 1.2) and RFC 8446 (TLS 1.3), the same at both ends and as in Node and OpenSSL.
 It works on the sockets of `tls` and `https`, of clients and servers.
 
-These have no value in Perry, because its TLS library does not give it out:
+## Sessions of a client
 
-- `getSession()`, `getFinished()` and `getPeerFinished()` return `undefined`, as
-  Node does before the handshake. A program that calls a method of the result
-  has to check it first.
-- The `session` option of `tls.connect` is ignored. `isSessionReused()` tells a client
-  whether its connection resumed a session, which an `https.Agent` does with its own;
-  a server always reads `false`.
+With TLS 1.2, `getSession()` of a `tls.connect` socket gives a `Buffer` that the
+`session` option of a later `tls.connect` takes, also as a latin1 string. Its bytes are
+a random name, not OpenSSL's session: another program cannot use it.
+
+The connection resumes the session only with the `host`, `servername`, `ca`, client
+certificate, `rejectUnauthorized`, `ALPNProtocols`, versions and algorithms it was made
+with, and never with a `checkServerIdentity` option. Otherwise, and for a session that is unknown
+or that the server refuses, it makes a full handshake. Node resumes it under other
+options too, without the checks they ask for. Before Perry offers a session it verifies
+the kept certificate again.
+
+A program keeps the 100 sessions used last, each for two hours after its last use. One
+that was never read with `getSession()` is not kept.
+
+With TLS 1.3 `getSession()` returns `undefined`. There is no `'session'` event and no
+`setSession()`. `isSessionReused()` tells a client whether its connection resumed a
+session, which an `https.Agent` does with its own; a server always reads `false`.
+
+`getFinished()` and `getPeerFinished()` return `undefined`, as Node does before the
+handshake, because Perry's TLS library does not give out their value. A program that
+calls a method of the result has to check it first.

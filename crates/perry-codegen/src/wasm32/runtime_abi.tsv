@@ -4318,6 +4318,7 @@ js_tls_client_check_identity	f64	i64,f64,ptr
 js_tls_client_check_identity_from_metadata	f64	i64,ptr
 js_tls_client_export_keying_material	f64	i64,f64,f64,f64
 js_tls_client_record_start	void	i64,f64,ptr,usize
+js_tls_client_session	f64	i64
 js_tls_connect	i64	f64,f64,f64,f64
 js_tls_convert_alpn_protocols	f64	f64,f64
 js_tls_create_secure_context	f64	f64
@@ -4334,6 +4335,7 @@ js_tls_hot_claimed_slots	i32u
 js_tls_identity_error	f64	ptr,usize,ptr,usize
 js_tls_is_secure_context	bool	f64
 js_tls_lend_exporter	void	ptr
+js_tls_lend_session	void	ptr
 js_tls_lend_verifier	void	ptr,ptr
 js_tls_native_context	f64	f64
 js_tls_prepare_connect	void	

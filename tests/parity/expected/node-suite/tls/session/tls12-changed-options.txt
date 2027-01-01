@@ -1,0 +1,14 @@
+first false true false
+another ca DEPTH_ZERO_SELF_SIGNED_CERT
+no ca DEPTH_ZERO_SELF_SIGNED_CERT
+one more ca false true false
+rejectUnauthorized: false false true false
+a client certificate false true false
+ALPNProtocols false true h2
+another host false true false
+checkServerIdentity refused
+the same true true false
+with checkServerIdentity false true false
+the same checkServerIdentity false true false
+asked 2
+without checkServerIdentity false true false

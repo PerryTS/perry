@@ -18,6 +18,10 @@ pub(crate) struct TlsClientConfigData {
     context: ClientContext,
     alpn_protocols: Vec<Vec<u8>>,
     custom_identity: bool,
+    /// The `host` of `tls.connect`.
+    host: String,
+    /// The `session` option.
+    session: Vec<u8>,
     /// The host an empty `servername` leaves to verify; no SNI is sent.
     pub(crate) host_without_sni: Option<String>,
     /// The verifier of a rejecting client. With `rejectUnauthorized: false` it
@@ -38,6 +42,24 @@ impl TlsClientConfigData {
             },
             ..Self::default()
         }
+    }
+    /// Whether a connection with `other` makes the same checks and offers the
+    /// server the same.
+    fn checks_as(&self, other: &Self) -> bool {
+        let Self {
+            context,
+            alpn_protocols,
+            custom_identity,
+            host,
+            session: _,
+            host_without_sni,
+            verifier: _,
+        } = self;
+        *context == other.context
+            && *alpn_protocols == other.alpn_protocols
+            && *custom_identity == other.custom_identity
+            && *host == other.host
+            && *host_without_sni == other.host_without_sni
     }
     pub(crate) fn retained_bytes(&self) -> usize {
         fn vectors(values: &Vec<Vec<u8>>) -> usize {
@@ -234,6 +256,32 @@ pub unsafe fn identity_callback(options: f64) -> Option<f64> {
     }
 }
 
+/// The bytes of `options.session`, none for a falsy one. Throws Node's error
+/// for one that is neither a buffer nor a string, which is read as latin1.
+unsafe fn offered_session(options: f64) -> Vec<u8> {
+    unsafe extern "C" {
+        fn js_is_truthy(value: f64) -> i32;
+    }
+    // SAFETY: the value is read before the next allocation.
+    unsafe {
+        let session = copied_option(options, "session").filter(|it| js_is_truthy(*it) != 0);
+        let Some(session) = session else {
+            return Vec::new();
+        };
+        if JsValue::from_bits(session.to_bits()).is_any_string() {
+            let text = crate::jsvalue_to_owned_string(session).unwrap_or_default();
+            return text.chars().map(|it| it as u8).collect();
+        }
+        value_bytes(session).unwrap_or_else(|| {
+            perry_ffi::throw_with_code(
+                "Session must be a buffer",
+                "ERR_INVALID_ARG_TYPE",
+                perry_ffi::ErrorKind::TypeError,
+            )
+        })
+    }
+}
+
 unsafe fn tls_client_config_data(options: f64) -> TlsClientConfigData {
     let scope = perry_ffi::TransientRootScope::enter();
     let options = scope.root_nanbox(options);
@@ -251,6 +299,7 @@ unsafe fn tls_client_config_data(options: f64) -> TlsClientConfigData {
                     !js.is_undefined() && !js.is_null()
                 },
             ),
+            session: offered_session(options.get()),
             ..TlsClientConfigData::default()
         }
     }
@@ -310,6 +359,7 @@ mod rejection_tests;
 mod algorithms;
 mod client_context;
 pub(crate) mod identity;
+pub(crate) mod sessions;
 pub use algorithms::Algorithms;
 pub use client_context::ClientContext;
 pub use identity::Identity;
@@ -404,7 +454,7 @@ fn system_root_store() -> Arc<rustls::RootCertStore> {
 }
 
 /// Lends the runtime what `getPeerCertificate(true)` needs to know the issuers,
-/// and the exporter of a socket's connection.
+/// and the exporter and the session of a socket's connection.
 fn lend_verifier() {
     type SignedBy = unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> i32;
     type ExportKeyingMaterial =
@@ -413,6 +463,7 @@ fn lend_verifier() {
     unsafe extern "C" {
         fn js_tls_lend_verifier(signed_by: SignedBy, issuing_root: Option<IssuingRoot>);
         fn js_tls_lend_exporter(export: ExportKeyingMaterial);
+        fn js_tls_lend_session(session: unsafe extern "C" fn(f64) -> f64);
     }
     unsafe extern "C" fn signed_by(
         certificate: *const u8,
@@ -446,6 +497,7 @@ fn lend_verifier() {
     unsafe {
         js_tls_lend_verifier(signed_by, Some(issuing_root));
         js_tls_lend_exporter(crate::payload_tls::export_keying_material);
+        js_tls_lend_session(crate::payload_tls::session);
     }
 }
 
@@ -768,6 +820,7 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
                 let servername = get_object_string_field(rooted_args[0].get(), "servername")
                     .unwrap_or_else(|| host.clone());
                 let verify = reject_unauthorized(rooted_args[0].get()).unwrap_or(true);
+                config.host.clone_from(&host);
                 record_start(owner.get(), rooted_args[0].get(), &servername);
                 record_connect_target(owner.get(), &rooted_args);
                 if servername.is_empty() {
@@ -822,6 +875,7 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
                 .unwrap_or_else(|| f64::from_bits(0x7FFC_0000_0000_0001))
         };
         let mut config = tls_client_config_data(metadata_options());
+        config.host.clone_from(&host);
         let owner = root_scope.root_nanbox(crate::payload_socket::new_socket(
             crate::payload_io::ROUTE,
             metadata_options(),

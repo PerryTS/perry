@@ -267,12 +267,12 @@ method0!(tls_session_reused, |owner| {
     let reused = p::record_get(socket::state(owner), "sessionReused");
     f64::from_bits(JsValue::from_bool(JsValue::from_bits(reused.to_bits()).to_bool()).bits())
 });
-// The TLS library does not give out its sessions.
 method0!(tls_session, |owner| {
     socket::link(owner);
-    p::undefined()
+    unsafe { js_tls_client_session(p::raw_owner(owner)) }
 });
 unsafe extern "C" {
+    fn js_tls_client_session(owner: i64) -> f64;
     fn js_tls_client_certificate(owner: i64, own: i32, detailed: f64) -> f64;
     fn js_tls_client_export_keying_material(
         owner: i64,

@@ -8,6 +8,7 @@ use perry_ffi::turnloop_net as tl;
 use perry_ffi::{JsThis, JsValue, RawClosureHeader, TransientRootScope};
 use std::collections::VecDeque;
 
+use crate::tls::sessions::Terms;
 use perry_tls_session::exporter::ExportError;
 
 unsafe extern "C" {
@@ -19,6 +20,9 @@ unsafe extern "C" {
 impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
     fn retained_bytes(&self) -> usize {
         Self::retained_bytes(self)
+    }
+    fn keep_session(&mut self, terms: Terms) -> Option<[u8; 32]> {
+        crate::tls::sessions::keep(self, terms)
     }
     fn receive(&mut self, ciphertext: &[u8]) {
         Self::receive(self, ciphertext)
@@ -219,6 +223,37 @@ pub(crate) unsafe extern "C" fn export_keying_material(
     }
 }
 
+/// `socket.getSession()`: `null` once the socket is destroyed, and undefined
+/// without a session that can be resumed.
+///
+/// # Safety
+/// `owner` is a live JS value.
+pub(crate) unsafe extern "C" fn session(owner: f64) -> f64 {
+    let Ok(link) = p::socket_link(owner) else {
+        return p::undefined();
+    };
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let destroyed = p::record_get(socket::state(owner.get()), "destroyed");
+    if JsValue::from_bits(destroyed.to_bits()).to_bool() {
+        return f64::from_bits(JsValue::NULL.bits());
+    }
+    // SAFETY: a callback-free use of a projected payload, over before the allocation.
+    let text = unsafe {
+        p::socket_ptr(link).ok().and_then(|payload| {
+            let layer = (*payload).ext.tls.as_mut()?;
+            layer.session.keep_session(Terms {
+                servername: &layer.servername,
+                verify: layer.verify,
+                data: &layer.config,
+            })
+        })
+    };
+    text.map_or_else(p::undefined, |text| {
+        p::boxed_addr(perry_ffi::alloc_buffer(&text) as i64)
+    })
+}
+
 /// `socket.setMaxSendFragment(size)`: whether the size is one of TLS.
 pub(crate) fn set_max_fragment(owner: f64, size: f64) -> bool {
     let link = socket::link(owner);
@@ -252,17 +287,15 @@ pub(crate) fn install_client(
     config: crate::TlsClientConfigData,
 ) -> Result<(), String> {
     let config = config.with_verifier();
-    let client_config = crate::tls::build_client_config(verify, Some(&config))?;
     let name = config.host_without_sni.as_deref().unwrap_or(&servername);
     let server_name = crate::turnloop_tls::server_name(name)?;
-    install_client_config(
-        owner,
-        client_config,
-        server_name,
-        servername,
+    let terms = Terms {
+        servername: &servername,
         verify,
-        config,
-    )
+        data: &config,
+    };
+    let session = crate::tls::sessions::open(terms, server_name)?;
+    install_client_session(owner, session, servername, verify, config)
 }
 
 /// HTTP supplies its cached verifier/configuration, retaining session
@@ -275,6 +308,17 @@ pub(crate) fn install_client_config(
     verify: bool,
     config: crate::TlsClientConfigData,
 ) -> Result<(), String> {
+    let session = crate::turnloop_tls::TlsSession::client(client_config, server_name)?;
+    install_client_session(owner, session, servername, verify, config)
+}
+
+fn install_client_session(
+    owner: f64,
+    session: crate::turnloop_tls::TlsSession,
+    servername: String,
+    verify: bool,
+    config: crate::TlsClientConfigData,
+) -> Result<(), String> {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let link = socket::link(owner.get());
@@ -282,7 +326,6 @@ pub(crate) fn install_client_config(
     if installed(link) {
         return Err("socket is already TLS".into());
     }
-    let session = crate::turnloop_tls::TlsSession::client(client_config, server_name)?;
     unsafe {
         (*p::socket_ptr(link).map_err(|_| "socket is closed")?)
             .ext
