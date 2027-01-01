@@ -403,12 +403,13 @@ fn an_arena_view_under_an_integer_key_tests_for_disposal() {
 #[test]
 fn a_bulk_operation_on_an_arena_view_tests_for_disposal() {
     let view = || Box::new(Expr::LocalGet(21));
-    for (bulk, tests) in [
+    for (bulk, call, tests) in [
         (
             Expr::NativeMemoryFillU32 {
                 view: view(),
                 value: Box::new(Expr::Integer(0)),
             },
+            "call void @llvm.memset.",
             1,
         ),
         (
@@ -416,6 +417,7 @@ fn a_bulk_operation_on_an_arena_view_tests_for_disposal() {
                 dst: view(),
                 src: view(),
             },
+            "call void @llvm.memmove.",
             2,
         ),
     ] {
@@ -424,6 +426,8 @@ fn a_bulk_operation_on_an_arena_view_tests_for_disposal() {
             perry_hir::TYPED_ARRAY_KIND_UINT32,
             vec![Stmt::Expr(bulk)],
         );
-        assert_eq!(throwing_disposal_tests(&ir), tests, "{ir}");
+        let calls = ir.matches(call).count();
+        assert!(calls > 0, "no {call}:\n{ir}");
+        assert_eq!(throwing_disposal_tests(&ir), tests * calls, "{ir}");
     }
 }
