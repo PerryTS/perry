@@ -37,6 +37,7 @@ import collections
 import dataclasses
 import json
 import math
+import operator
 import os
 import platform
 import re
@@ -596,13 +597,6 @@ def _check_against_node(node: Path | None, source: Path, actual: str) -> dict[st
     }
 
 
-def refuse_total_below_used(name: str, total: float, used: float) -> None:
-    """`js_arena_stats` promises a total of at least the used bytes. A total stuck at 0
-    breaks it on every probe that still holds data at the end."""
-    if total < used:
-        raise RatchetError(f"{name}: probe emitted a heap total below its used bytes")
-
-
 def measure(
     *, perry: Path, probes_dir: Path, repeats: int, node: Path | None, warmup: int = 1
 ) -> dict[str, Any]:
@@ -639,9 +633,10 @@ def measure(
                     if emitted[metric] < minimum:
                         raise RatchetError(f"{name}: probe emitted invalid {metric}")
                     samples[metric].append(float(emitted[metric]))
-                refuse_total_below_used(
-                    name, emitted["heap_total_bytes"], emitted["heap_used_bytes"]
-                )
+                # `js_arena_stats` promises this. A total stuck at 0 breaks it on every
+                # probe that still holds data at the end.
+                if emitted["heap_total_bytes"] < emitted["heap_used_bytes"]:
+                    raise RatchetError(f"{name}: probe emitted a heap total below its used bytes")
                 samples["peak_rss_bytes"].append(float(run["peak_rss_bytes"]))
                 samples["wall_ms"].append(float(run["wall_ms"]))
                 stdouts.append(run["stdout"])
@@ -1466,14 +1461,6 @@ def evaluate(
         raise RatchetError(f"unknown profile {profile!r}; expected one of {PROFILES}")
     if current.get("kind") != "gc-ratchet-measurement":
         raise RatchetError("current payload is not a gc-ratchet measurement")
-    for name, entry in current.get("probes", {}).items():
-        metrics = entry["metrics"]
-        for total, used in zip(
-            metrics["heap_total_bytes"]["samples"],
-            metrics["heap_used_bytes"]["samples"],
-            strict=True,
-        ):
-            refuse_total_below_used(name, total, used)
 
     failures: list[str] = []
     rows: list[Row] = []
@@ -1547,6 +1534,15 @@ def evaluate(
         elif status != "pass":
             reason = correctness.get("reason") or "no correctness report"
             failures.append(f"{name}: correctness was not verified against the Node oracle ({reason})")
+
+        # What `measure` refuses, for a saved file. The rows compare medians, so the
+        # summaries must be those of the samples.
+        heap = [cur_entry["metrics"][metric] for metric in ("heap_total_bytes", "heap_used_bytes")]
+        if any(recorded != distribution(recorded["samples"]) for recorded in heap):
+            failures.append(f"{name}: heap summary is inconsistent with its samples")
+        total, used = (recorded["samples"] for recorded in heap)
+        if len(total) != len(used) or any(map(operator.lt, total, used)):
+            failures.append(f"{name}: probe emitted a heap total below its used bytes")
 
         # Liveness, asserted rather than inferred from the bands: with a small count the
         # allowance floor is as large as the count, so a collapse to 0 would score "ok".

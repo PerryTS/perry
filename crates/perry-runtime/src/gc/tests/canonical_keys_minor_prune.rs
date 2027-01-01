@@ -117,18 +117,18 @@ fn published_key_is_old_after_two_minors_without_pinning_liveness() {
         assert!(!crate::arena::pointer_in_old_gen(before as usize));
         collect_minor_trace(GcTriggerKind::Direct);
         root.with_const_ptr(|p: *const crate::ArrayHeader| unsafe {
-        assert_eq!(p as usize, keys.addr());
-        let after = crate::array::js_array_get(p, 0).as_string_ptr();
-        assert!(
+            assert_eq!(p as usize, keys.addr());
+            let after = crate::array::js_array_get(p, 0).as_string_ptr();
+            assert!(
  crate::gc::kept_in_place(after, before),
  "page heap: the value must name the same cell after the call, and a collection must have reached it"
 );
-        assert!(crate::arena::pointer_in_old_gen(after as usize));
-        assert_eq!(
-            (*header_from_user_ptr(after.cast())).gc_flags & GC_FLAG_PINNED,
-            0
-        );
-    });
+            assert!(crate::arena::pointer_in_old_gen(after as usize));
+            assert_eq!(
+                (*header_from_user_ptr(after.cast())).gc_flags & GC_FLAG_PINNED,
+                0
+            );
+        });
         assert_eq!(
             unsafe { list(b"first_copy_tenured_key").addr() },
             keys.addr()
