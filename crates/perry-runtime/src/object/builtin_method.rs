@@ -50,7 +50,8 @@ unsafe fn slow(
 ) -> f64 {
     use crate::codegen_abi::METHOD_SITE_LOOKED_UP;
     if site & METHOD_SITE_LOOKED_UP != 0
-        && let Some(result) = super::method_call::call_replaced_method(recv, method_id, args)
+        && let Some(result) =
+            super::method_call::call_replaced_method(recv, method_id, args, callee_text)
     {
         return result;
     }

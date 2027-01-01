@@ -287,6 +287,13 @@ pub(super) fn try_emit_data_view_accessor(
     if args.len() < min_args || args.len() > max_args {
         return Ok(None);
     }
+    // The member is read before an argument that calls code; the entry below
+    // reads it after them. A facts-proven member is never replaced.
+    if args.iter().any(crate::collectors::expr_contains_call)
+        && !crate::builtin_proto::native_member_proven(ctx, callee)
+    {
+        return Ok(None);
+    }
     // Decided before any operand is emitted: the inline arm and the runtime
     // entry share the one evaluation of the operands below.
     let admission = if ctx.disable_buffer_fast_path || inline_width(kind_code).is_none() {

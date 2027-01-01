@@ -1428,9 +1428,11 @@ pub(crate) fn emit_method_site_call(
         let named = emit_by_name_test(ctx.block(), &value_bits);
         ctx.block().cond_br(&named, &entry_l, &value_l);
         ctx.current_block = entry_idx;
-        let looked_up = feedback_site
-            .parse::<u64>()
-            .map(|site| ((site | crate::runtime_abi::METHOD_SITE_LOOKED_UP) as i64).to_string());
+        let looked_up = feedback_site.parse::<u64>().map(|site| {
+            let bit = crate::runtime_abi::METHOD_SITE_LOOKED_UP;
+            debug_assert_eq!(site & bit, 0, "a site's number leaves the bit free");
+            ((site | bit) as i64).to_string()
+        });
         let r = emit_slow_call(
             ctx,
             &lookup.property,

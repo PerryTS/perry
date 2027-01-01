@@ -630,6 +630,9 @@ fn lower_method_call_chain(
     if is_array_expr(ctx, object)
         && !is_inherited_object_prototype_method(property)
         && !(is_typed_array_expr(ctx, object) && typed_array_lacks_array_method(property))
+        // The array's entries read the member after the arguments: one that
+        // calls code goes to the split site below.
+        && !args.iter().any(crate::collectors::expr_contains_call)
     {
         return Ok(Some(lower_array_method(ctx, object, property, args)?));
     }

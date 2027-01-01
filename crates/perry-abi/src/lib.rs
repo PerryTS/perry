@@ -1282,8 +1282,9 @@ pub const METHOD_SITE_BY_NAME: u64 = 0x7FFC_0000_0000_0010;
 /// `bits | 2 == METHOD_SITE_BY_NAME_DIRECT` tests for either by-name answer.
 pub const METHOD_SITE_BY_NAME_DIRECT: u64 = 0x7FFC_0000_0000_0012;
 const _: () = assert!(METHOD_SITE_BY_NAME | 2 == METHOD_SITE_BY_NAME_DIRECT);
-/// Set in the site operand of a call half whose method was read before the
-/// arguments. A site's own number never has it (`site_operand`).
+/// Set in the site operand of a call half, or in the dispatch id of a by-name
+/// spread call, whose method was read before the
+/// arguments. Neither a site number nor a dispatch id has it.
 pub const METHOD_SITE_LOOKED_UP: u64 = 1 << 63;
 /// What a native handle's method dispatcher returns when it ran no method: the
 /// receiver has none of that name, or is no handle it knows. A method that ran

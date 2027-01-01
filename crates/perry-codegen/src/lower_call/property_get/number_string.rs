@@ -70,6 +70,10 @@ pub(crate) fn try_lower_number_string_methods(
         );
         return Ok(Some(nanbox_string_result(blk, &handle)));
     }
+    // The entries below read `toString` after the argument: an argument that
+    // calls code goes to the ordinary method call, which reads it first.
+    let reads_method_first =
+        args.iter().any(crate::collectors::expr_contains_call) && !is_numeric_expr(ctx, object);
     // Buffer.prototype.toString(encoding) — handled BEFORE the radix
     // path because the encoding arg is a STRING ('utf8'/'hex'/'base64'),
     // not a number. Routing a string arg through `fptosi` produces
@@ -83,6 +87,7 @@ pub(crate) fn try_lower_number_string_methods(
         && !is_string_expr(ctx, object)
         && !is_array_expr(ctx, object)
         && !is_date_receiver(ctx, object)
+        && !reads_method_first
         && is_string_expr(ctx, &args[0])
     {
         let has_user_to_string = receiver_class_name(ctx, object)
@@ -144,6 +149,7 @@ pub(crate) fn try_lower_number_string_methods(
         && !is_string_expr(ctx, object)
         && !is_array_expr(ctx, object)
         && !is_date_receiver(ctx, object)
+        && !reads_method_first
         && !is_url_search_params_subclass_expr(ctx, object)
     {
         // Only treat as radix call if class doesn't have toString.
