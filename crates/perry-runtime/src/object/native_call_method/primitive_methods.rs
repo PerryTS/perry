@@ -366,13 +366,14 @@ pub(super) unsafe fn dispatch_primitive(
                         return Some(f64::from_bits(JSValue::string_ptr(str_ptr).bits()));
                     }
                     Some("BigInt") => {
-                        let big = crate::value::JSValue::from_bits(payload.to_bits());
-                        if big.is_bigint() {
-                            let ptr = crate::bigint::clean_bigint_ptr(
-                                (payload.to_bits() & 0x0000_FFFF_FFFF_FFFF)
-                                    as *const crate::bigint::BigIntHeader,
-                            );
-                            let str_ptr = crate::bigint_hooks::js_bigint_to_string(ptr);
+                        if payload_jsv.is_bigint() {
+                            // As above: a locale is no radix.
+                            let radix = refreshed_args()
+                                .first()
+                                .copied()
+                                .filter(|_| method_name == "toString")
+                                .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED));
+                            let str_ptr = crate::value::js_jsvalue_to_string_radix(payload, radix);
                             return Some(f64::from_bits(JSValue::string_ptr(str_ptr).bits()));
                         }
                     }

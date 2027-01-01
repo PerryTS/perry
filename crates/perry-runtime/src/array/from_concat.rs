@@ -540,7 +540,9 @@ pub(crate) fn append_concat_arg(result: *mut ArrayHeader, value: f64) -> *mut Ar
     // Non-array object explicitly marked spreadable → spread as array-like.
     if spreadable == Some(true) {
         let (arr, result) = result_h.across_mut::<ArrayHeader, _>(|| unsafe {
-            super::js_array_from_arraylike(raw_addr as *const crate::object::ObjectHeader)
+            super::alloc::js_array_from_arraylike_holey(
+                raw_addr as *const crate::object::ObjectHeader,
+            )
         });
         return append_spread_array(result, arr as *const ArrayHeader);
     }

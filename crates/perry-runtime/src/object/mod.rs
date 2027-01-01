@@ -522,10 +522,10 @@ pub use this_binding::{
     js_static_this_resolve, js_static_this_resolve_class, js_this_coerce_sloppy,
 };
 pub(crate) use to_string_tag::fetch_handle_constructor_value;
+pub(crate) use to_string_tag::host_builtin_to_string_tag;
 pub(crate) use to_string_tag::js_object_to_string;
 pub use to_string_tag::object_prototype_to_string;
 pub(crate) use to_string_tag::typed_array_to_string_tag_name;
-pub(crate) use to_string_tag::web_builtin_to_string_tag;
 pub(crate) use to_string_tag::web_stream_interface_name;
 pub use to_string_tag::{fetch_handle_property, web_stream_prototype_value};
 /// An atomic GC root whose backing slot belongs to the calling Perry agent.

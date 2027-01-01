@@ -29,9 +29,10 @@
 use crate::array::ArrayHeader;
 use crate::object::ObjectHeader;
 
-/// The largest index a store holds, and the largest gap an add may open past
-/// the store's end: V8's `kMaxGap`. A key past either keeps (or moves) every
-/// index key in the layout.
+/// The largest index an add gives a store ([`reserve`] has no such limit: its
+/// keys are dense), and the largest gap an add may open past the store's end:
+/// V8's `kMaxGap`. A key past either keeps (or moves) every index key in the
+/// layout.
 pub(crate) const PLAIN_ELEMENTS_MAX_GAP: u32 = 1024;
 pub(crate) const PLAIN_ELEMENTS_MAX_INDEX: u32 = 1 << 20;
 
@@ -250,10 +251,9 @@ unsafe fn set_index(obj: *mut ObjectHeader, index: u32, value: f64, admit: bool)
 /// [`filled`] ends the fill.
 ///
 /// # Safety
-/// `obj` is a live, unforwarded object that [`admits_store`]; `length` is at
-/// most [`PLAIN_ELEMENTS_MAX_INDEX`]. Allocates.
+/// `obj` is a live, unforwarded object that [`admits_store`]. Allocates.
 pub(crate) unsafe fn reserve(obj: *mut ObjectHeader, length: u32) {
-    debug_assert!(admits_store(obj, 0) && length <= PLAIN_ELEMENTS_MAX_INDEX);
+    debug_assert!(admits_store(obj, 0));
     install(obj, length);
 }
 

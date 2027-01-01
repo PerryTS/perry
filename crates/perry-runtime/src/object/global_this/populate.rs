@@ -769,7 +769,7 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         } else if name == "WebAssembly" {
             super::global_this_webassembly::create_webassembly_namespace()
         } else {
-            let ns_obj = crate::realm_decl! { birth js_object_alloc(0, 0); realm { Temporal, kind = namespace, members = { Duration; Instant; PlainDate; PlainTime; PlainDateTime; PlainYearMonth; PlainMonthDay; ZonedDateTime; Now; [Symbol.toStringTag] = "Temporal"; }, births = [Array, BigInt, Error, Number, RangeError, String, TypeError]; Intl, kind = namespace, members = { getCanonicalLocales; supportedValuesOf; Locale; NumberFormat; DateTimeFormat; Collator; Segmenter; ListFormat; RelativeTimeFormat; PluralRules; DurationFormat; DisplayNames; }, births = [Array, String]; Atomics, kind = namespace, members = { load; isLockFree; store; add; sub; and; or; xor; exchange; compareExchange; notify; wait; waitAsync; [Symbol.toStringTag] = "Atomics"; }, births = [ArrayBuffer, Int32Array, Promise]; } };
+            let ns_obj = crate::realm_decl! { birth js_object_alloc(0, 0); realm { Temporal, kind = namespace, members = { Duration; Instant; PlainDate; PlainTime; PlainDateTime; PlainYearMonth; PlainMonthDay; ZonedDateTime; Now; [Symbol.toStringTag] = "Temporal"; }, births = [Array, BigInt, Error, Number, RangeError, String, TypeError]; Intl, kind = namespace, members = { getCanonicalLocales; supportedValuesOf; Locale; NumberFormat; DateTimeFormat; Collator; Segmenter; ListFormat; RelativeTimeFormat; PluralRules; DurationFormat; DisplayNames; [Symbol.toStringTag] = "Intl"; }, births = [Array, String]; Atomics, kind = namespace, members = { load; isLockFree; store; add; sub; and; or; xor; exchange; compareExchange; notify; wait; waitAsync; [Symbol.toStringTag] = "Atomics"; }, births = [ArrayBuffer, Int32Array, Promise]; } };
             if ns_obj.is_null() {
                 continue;
             }
@@ -784,7 +784,10 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
                     super::web_hooks::atomics_members(ns_obj);
                     set_intrinsic_to_string_tag(ns_obj, "Atomics");
                 }
-                "Intl" => crate::intl::install_intl_namespace(ns_obj),
+                "Intl" => {
+                    crate::intl::install_intl_namespace(ns_obj);
+                    set_intrinsic_to_string_tag(ns_obj, "Intl");
+                }
                 // Members come from the `temporal` install (see
                 // `crate::temporal::hooked`); without it the namespace stays a
                 // plain empty object, as in a build without the feature.

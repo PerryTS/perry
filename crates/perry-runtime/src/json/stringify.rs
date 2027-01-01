@@ -703,20 +703,15 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
                     // properties). A class instance with no instance fields but
                     // a prototype `toJSON` (e.g. `class { toJSON() {…} }`) lands
                     // here — honour `toJSON` before the empty-object fallback.
-                    // (#321) Plain `{}` / `Object.fromEntries([])` carry
-                    // `class_id == 0`, so the probe is skipped for them.
-                    let ptr = if (*(ptr as *const crate::ObjectHeader)).class_id != 0 {
-                        match object_get_to_json(ptr) {
-                            ToJson::Called(to_json_val) => {
-                                arm_to_json_result_guard(to_json_val);
-                                stringify_value(to_json_val, TYPE_UNKNOWN, buf);
-                                end_to_json_verdict();
-                                return;
-                            }
-                            ToJson::Absent(live) => live,
+                    // (#321) So does an `Object.create(proto)` without keys.
+                    let ptr = match object_get_to_json(ptr) {
+                        ToJson::Called(to_json_val) => {
+                            arm_to_json_result_guard(to_json_val);
+                            stringify_value(to_json_val, TYPE_UNKNOWN, buf);
+                            end_to_json_verdict();
+                            return;
                         }
-                    } else {
-                        ptr
+                        ToJson::Absent(live) => live,
                     };
                     if object_has_no_own_keys(ptr) {
                         // A valid object with no own keys (null keys_array like

@@ -18,7 +18,7 @@ unsafe fn lacks_symbol(object: *const ObjectHeader, symbol: usize) -> bool {
     }
     let class_id = crate::object::member_class_id((*object).class_id);
     let value = crate::value::js_nanbox_pointer(object as i64);
-    if crate::object::web_builtin_to_string_tag(value).is_some() {
+    if crate::object::host_builtin_to_string_tag(value).is_some() {
         return false;
     }
     let mut holder = if shapes::object_is_plain_record(object) {

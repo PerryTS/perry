@@ -330,8 +330,11 @@ pub(super) unsafe fn dispatch_common(
                         return Some(f64::from_bits(JSValue::string_ptr(str_ptr).bits()));
                     }
                     Some("BigInt") if payload_jsv.is_bigint() => {
-                        let ptr = payload_jsv.as_bigint_ptr();
-                        let str_ptr = crate::bigint_hooks::js_bigint_to_string(ptr);
+                        let radix = refreshed_args()
+                            .first()
+                            .copied()
+                            .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED));
+                        let str_ptr = crate::value::js_jsvalue_to_string_radix(payload, radix);
                         return Some(f64::from_bits(JSValue::string_ptr(str_ptr).bits()));
                     }
                     Some("Symbol") => {
