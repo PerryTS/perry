@@ -1705,6 +1705,7 @@ mod host_helpers;
 mod hraise_red;
 mod hubon_red;
 mod idx_member;
+mod implicit_super;
 mod inspkey;
 mod iter_result_array;
 mod iterdone;

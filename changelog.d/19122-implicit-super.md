@@ -1,0 +1,1 @@
+Fix a wrong whole-program fact: a class without a constructor whose `extends` names a constructor of a node module (`class Bus extends EventEmitter {}`) runs the parent it was given by `Object.setPrototypeOf`, and the analysis now follows that.

@@ -1866,9 +1866,18 @@ impl Model {
                 // Implicit `constructor(...a) { super(...a) }`.
                 self.emit_super_ctor(call, tm, inst, "implicit-super-this");
             }
-            (None, None, Some(_)) => self.with_native(call, |m, call| {
-                builtins::native_parent_ctor(m, tm, call, inst)
-            }),
+            (None, None, Some(_)) if self.implicit_super_sabotage => self
+                .with_native(call, |m, call| {
+                    builtins::native_parent_ctor(m, tm, call, inst)
+                }),
+            (None, None, Some(_)) => {
+                // Rule R-IMPLICIT-SUPER: a default derived constructor is
+                // Construct(F.[[GetPrototypeOf]](), args, NewTarget) (ECMA-262
+                // 15.7.14 step 14.a), as a written `super(...args)`: the
+                // built-in parent's own run, and every other value the class
+                // object's [[Prototype]] holds (`Object.setPrototypeOf`).
+                self.emit_super_ctor(call, tm, inst, "implicit-super-this");
+            }
             (None, None, None) if parent_value => {
                 // The same, the parent being the value of `extends` (§17.2).
                 self.emit_super_ctor(call, tm, inst, "implicit-super-this");

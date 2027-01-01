@@ -746,6 +746,7 @@ fn generate<'a>(
         _ => crate::model::RunOwnSabotage::None,
     };
     g.m.range_sabotage = cfg.sabotage.as_deref() == Some("range");
+    g.m.implicit_super_sabotage = sabotage_names(cfg, "implicitsuper");
     g.m.rerun_sabotage = cfg.sabotage.as_deref() == Some("rerunlists");
     g.m.guard_once_sabotage = match cfg.sabotage.as_deref() {
         Some("guardonce-test") => crate::model::guard::GuardOnceSabotage::Test,
