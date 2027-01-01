@@ -294,6 +294,8 @@ pub(crate) use intern::property_atom_from_bytes;
 pub(crate) use intern::static_key_atom;
 #[cfg(test)]
 pub(crate) use intern::test_evict_interned;
+#[cfg(test)]
+pub(crate) use intern::test_untabled_atom;
 pub(crate) use intern::{
     agent_atoms_born, atom_colour, atom_for_key, atom_lookup, program_colour_image, set_atom_colour,
 };
