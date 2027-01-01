@@ -1328,13 +1328,12 @@ mod tests {
         use crate::handle_lifecycle::{MIN_TRIGGER, trace_trigger_for_tests};
         let _serial = recycle_serial();
         collect_unobserved();
+        // All are registered before the first is dropped: a registration runs
+        // the trace that `MIN_TRIGGER` parked ids ask for, which ages them.
         let ids: Vec<Handle> = (0..3 * MIN_TRIGGER)
-            .map(|i| {
-                let h = register_handle(i as u32);
-                assert!(drop_handle(h));
-                h
-            })
+            .map(|i| register_handle(i as u32))
             .collect();
+        assert!(ids.iter().all(|&h| drop_handle(h)));
         // One trace keeps every id as young: they say nothing about what the
         // program holds, so the trigger must not grow on them.
         trace_observing(&[]);

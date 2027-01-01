@@ -141,6 +141,50 @@ mod tests {
         0
     }
 
+    /// An id as a word the collector does not take for one. It scans the stack
+    /// conservatively, so a plain id in a frame of the test keeps the id taken.
+    #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+    struct Hidden(i64);
+
+    impl Hidden {
+        const MASK: i64 = 0x5A5A_0000_0000_0000;
+
+        #[inline(never)]
+        fn of(mint: impl FnOnce() -> crate::Handle) -> Self {
+            Self(mint() ^ Self::MASK)
+        }
+
+        fn id(self) -> crate::Handle {
+            self.0 ^ Self::MASK
+        }
+    }
+
+    /// The first ids are small numbers, which any frame holds as a count or an
+    /// index. The ids under test start where a stack word is no accident.
+    fn skip_small_ids(reserve: impl Fn() -> Hidden) {
+        while reserve().id() < 0x1_2345 {}
+    }
+
+    /// Retires `id` while an operation lease holds it. The lease names the id,
+    /// so it is boxed: native heap memory is not scanned.
+    #[inline(never)]
+    fn retire_under_lease(
+        id: Hidden,
+        retire: impl FnOnce(crate::Handle),
+    ) -> Box<crate::NativeRegistrationLease> {
+        let identity = crate::handle_registration(id.id()).unwrap();
+        let lease = crate::acquire_handle_registration(identity, crate::NativeLeaseKind::Operation);
+        retire(id.id());
+        Box::new(lease.unwrap())
+    }
+
+    /// Zeroes what returned calls left below the caller's frame, where the
+    /// frames of the collector may leave it unwritten.
+    #[inline(never)]
+    fn scrub_dead_stack() {
+        std::hint::black_box(&mut [0_u64; 8192]);
+    }
+
     #[test]
     fn private_domain_reservation_installs_outer_tick_recycling_hook() {
         const CHILD: &str = "PERRY_TEST_PRIVATE_DOMAIN_TICK_HOOK_CHILD";
@@ -182,42 +226,41 @@ mod tests {
         // This thread is the mutator whose full traces decide its retired ids.
         perry_runtime::gc::gc_init();
         let domain = crate::NativeRegistryDomain::new().unwrap();
-        let retired = crate::reserve_handle_id_in_domain(domain);
-        assert_ne!(retired, 0);
-        let identity = crate::handle_registration(retired).unwrap();
+        let reserve = || Hidden::of(|| crate::reserve_handle_id_in_domain(domain));
+        skip_small_ids(reserve);
+        let retired = reserve();
+        assert_ne!(retired, Hidden::of(|| 0));
         // An operation lease outlives the proof, so the release lands in the
         // tick quarantine: only the outer-tick hook can finish it.
-        let lease = crate::acquire_handle_registration(identity, crate::NativeLeaseKind::Operation)
-            .unwrap();
-        crate::free_handle_id(retired);
-        let held = crate::reserve_handle_id_in_domain(domain);
+        let lease = retire_under_lease(retired, crate::free_handle_id);
+        let held = reserve();
         assert_ne!(held, retired, "a retired id waits for the collector");
 
         // Exercise the real runtime tick. The test must not call the drain
         // helper directly because the registration edge is the behavior under
         // test.
         unsafe { js_run_stdlib_pump() };
-        let after_tick = crate::reserve_handle_id_in_domain(domain);
+        let after_tick = reserve();
         assert_ne!(
             after_tick, retired,
             "an outer tick never reissues a retired id"
         );
         collect_unobserved();
-        let while_leased = crate::reserve_handle_id_in_domain(domain);
+        let while_leased = reserve();
         assert_ne!(
             while_leased, retired,
             "a proven id still waits for its lease and the next tick"
         );
         drop(lease);
         unsafe { js_run_stdlib_pump() };
-        let reused = crate::reserve_handle_id_in_domain(domain);
+        let reused = reserve();
         assert_eq!(
             reused, retired,
             "private-domain reservation installs the tick hook"
         );
 
         for id in [held, after_tick, while_leased, reused] {
-            crate::free_handle_id(id);
+            crate::free_handle_id(id.id());
         }
         unsafe { js_run_stdlib_pump() };
     }
@@ -263,15 +306,14 @@ mod tests {
         // Allocation must install the lifecycle hook even when no extension
         // event pump has been initialized. Never drain the quarantine directly.
         perry_runtime::gc::gc_init();
-        let prior_tick = crate::register_handle(10_u64);
-        let identity = crate::handle_registration(prior_tick).unwrap();
-        let lease = crate::acquire_handle_registration(identity, crate::NativeLeaseKind::Operation)
-            .unwrap();
-        assert!(crate::drop_handle(prior_tick));
-        let held = crate::register_handle(20_u64);
+        let register = |value: u64| Hidden::of(|| crate::register_handle(value));
+        skip_small_ids(|| register(0));
+        let prior_tick = register(10);
+        let lease = retire_under_lease(prior_tick, |id| assert!(crate::drop_handle(id)));
+        let held = register(20);
         assert_ne!(held, prior_tick, "a retired id waits for the collector");
         unsafe { js_run_stdlib_pump() };
-        let after_tick = crate::register_handle(15_u64);
+        let after_tick = register(15);
         assert_ne!(
             after_tick, prior_tick,
             "an outer tick never reissues a retired id"
@@ -279,7 +321,7 @@ mod tests {
         collect_unobserved();
         drop(lease);
         unsafe { js_run_stdlib_pump() };
-        let allocation_only = crate::register_handle(16_u64);
+        let allocation_only = register(16);
         assert_eq!(
             allocation_only, prior_tick,
             "allocation installs the tick hook"
@@ -290,27 +332,27 @@ mod tests {
         register_aux_event_pump(lifecycle_probe, lifecycle_idle);
         unsafe { js_run_stdlib_pump() };
         assert_eq!(LIFECYCLE_PHASE.load(Ordering::SeqCst), 2);
-        let callback = CALLBACK_HANDLE.load(Ordering::SeqCst);
+        let callback = Hidden::of(|| CALLBACK_HANDLE.load(Ordering::SeqCst));
         assert!(CALLBACK_DROPPED.load(Ordering::SeqCst));
-        let nested = NESTED_HANDLE.load(Ordering::SeqCst);
+        let nested = Hidden::of(|| NESTED_HANDLE.load(Ordering::SeqCst));
         assert_ne!(
             nested, callback,
             "nested pumps must not promote this tick's ids"
         );
-        assert_eq!(*crate::get_handle::<u64>(nested).unwrap(), 40);
+        assert_eq!(*crate::get_handle::<u64>(nested.id()).unwrap(), 40);
 
         unsafe { js_run_stdlib_pump() };
         assert_eq!(LIFECYCLE_PHASE.load(Ordering::SeqCst), 3);
-        let next_tick = crate::register_handle(50_u64);
+        let next_tick = register(50);
         assert_ne!(next_tick, callback, "a later outer tick reissues nothing");
         collect_unobserved();
-        let proven = crate::register_handle(60_u64);
+        let proven = register(60);
         assert_eq!(
             proven, callback,
             "two full traces that name nothing reissue the callback's id"
         );
         for handle in [held, after_tick, allocation_only, nested, next_tick, proven] {
-            assert!(crate::drop_handle(handle));
+            assert!(crate::drop_handle(handle.id()));
         }
         unsafe { js_run_stdlib_pump() };
     }
@@ -318,8 +360,10 @@ mod tests {
     /// Two real full collections on this mutator: the first ages every parked
     /// id past its young epoch, the second releases what no traced word names.
     fn collect_unobserved() {
-        perry_runtime::gc::js_gc_collect();
-        perry_runtime::gc::js_gc_collect();
+        for _ in 0..2 {
+            scrub_dead_stack();
+            perry_runtime::gc::js_gc_collect();
+        }
     }
 
     #[test]
