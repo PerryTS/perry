@@ -143,12 +143,20 @@ fn family_name(ip: &IpAddr) -> &'static str {
     if ip.is_ipv4() { "IPv4" } else { "IPv6" }
 }
 
+/// As in Node, the zone of an IPv6 address (`%lo0`) is no part of it.
+fn parse_address(text: &str) -> Option<IpAddr> {
+    match text.split_once('%') {
+        Some((ip, _)) => ip.parse().ok().map(IpAddr::V6),
+        None => text.parse().ok(),
+    }
+}
+
 fn family_matches(ip: &IpAddr, family: Option<&str>) -> bool {
     match family {
         Some("ipv4") => ip.is_ipv4(),
         Some("ipv6") => ip.is_ipv6(),
         Some(_) => unsafe { js_net_throw_invalid_address() },
-        None => true,
+        None => ip.is_ipv4(),
     }
 }
 
@@ -157,7 +165,7 @@ fn parse_ip(ptr: i64, family_ptr: i64) -> IpAddr {
         unsafe { js_net_throw_invalid_address() }
     };
     let family = optional_string(family_ptr).map(|s| s.to_ascii_lowercase());
-    let Ok(ip) = s.parse::<IpAddr>() else {
+    let Some(ip) = parse_address(&s) else {
         unsafe { js_net_throw_invalid_address() }
     };
     if !family_matches(&ip, family.as_deref()) {
@@ -220,30 +228,47 @@ fn addr_to_u128(ip: IpAddr) -> u128 {
     }
 }
 
-fn same_family(a: IpAddr, b: IpAddr) -> bool {
-    matches!(
-        (a, b),
-        (IpAddr::V4(_), IpAddr::V4(_)) | (IpAddr::V6(_), IpAddr::V6(_))
-    )
+/// An IPv4 address in its IPv4-mapped IPv6 form, `::ffff:a.b.c.d`.
+fn mapped(ip: IpAddr) -> u128 {
+    match ip {
+        IpAddr::V4(v4) => u128::from(v4.to_ipv6_mapped()),
+        IpAddr::V6(v6) => u128::from(v6),
+    }
+}
+
+/// The order of two addresses. An IPv4 address has none with an IPv6 address
+/// that is not IPv4-mapped.
+fn compare(a: IpAddr, b: IpAddr) -> Option<std::cmp::Ordering> {
+    let unmapped = |ip: IpAddr| matches!(ip, IpAddr::V6(v6) if v6.to_ipv4_mapped().is_none());
+    if a.is_ipv4() != b.is_ipv4() && (unmapped(a) || unmapped(b)) {
+        return None;
+    }
+    Some(mapped(a).cmp(&mapped(b)))
 }
 
 fn rule_contains(rule: &BlockRule, ip: IpAddr) -> bool {
     match *rule {
-        BlockRule::Address(addr) => addr == ip,
+        BlockRule::Address(addr) => mapped(addr) == mapped(ip),
         BlockRule::Range(start, end) => {
-            same_family(start, ip)
-                && addr_to_u128(start) <= addr_to_u128(ip)
-                && addr_to_u128(ip) <= addr_to_u128(end)
+            compare(start, ip).is_some_and(|order| order.is_le())
+                && compare(ip, end).is_some_and(|order| order.is_le())
         }
         BlockRule::Subnet(base, prefix) => {
-            if !same_family(base, ip) {
-                return false;
-            }
-            let bits = if base.is_ipv4() { 32 } else { 128 };
-            let shift = bits - prefix as u32;
-            shift == bits || (addr_to_u128(base) >> shift) == (addr_to_u128(ip) >> shift)
+            let prefix = u32::from(prefix) + if base.is_ipv4() { 96 } else { 0 };
+            prefix == 0 || (mapped(base) ^ mapped(ip)) >> (128 - prefix) == 0
         }
     }
+}
+
+fn throw_reversed_range(start: IpAddr) -> ! {
+    let family = if start.is_ipv4() { "ipv4" } else { "ipv6" };
+    perry_ffi::throw_with_code(
+        &format!(
+            "The argument 'start' must come before end. Received SocketAddress {{ address: '{start}', port: 0, family: '{family}', flowlabel: 0 }}"
+        ),
+        "ERR_INVALID_ARG_VALUE",
+        perry_ffi::ErrorKind::TypeError,
+    )
 }
 
 // Node's JSON importer searches these unanchored textual patterns in order;
@@ -252,8 +277,8 @@ fn json_ip_span(text: &str, ipv6: bool) -> Option<usize> {
     if ipv6 {
         let len = text
             .bytes()
-            .take(39)
-            .take_while(|b| b.is_ascii_hexdigit() || *b == b':')
+            .take(45)
+            .take_while(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.'))
             .count();
         return (len > 0).then_some(len);
     }
@@ -350,13 +375,7 @@ fn parse_rule_string(rule: &str) -> Option<BlockRule> {
                     "Range" => {
                         let end = parse(suffix);
                         if addr_to_u128(start) > addr_to_u128(end) {
-                            perry_ffi::throw_with_code(
-                                &format!(
-                                    "The argument 'start' must come before end. Received '{first}'"
-                                ),
-                                "ERR_INVALID_ARG_VALUE",
-                                perry_ffi::ErrorKind::TypeError,
-                            );
+                            throw_reversed_range(start);
                         }
                         BlockRule::Range(start, end)
                     }
@@ -458,8 +477,8 @@ unsafe fn block_list_insert(handle: i64, rule: BlockRule) -> f64 {
 
 unsafe fn block_list_add_range_ip(handle: i64, start: IpAddr, end: IpAddr) -> f64 {
     unsafe {
-        if !same_family(start, end) {
-            js_net_throw_invalid_address();
+        if compare(start, end).is_some_and(|order| order.is_gt()) {
+            throw_reversed_range(start);
         }
         block_list_insert(handle, BlockRule::Range(start, end))
     }
@@ -498,19 +517,18 @@ pub(crate) unsafe extern "C" fn js_net_block_list_check(
         let Some(address) = optional_string(address_ptr) else {
             js_net_throw_invalid_address()
         };
-        let family = optional_string(family_ptr).map(|s| s.to_ascii_lowercase());
-        let ip = match address.parse::<IpAddr>() {
-            Ok(ip) => ip,
-            Err(_) if matches!(family.as_deref(), None | Some("ipv4") | Some("ipv6")) => {
-                return js_bool(false);
-            }
-            Err(_) => js_net_throw_invalid_address(),
-        };
-        if !family_matches(&ip, family.as_deref()) {
-            js_net_throw_invalid_address();
+        let family = optional_string(family_ptr);
+        match checked_ip(&address, family.as_deref().unwrap_or("ipv4")) {
+            Some(ip) => block_list_check_ip(owner.get(), ip),
+            None => js_bool(false),
         }
-        block_list_check_ip(owner.get(), ip)
     }
+}
+
+/// The address `check` is asked about. As in Node, every family but `ipv4`
+/// counts as IPv6.
+fn checked_ip(address: &str, family: &str) -> Option<IpAddr> {
+    parse_address(address).filter(|ip| ip.is_ipv4() == family.eq_ignore_ascii_case("ipv4"))
 }
 
 unsafe fn block_list_check_ip(handle: i64, ip: IpAddr) -> f64 {
@@ -546,17 +564,11 @@ unsafe fn block_list_check_boxed(receiver: f64, address: f64, family: f64) -> f6
                 let Some(family) = crate::jsvalue_to_owned_string(family.get()) else {
                     return js_bool(false);
                 };
-                family.to_ascii_lowercase()
+                family
             };
-            let Ok(ip) = address.parse::<IpAddr>() else {
+            let Some(ip) = checked_ip(&address, &family) else {
                 return js_bool(false);
             };
-            if !matches!(
-                (family.as_str(), ip),
-                ("ipv4", IpAddr::V4(_)) | ("ipv6", IpAddr::V6(_))
-            ) {
-                return js_bool(false);
-            }
             ip
         };
         block_list_check_ip(handle_from_value(receiver.get()).unwrap_or(0), ip)
@@ -705,7 +717,7 @@ pub(crate) unsafe extern "C" fn js_net_socket_address_new(options: f64) -> i64 {
         };
         js_net_validate_listen_port(port);
         let flowlabel = js_net_validate_socket_address_flowlabel(flowlabel.get());
-        let Ok(ip) = address_text.parse::<IpAddr>() else {
+        let Some(ip) = parse_address(&address_text) else {
             js_net_throw_invalid_address()
         };
         if ip.is_ipv6() != ipv6 {
@@ -851,4 +863,49 @@ pub extern "C" fn js_net_socket_address_to_json(handle: i64) -> f64 {
         }
     }
     boxed_handle(object.get())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BlockRule, rule_contains};
+
+    fn contains(rule: BlockRule, ip: &str) -> bool {
+        rule_contains(&rule, ip.parse().unwrap())
+    }
+
+    #[test]
+    fn a_rule_of_one_family_holds_for_the_mapped_address_of_the_other() {
+        let ip = |text: &str| text.parse().unwrap();
+        for (rule, address, expected) in [
+            (BlockRule::Address(ip("1.2.3.4")), "::ffff:1.2.3.4", true),
+            (BlockRule::Address(ip("::ffff:1.2.3.4")), "1.2.3.4", true),
+            (BlockRule::Address(ip("1.2.3.4")), "::1.2.3.4", false),
+            (BlockRule::Subnet(ip("1.2.3.0"), 24), "::ffff:1.2.3.9", true),
+            (BlockRule::Subnet(ip("0.0.0.0"), 0), "::1", false),
+            (BlockRule::Subnet(ip("::"), 0), "1.2.3.4", true),
+            (
+                BlockRule::Subnet(ip("::ffff:1.2.3.0"), 120),
+                "1.2.4.0",
+                false,
+            ),
+            (
+                BlockRule::Range(ip("1.2.3.4"), ip("1.2.3.9")),
+                "::ffff:1.2.3.5",
+                true,
+            ),
+            (BlockRule::Range(ip("1.2.3.4"), ip("1.2.3.9")), "::1", false),
+            (
+                BlockRule::Range(ip("::1"), ip("2001:db8::")),
+                "1.2.3.4",
+                false,
+            ),
+            (
+                BlockRule::Range(ip("::1"), ip("2001:db8::")),
+                "::ffff:1.2.3.4",
+                true,
+            ),
+        ] {
+            assert_eq!(contains(rule.clone(), address), expected, "{address}");
+        }
+    }
 }

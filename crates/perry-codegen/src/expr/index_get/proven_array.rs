@@ -644,7 +644,6 @@ fn lower_rep(
     negative_exit: Option<&str>,
 ) -> String {
     let r = read.rep;
-    crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_READ_OTHER_TIER);
     crate::verify_facts::consumed(
         crate::verify_facts::Fact::ArrayRep,
         || serde_json::json!({ "receiver": read.receiver.label(), "floor": r.floor, "in_floor": read.in_floor, "below_length": read.below_length, "kept": read.kept }),
@@ -845,7 +844,6 @@ fn lower_fixed(
     numeric: bool,
     negative_exit: Option<&str>,
 ) -> String {
-    crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_READ_OTHER_TIER);
     crate::verify_facts::consumed(
         crate::verify_facts::Fact::ElementRead,
         || serde_json::json!({ "length": fact.len, "key_in_bounds": fact.key_in_bounds }),

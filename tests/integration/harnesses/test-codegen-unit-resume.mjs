@@ -12,8 +12,8 @@ const compiler = path.resolve(process.argv[2]);
 const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const fixture = path.join(sourceRoot, 'tests/integration/modules/codegen_unit_resume/main.ts');
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'perry-unit-resume-'));
+process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
 const cache = path.join(scratch, 'cache');
-console.log(`Artifacts: ${scratch}`);
 const env = {
   ...process.env,
   PERRY_LL_OPT_LEVEL: 's', PERRY_FULL_OUTLINE_IC: '1',
@@ -35,7 +35,7 @@ assert(!cold.log.includes('reused checkpoint'));
 const relative = fs.readdirSync(cache, { recursive: true }).filter(p => p.endsWith('.puc'));
 assert.equal(relative.length, 4, 'fixture must exercise four native LLVM units');
 // Model interruption before the final module object was stored, and before
-// one unit completed. Keep the original files recoverable for investigation.
+// one unit completed.
 fs.renameSync(path.join(cache, 'objects'), path.join(scratch, 'completed-objects'));
 fs.renameSync(path.join(cache, relative[0]), path.join(scratch, 'missing-unit.puc'));
 const resumed = run('resumed');

@@ -503,6 +503,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // Mirrors the v0.5.82 IC-receiver type-validation fix.
             let recv_box = lower_expr(ctx, object)?;
             let blk = ctx.block();
+            if crate::verify_facts::in_cold_body() {
+                return Ok(blk.call(
+                    DOUBLE,
+                    "js_value_length_property_f64",
+                    &[(DOUBLE, &recv_box)],
+                ));
+            }
             let recv_bits = blk.bitcast_double_to_i64(&recv_box);
             let recv_handle = blk.and(I64, &recv_bits, POINTER_MASK_I64);
             // Tag-based guard: real heap references carry NaN-box tag

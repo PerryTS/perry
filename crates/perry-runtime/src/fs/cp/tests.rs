@@ -5,30 +5,11 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::time::SystemTime;
 
-fn owned_root(label: &str) -> PathBuf {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    for _ in 0..64 {
-        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "perry-cp-{label}-{}-{id}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        match fs::create_dir(&root) {
-            Ok(()) => {
-                fs::write(root.join("OWNER"), "perry-runtime fs::cp::tests\n").unwrap();
-                let root = fs::canonicalize(root).unwrap();
-                eprintln!("owned cp unit scratch: {}", root.display());
-                return root;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => panic!("cannot create owned cp fixture: {error}"),
-        }
-    }
-    panic!("cannot allocate a unique owned cp fixture");
+/// The folder, and its path without a link on the way.
+fn owned_root() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    (dir, root)
 }
 
 fn text(value: &str) -> f64 {
@@ -170,7 +151,7 @@ fn source_tree(root: &Path) -> PathBuf {
 fn cp_sync_recursive_dereference_materializes_file_and_directory_targets() {
     let _lock = crate::gc::global_side_table_test_lock();
     crate::gc::gc_init();
-    let root = owned_root("sync-dereference");
+    let (_dir, root) = owned_root();
     let src = source_tree(&root);
     for target in [root.join("target-file"), root.join("target-dir")] {
         set_path_times_result(&target, 981173106.0, 981173106.0, false).unwrap();
@@ -225,7 +206,7 @@ fn cp_sync_recursive_dereference_materializes_file_and_directory_targets() {
 fn cp_default_and_callback_result_preserve_existing_link_modes() {
     let _lock = crate::gc::global_side_table_test_lock();
     crate::gc::gc_init();
-    let root = owned_root("existing-modes");
+    let (_dir, root) = owned_root();
     let src = source_tree(&root);
     copy(&src.join("plain"), &root.join("default-file"), &[], false).unwrap();
     assert_eq!(fs::read(root.join("default-file")).unwrap(), b"plain-data");
@@ -288,7 +269,7 @@ fn cp_rejected_existing_target_preserves_source_and_destination() {
     let _lock = crate::gc::global_side_table_test_lock();
     crate::gc::gc_init();
     for callback in [false, true] {
-        let root = owned_root("reject-existing");
+        let (_dir, root) = owned_root();
         fs::create_dir(root.join("src")).unwrap();
         fs::create_dir(root.join("dest")).unwrap();
         fs::write(root.join("target"), b"source-data").unwrap();
@@ -338,7 +319,7 @@ fn cp_rejected_dangling_dereference_preserves_both_trees() {
     let _lock = crate::gc::global_side_table_test_lock();
     crate::gc::gc_init();
     for callback in [false, true] {
-        let root = owned_root("reject-dangling");
+        let (_dir, root) = owned_root();
         fs::create_dir(root.join("src")).unwrap();
         fs::create_dir(root.join("dest")).unwrap();
         symlink("../missing", root.join("src/link")).unwrap();
@@ -380,7 +361,7 @@ fn cp_dereference_filters_each_entry_once_before_following_links() {
     let _lock = crate::gc::global_side_table_test_lock();
     crate::gc::gc_init();
     for callback in [false, true] {
-        let root = owned_root("filter-once");
+        let (_dir, root) = owned_root();
         fs::create_dir(root.join("src")).unwrap();
         fs::write(root.join("target"), b"source-data").unwrap();
         symlink("../target", root.join("src/link")).unwrap();

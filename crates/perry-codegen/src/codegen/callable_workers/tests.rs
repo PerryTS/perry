@@ -698,3 +698,87 @@ fn callable_workers_size_index_wrappers_by_the_raw_body() {
     );
     assert_same(&serial, &compile(4));
 }
+
+fn lowered(source: &str) -> perry_hir::Module {
+    let ast = perry_parser::parse_typescript(source, "once.ts").unwrap();
+    perry_hir::lower_module(&ast, "once", "once.ts").unwrap()
+}
+
+fn ir_text(hir: &perry_hir::Module) -> Vec<u8> {
+    let options = crate::CompileOptions {
+        emit_ir_only: true,
+        ..Default::default()
+    };
+    crate::compile_module(hir, options).unwrap()
+}
+
+/// The bodies marked as run once, `main` aside.
+fn run_once_closures(ir: &[u8]) -> usize {
+    String::from_utf8_lossy(ir)
+        .lines()
+        .filter(|l| l.starts_with("define ") && l.contains("perry_closure_"))
+        .filter(|l| l.contains("\"perry-runs-once\""))
+        .count()
+}
+
+/// A worker knows which functions run once.
+#[test]
+fn callable_workers_lower_run_once_functions_as_the_serial_path_does() {
+    let mut source = String::new();
+    for i in 0..72 {
+        source.push_str(&format!("const pad{i} = (x: any) => x;\n"));
+    }
+    source.push_str(
+        "const r = (() => { const o: any = { n: 1, l: [1] }; \
+         const p: any = [o.n, o.l.length]; return p[0] + o.n; })();\nconsole.log(r);\n",
+    );
+    let hir = lowered(&source);
+    let serial = with_jobs(1, || ir_text(&hir));
+    assert_eq!(run_once_closures(&serial), 1);
+    assert_same(&serial, &with_jobs(4, || ir_text(&hir)));
+}
+
+/// Straight code of a function called in place is small. A loop in it keeps its
+/// fast paths, and LLVM optimizes the function.
+#[test]
+fn a_function_called_in_place_is_small_until_it_loops() {
+    let ir = |body: &str| {
+        let source = format!(
+            "const o: any = {{ n: 1, l: [1, 2] }};\n\
+             const r = (() => {{ let t: any = 0; {body} return t; }})();\nconsole.log(r);\n"
+        );
+        ir_text(&lowered(&source))
+    };
+    let (once, looped) = (ir("t += o.n;"), ir("for (let i = 0; i < 9; i++) t += o.n;"));
+    let fast = |ir: &[u8]| {
+        let text = String::from_utf8_lossy(ir);
+        let body = text.split("define ").find(|f| {
+            f.lines()
+                .next()
+                .is_some_and(|l| l.contains("perry_closure_") && !l.contains("$call_entry"))
+        });
+        body.expect("the closure").contains("guarded_add.")
+    };
+    assert_eq!((run_once_closures(&once), fast(&once)), (1, false));
+    assert_eq!((run_once_closures(&looped), fast(&looped)), (0, true));
+}
+
+/// The inliner copies a function literal with its id, so one body can serve a
+/// top-level statement and a loop.
+#[test]
+fn a_literal_that_the_inliner_copied_does_not_run_once() {
+    let mut hir = lowered(
+        "const o: any = { n: 1, l: [1, 2] };\n\
+         function work() { return (() => { const p: any = [o.n, o.l.length]; \
+         const q: any = p[0] + o.n; return q + o.l[1]; })(); }\n\
+         const first = work();\nlet t = 0;\n\
+         for (let i = 0; i < 1e7; i++) t += work();\nconsole.log(first, t);\n",
+    );
+    perry_transform::inline_functions(
+        &mut hir,
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+    );
+    assert_eq!(run_once_closures(&ir_text(&hir)), 0);
+}

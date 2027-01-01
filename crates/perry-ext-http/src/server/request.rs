@@ -34,6 +34,8 @@ pub struct IncomingMessage {
     /// The `http2` compat API's request: its prototype is
     /// `Http2ServerRequest.prototype` (#13802).
     pub(crate) http2_compat: bool,
+    /// `setMaxListeners()` of an `http2` request.
+    pub(crate) max_listeners: f64,
     /// The body that came and was not dropped as read yet.
     pub body_bytes: Vec<u8>,
     /// The body was still arriving when the handler was dispatched: its
@@ -153,6 +155,7 @@ impl IncomingMessage {
             raw_headers,
             http_version: "1.1".to_string(),
             http2_compat: false,
+            max_listeners: 10.0,
             body_bytes: body,
             body_open: false,
             cut: None,
@@ -1183,8 +1186,9 @@ extern "C" fn im_once_wrapper(
         let callback = scope.root_addr(callback);
         let this = scope.root_nanbox(this.as_f64());
         let rest = scope.root_nanbox(rest);
-        let removed = remove_listener(handle, &event, wrapper)
-            || crate::server::http2_server::emitter::remove(handle, &event, wrapper)
+        // The emitter of `http2` also tells the program.
+        let removed = crate::server::http2_server::emitter::remove(handle, &event, wrapper)
+            || remove_listener(handle, &event, wrapper)
             || crate::server::server_emitter::remove_raw(handle, &event, wrapper);
         let callback = callback.get();
         let this = perry_ffi::JsThis::from_f64(this.get());
@@ -1599,7 +1603,7 @@ fn live(handle: i64) -> Option<&'static mut IncomingMessage> {
 }
 
 /// Run `turn` on the request as a next-tick job.
-fn next_tick(handle: i64, turn: fn(i64)) {
+pub(crate) fn next_tick(handle: i64, turn: fn(i64)) {
     unsafe extern "C" {
         fn js_queue_next_tick(callback: i64);
     }

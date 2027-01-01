@@ -183,14 +183,14 @@ pub(super) fn check_image_indices() {
 /// already published the descriptor's existing image word.
 #[inline(never)]
 pub(super) unsafe fn registered_for_birth(desc: *const PerryLayoutDesc) -> Option<u32> {
-    let index = literal_index(desc)?;
     let current = registered_layout_id(load_layout_id(desc));
     if let Some(id) = current
-        && super::super::shapes::shape_descriptor_for_word(LayoutWord(id)).is_some()
+        && super::super::shapes::shape_record_for_word(LayoutWord(id)).is_some()
     {
+        debug_assert!(literal_index(desc).is_some());
         return Some(id);
     }
-    first_birth(desc, index)
+    first_birth(desc, literal_index(desc)?)
 }
 
 /// This path must be absent from startup when none of these literals is born.

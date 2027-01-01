@@ -23,7 +23,7 @@
 //! accumulates every DATA byte and only `release_capacity` turns it back into
 //! WINDOW_UPDATE frames. So the host chooses. Perry's choice:
 //!
-//! 1. **The connection's share goes back at once** ([`on_data`]), so a stream
+//! 1. **The connection's share is due at once** ([`on_data`]), so a stream
 //!    that nobody reads never stops its siblings.
 //! 2. **The stream's share follows its reader** ([`grant_stream`]): a program
 //!    that does not read holds the peer back, and what waits here is bounded by
@@ -31,6 +31,9 @@
 //! 3. **A terminated stream owes nothing.** `Connection::add_stream` reuses a
 //!    closed stream's slot only when the core counts nothing unreleased for it,
 //!    which the first rule keeps true.
+//!
+//! The peer hears of what is due in one update for about half a window
+//! ([`super::window`]).
 //!
 //! A server hands a request to the program with its head. What arrives before
 //! the pump runs the handler waits in the request, and what follows is an event
@@ -147,6 +150,8 @@ pub(crate) struct H2Stream {
     pub(crate) withheld: u32,
     /// What of that the connection has not given back either.
     pub(crate) kept: u32,
+    /// What of its window the peer may have back and has not heard of.
+    pub(crate) due: u32,
     /// What of `outbox` the connection's memory counts.
     pub(crate) counted: usize,
     /// The bytes of its head, as the connection's memory counts them.
@@ -186,6 +191,7 @@ impl H2Stream {
             no_body: false,
             withheld: 0,
             kept: 0,
+            due: 0,
             counted: 0,
             head_bytes: 0,
             pending_head: None,
@@ -316,7 +322,7 @@ pub(crate) fn on_data(conn: &mut H2Conn, h2_id: u32, bytes: Vec<u8>, end_stream:
     });
     let stream = &mut conn.streams[i];
     stream.withheld = stream.withheld.saturating_add(len);
-    if stream.withheld as usize > limit {
+    if stream.withheld.saturating_add(stream.due) as usize > limit {
         if is_server {
             conn.broken = Some((FLOW_CONTROL_ERROR, "FLOW_CONTROL_ERROR", ""));
             return;
@@ -329,10 +335,12 @@ pub(crate) fn on_data(conn: &mut H2Conn, h2_id: u32, bytes: Vec<u8>, end_stream:
     if is_server {
         conn.budget.memory.hold(len);
     }
-    if is_server && !conn.budget.memory.takes_data(window) {
-        conn.streams[i].kept += len;
-    } else {
-        super::conn::release_connection_window(conn, h2_id, len);
+    if super::window::is_ours(conn, h2_id, len) {
+        if is_server && !conn.budget.memory.takes_data(window) {
+            super::window::keep(conn, i, len);
+        } else {
+            super::window::give_back(conn, 0, len);
+        }
     }
     let stream = &conn.streams[i];
     if !stream.handed_out {
@@ -537,7 +545,7 @@ pub(crate) fn grant_stream(target: Target, h2_id: u32) {
         }
         was_read(conn, i, n);
         if !remote_end {
-            super::conn::write_window_update(conn, h2_id, n);
+            super::window::give_back(conn, h2_id, n);
         }
         flush(conn);
     });
@@ -557,7 +565,7 @@ fn was_read(conn: &mut H2Conn, i: usize, n: u32) {
     };
     for i in all {
         let kept = std::mem::take(&mut conn.streams[i].kept);
-        super::conn::release_connection_window(conn, conn.streams[i].h2_id, kept);
+        super::window::give_back(conn, 0, kept);
     }
 }
 
@@ -622,12 +630,11 @@ pub(crate) fn on_goaway(conn: &mut H2Conn, last_stream: u32, code: u32, opaque: 
 }
 
 pub(crate) fn on_ping(conn: &mut H2Conn, ack: bool, data: [u8; 8]) {
+    let session = conn.session_handle;
     if !ack {
         // The core already queued the echo.
-        return;
-    }
-    let session = conn.session_handle;
-    if session != 0 {
+        crate::server::http2_server::queue_turnloop_ping(session, data);
+    } else if session != 0 {
         crate::server::http2_server::complete_turnloop_ping(session, data);
     }
 }

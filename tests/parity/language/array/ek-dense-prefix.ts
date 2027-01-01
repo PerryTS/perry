@@ -110,10 +110,11 @@ show("slice", [1, , 3, 4].slice(1));
 show("from", Array.from({ length: 3 }, (_, i) => i));
 
 // Last: a prototype element makes holes observable through the chain.
-(Array.prototype as any)[1] = "proto";
+const holder = Object.create(Array.prototype, { 1: { value: "proto", writable: true } });
 const h: any[] = [0, , 2];
+Object.setPrototypeOf(h, holder);
 show("proto-hole", h);
 const h2 = [0, 1, 2];
+Object.setPrototypeOf(h2, holder);
 delete h2[1];
 show("proto-delete", h2);
-delete (Array.prototype as any)[1];

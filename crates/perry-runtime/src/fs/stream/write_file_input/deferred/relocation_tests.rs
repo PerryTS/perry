@@ -110,23 +110,14 @@ fn pending_operation_rewrites_live_root_slots() {
     crate::gc::gc_register_mutable_root_scanner(crate::timer::scan_timer_roots_mut);
     crate::gc::gc_register_mutable_root_scanner(crate::builtins::scan_queued_microtask_roots_mut);
     assert!(OPERATIONS.with(|operations| operations.borrow().is_empty()));
-    let dir = std::env::temp_dir().join(format!(
-        "perry-fs-pending-relocation-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let input = dir.join("input.txt");
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.txt");
     let bytes = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ012345";
     std::fs::write(&input, bytes).unwrap();
-    let mut evidence = String::new();
     for borrowed in [false, true] {
         PULLS.with(|pulls| pulls.set(0));
         COMPLETIONS.with(|count| count.set(0));
-        let output = dir.join(if borrowed {
+        let output = dir.path().join(if borrowed {
             "borrowed.txt"
         } else {
             "owned.txt"
@@ -272,10 +263,11 @@ fn pending_operation_rewrites_live_root_slots() {
             tick();
         }
         assert_eq!(COMPLETIONS.with(Cell::get), 1);
-        evidence.push_str(&format!(
-            "borrowed={borrowed} waiting_next=true pulls_before=1 before={before:x?} after={after:x?} moved_delta={} copying_delta={} bytes={} completion=1 registry_released=true path_released=true\n",
-            moved_after - moved_before, cycles_after - cycles_before, bytes.len(),
-        ));
+        eprintln!(
+            "borrowed={borrowed} waiting_next=true pulls_before=1 before={before:x?} after={after:x?} moved_delta={} copying_delta={} bytes={} completion=1 registry_released=true path_released=true",
+            moved_after - moved_before,
+            cycles_after - cycles_before,
+            bytes.len(),
+        );
     }
-    std::fs::write(dir.join("proof.txt"), evidence).unwrap();
 }

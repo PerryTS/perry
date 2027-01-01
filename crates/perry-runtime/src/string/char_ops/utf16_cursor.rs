@@ -76,6 +76,55 @@ pub extern "C" fn js_string_utf16_unit_at_cursor(
     -1
 }
 
+/// The UTF-16 code unit at `idx` in the low 16 bits, and above them the place
+/// of the unit after it, for the integer copy of a loop (`int_lane_loop.rs`).
+///
+/// A place is a unit index and a byte: the start of the unit's character, or
+/// for the second half of a pair the third of its four bytes. The caller's
+/// place is `(unit, byte)`; the walk starts there, in either direction.
+///
+/// Caller contract: `s` is a live heap string with canonical WTF-8,
+/// `0 <= idx < utf16_len`, and the place came from this string or is `(0, 0)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_string_utf16_unit_from_place(
+    s: *const StringHeader,
+    idx: i64,
+    unit: i64,
+    byte: i64,
+) -> i64 {
+    let bytes = unsafe { slice::from_raw_parts(string_data(s), (*s).byte_len as usize) };
+    let (idx, mut unit, mut byte) = (idx as usize, unit as usize, byte as usize);
+    // Widened before the shift: on wasm32 a `usize` has only 32 bits.
+    let pack = |next: usize, unit: u16| ((next as i64) << 16) | i64::from(unit);
+    let continues = |at: usize| bytes.get(at).is_some_and(|b| b & 0xC0 == 0x80);
+    if continues(byte) {
+        byte -= 2;
+        unit -= 1;
+    }
+    if idx < unit / 2 {
+        (unit, byte) = (0, 0);
+    }
+    while unit > idx {
+        byte -= 1;
+        while continues(byte) {
+            byte -= 1;
+        }
+        unit -= if bytes[byte] >= 0xF0 { 2 } else { 1 };
+    }
+    while byte < bytes.len() {
+        let (advance, units, cp) = wtf8_step(bytes, byte);
+        if unit + units > idx {
+            let first = idx == unit;
+            let next = byte + if units == 2 && first { 2 } else { advance };
+            return pack(next, utf16_index::code_unit(cp, units, first));
+        }
+        byte += advance;
+        unit += units;
+    }
+    debug_assert!(false, "the index is inside the string");
+    pack(byte, 0)
+}
+
 #[cfg(test)]
 #[path = "utf16_cursor_tests.rs"]
 mod tests;

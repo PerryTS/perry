@@ -566,6 +566,7 @@ mod tests {
         let opts = crate::CompileOptions {
             emit_ir_only: true,
             is_entry_module: true,
+            program_is_synchronous: true,
             target: Some("x86_64-unknown-linux-gnu".into()),
             ..Default::default()
         };
@@ -614,6 +615,7 @@ mod tests {
             let opts = crate::CompileOptions {
                 emit_ir_only: true,
                 is_entry_module: true,
+                program_is_synchronous: true,
                 target: Some(target.into()),
                 ..Default::default()
             };
@@ -685,6 +687,7 @@ mod tests {
             let opts = crate::CompileOptions {
                 emit_ir_only: true,
                 is_entry_module: true,
+                program_is_synchronous: true,
                 target: Some(target.into()),
                 ..Default::default()
             };
@@ -751,6 +754,7 @@ mod tests {
             let opts = crate::CompileOptions {
                 emit_ir_only: true,
                 is_entry_module: true,
+                program_is_synchronous: true,
                 target: Some("x86_64-unknown-linux-gnu".into()),
                 ..Default::default()
             };

@@ -166,6 +166,8 @@ pub(super) fn link_builtins_loaded_by_value(ctx: &mut super::CompilationContext)
     {
         return;
     }
+    // `process` needs no install, but its streams do.
+    ctx.reaches_process_stdio = true;
     let mut names = std::collections::BTreeSet::new();
     for module in ctx.native_modules.values() {
         for_each_module_expr(module, &mut |expr| {

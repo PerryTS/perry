@@ -145,7 +145,7 @@ fn empty_opts() -> CompileOptions {
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
-        program_is_synchronous: false,
+        program_is_synchronous: true,
         needs_ui: false,
         needs_geisterhand: false,
         geisterhand_port: 7676,
@@ -375,23 +375,19 @@ fn compile_artifact_json_for_module_with_opts_and_clone_rejections(
 ) -> serde_json::Value {
     let name = module.name.clone();
     let _guard = artifact_env_lock();
-    let dir = std::env::temp_dir().join(format!(
-        "perry_native_reps_test_{}_{}",
-        std::process::id(),
-        name.replace(|c: char| !c.is_ascii_alphanumeric(), "_")
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = tempfile::tempdir().unwrap();
 
     let compile_result = {
         // Dropped — and so restored — before ANY fallible step below, and on
         // an unwind out of `compile_module` itself.
-        let _env = NativeRepsEnv::install(&dir, all_typed_clone_rejections);
+        let _env = NativeRepsEnv::install(dir.path(), all_typed_clone_rejections);
         compile_module(&module, opts)
     };
 
-    compile_result.unwrap();
-    artifact_for_module(&dir, &name)
+    // A panic aborts and runs no `Drop`, so the folder goes before the caller asserts.
+    let artifact = compile_result.map(|_| artifact_for_module(dir.path(), &name));
+    drop(dir);
+    artifact.unwrap()
 }
 
 fn param(id: u32, name: &str, ty: Type) -> Param {

@@ -659,6 +659,23 @@ fn emit_get(
     }: GetMode,
 ) -> NumberRead {
     let number_context = want != Want::Value;
+    if crate::verify_facts::in_cold_body() {
+        let raw = ctx.block().call(
+            DOUBLE,
+            "js_dyn_index_get",
+            &[(DOUBLE, object), (DOUBLE, key)],
+        );
+        let (num, exotic) = match want {
+            Want::Value => (raw.clone(), "false".to_owned()),
+            Want::Number => (
+                ctx.block()
+                    .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &raw)]),
+                "false".to_owned(),
+            ),
+            Want::NumberRead => cold_number_read(ctx, &raw),
+        };
+        return NumberRead { num, raw, exotic };
+    }
     let blocks = admission_blocks(ctx);
     // Not a cold arm. A read past the end is a result, not a slow path: the
     // block is empty (it hands `undefined` to the merge), so it holds no call

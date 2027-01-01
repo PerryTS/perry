@@ -529,6 +529,8 @@ fn stdlib_evidence_gate_keeps_members_when_stdlib_is_not_linked() {
     use std::path::Path;
     use std::process::Command;
 
+    let _strip_tmp = super::StripTmpGuard;
+
     fn compile_object(source: &Path, output: &Path, crate_name: &str) {
         // Resolve rustc without consulting `PATH`. Sibling tests in
         // `optimized_libs/tests.rs` overwrite — and briefly remove — the

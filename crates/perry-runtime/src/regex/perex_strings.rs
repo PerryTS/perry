@@ -217,15 +217,14 @@ fn copy_ascii_span(
                 let source = bytes
                     .get(span.start()..span.end())
                     .ok_or(EngineError::InvalidSpan)?;
-                let data = unsafe {
-                    std::slice::from_raw_parts_mut(
-                        crate::string::string_data(header) as *mut MaybeUninit<u8>,
-                        capacity as usize,
-                    )
-                };
-                for (slot, &byte) in data.iter_mut().zip(source) {
+                // SAFETY: the storage was born with room for the span.
+                unsafe {
                     // GC_STORE_AUDIT(POINTER_FREE): ASCII payload bytes of a string under construction.
-                    slot.write(byte);
+                    std::ptr::copy_nonoverlapping(
+                        source.as_ptr(),
+                        crate::string::string_data(header) as *mut u8,
+                        source.len(),
+                    );
                 }
                 // Every byte of an ASCII subject is ASCII: the proof is free.
                 unsafe {

@@ -9,7 +9,6 @@ import { spawnSync } from 'node:child_process';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const compiler = process.env.PERRY_BIN ?? path.join(root, 'target/perry-dev/perry');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'perry-namespace-getter-'));
-let passed = false;
 try {
   for (const fixture of ['renamed_import_namespace_getters', 'export_variable_getter_collision']) {
     const source = path.join(root, `tests/integration/modules/${fixture}/main.js`);
@@ -47,8 +46,6 @@ try {
       console.log(`PASS ${label}`);
     }
   }
-  passed = true;
 } finally {
-  if (passed) fs.rmSync(work, { recursive: true });
-  else console.error(`Retained regression diagnostics: ${work}`);
+  fs.rmSync(work, { recursive: true, force: true });
 }

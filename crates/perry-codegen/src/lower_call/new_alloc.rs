@@ -614,6 +614,7 @@ fn emit_instance_alloc_inner(
         if !descriptor_facts_exact
             || (!small_birth && !force_inline_new && !new_site_is_in_loop(ctx))
             || !crate::target_layout::inline_births_admitted(ctx.target_triple)
+            || (constructor_birth.is_none() && crate::verify_facts::in_cold_body())
         {
             let (keys_ptr, shape_id) = if deferred_keys {
                 let image_global = ctx.class_header_image_globals[class_name].0.clone();

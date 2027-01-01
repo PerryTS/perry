@@ -22,12 +22,15 @@
 //!   whose `stdin` / `stdout` / `stderr` are the streams);
 //!   (`globalThis.process` / `global.process` are `process` too);
 //! - `globalThis["process"]` read by a computed key;
+//! - a function called with the one argument `"process"`: a loader
+//!   (`createRequire(..)`, `import.meta.require`) gives the namespace, and the
+//!   lowered call does not tell a loader from another function;
 //! - `_stdout` / `_stderr` read by name, or a string of that text anywhere,
 //!   which can be the key of a computed read: on the console they are the
 //!   streams.
 //!
-//! The dynamic half (dynamic code, `getBuiltinModule`, the global object as a
-//! value, native addons) and the modules that hand out stdio streams (tty,
+//! The dynamic half (dynamic code, `getBuiltinModule`, a loader called with a
+//! computed name, the global object as a value, native addons) and the modules that hand out stdio streams (tty,
 //! readline, repl, child_process, the node-pty family) are the program-level
 //! answer the compiler adds (`optimized_libs::links_process_stdio`).
 use std::collections::BTreeSet;
@@ -120,6 +123,11 @@ pub fn reaches_stdio_value(module: &Module) -> bool {
             Expr::IndexGet { object, index, .. } => {
                 is_global_object(object)
                     && matches!(index.as_ref(), Expr::String(k) if k == "process")
+            }
+            Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
+                !matches!(callee.as_ref(), Expr::PropertyGet { .. })
+                    && matches!(args.as_slice(), [Expr::String(name)]
+                        if name == "process" || name == "node:process")
             }
             _ => false,
         };

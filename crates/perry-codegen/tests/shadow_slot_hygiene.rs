@@ -75,7 +75,7 @@ fn empty_opts() -> CompileOptions {
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
-        program_is_synchronous: false,
+        program_is_synchronous: true,
         needs_ui: false,
         needs_geisterhand: false,
         geisterhand_port: 7676,
@@ -984,6 +984,7 @@ fn entry_module_top_level_shadow_frame_starts_after_init_prelude() {
 
 #[test]
 fn entry_module_top_level_shadow_slots_update_and_clear() {
+    let _repeated = perry_codegen::testing::RepeatedTopLevel::pin();
     let _pin = NativeRootsPin::shadow();
     let ir = String::from_utf8(
         compile_module(

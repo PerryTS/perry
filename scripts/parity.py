@@ -375,10 +375,42 @@ def remove_tree(path: str, patience: float = 10) -> None:
         print(f"parity: could not delete {path}", file=sys.stderr)
 
 
+def process_is_live(pid: int) -> bool:
+    """False only when no process has this number."""
+    if not WINDOWS:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except (PermissionError, OverflowError):
+            pass
+        return True
+    # `os.kill(pid, 0)` sends Ctrl-C there.
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(kernel32.OpenProcess(0x1000, False, pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ctypes.get_last_error() != 87  # ERROR_INVALID_PARAMETER: no such process
+    code = ctypes.c_uint32()
+    known = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+    kernel32.CloseHandle(handle)
+    return not known or code.value == 259  # STILL_ACTIVE
+
+
+def own_temp_dir(prefix: str) -> str:
+    """A new temporary folder `<prefix><pid>-…`. First deletes those of runs that were
+    killed: such a run deletes nothing itself."""
+    for path in Path(tempfile.gettempdir()).glob(f"{prefix}*-*"):
+        pid = path.name[len(prefix):].split("-")[0]
+        if pid.isdecimal() and not process_is_live(int(pid)):
+            shutil.rmtree(path, ignore_errors=True)
+    return tempfile.mkdtemp(prefix=f"{prefix}{os.getpid()}-")
+
+
 @contextmanager
 def scratch_dir():
     """The folder of one run: its builds, and the temporary folder of every program."""
-    path = tempfile.mkdtemp(prefix="perry-parity-")
+    path = own_temp_dir("perry-parity-")
     try:
         yield path
     finally:

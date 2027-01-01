@@ -60,7 +60,6 @@ if (process.env.PERRY_RUNTIME_DIR) baseEnv.PERRY_RUNTIME_DIR = process.env.PERRY
 // Optional local toolchains may include wasm-host in their coherent graph.
 const wasmArgs = process.env.PERRY_TEST_WASM === '1' ? ['--enable-wasm-runtime'] : [];
 const rows = [];
-let passed = false;
 function run(label, executable, args, timeout, extraEnv = {}) {
   const result = spawnSync(executable, args, { cwd: work, env: { ...baseEnv, ...extraEnv },
     encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024 });
@@ -120,8 +119,6 @@ try {
   }
   assert.equal(rows.length, 8);
   assert.equal(hash(compiler), compilerHash, 'compiler must not change during validation');
-  passed = true;
 } finally {
-  fs.writeFileSync(path.join(work, 'result.json'), JSON.stringify({ passed, compiler, compilerHash, rows }, null, 2) + '\n');
-  console.log(`Retained minsize-inline evidence: ${work}`);
+  fs.rmSync(work, { recursive: true, force: true });
 }

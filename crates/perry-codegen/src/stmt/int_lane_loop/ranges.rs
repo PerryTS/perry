@@ -101,6 +101,8 @@ pub(super) struct Plan {
     /// The receivers of `charCodeAt`: at least `bound` long.
     pub(super) indexed: Vec<u32>,
     pub(super) bound: Bound,
+    /// The local of every index.
+    pub(super) counter: u32,
     /// The copy is the better loop for an ASCII string too. It is not when
     /// the counter has a step of its own and every local stays in 32 bits:
     /// the ordinary loop is integer code then, which can be vectorized. It is
@@ -633,6 +635,7 @@ pub(super) fn plan(condition: &Expr, update: Option<&Expr>, body: &[Stmt]) -> Op
                 receivers: names.receivers.into_iter().collect(),
                 indexed: names.indexed.into_iter().collect(),
                 bound,
+                counter: *counter,
                 ascii: !own_step || names.stepped || walk.wide,
             });
         }

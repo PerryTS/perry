@@ -305,6 +305,7 @@ unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64
                     .map(|peer| peer.address.clone())
                     .unwrap_or_default(),
                 peer_port: peer.as_ref().map(|peer| peer.port).unwrap_or(0),
+                first_address: None,
                 timer: Timer::None,
                 draining: false,
                 closing: false,
@@ -328,8 +329,10 @@ unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64
                 goaway_opaque: Vec::new(),
                 peer_settings: None,
                 pending_controls: Vec::new(),
+                traffic: [0; 2],
                 budget,
                 acks: Default::default(),
+                window: Default::default(),
                 broken: None,
                 file_reads: Default::default(),
             },
@@ -341,6 +344,14 @@ unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64
             net::destroy(socket.value());
             return None;
         }
+        let on_error = perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(socket_error, 1; with_flags(perry_ffi::FN_BUILTIN)),
+            2,
+        );
+        perry_ffi::set_closure_capture_f64(on_error, 0, server_handle as f64);
+        perry_ffi::set_closure_capture_f64(on_error, 1, session as f64);
+        let on_error = f64::from_bits(JsValue::from_object_ptr(on_error as *mut u8).bits());
+        net::once(socket.value(), "error", on_error);
         if secure {
             let callback = scope.root_addr(perry_ffi::alloc_closure(
                 perry_ffi::js_function_info!(secure_ready, 0; with_flags(perry_ffi::FN_BUILTIN)),
@@ -354,20 +365,6 @@ unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64
             net::once(
                 socket.value(),
                 "secure",
-                f64::from_bits(JsValue::from_object_ptr(callback.get() as *mut u8).bits()),
-            );
-            let callback = scope.root_addr(perry_ffi::alloc_closure(
-                perry_ffi::js_function_info!(handshake_error, 1; with_flags(perry_ffi::FN_BUILTIN)),
-                1,
-            ) as i64);
-            perry_ffi::set_closure_capture_f64(
-                callback.get() as *mut RawClosureHeader,
-                0,
-                server_handle as f64,
-            );
-            net::once(
-                socket.value(),
-                "error",
                 f64::from_bits(JsValue::from_object_ptr(callback.get() as *mut u8).bits()),
             );
             if asks {
@@ -425,7 +422,8 @@ pub(super) fn close_after_socket(session: i64, socket: &RootedSocket) {
     }
 }
 
-/// Node emits a server session's `'close'` from its socket's `'close'`.
+/// Node emits a server session's `'close'` from its socket's `'close'`: when
+/// the program destroyed the socket, after all listeners of that.
 unsafe extern "C" fn socket_closed(closure: *const RawClosureHeader, this: JsThis) -> f64 {
     use crate::server::http2_server::{Http2SessionHandle, emit_session_close};
     unsafe {
@@ -440,6 +438,14 @@ unsafe extern "C" fn socket_closed(closure: *const RawClosureHeader, this: JsThi
         let refused = perry_ffi::get_handle::<Http2SessionHandle>(session)
             .is_some_and(|session| session.encrypted)
             && net::handshake_failed(net::state(this.as_f64()));
+        let by_program = perry_ffi::get_handle_mut::<Http2SessionHandle>(session)
+            .filter(|session| !is_last && !refused && !session.destroyed);
+        if let Some(open) = by_program {
+            open.closed = true;
+            open.mark_destroyed();
+            crate::server::request::next_tick(session, emit_session_close);
+            return undefined();
+        }
         emit_session_close(session);
         if refused {
             // It holds the socket, and no program ever saw it.
@@ -449,22 +455,36 @@ unsafe extern "C" fn socket_closed(closure: *const RawClosureHeader, this: JsThi
     }
 }
 
-/// Node's `onSocketClose` and `onerror` of a TLS server: a client that never
-/// became secure is the server's `'tlsClientError'`, not an uncaught error.
-unsafe extern "C" fn handshake_error(
+/// An `'error'` of the socket. A client that never became secure is the
+/// server's `'tlsClientError'`, and an open session ends with the error: neither
+/// is an uncaught one.
+unsafe extern "C" fn socket_error(
     closure: *const RawClosureHeader,
     this: JsThis,
     error: f64,
 ) -> f64 {
+    use crate::server::http2_server::{Http2SessionHandle, fail_socket_session, socket_of_session};
+    // SAFETY: the closure captures the server and the session.
+    let (server, session) = unsafe {
+        (
+            perry_ffi::closure_capture_f64(closure, 0) as i64,
+            perry_ffi::closure_capture_f64(closure, 1) as i64,
+        )
+    };
     let scope = TransientRootScope::enter();
-    let socket = scope.root_nanbox(this.as_f64());
-    let error = scope.root_nanbox(error);
-    let server = unsafe { perry_ffi::closure_capture_f64(closure, 0) } as i64;
-    if net::handshake_failed(net::state(socket.get())) {
-        let args = [error.get(), socket.get()];
-        crate::server::http_server::emit_to_listeners(server, "tlsClientError", &args);
+    let (socket, error) = (scope.root_nanbox(this.as_f64()), scope.root_nanbox(error));
+    let secure = perry_ffi::get_handle::<Http2SessionHandle>(session)
+        .is_some_and(|session| session.encrypted);
+    if secure && net::handshake_failed(net::state(socket.get())) {
+        refuse_client(server, socket.get(), error.get());
+    } else if socket_of_session(session).to_bits() != undefined().to_bits() {
+        fail_socket_session(session, error.get());
     }
     undefined()
+}
+
+fn refuse_client(server: i64, socket: f64, error: f64) {
+    crate::server::http_server::emit_to_listeners(server, "tlsClientError", &[error, socket]);
 }
 
 /// `'close'` with an error follows the `'error'` that told it.
@@ -478,12 +498,12 @@ unsafe extern "C" fn handshake_closed(
         return undefined();
     }
     let scope = TransientRootScope::enter();
-    let closure = scope.root_addr(closure as i64);
+    // SAFETY: the closure captures the server.
+    let server = unsafe { perry_ffi::closure_capture_f64(closure, 0) } as i64;
     let socket = scope.root_nanbox(this.as_f64());
     let error = net::hung_up();
-    let closure = closure.get() as *const RawClosureHeader;
-    // SAFETY: both closures capture the server; the values are live.
-    unsafe { handshake_error(closure, JsThis::from_f64(socket.get()), error) }
+    refuse_client(server, socket.get(), error);
+    undefined()
 }
 
 unsafe extern "C" fn secure_ready(closure: *const RawClosureHeader, _: JsThis) -> f64 {
@@ -524,6 +544,8 @@ unsafe extern "C" fn secure_ready(closure: *const RawClosureHeader, _: JsThis) -
             crate::server::http2_server::release_turnloop_session_socket(session);
             // The HTTP/1 initializer performs the single route store. No read is resubmitted.
             crate::server::turnloop_serve::adopt_alpn_http1(socket.value(), server, leftover);
+            let args = [socket.value()];
+            crate::server::http_server::emit_to_listeners(server, "secureConnection", &args);
         } else if with_codec(&socket, |codec| codec.destroyed).unwrap_or(true) {
             net::destroy(socket.value());
         } else {
@@ -659,6 +681,10 @@ pub(crate) fn listen(
             f64::from_bits(JsValue::from_object_ptr(callback.get() as *mut u8).bits()),
         )
     });
+    net::accept_for(
+        listener.get(),
+        crate::server::request::handle_to_pointer_f64(server_handle),
+    );
     crate::server::http_server::with_base_server_mut(server_handle, |server| {
         server.transport_listener = listener.get()
     });

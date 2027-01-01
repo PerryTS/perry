@@ -114,6 +114,7 @@ fn main_ir(m: &Module) -> String {
     let opts = crate::CompileOptions {
         emit_ir_only: true,
         is_entry_module: true,
+        program_is_synchronous: true,
         ..Default::default()
     };
     let ir = String::from_utf8(crate::compile_module(m, opts).expect("module compiles"))

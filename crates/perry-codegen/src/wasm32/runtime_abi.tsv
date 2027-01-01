@@ -3086,6 +3086,7 @@ js_perry_net_pipe_connect	i32s	i64,i32s,ptr,usize,ptr
 js_perry_net_pipe_listen	i32s	i64,i32s,ptr,usize,i32u,ptr
 js_perry_net_queued_bytes	usize	i64
 js_perry_net_read_start	i32s	i64,ptr
+js_perry_net_refuse_attempt	void	
 js_perry_net_register_link_sink	i32s	i32s,ptr
 js_perry_net_register_sink	i32s	i32s,ptr,ptr
 js_perry_net_set_ref	i32s	i64,i32s
@@ -4217,6 +4218,7 @@ js_string_trim	ptr	ptr
 js_string_trim_end	ptr	ptr
 js_string_trim_start	ptr	ptr
 js_string_utf16_unit_at_cursor	i32s	ptr,i32s,ptr
+js_string_utf16_unit_from_place	i64	ptr,i64,i64,i64
 js_string_value_of	f64	i64
 js_string_warn	void	ptr
 js_structured_clone	f64	f64

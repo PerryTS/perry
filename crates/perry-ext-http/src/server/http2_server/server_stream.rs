@@ -321,14 +321,12 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
             this
         }
         "close" => {
-            let code = close_code(args.first().copied().unwrap_or(undefined));
+            let code = uint32("code", args.first().copied().unwrap_or(undefined)).unwrap_or(0);
             let callback = args.get(1).copied().filter(|cb| !is_undefined(*cb));
             let callback = callback.map_or(0, |cb| function_arg("callback", Some(cb)));
             let open = state_of(handle).is_some_and(|state| state.life() == Life::Open);
             if open && callback != 0 {
-                let stream = get_handle_mut::<Http2StreamHandle>(handle)?;
-                let listeners = stream.listeners.entry("close".into()).or_default();
-                listeners.push(callback);
+                emitter::add(handle, "close", callback, true, false);
             }
             close(handle, code);
             undefined
@@ -427,25 +425,27 @@ pub(crate) fn assert_object(name: &str, value: f64) {
     }
 }
 
-/// The code of `close()`, a 32-bit unsigned integer.
-fn close_code(value: f64) -> u32 {
-    if is_undefined(value) {
-        return 0;
-    }
+/// Node's `validateUint32`; `None` for `undefined`.
+pub(super) fn uint32(name: &str, value: f64) -> Option<u32> {
+    (!is_undefined(value)).then(|| integer(name, value, u32::MAX))
+}
+
+/// An integer from zero to `most`.
+pub(super) fn integer(name: &str, value: f64, most: u32) -> u32 {
     let Some(code) = numeric_value(value) else {
-        throw_invalid_type("code", "of type number", value)
+        throw_invalid_type(name, "of type number", value)
     };
-    let expected = if code.fract() != 0.0 {
-        "an integer"
-    } else if !(0.0..=f64::from(u32::MAX)).contains(&code) {
-        ">= 0 && <= 4294967295"
+    let expected = if code.is_nan() || code.fract() != 0.0 {
+        "an integer".to_string()
+    } else if !(0.0..=f64::from(most)).contains(&code) {
+        format!(">= 0 && <= {most}")
     } else {
         return code as u32;
     };
     let received = crate::agent::format_received_number(code);
     throw_with_code(
         &format!(
-            "The value of \"code\" is out of range. It must be {expected}. Received {received}"
+            "The value of \"{name}\" is out of range. It must be {expected}. Received {received}"
         ),
         "ERR_OUT_OF_RANGE",
         ErrorKind::RangeError,
@@ -728,23 +728,26 @@ pub(crate) fn set_timeout(response: i64, args: &[f64]) {
     }
     let callback = function_arg("callback", Some(callback.get()));
     let stream = response_state(response).map_or(0, |state| state.h2_stream);
-    let (owner, event) = match stream {
-        0 => (request, STREAM_TIMEOUT),
-        stream => (stream, "timeout"),
-    };
+    if stream != 0 {
+        if msecs == 0.0 {
+            emitter::remove(stream, "timeout", callback);
+        } else {
+            emitter::add(stream, "timeout", callback, true, false);
+        }
+        return;
+    }
     let listener = match msecs {
         0.0 => callback,
-        _ => create_im_once_wrapper(owner, event, callback),
+        _ => create_im_once_wrapper(request, STREAM_TIMEOUT, callback),
     };
-    let listeners = match stream {
-        0 => get_handle_mut::<IncomingMessage>(owner).map(|im| &mut im.listeners),
-        _ => get_handle_mut::<Http2StreamHandle>(owner).map(|stream| &mut stream.listeners),
+    let Some(im) = get_handle_mut::<IncomingMessage>(request) else {
+        return;
     };
-    let Some(listeners) = listeners else { return };
     if msecs == 0.0 {
-        crate::server::request::remove_from(listeners, event, listener);
+        crate::server::request::remove_from(&mut im.listeners, STREAM_TIMEOUT, listener);
     } else {
-        listeners.entry(event.into()).or_default().push(listener);
+        let listeners = im.listeners.entry(STREAM_TIMEOUT.into()).or_default();
+        listeners.push(listener);
     }
 }
 

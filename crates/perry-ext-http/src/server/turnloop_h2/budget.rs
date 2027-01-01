@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 pub(crate) struct PeerBudget {
     pub(crate) resets: ResetBudget,
     pub(crate) memory: SessionMemory,
+    pub(crate) invalid: InvalidFrames,
+    pub(crate) entries: SettingsEntries,
 }
 
 /// Node's `maxSessionMemory` and `maxSessionRejectedStreams`: a connection over
@@ -127,6 +129,61 @@ impl WaitingAcks {
     }
 }
 
+/// Node's `maxSessionInvalidFrames`: the requests above `maxConcurrentStreams`
+/// that a session refuses before it ends.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct InvalidFrames {
+    most: u32,
+    seen: u32,
+}
+
+impl InvalidFrames {
+    pub(crate) fn new(most: u32) -> Self {
+        Self { most, seen: 0 }
+    }
+
+    /// One more; whether the session goes on. As in Node, one above the limit
+    /// passes too.
+    pub(crate) fn add(&mut self) -> bool {
+        let goes_on = self.seen <= self.most;
+        self.seen = self.seen.saturating_add(1);
+        goes_on
+    }
+}
+
+impl Default for InvalidFrames {
+    fn default() -> Self {
+        Self::new(1000)
+    }
+}
+
+/// Node's `maxSettings`: the entries that one SETTINGS frame may have.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SettingsEntries(u32);
+
+impl SettingsEntries {
+    /// Node keeps the option, at least one, as an unsigned number of 32 bits,
+    /// of which zero stands for the default.
+    pub(crate) fn new(most: f64) -> Self {
+        let most = if most < 1.0 { 1.0 } else { most };
+        match (most % 4_294_967_296.0) as u32 {
+            0 => Self::default(),
+            most => Self(most),
+        }
+    }
+
+    /// Whether a payload of `len` bytes has no more.
+    pub(crate) fn take(self, len: usize) -> bool {
+        len / 6 <= self.0 as usize
+    }
+}
+
+impl Default for SettingsEntries {
+    fn default() -> Self {
+        Self(32)
+    }
+}
+
 /// nghttp2's `stream_reset_rate_limit`: a peer opens and resets streams at
 /// almost no cost, and each one is a request to the program.
 #[derive(Clone, Copy, Debug)]
@@ -207,6 +264,30 @@ mod tests {
             assert!((0..1000).all(|_| acks.add()));
             assert!(!acks.add());
             acks.sent();
+        }
+    }
+
+    #[test]
+    fn a_session_ends_at_the_second_invalid_frame_above_its_limit() {
+        let mut frames = InvalidFrames::new(3);
+        assert!((0..4).all(|_| frames.add()));
+        assert!(!frames.add());
+    }
+
+    #[test]
+    fn a_settings_frame_has_as_many_entries_as_the_option_says() {
+        for (given, most) in [
+            (-1.0, 1),
+            (0.0, 1),
+            (5.9, 5),
+            (40.0, 40),
+            (f64::NAN, 32),
+            (f64::INFINITY, 32),
+            (4_294_967_296.0, 32),
+            (4_294_967_301.0, 5),
+        ] {
+            let entries = SettingsEntries::new(given);
+            assert!(entries.take(most * 6) && !entries.take(most * 6 + 6));
         }
     }
 

@@ -2132,11 +2132,8 @@ crate::entry_contracts::kind_entry! {
     js_map_delete__Map, Map, fn(map: *mut MapHeader, key: f64) -> i32 {
         // SAFETY: as `js_map_has__Map`; `js_map_delete`'s plain-receiver arm.
         unsafe {
-            let index = match entry::identical_entry(map, key) {
-                Some(index) => index,
-                None => entry::find_entry_after_identity_miss(map, key),
-            };
-            delete_entry_at_index(map, index)
+            let (index, hash) = entry::find_with_hash(map, key);
+            delete_entry_at_index(map, index, hash)
         }
     }
 }
@@ -2327,7 +2324,7 @@ pub extern "C" fn js_map_delete_string_key(map: *mut MapHeader, key: *const Stri
     }
     unsafe {
         let idx = find_string_key_index(map, key);
-        delete_entry_at_index(map, idx)
+        delete_entry_at_index(map, idx, None)
     }
 }
 
@@ -2431,11 +2428,8 @@ pub extern "C" fn js_map_delete(map: *mut MapHeader, key: f64) -> i32 {
     if let Some(map) = entry::plain_receiver(map as *const MapHeader) {
         let map = map as *mut MapHeader;
         unsafe {
-            let index = match entry::identical_entry(map, key) {
-                Some(index) => index,
-                None => entry::find_entry_after_identity_miss(map, key),
-            };
-            return delete_entry_at_index(map, index);
+            let (index, hash) = entry::find_with_hash(map, key);
+            return delete_entry_at_index(map, index, hash);
         }
     }
     map_delete_receiver_fallback(map, key)
@@ -2450,11 +2444,12 @@ fn map_delete_receiver_fallback(map: *mut MapHeader, key: f64) -> i32 {
     let key = normalize_zero(key);
     unsafe {
         let idx = find_key_index(map, key);
-        delete_entry_at_index(map, idx)
+        delete_entry_at_index(map, idx, None)
     }
 }
 
-unsafe fn delete_entry_at_index(map: *mut MapHeader, idx: i32) -> i32 {
+/// `string_hash` is a string key's bucket hash where the lookup computed it.
+unsafe fn delete_entry_at_index(map: *mut MapHeader, idx: i32, string_hash: Option<u32>) -> i32 {
     if idx < 0 {
         return 0;
     }
@@ -2477,19 +2472,11 @@ unsafe fn delete_entry_at_index(map: *mut MapHeader, idx: i32) -> i32 {
     // overwritten child. Iteration walks raw indices and skips holes;
     // delete-then-re-add still appends at the end. Tombstones are squeezed
     // out when they outnumber the live entries, or on growth.
-    crate::gc::runtime_store_gc_jsvalue_slot(
-        (*map).store as usize,
-        entries.add(idx * 2) as usize,
-        MAP_HOLE_KEY_BITS,
-    );
-    crate::gc::runtime_store_gc_jsvalue_slot(
-        (*map).store as usize,
-        entries.add(idx * 2 + 1) as usize,
-        crate::value::TAG_UNDEFINED,
-    );
+    entry::store_entry_word(map, entries.add(idx * 2), f64::from_bits(MAP_HOLE_KEY_BITS));
+    entry::store_entry_word(map, entries.add(idx * 2 + 1), f64::from_bits(TAG_UNDEFINED));
 
     (*map).size = size - 1;
-    forget_map_index_entry(map, deleted_key, idx as u32);
+    forget_map_index_entry(map, deleted_key, idx as u32, string_hash);
     if idx as u32 == (*map).first_live {
         // R-ITER-FIRST-LIVE: the first live entry died; step over it and
         // the holes behind it. Each raw index is stepped over at most once
@@ -2515,7 +2502,12 @@ unsafe fn delete_entry_at_index(map: *mut MapHeader, idx: i32) -> i32 {
 /// Forget ONE deleted key from whichever side index holds it. Raw entry
 /// indices are stable under tombstoned deletes, so — unlike the pre-tombstone
 /// repair — no surviving offset is touched.
-unsafe fn forget_map_index_entry(map: *mut MapHeader, deleted_key: f64, deleted_idx: u32) {
+unsafe fn forget_map_index_entry(
+    map: *mut MapHeader,
+    deleted_key: f64,
+    deleted_idx: u32,
+    string_hash: Option<u32>,
+) {
     // A small map has no index (`rebuild_indexes`).
     if (*map).used <= SIDE_TABLE_THRESHOLD {
         return;
@@ -2529,10 +2521,10 @@ unsafe fn forget_map_index_entry(map: *mut MapHeader, deleted_key: f64, deleted_
         return;
     }
     if is_string_like(deleted_bits) {
-        if let Some(h) = string_content_hash(deleted_bits)
-            && let Some(index) = (*map).store.as_mut().map(|store| &mut store.strings)
-        {
-            index.remove(string_bucket_hash(h), deleted_idx);
+        let hash =
+            string_hash.or_else(|| string_content_hash(deleted_bits).map(string_bucket_hash));
+        if let (Some(hash), Some(store)) = (hash, (*map).store.as_mut()) {
+            store.strings.remove(hash, deleted_idx);
         }
         return;
     }

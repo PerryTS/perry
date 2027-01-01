@@ -24,6 +24,7 @@ fn ir_of(source: &str) -> String {
     let module = lower_module(&parsed.module, "fieldinit_live", "fieldinit_live.ts").unwrap();
     let mut options = CompileOptions {
         is_entry_module: true,
+        program_is_synchronous: true,
         emit_ir_only: true,
         output_type: "executable".into(),
         disable_constfn_shapes: false,

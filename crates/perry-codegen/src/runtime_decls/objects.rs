@@ -71,7 +71,6 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     // becomes nonzero, emitted sites use ordinary dispatch without touching
     // primary-heap holder entries.
     module.add_external_global("PERRY_METHOD_SITE_WORKERS_PRESENT", I8);
-    module.add_external_global("PERRY_STORE_CENSUS", I64);
     // #10943: has ANY named property ever been installed on a non-ordinary
     // cell in this process? Zero is the own-override guard's own proof that a
     // proven Map/Set/Date receiver cannot be shadowing its builtin, and the

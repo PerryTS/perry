@@ -616,6 +616,7 @@ mod tests {
                 crate::CompileOptions {
                     emit_ir_only: true,
                     is_entry_module: true,
+                    program_is_synchronous: true,
                     target: Some("x86_64-unknown-linux-gnu".into()),
                     ..Default::default()
                 },
@@ -821,6 +822,7 @@ mod tests {
                 crate::CompileOptions {
                     emit_ir_only: true,
                     is_entry_module: true,
+                    program_is_synchronous: true,
                     target: Some("x86_64-unknown-linux-gnu".into()),
                     ..Default::default()
                 },
@@ -925,6 +927,7 @@ mod tests {
                 crate::CompileOptions {
                     emit_ir_only: true,
                     is_entry_module: true,
+                    program_is_synchronous: true,
                     target: Some("x86_64-unknown-linux-gnu".into()),
                     ..Default::default()
                 },

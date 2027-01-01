@@ -59,6 +59,7 @@ fn strided_fills_and_every_decline_route_match_node() {
         .arg(&output)
         .env("PERRY_NO_CACHE", "1")
         .env("PERRY_LLVM_KEEP_IR", "1")
+        .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, dir.path())))
         .output()
         .expect("run perry compile");
     assert!(

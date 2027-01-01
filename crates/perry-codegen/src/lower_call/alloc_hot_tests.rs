@@ -93,7 +93,7 @@ fn ir_opts() -> CompileOptions {
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
-        program_is_synchronous: false,
+        program_is_synchronous: true,
         needs_ui: false,
         needs_geisterhand: false,
         geisterhand_port: 7676,
@@ -602,6 +602,7 @@ fn every_inline_birth_ir() -> String {
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn every_inline_birth_is_a_plain_bump_with_a_constant_header() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     inline_birth_invariant::check(&every_inline_birth_ir());
 }
 
@@ -614,6 +615,7 @@ mod shared_birth_invariant;
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn birth_initialization_is_shared_and_fast_calls_cannot_collect() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let mut module = walk_module(true);
     module.init.extend([
         Stmt::Expr(Expr::Array(vec![], None)),

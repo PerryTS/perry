@@ -70,10 +70,12 @@ pub(crate) fn clamp_to_core(
     out.max_frame_size = requested
         .max_frame_size
         .clamp(16_384, advertised.max_frame_size);
-    out.max_header_list_size = requested
-        .max_header_list_size
-        .min(advertised.max_header_list_size);
-    out.max_header_size = out.max_header_list_size;
+    if out.names(6) {
+        out.max_header_list_size = out
+            .max_header_list_size
+            .min(conn::header_list_limit(advertised));
+        out.max_header_size = out.max_header_list_size;
+    }
     out.enable_push = advertised.enable_push;
     out
 }
@@ -141,6 +143,9 @@ fn write_settings(c: &mut H2Conn, effective: &Http2SettingsState) -> bool {
         .settings
         .initial_window_size
         .max(effective.initial_window_size);
+    if effective.names(4) {
+        super::window::tell(c, effective.initial_window_size);
+    }
     // The peer's acknowledgement is intercepted by `conn::prescan`, which is
     // what turns it into `'localSettings'` and the user's callback.
     c.owed_settings_acks = c.owed_settings_acks.saturating_add(1);
@@ -326,6 +331,7 @@ mod tests {
             max_header_list_size: 32_768,
             enable_connect_protocol: false,
             given: 0,
+            custom: Default::default(),
         }
     }
 
@@ -335,6 +341,7 @@ mod tests {
         let mut requested = advertised();
         requested.max_concurrent_streams = 8;
         requested.max_header_list_size = 4_096;
+        requested.given = 1 << 6;
         let out = clamp_to_core(&requested, &advertised());
         assert_eq!(out.max_concurrent_streams, 8);
         assert_eq!(out.max_header_list_size, 4_096);

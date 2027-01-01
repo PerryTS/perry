@@ -404,6 +404,8 @@ struct NetState {
     timers: HashMap<i64, TimerEntry>,
     /// Keyed like `entries`; see [`Backlog`] for why it is not a field there.
     backlogs: HashMap<i64, Backlog>,
+    /// The sink refused the address that the innermost attempt asks about.
+    refused: bool,
 }
 
 crate::perry_thread_local! {
@@ -1620,6 +1622,13 @@ fn attempt_next_address(id: i64) {
         sink::emit(subsystem, NetCompletion::error(id, 0, 0, err, true));
         return;
     };
+    if !sink::attempt_allowed(subsystem, id, addr, false) {
+        return attempt_next_address(id);
+    }
+    // The sink can have closed the connect.
+    if !NET.with(|net| net.borrow().plans.contains_key(&id)) {
+        return;
+    }
     if let Err(err) = tcp_connect(id, subsystem, addr, nodelay) {
         // Submission itself failed (descriptor exhaustion, a full operation
         // table): record it and move on, so one bad family cannot mask a

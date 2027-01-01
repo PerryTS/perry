@@ -11,6 +11,7 @@ assert.equal(process.versions.node, fs.readFileSync(path.join(repo, '.node-versi
 prepareRequireRuntime(repo);
 const compiler = process.env.PERRY_BIN ?? path.join(repo, 'target/perry-dev/perry');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'perry-bun-embedded-compression-'));
+process.on('exit', () => fs.rmSync(work, { recursive: true, force: true }));
 const source = path.join(work, 'source');
 fs.mkdirSync(source);
 const text = 'héllo\0世界\n'.repeat(32768);
@@ -76,8 +77,6 @@ function tables(directory) {
 const env = { ...process.env };
 delete env.PERRY_EMBED_TEST;
 const oracle = run('node', process.execPath, [path.join(source, 'entry.js')], source, env, 15000);
-const results = [];
-console.log('Evidence: ' + work);
 for (const mode of ['default', 'compact']) {
   const staging = path.join(work, mode);
   fs.mkdirSync(staging);
@@ -101,7 +100,5 @@ for (const mode of ['default', 'compact']) {
     const actual = run(mode + '-native', output, [], work, { ...settings, PERRY_EMBED_TEST: '1' }, 15000);
     assert.equal(actual, oracle);
   } finally { fs.renameSync(moved, source); }
-  results.push({ mode, passed: true, bytes: fs.statSync(output).size, compressedAssets: 3 });
-  console.log('PASS: ' + mode);
+  console.log('PASS: ' + mode + ' ' + fs.statSync(output).size + ' bytes');
 }
-fs.writeFileSync(path.join(work, 'result.json'), JSON.stringify({ results }, null, 2));

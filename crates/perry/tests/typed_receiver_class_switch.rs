@@ -76,13 +76,6 @@ fn body<'a>(ir: &'a str, symbol: &str) -> &'a str {
     &ir[at..end]
 }
 
-fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("perry_cls_d1_{name}_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
-
 const PROVEN: &str = r#"
 class Shape {
   x: number = 1;
@@ -105,9 +98,9 @@ console.log(total());
 
 #[test]
 fn annotated_and_this_receivers_use_the_proven_class_switch() {
-    let d = tmp("proven");
+    let d = tempfile::tempdir().unwrap();
     for whole in [true] {
-        let (ll, out) = compile_and_run(&d, PROVEN, whole);
+        let (ll, out) = compile_and_run(d.path(), PROVEN, whole);
         assert_eq!(out, "18\n", "whole={whole}");
         for (what, f) in [
             ("main loop s.describe()", "perry_fn_main_ts__total"),
@@ -169,9 +162,9 @@ const UNPROVEN: [(&str, &str, &str, &[&str]); 4] = [
 #[test]
 fn receivers_the_facts_do_not_prove_keep_the_typed_path() {
     for (name, source, expected, unproven) in UNPROVEN {
-        let d = tmp(name);
+        let d = tempfile::tempdir().unwrap();
         for whole in [true] {
-            let (ll, out) = compile_and_run(&d, source, whole);
+            let (ll, out) = compile_and_run(d.path(), source, whole);
             assert_eq!(out, expected, "{name} whole={whole}");
             for f in unproven {
                 let b = body(&ll, f);

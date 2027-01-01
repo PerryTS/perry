@@ -9,7 +9,9 @@ use perry_ffi::{get_handle, get_handle_mut};
 use perry_ext_net::listen_args::ListenTarget;
 use perry_ffi::turnloop_net::BindOptions;
 
-use crate::server::turnloop_h2::budget::{PeerBudget, ResetBudget, SessionMemory};
+use crate::server::turnloop_h2::budget::{
+    InvalidFrames, PeerBudget, ResetBudget, SessionMemory, SettingsEntries,
+};
 
 use super::{Http2SecureServer, Http2SettingsState};
 
@@ -168,6 +170,12 @@ pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, PeerBudget
         let settings = perry_ffi::object_field_by_name(value, "settings");
         let settings = f64::from_bits(settings.bits());
         super::server_stream::assert_object("options.settings", settings);
+        let value = perry_ffi::JsValue::from_bits(opts.get().to_bits());
+        let most = perry_ffi::object_field_by_name(value, "maxSessionInvalidFrames");
+        let most = f64::from_bits(most.bits());
+        if let Some(most) = super::server_stream::uint32("options.maxSessionInvalidFrames", most) {
+            budget.invalid = InvalidFrames::new(most);
+        }
     }
     let value = perry_ffi::JsValue::from_bits(opts.get().to_bits());
     if value.is_pointer()
@@ -187,6 +195,9 @@ pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, PeerBudget
             budget.resets = ResetBudget::new(burst, rate);
         }
         let number = |name| parsed.get(name).and_then(|value| value.as_f64());
+        if let Some(most) = number("maxSettings") {
+            budget.entries = SettingsEntries::new(most);
+        }
         let megabytes = number("maxSessionMemory").map_or(10.0, |mb| mb.max(1.0));
         let refusals = number("maxSessionRejectedStreams").map_or(100, |n| n as u32);
         budget.memory = SessionMemory::new(megabytes, refusals);

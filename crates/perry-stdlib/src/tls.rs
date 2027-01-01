@@ -890,6 +890,7 @@ pub(crate) unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener
         ..given
     })
     .unwrap_or_else(|error| throw_option_error(error));
+    let list = perry_ext_net::block_list::option(options.get()).map(|list| scope.root_nanbox(list));
     let id = new_tls_handle();
     servers().lock().unwrap().insert(
         id,
@@ -912,6 +913,7 @@ pub(crate) unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener
             alpn_callback: alpn_callback.get(),
         },
     );
+    perry_ext_net::block_list::install(nanbox_handle(id), list.map(|list| list.get()));
     let listener_value = listener_value.get();
     let listener = if is_closure_value(listener_value) {
         pointer_addr(listener_value).unwrap_or(0) as i64
