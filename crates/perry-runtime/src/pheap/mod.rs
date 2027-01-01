@@ -1169,7 +1169,8 @@ pub fn slot_at(base: usize, addr: usize) -> Option<(bool, bool)> {
 /// `base`? Heap memory only, as `slot_at`.
 // The archive of web programs is built for size, where `inline` alone does not hold: this is
 // the test of every word that may be a tracked header.
-#[inline(always)]
+#[cfg_attr(target_arch = "wasm32", inline(always))]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
 pub fn is_cell_slot(base: usize, addr: usize) -> bool {
     if addr - base >= region::REGION {
         return addr >= base + PAGE + LARGE_HDR;
