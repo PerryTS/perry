@@ -46,11 +46,11 @@ unsafe fn probe_has_impl<const OWN_ONLY: bool>(obj_bits: u64, key_bits: u64) -> 
     if payload < perry_abi::RECEIVER_HANDLE_FLOOR {
         return -1;
     }
-    // A key with no property atom (its text was never interned as one) can
-    // still match a list word written as that very string: presence only,
-    // since a miss cannot prove absence for an uninterned key.
+    // A text no atom names is compared by text where a list has one, so a miss
+    // proves absence for it too, but for the names `unnamed_text_key` refuses.
     let (key, hash, exact) = match computed_key(key_bits) {
         Some((k, h)) => (k, h, true),
+        None if let Some((k, h)) = computed::unnamed_text_key(key_bits) => (k, h, true),
         None if crate::value::is_heap_string_bits(key_bits) => {
             let s = (key_bits & POINTER_MASK) as *const crate::StringHeader;
             let text =
@@ -444,6 +444,13 @@ unsafe fn probe_has_walk_in<const OWN_ONLY: bool>(
         cur = match prototype_of(dir, cur, r) {
             Next::Object(p) => p,
             Next::End => return absent,
+            // An `%Object.prototype%` not born yet that will not list the key.
+            Next::Unknown
+                if super::own_store::past_object_default(dir, cur, r, key, hash).to_bits()
+                    != TAG_HOLE =>
+            {
+                return absent;
+            }
             Next::Unknown => return -1,
         };
         // ChainDesc: an exact string key's presence at and above a marked
