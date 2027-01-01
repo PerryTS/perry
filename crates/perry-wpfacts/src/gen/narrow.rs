@@ -214,7 +214,7 @@
 //!
 //! A write ends the start reads for the code it can reach, not for the
 //! program text after it. A branch of an `if` that always leaves
-//! (`always_exits`) reaches the code after the `if` only through its jumps,
+//! (not `may_complete`) reaches the code after the `if` only through its jumps,
 //! so after the branch each narrowing's `written` is what it was before it
 //! when every way out of the branch lands outside the narrowing's code
 //! (`jumps_leave`):
@@ -273,7 +273,9 @@
 use super::*;
 use perry_hir::{CompareOp, Expr, Stmt};
 
+mod completion;
 mod typeof_da;
+pub(crate) use self::completion::*;
 pub(crate) use self::typeof_da::*;
 
 #[derive(Clone, Copy, Debug)]
@@ -995,7 +997,7 @@ impl<'a> Gen<'a> {
         if !self.leaving_writes {
             return true;
         }
-        !self.leaving_write_sabotage && !(always_exits(branch) && jumps_leave(branch))
+        !self.leaving_write_sabotage && (may_complete(branch) || !jumps_leave(branch))
     }
 
     /// Rule EXIT-ARM (module docs, "The arm that completes"). Before the
@@ -1023,8 +1025,8 @@ impl<'a> Gen<'a> {
         if self.exit_narrow_sabotage || !self.narrow_scope_covers(fx.f) {
             return none;
         }
-        let then_exits = always_exits(then_branch);
-        let else_exits = else_branch.as_deref().is_some_and(always_exits);
+        let then_exits = !may_complete(then_branch);
+        let else_exits = else_branch.as_deref().is_some_and(|e| !may_complete(e));
         let arm: &[Stmt] = match (then_exits, else_exits) {
             (true, false) => else_branch.as_deref().unwrap_or(&[]),
             (false, true) => then_branch,
@@ -1919,21 +1921,6 @@ impl<'a> Gen<'a> {
     }
 }
 
-/// Whether `ss` always leaves the enclosing statement list.
-pub(crate) fn always_exits(ss: &[Stmt]) -> bool {
-    matches!(
-        ss.last(),
-        Some(
-            Stmt::Return(_, _)
-                | Stmt::Throw(_)
-                | Stmt::Break
-                | Stmt::Continue
-                | Stmt::LabeledBreak(_)
-                | Stmt::LabeledContinue(_)
-        )
-    )
-}
-
 /// Whether every jump out of `ss` lands where an unlabeled jump at the
 /// statement around `ss` lands, or leaves the function: no labeled `break`
 /// or `continue` (where it lands is not followed). A `break` inside a loop
@@ -1963,50 +1950,6 @@ pub(crate) fn jumps_leave(ss: &[Stmt]) -> bool {
         }
         Stmt::Labeled { body, .. } => jumps_leave(std::slice::from_ref(body)),
         _ => true,
-    })
-}
-
-/// Whether running `ss` may reach its end: a function body that does
-/// returns `undefined` there. Conservative: a `return` or `throw` on every
-/// path (through `if`/`else`, `try`, a `switch` with a `default` and an
-/// infinite loop, none of them broken out of) ends it abruptly; anything
-/// else may complete.
-pub(crate) fn may_complete(ss: &[Stmt]) -> bool {
-    !ss.iter().any(|s| match s {
-        Stmt::Switch { cases, .. } => {
-            cases.iter().any(|c| c.test.is_none())
-                && !cases.iter().any(|c| breaks_out(&c.body))
-                && cases.last().is_some_and(|c| !may_complete(&c.body))
-        }
-        Stmt::While {
-            condition: Expr::Bool(true),
-            body,
-        }
-        | Stmt::DoWhile {
-            condition: Expr::Bool(true),
-            body,
-        }
-        | Stmt::For {
-            condition: None,
-            body,
-            ..
-        } => !breaks_out(body),
-        Stmt::Return(_, _) | Stmt::Throw(_) => true,
-        Stmt::If {
-            then_branch,
-            else_branch: Some(else_branch),
-            ..
-        } => !may_complete(then_branch) && !may_complete(else_branch),
-        Stmt::Try {
-            body,
-            catch,
-            finally,
-            ..
-        } => {
-            finally.as_deref().is_some_and(|f| !may_complete(f))
-                || (!may_complete(body) && catch.as_ref().is_none_or(|c| !may_complete(&c.body)))
-        }
-        _ => false,
     })
 }
 
@@ -2050,7 +1993,7 @@ pub(crate) fn completes_only_past_switch(ss: &[Stmt]) -> Option<&Stmt> {
             } => {
                 finally
                     .as_deref()
-                    .is_some_and(|f| may_complete(f) || leaves(f, in_loop))
+                    .is_some_and(|f| !only_returns_or_throws(f) || leaves(f, in_loop))
                     || leaves(body, in_loop)
                     || catch.as_ref().is_some_and(|c| leaves(&c.body, in_loop))
             }
@@ -2072,8 +2015,8 @@ pub(crate) fn completes_only_past_switch(ss: &[Stmt]) -> Option<&Stmt> {
         && !cases
             .iter()
             .any(|c| breaks_out(&c.body) || leaves(&c.body, false))
-        && cases.last().is_some_and(|c| !may_complete(&c.body))
-        && may_complete(ss))
+        && cases.last().is_some_and(|c| !body_may_complete(&c.body))
+        && body_may_complete(ss))
     .then_some(w)
 }
 

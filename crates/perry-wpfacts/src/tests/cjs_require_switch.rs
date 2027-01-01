@@ -65,3 +65,19 @@ fn a_computed_require_takes_the_default() {
         "{v:?}"
     );
 }
+
+/// The wrapper writes its built-in cases with a block, `case 'x': { return
+/// _req_0; }`: the block ends the clause as the bare `return` does
+/// (R-CASE-ENDS).
+#[test]
+fn a_case_in_braces_takes_its_own_case_only() {
+    let src = SHIM.replace("case './a': return a;", "case './a': { return a; }");
+    assert_ne!(src, SHIM);
+    let pf = facts(&src);
+    assert_eq!(
+        per_read(&pf),
+        vec![vec!["A"], vec!["B"]],
+        "{}",
+        pf.dump_text()
+    );
+}

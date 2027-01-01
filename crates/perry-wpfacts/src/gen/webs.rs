@@ -473,7 +473,7 @@ fn guard_backedge_on() -> bool {
 /// body narrows, and the read of `x` in the test (the pi def's site).
 ///
 /// After `if (test) <leave>` with no `else`, where the `then` branch always
-/// leaves (`narrow::always_exits`), the statements that follow, and the
+/// leaves (not `narrow::may_complete`), the statements that follow, and the
 /// loop's back edge from them, run only when `test` was false: `x` holds a
 /// value the test let through (the narrowing `narrow_guard(test, false)`
 /// pushes for the rest). In SSA terms that is a pi def of `x` on the

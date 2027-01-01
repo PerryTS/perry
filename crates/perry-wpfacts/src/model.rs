@@ -1199,6 +1199,10 @@ pub struct Model {
     /// `+` interval rule drops its right operand, a wrong transfer the
     /// int32 witnesses must catch.
     pub range_sabotage: bool,
+    /// Test-only negative control (`FactsConfig::sabotage` =
+    /// `implicitsuper`): a default derived constructor runs the built-in
+    /// parent its class names, whatever its [[Prototype]] holds.
+    pub implicit_super_sabotage: bool,
     /// R1: a `Cons::Range` result takes the join of its rule's evaluations
     /// without widening (`solve::grow_rule_range`); only copy targets widen.
     /// `PERRY_FACTS_EXACT_RULES=0` widens a result like any node.

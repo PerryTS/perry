@@ -1,0 +1,1 @@
+The compiler proves more property reads and method calls behind a `switch` whose cases are written in braces: a case that ends in `{ return x; }` no longer counts as running on into the next case. This includes the built-in cases of a CommonJS module's `require`.

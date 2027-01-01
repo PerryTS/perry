@@ -667,6 +667,13 @@ fn generate<'a>(
         cfg.explain && loud,
         birth_census,
     ));
+    r#gen::narrow::set_case_ends(if sabotage_names(cfg, "caseends") {
+        r#gen::narrow::CaseEnds::Off
+    } else if sabotage_names(cfg, "casefalls") {
+        r#gen::narrow::CaseEnds::NoFall
+    } else {
+        r#gen::narrow::CaseEnds::Rule
+    });
     g.m.cjs_compiled =
         cjs_fresh_key::compiled_names(sorted, cfg.sabotage.as_deref() == Some("cjsfreshkey"));
     g.m.json_names = json_names::text_names(sorted);
@@ -746,6 +753,7 @@ fn generate<'a>(
         _ => crate::model::RunOwnSabotage::None,
     };
     g.m.range_sabotage = cfg.sabotage.as_deref() == Some("range");
+    g.m.implicit_super_sabotage = sabotage_names(cfg, "implicitsuper");
     g.m.rerun_sabotage = cfg.sabotage.as_deref() == Some("rerunlists");
     g.m.guard_once_sabotage = match cfg.sabotage.as_deref() {
         Some("guardonce-test") => crate::model::guard::GuardOnceSabotage::Test,

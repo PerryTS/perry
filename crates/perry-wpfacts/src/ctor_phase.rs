@@ -1077,7 +1077,7 @@ impl<'a> W<'a> {
                         }
                         None => exits = None,
                     }
-                    let falls = matches!(case_exit(&c.body), Some(CaseEnd::Falls) | None);
+                    let falls = crate::r#gen::narrow::falls_through(c);
                     above = falls.then_some(b);
                 }
                 // No case matched and there is no `default`: the switch is
