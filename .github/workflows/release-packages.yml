@@ -1351,7 +1351,7 @@ jobs:
         # is redundant — and the macos-15 x86_64 runner fails `libsqlite3-sys`
         # bindgen on the iOS target (libclang/SDK env). The macOS staging step
         # copies these libs only `if [ -f ]`, so the x86_64 bottle degrades
-        # gracefully; the arm64 bottle + the build-cross tarballs still ship them.
+        # gracefully; the arm64 bottle and this job's iOS cross bundles ship them.
         if: runner.os == 'macOS' && matrix.target == 'aarch64-apple-darwin'
         run: |
           for triple in aarch64-apple-ios aarch64-apple-ios-sim; do
@@ -1727,6 +1727,55 @@ jobs:
           node scripts/release/publish/archive-kind.mts --stage-host staging host-staging
           tar czf ${{ matrix.artifact }}.tar.gz -C host-staging .
 
+      # The perry-cross bundles of the Apple targets (`build-cross` has the
+      # others). They are packaged here because this leg compiled the archives:
+      # a job of their own needs one more macOS arm64 machine per target, which
+      # GitHub often does not have, and that cancels the job.
+      - name: Package the Apple cross bundles
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          SOURCE_REVISION: ${{ needs.preflight.outputs.checkout-sha }}
+        run: |
+          set -euo pipefail
+          ./scripts/release/check_stdlib_runtime_build.sh "target/${{ matrix.target }}/prod"
+          ./scripts/release/stage_cross_bundle.sh "${{ matrix.target }}" libperry_ui_macos.a
+          if [ "${{ matrix.target }}" = aarch64-apple-darwin ]; then
+            for triple in aarch64-apple-ios aarch64-apple-ios-sim; do
+              ./scripts/release/stage_cross_bundle.sh "$triple" libperry_ui_ios.a
+            done
+          fi
+
+      - name: Upload the macOS cross bundle
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/perry/actions/upload-artifact # v7
+        with:
+          name: perry-cross-${{ matrix.target }}
+          path: |
+            perry-cross-${{ matrix.target }}.tar.gz
+            perry-cross-${{ matrix.target }}.tar.gz.sha256
+          if-no-files-found: error
+
+      - name: Upload the iOS cross bundle
+        if: matrix.target == 'aarch64-apple-darwin'
+        uses: ./.github/actions/perry/actions/upload-artifact # v7
+        with:
+          name: perry-cross-aarch64-apple-ios
+          path: |
+            perry-cross-aarch64-apple-ios.tar.gz
+            perry-cross-aarch64-apple-ios.tar.gz.sha256
+          if-no-files-found: error
+
+      - name: Upload the iOS simulator cross bundle
+        if: matrix.target == 'aarch64-apple-darwin'
+        uses: ./.github/actions/perry/actions/upload-artifact # v7
+        with:
+          name: perry-cross-aarch64-apple-ios-sim
+          path: |
+            perry-cross-aarch64-apple-ios-sim.tar.gz
+            perry-cross-aarch64-apple-ios-sim.tar.gz.sha256
+          if-no-files-found: error
+
       # Bundle xwin.exe so `perry setup windows` can download the MS CRT + Windows
       # SDK without requiring users to have Rust installed. xwin is pinned here to
       # control updates — bump the version when switching to a newer xwin release.
@@ -2031,7 +2080,7 @@ jobs:
   # @perryts/perry-target-<triple> npm packages (scripts/release/stage_npm.sh).
   #
   # Each matrix entry runs on the natural host runner for its toolchain:
-  #   - Apple targets: macos-15 (real Xcode + SDKs)
+  #   - Apple targets: the macOS legs of `build` (real Xcode + SDKs)
   #   - Android      : ubuntu-24.04 + pre-installed NDK
   #   - Windows MSVC : windows-latest (clang-cl + lib.exe)
   # — so no Linux→Apple sysroot or Linux→Windows VM dance is needed inside
@@ -2049,28 +2098,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # --- Apple, Tier-2 (stable) ---------------------------------------
-          - os: macos-15
-            target: aarch64-apple-darwin
-            ui_crate: perry-ui-macos
-            ui_lib: libperry_ui_macos.a
-          - os: macos-15
-            target: x86_64-apple-darwin
-            ui_crate: perry-ui-macos
-            ui_lib: libperry_ui_macos.a
-          - os: macos-15
-            target: aarch64-apple-ios
-            ui_crate: perry-ui-ios
-            ui_lib: libperry_ui_ios.a
-          - os: macos-15
-            target: aarch64-apple-ios-sim
-            ui_crate: perry-ui-ios
-            ui_lib: libperry_ui_ios.a
-          # tvOS/visionOS/watchOS (Rust Tier-3, needed -Zbuild-std) are no
-          # longer built here — that unstable-cargo-feature build is
-          # dropped entirely, along with the matrix's `tier3` field and its
-          # two build-step branches; if Tier-3 support returns, re-add both
-          # rather than reviving a dead flag.
+          # No Apple target: the two macOS legs of `build` compile these same
+          # archives and package their bundles ("Package the Apple cross bundles").
           # --- Android (NDK on Linux runner) --------------------------------
           # perry-ui-android requires the NDK clang++ wrapper and JNI; the
           # existing test.yml leg already cross-compiles it on ubuntu-24.04,
@@ -2099,10 +2128,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       PERRY_BUILD_COMMIT: ${{ needs.preflight.outputs.checkout-sha }}
-      # Match `build:` for macOS object-file version tags so bottle-linked
-      # .a's don't emit "built for newer 'macOS' version" warnings against
-      # users on macOS 13.
-      MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
       - name: Checkout repository (inline git)
         shell: bash
@@ -2335,65 +2360,7 @@ jobs:
         shell: bash
         env:
           SOURCE_REVISION: ${{ needs.preflight.outputs.checkout-sha }}
-        run: |
-          set -euo pipefail
-          TARGET="${{ matrix.target }}"
-          UI_LIB="${{ matrix.ui_lib }}"
-          PERRY_VERSION=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
-          STAGING="cross-staging"
-          rm -rf "$STAGING"
-          mkdir -p "$STAGING"
-          # Required runtime + stdlib (always present on a successful build).
-          for lib in libperry_runtime.a libperry_stdlib.a libperry_runtime.a.gc-effects; do
-            src="target/${TARGET}/prod/${lib}"
-            if [ ! -f "$src" ]; then
-              echo "::error::Expected $src after build but it's missing — aborting bundle."
-              exit 1
-            fi
-            cp "$src" "$STAGING/$lib"
-          done
-          # UI lib (optional — perry-ui-android failures are non-fatal in
-          # principle, but we built it above so this should exist; we hard-fail
-          # if it's missing so the worker doesn't see a silently-degraded
-          # bundle).
-          UI_SRC="target/${TARGET}/prod/${UI_LIB}"
-          if [ ! -f "$UI_SRC" ]; then
-            echo "::error::UI lib $UI_SRC missing after build — aborting bundle."
-            exit 1
-          fi
-          cp "$UI_SRC" "$STAGING/$UI_LIB"
-          # SHA256 + size for each staged file. macOS ships `shasum -a 256`,
-          # Linux ships `sha256sum` — wrap both behind one alias.
-          if command -v sha256sum >/dev/null 2>&1; then
-            sha() { sha256sum "$1" | cut -d' ' -f1; }
-          else
-            sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
-          fi
-          # `stat -c %s` (GNU) / `stat -f %z` (BSD) — choose at runtime.
-          if stat -c %s "$STAGING/libperry_runtime.a" >/dev/null 2>&1; then
-            sz() { stat -c %s "$1"; }
-          else
-            sz() { stat -f %z "$1"; }
-          fi
-          # Build the manifest with jq so we get correct JSON escaping
-          # (paths and triples are safe ASCII today, but the schema is the
-          # contract — let jq own it).
-          files_json=$(jq -n '[]')
-          for f in libperry_runtime.a libperry_stdlib.a libperry_runtime.a.gc-effects "$UI_LIB"; do
-            files_json=$(jq -n --argjson acc "$files_json" \
-              --arg path "$f" \
-              --arg sha "$(sha "$STAGING/$f")" \
-              --argjson size "$(sz "$STAGING/$f")" \
-              '$acc + [{path: $path, sha256: $sha, size: $size}]')
-          done
-          # The WASI bundle schema: stage_npm.sh turns this into the target
-          # package's target.json, which perry matches against its own build.
-          jq -n --arg v "$PERRY_VERSION" --arg t "$TARGET" --arg r "$SOURCE_REVISION" \
-            --argjson files "$files_json" \
-            '{schema_version: 1, perry_version: $v, source_revision: $r, target_triple: $t, files: $files}' \
-            > "$STAGING/manifest.json"
-          cat "$STAGING/manifest.json"
-          tar czf "perry-cross-${TARGET}.tar.gz" -C "$STAGING" .
+        run: ./scripts/release/stage_cross_bundle.sh "${{ matrix.target }}" "${{ matrix.ui_lib }}"
 
       - name: Stage cross artifacts + manifest (Windows)
         if: runner.os == 'Windows'
@@ -2442,19 +2409,6 @@ jobs:
           # MS since 2018); produce the same .tar.gz extension as Unix so
           # consumers only have one filename pattern to handle.
           tar czf "perry-cross-$target.tar.gz" -C $staging .
-
-      - name: Compute SHA256 sidecar (Unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          ARCHIVE="perry-cross-${{ matrix.target }}.tar.gz"
-          if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
-          else
-            shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256"
-          fi
-          cat "$ARCHIVE.sha256"
 
       - name: Compute SHA256 sidecar (Windows)
         if: runner.os == 'Windows'
