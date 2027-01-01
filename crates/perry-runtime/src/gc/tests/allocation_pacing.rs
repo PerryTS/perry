@@ -370,7 +370,7 @@ fn the_verifier_reports_a_left_out_sample() {
 /// batch, so only the bound of the burst arms can ask for the sample. True when the
 /// boundary owes a full.
 fn a_burst_ends_in_births(size: usize) -> bool {
-    finish_full(0, 0, None, 0);
+    finish_full(0, 0, Some(0), 0);
     note_allocation((32 << 20) - (512 << 10), true);
     assert!(!due(40 << 20, true), "premise: the burst is below its band");
     for _ in 0..(600 << 10) / size {
