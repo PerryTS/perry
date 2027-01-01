@@ -319,6 +319,10 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> ToJson<*const u8> {
     if !is_proxy && !is_bagged && to_json_definitely_absent(ptr) {
         return ToJson::Absent(ptr);
     }
+    // The root or the parent looked already, and hands the verdict over.
+    if super::TO_JSON_RESOLVED_FOR.with(|c| c.replace(0)) == ptr as usize {
+        return ToJson::Absent(ptr);
+    }
     call_to_json(recv)
 }
 
@@ -591,7 +595,7 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
         // #3857: a boxed primitive wrapper (`new String`/`Number`/`Boolean`,
         // `Object(1n)`) serializes as its underlying primitive, not the empty
         // wrapper object (which produced `{}`). Recurse on the unwrapped value.
-        if crate::builtins::boxed_primitive_json_value(value).is_some() {
+        if crate::builtins::is_json_boxed_primitive(value) {
             // An own `toJSON` expando on the wrapper itself (`str.toJSON =
             // fn`) must be honored BEFORE the primitive unwrap — a boxed
             // primitive is a real `ObjectHeader` and can carry one (test262
@@ -888,7 +892,7 @@ pub(crate) unsafe fn stringify_value_depth(
         }
         // #3857: a boxed primitive wrapper serializes as its underlying
         // primitive (see the matching branch in `stringify_value`).
-        if crate::builtins::boxed_primitive_json_value(value).is_some() {
+        if crate::builtins::is_json_boxed_primitive(value) {
             // An own `toJSON` expando — see the matching branch in
             // `stringify_value`.
             let wrapper = match object_get_to_json(ptr) {
@@ -1153,7 +1157,7 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
             // #3857: a boxed primitive wrapper has no own enumerable keys, so an
             // object-shape template would render it (and the whole array) as
             // `{}`. Fall through to per-element handling, which unwraps it.
-            && crate::builtins::boxed_primitive_json_value(array.get(0)).is_none()
+            && !crate::builtins::is_json_boxed_primitive(array.get(0))
         {
             build_shape_prefix_template(first_bits)
         } else {

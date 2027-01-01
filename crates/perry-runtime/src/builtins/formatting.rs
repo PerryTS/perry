@@ -22,7 +22,7 @@ mod errors;
 pub(crate) use boxed_primitives::test_boxed_primitive_allocation_count;
 pub(crate) use boxed_primitives::{
     boxed_primitive_json_value, boxed_primitive_payload, boxed_primitive_to_string_tag,
-    boxed_string_wrapper_utf16_len,
+    boxed_string_wrapper_utf16_len, is_json_boxed_primitive,
 };
 pub use boxed_primitives::{
     js_boxed_bigint_new, js_boxed_boolean_new, js_boxed_number_new, js_boxed_string_new,

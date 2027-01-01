@@ -166,7 +166,7 @@ pub(crate) unsafe fn stringify_value_with_array_replacer(
             );
             return;
         }
-        if crate::builtins::boxed_primitive_json_value(val).is_none() {
+        if !crate::builtins::is_json_boxed_primitive(val) {
             match gc_obj_type(ptr) {
                 crate::gc_array_type_pat!() => {
                     stringify_array_with_array_replacer(
