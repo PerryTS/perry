@@ -2,7 +2,8 @@ import { Readable } from "node:stream";
 
 // node looks `_read` up before it reads `highWaterMark`: an accessor that
 // changes the mark decides what its own hook is asked for.
-const source: any = new Readable({ objectMode: true, highWaterMark: 2, read() {} });
+const source: any = new Readable({ objectMode: true, highWaterMark: 2 });
+source._read = () => {};
 source.push({ i: 0 });
 source.push({ i: 1 });
 source.on("data", (chunk: any) => console.log("data", chunk.i));

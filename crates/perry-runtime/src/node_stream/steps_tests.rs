@@ -1,5 +1,5 @@
 //! Which chunks and states the steps of [`super::steps`] take, and that a step
-//! follows a stream that its own `_write` moved.
+//! keeps its stream while its own `_write` collects.
 use super::*;
 use crate::gc::RuntimeHandleScope;
 use std::cell::Cell;
@@ -7,7 +7,7 @@ use std::cell::Cell;
 const UNDEFINED: f64 = f64::from_bits(TAG_UNDEFINED);
 
 thread_local! {
-    static MOVES: Cell<bool> = const { Cell::new(false) };
+    static WRITES: Cell<u32> = const { Cell::new(0) };
 }
 
 fn options(object_mode: bool, write: Option<*const crate::closure::JsFunctionInfo>) -> f64 {
@@ -101,20 +101,19 @@ fn a_step_leaves_other_chunks_and_states_alone() {
     assert_eq!(write(s(), bytes()), Some(TAG_TRUE));
 }
 
-/// `write(chunk, encoding, done)`: moves every young object, then `done()`.
-extern "C" fn moving_write(
+/// `write(chunk, encoding, done)`: a full collection, then `done()`.
+extern "C" fn collecting_write(
     _closure: *const ClosureHeader,
-    this: crate::closure::JsThis,
+    _this: crate::closure::JsThis,
     _chunk: f64,
     _encoding: f64,
     done: f64,
 ) -> f64 {
     let scope = RuntimeHandleScope::new();
-    let this = scope.root_nanbox_f64(this.as_f64());
     let done = scope.root_nanbox_f64(done);
-    let before = this.get_nanbox_u64();
-    crate::gc::gc_collect_minor();
-    MOVES.with(|moves| moves.set(this.get_nanbox_u64() != before));
+    crate::pheap::scan::test_force_scan();
+    crate::gc::js_gc_collect();
+    WRITES.with(|writes| writes.set(writes.get() + 1));
     unsafe {
         let plain = crate::closure::plain_call_receiver();
         crate::closure::js_native_call_value(done.get_nanbox_f64(), plain, std::ptr::null(), 0)
@@ -122,25 +121,19 @@ extern "C" fn moving_write(
 }
 
 #[test]
-fn a_write_follows_the_stream_that_its_sink_moved() {
-    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
-    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
-    let _poison =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
-    crate::gc::register_runtime_handle_root_scanner_for_tests();
-    crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
-
+fn a_write_keeps_its_stream_while_the_sink_collects() {
+    crate::gc::initialize_runtime_fixture();
     let scope = RuntimeHandleScope::new();
-    let info = crate::fn_info!(moving_write, 3; with_declared(3));
+    let info = crate::fn_info!(collecting_write, 3; with_declared(3));
     let stream = js_node_stream_writable_new(options(false, Some(info)));
     let stream = scope.root_nanbox_f64(stream);
-    let chunk = scope.root_nanbox_f64(buffer_value_from_bytes(b"abcdefgh"));
-    MOVES.with(|moves| moves.set(false));
-    let answer = steps::write(&stream, &chunk).map(f64::to_bits);
-    assert!(MOVES.with(Cell::get), "the sink must move the stream");
-    assert_eq!(answer, Some(TAG_TRUE));
-    assert_eq!(writable(stream.get_nanbox_f64()), (0.0, false, false));
+    for writes in 1..=3 {
+        let chunk = scope.root_nanbox_f64(buffer_value_from_bytes(b"abcdefgh"));
+        let answer = steps::write(&stream, &chunk).map(f64::to_bits);
+        assert_eq!(WRITES.with(Cell::get), writes, "the sink must have collected");
+        assert_eq!(answer, Some(TAG_TRUE));
+        assert_eq!(writable(stream.get_nanbox_f64()), (0.0, false, false));
+    }
 }
 
 thread_local! {
@@ -201,7 +194,7 @@ fn a_flow_leaves_a_list_with_an_accessor_to_the_general_turn() {
 #[test]
 fn a_flow_leaves_lists_under_an_indexed_prototype_to_the_general_turn() {
     crate::gc::initialize_runtime_fixture();
-    let _no_move = crate::gc::GcSuppressScope::new();
+    let _no_collection = crate::gc::GcSuppressScope::new();
     crate::object::js_get_global_this();
     let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(flowing_with_three());
