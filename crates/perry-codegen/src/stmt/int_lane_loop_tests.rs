@@ -345,10 +345,10 @@ fn a_nested_loop_gets_one_clone() {
     assert!(seen > 0, "premise: an outer loop in two copies\n{ir}");
 }
 
-/// Each read of a string that is not ASCII has its own place, set to the start
-/// of the string in front of the loop.
+/// Each read of a string that is not ASCII has its own place. In front of the
+/// loop all are set to the place of its first index, which is found once.
 #[test]
-fn each_read_starts_at_the_beginning_of_the_string() {
+fn each_read_starts_where_the_loop_begins() {
     let twice = Expr::Binary {
         byte_offset: 0,
         op: BinaryOp::Add,
@@ -360,6 +360,9 @@ fn each_read_starts_at_the_beginning_of_the_string() {
     let unit = blocks(&ir, &["unit."]);
     let reads = unit.matches("@js_string_utf16_unit_from_place(").count();
     assert!(reads >= 2 && reads % 2 == 0, "{reads}\n{ir}");
-    let front = blocks(&ir, &["units", "not_ascii", "preheader"]);
-    assert_eq!(front.matches("store i64 0, ptr").count(), 2 * reads, "{ir}");
+    let walk = blocks(&ir, &["start.walk"]);
+    let walks = walk.matches("@js_string_utf16_unit_from_place(").count();
+    assert_eq!(2 * walks, reads, "{ir}");
+    let front = blocks(&ir, &["start.done"]);
+    assert_eq!(front.matches("store i64 ").count(), 2 * reads, "{ir}");
 }

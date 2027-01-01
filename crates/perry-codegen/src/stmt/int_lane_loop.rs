@@ -45,6 +45,7 @@ use crate::lower_string_method::STRING_HEADER_SIZE;
 use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::types::{DOUBLE, I1, I8, I32, I64};
 use ranges::{Bound, Node, Plan, Span};
+use unit_read::Place;
 
 /// The value of `id` at the loop's entry. Only its bits are tested, so the
 /// read does not mark a string held: `s += x` in front of the next such loop
@@ -211,18 +212,25 @@ pub(super) fn lower(
         lane.run(ctx, "for.int_lane", parts, &exit_label);
         ctx.current_block = units_idx;
     }
+    let start = ctx.block().load(I64, &lane.slots[&plan.counter]);
+    for id in &plan.indexed {
+        let place = unit_read::place_of_start(ctx, &lane.strings[id], &start);
+        lane.places.insert(*id, (place, RefCell::default()));
+    }
     // Each read of a unit keeps its own place in the string. The reads are
-    // known when the loop is lowered, so the block in front of it that sets
-    // the places to the start is filled last.
+    // known when the loop is lowered, so the block in front of it that fills
+    // the places is completed last.
     let start_idx = ctx.current_block;
     let loop_idx = ctx.new_block("for.int_lane.unit.start");
     let loop_label = ctx.block_label(loop_idx);
-    lane.places = Some(RefCell::default());
     ctx.current_block = loop_idx;
     lane.run(ctx, "for.int_lane.unit", parts, &exit_label);
     ctx.current_block = start_idx;
-    for slot in lane.places.take().expect("set above").into_inner() {
-        ctx.block().store(I64, "0", &slot);
+    for ((unit, byte), slots) in lane.places.values() {
+        for (unit_slot, byte_slot) in slots.borrow().iter() {
+            ctx.block().store(I64, unit, unit_slot);
+            ctx.block().store(I64, byte, byte_slot);
+        }
     }
     ctx.block().br(&loop_label);
 
@@ -330,9 +338,10 @@ struct Lane {
     /// Locals the loop only reads: their value.
     inputs: BTreeMap<u32, String>,
     strings: BTreeMap<u32, Text>,
-    /// In the loop for strings that are not all ASCII, the slots of the places
-    /// of the reads lowered so far ([`unit_read`]). `None` in the other loop.
-    places: Option<RefCell<Vec<String>>>,
+    /// In the loop for strings that are not all ASCII, for each receiver of
+    /// `charCodeAt`: the place where the loop begins, and the slots of the places
+    /// of the reads lowered so far ([`unit_read`]). Empty in the other loop.
+    places: BTreeMap<u32, (Place, RefCell<Vec<Place>>)>,
 }
 
 impl Lane {
@@ -442,8 +451,8 @@ impl Lane {
     /// The code unit at `index`, which is inside the string.
     fn char_code(&self, ctx: &mut FnCtx<'_>, receiver: u32, index: &str) -> String {
         let text = &self.strings[&receiver];
-        match &self.places {
-            Some(places) => unit_read::unit_at_place(ctx, text, index, places),
+        match self.places.get(&receiver) {
+            Some((_, places)) => unit_read::unit_at_place(ctx, text, index, places),
             None => {
                 let blk = ctx.block();
                 let at = blk.gep_inbounds(I8, &text.bytes, &[(I64, index)]);

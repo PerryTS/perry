@@ -264,3 +264,17 @@ function orders(s: any) {
 const every = "z\u00e9\u07ff\u0800\uffff\u{1f600}\u{1f601}q\u{10ffff}";
 for (const s of dyn(page, every, every.repeat(9), "caf\u00e9 ".repeat(9), "\u6f22\u5b57".repeat(9), "\u{1f600}".repeat(9), long)) show("orders", ...counters(s, s.length - 1), ...orders(s));
 for (const s of ["\ud83d" + every, every + "\ud83d", every + "\ude00" + every, "\ude00\ud83dabcdef\ud83d"]) show("orders of halves", ...counters(s, s.length - 1), ...orders(s), ...int32s(s, 0, 7));
+
+// The reads of a loop that begins inside the string, in one string and in two.
+function inside(s: any, t: any, from: any) {
+  let a = 0, b = 0;
+  for (let i = from; i < s.length; i++) a = (a * 31 + s.charCodeAt(i) + (s.charCodeAt(i) ^ 5) + (s.charCodeAt(i) >> 3)) & 0xffffff;
+  for (let i = from; i < s.length; i++) b = (b * 31 + (t.charCodeAt(i) ^ s.charCodeAt(i)) + t.charCodeAt(i) + s.charCodeAt(i)) & 0xffffff;
+  return [a, b];
+}
+for (const [s, t] of [[every, "\u6f22" + every], [every + "\ud83d", "\u{1f600}" + every], [page, page.slice(1) + "\u00e9"]]) {
+  const out: number[] = [];
+  for (let from = 0; from <= Math.min(s.length, 20); from++) out.push(...inside(s, t, from));
+  out.push(...inside(s, t, s.length - 3));
+  show("inside", ...out);
+}

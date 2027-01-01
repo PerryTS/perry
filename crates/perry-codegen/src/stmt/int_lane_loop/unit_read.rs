@@ -5,7 +5,10 @@ use std::cell::RefCell;
 
 use super::Text;
 use crate::expr::FnCtx;
-use crate::types::{I8, I64};
+use crate::types::{I1, I8, I64};
+
+/// A unit index and a byte, in front of the loop as values and in it as slots.
+pub(super) type Place = (String, String);
 
 /// The code unit at `index`, which is inside the string.
 ///
@@ -15,12 +18,13 @@ use crate::types::{I8, I64};
 /// is, and all its bytes are there. The runtime answers for any other index and
 /// for a character of two units (`js_string_utf16_unit_from_place`).
 ///
-/// `places` gets the two slots; the caller sets them to zero before the loop.
+/// `places` gets the two slots; the caller fills them in front of the loop from
+/// [`place_of_start`].
 pub(super) fn unit_at_place(
     ctx: &mut FnCtx<'_>,
     text: &Text,
     index: &str,
-    places: &RefCell<Vec<String>>,
+    places: &RefCell<Vec<Place>>,
 ) -> String {
     let place_unit = ctx.func.alloca_entry(I64);
     let place_byte = ctx.func.alloca_entry(I64);
@@ -118,6 +122,36 @@ pub(super) fn unit_at_place(
     let following = blk.add(I64, index, "1");
     blk.store(I64, &following, &place_unit);
     blk.store(I64, &after, &place_byte);
-    places.borrow_mut().extend([place_unit, place_byte]);
+    places.borrow_mut().push((place_unit, place_byte));
     value
+}
+
+/// The place of the unit `start`, where the loop begins: found once in front of
+/// the loop, or each of its reads would walk there. The beginning of the string
+/// when `start` is not inside it.
+pub(super) fn place_of_start(ctx: &mut FnCtx<'_>, text: &Text, start: &str) -> Place {
+    let walk_idx = ctx.new_block("for.int_lane.start.walk");
+    let done_idx = ctx.new_block("for.int_lane.start.done");
+    let walk_label = ctx.block_label(walk_idx);
+    let done_label = ctx.block_label(done_idx);
+    let from_label = ctx.block().label.clone();
+    let blk = ctx.block();
+    let after_first = blk.icmp_sgt(I64, start, "0");
+    let before_end = blk.icmp_slt(I64, start, &text.length);
+    let inside = blk.and(I1, &after_first, &before_end);
+    blk.cond_br(&inside, &walk_label, &done_label);
+
+    ctx.current_block = walk_idx;
+    let blk = ctx.block();
+    let before = blk.sub(I64, start, "1");
+    let args = [&text.handle, &before, "0", "0"].map(|value: &str| (I64, value));
+    let both = blk.call(I64, "js_string_utf16_unit_from_place", &args);
+    let found = blk.lshr(I64, &both, "16");
+    blk.br(&done_label);
+
+    ctx.current_block = done_idx;
+    let blk = ctx.block();
+    let unit = blk.phi(I64, &[("0", &from_label), (start, &walk_label)]);
+    let byte = blk.phi(I64, &[("0", &from_label), (&found, &walk_label)]);
+    (unit, byte)
 }

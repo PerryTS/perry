@@ -160,11 +160,11 @@ fn a_rebound_parameter_has_no_cursor() {
     assert!(!ir.contains("cca.cursor"), "{ir}");
     assert!(ir.contains("cca.slow"));
     // The integer copy of the loop keeps a place of its own. It writes no
-    // string, and starts at the beginning each time the loop is entered.
+    // string, and finds its start again each time the loop is entered.
     let mut seen = 0;
-    for entry in ir.split("\nfor.int_lane.preheader").skip(1) {
+    for entry in ir.split("\nfor.int_lane.start.done").skip(1) {
         let entry = entry.split("\n\n").next().unwrap();
-        assert!(entry.contains("store i64 0, ptr"), "{entry}");
+        assert!(entry.contains("store i64 "), "{entry}");
         seen += 1;
     }
     assert!(seen > 0, "premise: the integer copy\n{ir}");
