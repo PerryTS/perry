@@ -106,16 +106,17 @@ fn published_key_is_old_after_two_minors_without_pinning_liveness() {
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     scanners();
     canonical_keys::reset_for_test();
-    let scope = RuntimeHandleScope::new();
-    let keys = unsafe { list(b"first_copy_tenured_key") };
-    let root = scope.root_raw_mut_ptr(keys.as_ptr());
-    let before = crate::array::js_array_get(keys.as_ptr(), 0).as_string_ptr();
-    assert!(crate::arena::pointer_in_nursery(before as usize));
-    collect_minor_trace(GcTriggerKind::Direct);
-    // A cell is old once it has survived two young collections.
-    assert!(!crate::arena::pointer_in_old_gen(before as usize));
-    collect_minor_trace(GcTriggerKind::Direct);
-    root.with_const_ptr(|p: *const crate::ArrayHeader| unsafe {
+    {
+        let scope = RuntimeHandleScope::new();
+        let keys = unsafe { list(b"first_copy_tenured_key") };
+        let root = scope.root_raw_mut_ptr(keys.as_ptr());
+        let before = crate::array::js_array_get(keys.as_ptr(), 0).as_string_ptr();
+        assert!(crate::arena::pointer_in_nursery(before as usize));
+        collect_minor_trace(GcTriggerKind::Direct);
+        // A cell is old once it has survived two young collections.
+        assert!(!crate::arena::pointer_in_old_gen(before as usize));
+        collect_minor_trace(GcTriggerKind::Direct);
+        root.with_const_ptr(|p: *const crate::ArrayHeader| unsafe {
         assert_eq!(p as usize, keys.addr());
         let after = crate::array::js_array_get(p, 0).as_string_ptr();
         assert!(
@@ -128,12 +129,11 @@ fn published_key_is_old_after_two_minors_without_pinning_liveness() {
             0
         );
     });
-    assert_eq!(
-        unsafe { list(b"first_copy_tenured_key").addr() },
-        keys.addr()
-    );
-    drop(root);
-    drop(scope);
+        assert_eq!(
+            unsafe { list(b"first_copy_tenured_key").addr() },
+            keys.addr()
+        );
+    }
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
     assert!(canonical_keys::published_lists_for_test().is_empty());
     canonical_keys::reset_for_test();

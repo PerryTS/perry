@@ -72,19 +72,18 @@ fn large_json_output_is_a_complete_malloc_leaf_and_obeys_runtime_roots() {
         assert_eq!(crate::json::str_from_header(result), Some(text.as_str()));
     }
 
-    let scope = RuntimeHandleScope::new();
-    let rooted = scope.root_string_ptr(result);
-    gc_collect_minor();
-    let result_addr = rooted.with_const_ptr(|result: *const crate::StringHeader| {
-        assert!(malloc_user_ptr_tracked(result.cast_mut().cast()));
-        unsafe {
-            assert_eq!(crate::json::str_from_header(result), Some(text.as_str()));
-        }
-        result as usize
-    });
-
-    drop(rooted);
-    drop(scope);
+    let result_addr = {
+        let scope = RuntimeHandleScope::new();
+        let rooted = scope.root_string_ptr(result);
+        gc_collect_minor();
+        rooted.with_const_ptr(|result: *const crate::StringHeader| {
+            assert!(malloc_user_ptr_tracked(result.cast_mut().cast()));
+            unsafe {
+                assert_eq!(crate::json::str_from_header(result), Some(text.as_str()));
+            }
+            result as usize
+        })
+    };
     // This test isolates root/lifetime behavior. Automatic scheduling is
     // covered by the repeated-output budget test below.
     gc_schedule_malloc_sweep_after_json_output();

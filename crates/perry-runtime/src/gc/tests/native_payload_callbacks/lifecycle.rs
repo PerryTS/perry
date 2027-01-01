@@ -40,28 +40,29 @@ fn l4_release_then_unrooted_sweep_finalizes_without_another_drop() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _reset = Reset::new();
     let _no_stack = ConservativeScanDisabledGuard::new();
-    let scope = RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(owner());
-    let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
-    unsafe {
-        np::payload_mut::<Probe>(value.get_nanbox_f64(), &FAMILY)
-            .unwrap()
-            .link = Some(link)
+    let before = {
+        let scope = RuntimeHandleScope::new();
+        let value = scope.root_nanbox_f64(owner());
+        let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
+        unsafe {
+            np::payload_mut::<Probe>(value.get_nanbox_f64(), &FAMILY)
+                .unwrap()
+                .link = Some(link)
+        };
+        let before = finalized();
+        assert_eq!(
+            np::close(value.get_nanbox_f64(), &FAMILY),
+            CloseOutcome::Closed
+        );
+        assert_eq!(
+            np::lifecycle(value.get_nanbox_f64(), &FAMILY),
+            Ok(Lifecycle::Closed)
+        );
+        assert_eq!(finalized(), before, "release must not finalize");
+        assert_eq!(DROPS.load(Ordering::SeqCst), 1);
+        assert_eq!(unsafe { (*cell(link)).refs }, 0);
+        before
     };
-    let before = finalized();
-    assert_eq!(
-        np::close(value.get_nanbox_f64(), &FAMILY),
-        CloseOutcome::Closed
-    );
-    assert_eq!(
-        np::lifecycle(value.get_nanbox_f64(), &FAMILY),
-        Ok(Lifecycle::Closed)
-    );
-    assert_eq!(finalized(), before, "release must not finalize");
-    assert_eq!(DROPS.load(Ordering::SeqCst), 1);
-    assert_eq!(unsafe { (*cell(link)).refs }, 0);
-    drop(value);
-    drop(scope);
     full();
     assert_eq!(finalized(), before + 1, "an unrooted closed cycle must die");
     assert_eq!(DROPS.load(Ordering::SeqCst), 1);
@@ -243,24 +244,25 @@ fn terminal_item_keeps_closed_owner_through_moves_and_reads_late_listener() {
     let _reset = Reset::new();
     let _no_stack = ConservativeScanDisabledGuard::new();
     let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let scope = RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(owner());
-    let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
-    unsafe { np::link_ref(link) }; // queue owns exactly one ref
-    assert_eq!(
-        np::close(value.get_nanbox_f64(), &FAMILY),
-        CloseOutcome::Closed
-    );
-    assert_eq!(unsafe { np::link_owner(link) }, None);
-    np::set_callback(
-        value.get_nanbox_f64(),
-        &FAMILY,
-        0,
-        closure(crate::fn_info!(returns, 0)),
-    );
-    let before = value.get_nanbox_f64().to_bits();
-    drop(value);
-    drop(scope);
+    let (link, before) = {
+        let scope = RuntimeHandleScope::new();
+        let value = scope.root_nanbox_f64(owner());
+        let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
+        unsafe { np::link_ref(link) }; // queue owns exactly one ref
+        assert_eq!(
+            np::close(value.get_nanbox_f64(), &FAMILY),
+            CloseOutcome::Closed
+        );
+        assert_eq!(unsafe { np::link_owner(link) }, None);
+        np::set_callback(
+            value.get_nanbox_f64(),
+            &FAMILY,
+            0,
+            closure(crate::fn_info!(returns, 0)),
+        );
+        let before = value.get_nanbox_f64().to_bits();
+        (link, before)
+    };
     collect_minor_trace(GcTriggerKind::MallocCount);
     let moved = unsafe { np::link_event_owner(link) }.unwrap();
     assert!(
@@ -268,27 +270,27 @@ fn terminal_item_keeps_closed_owner_through_moves_and_reads_late_listener() {
         "the pending item must keep its closed owner"
     );
     full();
-    let scope = RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(unsafe { np::link_event_owner(link) }.unwrap());
-    let callbacks = np::callbacks(value.get_nanbox_f64(), &FAMILY);
-    let cb = crate::array::js_array_get_f64(
-        (callbacks.to_bits() & POINTER_MASK) as *const crate::array::ArrayHeader,
-        0,
-    );
-    // A pump runs JS directly, outside C frames; call_from_native is OPEN-only.
-    let out = unsafe {
-        crate::closure::native_call_value_this(
-            cb,
-            crate::closure::JsThis::from_f64(value.get_nanbox_f64()),
-            std::ptr::null(),
+    {
+        let scope = RuntimeHandleScope::new();
+        let value = scope.root_nanbox_f64(unsafe { np::link_event_owner(link) }.unwrap());
+        let callbacks = np::callbacks(value.get_nanbox_f64(), &FAMILY);
+        let cb = crate::array::js_array_get_f64(
+            (callbacks.to_bits() & POINTER_MASK) as *const crate::array::ArrayHeader,
             0,
-        )
-    };
-    assert_eq!(out, 19.0);
-    assert_eq!(CALLS.load(Ordering::SeqCst), 1);
-    unsafe { np::link_unref(link) };
-    drop(value);
-    drop(scope);
+        );
+        // A pump runs JS directly, outside C frames; call_from_native is OPEN-only.
+        let out = unsafe {
+            crate::closure::native_call_value_this(
+                cb,
+                crate::closure::JsThis::from_f64(value.get_nanbox_f64()),
+                std::ptr::null(),
+                0,
+            )
+        };
+        assert_eq!(out, 19.0);
+        assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+        unsafe { np::link_unref(link) };
+    }
     let before = finalized();
     full();
     assert_eq!(finalized(), before + 1);

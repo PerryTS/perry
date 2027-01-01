@@ -1186,17 +1186,18 @@ fn n6_teardown_discards_owed_completions_without_dispatch() {
     let before = finalized();
     let (dispatched, discarded) = std::thread::spawn(|| {
         let _fixture = Fixture::start();
-        let scope = RuntimeHandleScope::new();
-        let value = scope.root_nanbox_f64(fresh());
-        let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
-        unsafe {
-            let c = core(value.get_nanbox_f64());
-            transport::tcp_listen(c, link, "127.0.0.1:0".parse().unwrap(), 16, false, true)
-                .unwrap();
-        }
-        assert!(destroy(link));
-        drop(value);
-        drop(scope);
+        let link = {
+            let scope = RuntimeHandleScope::new();
+            let value = scope.root_nanbox_f64(fresh());
+            let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
+            unsafe {
+                let c = core(value.get_nanbox_f64());
+                transport::tcp_listen(c, link, "127.0.0.1:0".parse().unwrap(), 16, false, true)
+                    .unwrap();
+            }
+            assert!(destroy(link));
+            link
+        };
         assert_eq!(DROPS.load(Ordering::SeqCst), 1);
         // The agent's teardown sets the discard rule before its last turns.
         transport::begin_teardown_for_test();
@@ -1265,19 +1266,21 @@ fn n1_a_handle_holding_payload_lives_until_its_closed_is_dispatched() {
     let _fixture = Fixture::start();
     let _no_stack = ConservativeScanDisabledGuard::new();
     let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let scope = RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(fresh());
-    let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
-    let addr = unsafe {
-        let c = core(value.get_nanbox_f64());
-        let addr = transport::tcp_listen(c, link, "127.0.0.1:0".parse().unwrap(), 16, false, true)
-            .expect("listen");
-        transport::accept_start(c, link).expect("accept");
-        addr
+    let (link, addr) = {
+        let scope = RuntimeHandleScope::new();
+        let value = scope.root_nanbox_f64(fresh());
+        let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
+        let addr = unsafe {
+            let c = core(value.get_nanbox_f64());
+            let addr =
+                transport::tcp_listen(c, link, "127.0.0.1:0".parse().unwrap(), 16, false, true)
+                    .expect("listen");
+            transport::accept_start(c, link).expect("accept");
+            addr
+        };
+        assert!(crate::turnloop_net::live_handles() >= 1);
+        (link, addr)
     };
-    assert!(crate::turnloop_net::live_handles() >= 1);
-    drop(value);
-    drop(scope);
     // The pinned cell is the only name of the owner: a collection that reaches the owner went through it.
     let owner_addr =
         (unsafe { np::link_event_owner(link) }.unwrap().to_bits() & POINTER_MASK) as usize;

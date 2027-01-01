@@ -99,23 +99,23 @@ fn stationary_attributes_are_reclaimable_with_their_unreachable_keys() {
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _scan = super::support::ConservativeScanDisabledGuard::new();
     super::support::register_runtime_handle_root_scanner_for_tests();
-    let scope = RuntimeHandleScope::new();
     let keys = unsafe { key_attrs::alloc_canonical_key_list(4, true, true) };
     let attrs = unsafe { key_attrs::keys_attrs(keys) };
     assert!(crate::arena::pointer_in_old_gen(attrs as usize));
-    let _root = scope.root_raw_mut_ptr(keys);
-    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
     let present = || {
         [keys as usize, attrs as usize]
             .map(|user| crate::pheap::is_cell_start(user - GC_HEADER_SIZE))
     };
-    assert_eq!(
-        present(),
-        [true, true],
-        "the rooted pair must survive a full trace"
-    );
-    drop(_root);
-    drop(scope);
+    {
+        let scope = RuntimeHandleScope::new();
+        let _root = scope.root_raw_mut_ptr(keys);
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+        assert_eq!(
+            present(),
+            [true, true],
+            "the rooted pair must survive a full trace"
+        );
+    }
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
     // Arena page membership can outlive cells, and whole-block retirement
     // need not reuse the same address next. The allocator's live object walk

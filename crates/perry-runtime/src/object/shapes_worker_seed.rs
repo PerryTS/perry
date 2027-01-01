@@ -239,48 +239,48 @@ mod tests {
                         .is_none(),
                     "the source array must belong to another arena"
                 );
-                let handles = crate::gc::RuntimeHandleScope::new();
-                let key = crate::string::js_string_from_bytes(b"x".as_ptr(), 1);
-                let key = handles.root_raw_mut_ptr(key);
-                let object = crate::object::js_object_alloc_class_inline_keys_stamped(
-                    WORKER_CID,
-                    0,
-                    2,
-                    source_keys as *mut crate::array::ArrayHeader,
-                    word,
-                    rep,
-                );
-                let object = handles.root_raw_mut_ptr(object);
-                assert_eq!(
-                    unsafe {
-                        object.with_mut_ptr(|object_ptr| {
-                            crate::object::shapes::object_shape_stamp(object_ptr)
+                {
+                    let handles = crate::gc::RuntimeHandleScope::new();
+                    let key = crate::string::js_string_from_bytes(b"x".as_ptr(), 1);
+                    let key = handles.root_raw_mut_ptr(key);
+                    let object = crate::object::js_object_alloc_class_inline_keys_stamped(
+                        WORKER_CID,
+                        0,
+                        2,
+                        source_keys as *mut crate::array::ArrayHeader,
+                        word,
+                        rep,
+                    );
+                    let object = handles.root_raw_mut_ptr(object);
+                    assert_eq!(
+                        unsafe {
+                            object.with_mut_ptr(|object_ptr| {
+                                crate::object::shapes::object_shape_stamp(object_ptr)
+                            })
+                        },
+                        LayoutWord(word),
+                        "the first outlined birth must retain the seeded local word"
+                    );
+                    object.with_mut_ptr(|object_ptr| {
+                        key.with_const_ptr(|key_ptr| {
+                            crate::object::js_object_set_field_by_name(object_ptr, key_ptr, 4.0)
                         })
-                    },
-                    LayoutWord(word),
-                    "the first outlined birth must retain the seeded local word"
-                );
-                object.with_mut_ptr(|object_ptr| {
-                    key.with_const_ptr(|key_ptr| {
-                        crate::object::js_object_set_field_by_name(object_ptr, key_ptr, 4.0)
-                    })
-                });
-                assert_eq!(
-                    object
-                        .with_const_ptr(|object_ptr| key.with_const_ptr(|key_ptr| {
-                            crate::object::js_object_get_field_by_name(object_ptr, key_ptr)
-                        }))
-                        .as_number(),
-                    4.0
-                );
-                assert_eq!(
-                    shape_descriptor_by_id(ShapeId(id))
-                        .expect("birth shape")
-                        .rep,
-                    rep
-                );
-                drop((object, key));
-                drop(handles);
+                    });
+                    assert_eq!(
+                        object
+                            .with_const_ptr(|object_ptr| key.with_const_ptr(|key_ptr| {
+                                crate::object::js_object_get_field_by_name(object_ptr, key_ptr)
+                            }))
+                            .as_number(),
+                        4.0
+                    );
+                    assert_eq!(
+                        shape_descriptor_by_id(ShapeId(id))
+                            .expect("birth shape")
+                            .rep,
+                        rep
+                    );
+                }
                 crate::agent::retire_agent(worker_agent);
             })
             .join()

@@ -148,18 +148,19 @@ fn t2_cell_ref_keeps_owner_and_callback_through_full_gc() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _reset = Reset::new();
     let _no_stack = ConservativeScanDisabledGuard::new();
-    let scope = RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(owner());
-    let callback = closure(crate::fn_info!(returns, 0));
-    np::set_callback(value.get_nanbox_f64(), &FAMILY, 127, callback);
-    let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
-    unsafe {
-        np::link_ref(link);
-        np::link_ref(link);
-    }
-    let owner_addr = (value.get_nanbox_f64().to_bits() & POINTER_MASK) as usize;
-    drop(value);
-    drop(scope);
+    let (link, owner_addr) = {
+        let scope = RuntimeHandleScope::new();
+        let value = scope.root_nanbox_f64(owner());
+        let callback = closure(crate::fn_info!(returns, 0));
+        np::set_callback(value.get_nanbox_f64(), &FAMILY, 127, callback);
+        let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
+        unsafe {
+            np::link_ref(link);
+            np::link_ref(link);
+        }
+        let owner_addr = (value.get_nanbox_f64().to_bits() & POINTER_MASK) as usize;
+        (link, owner_addr)
+    };
     // Prove marking itself reaches the owner. Reading stale-but-not-reused
     // bytes after a sweep would otherwise let a missing mark look green.
     clear_marks();
@@ -184,31 +185,31 @@ fn t2_cell_ref_keeps_owner_and_callback_through_full_gc() {
     // A missing mark can leave an apparently valid stale owner word. Prove its
     // allocation survived before reading it.
     let value = unsafe { np::link_owner(link) }.unwrap();
-    let scope = RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(value);
-    let array = np::callbacks(value.get_nanbox_f64(), &FAMILY);
-    let cb = crate::array::js_array_get_f64(
-        (array.to_bits() & POINTER_MASK) as *const crate::array::ArrayHeader,
-        127,
-    );
-    let guard = np::enter(value.get_nanbox_f64(), &FAMILY).unwrap();
-    assert_eq!(
+    {
+        let scope = RuntimeHandleScope::new();
+        let value = scope.root_nanbox_f64(value);
+        let array = np::callbacks(value.get_nanbox_f64(), &FAMILY);
+        let cb = crate::array::js_array_get_f64(
+            (array.to_bits() & POINTER_MASK) as *const crate::array::ArrayHeader,
+            127,
+        );
+        let guard = np::enter(value.get_nanbox_f64(), &FAMILY).unwrap();
+        assert_eq!(
+            unsafe {
+                np::call_from_native(
+                    value.get_nanbox_f64(),
+                    cb,
+                    f64::from_bits(TAG_UNDEFINED),
+                    &[],
+                )
+            },
+            Ok(19.0)
+        );
+        assert_eq!(guard.finish(), Ok(()));
         unsafe {
-            np::call_from_native(
-                value.get_nanbox_f64(),
-                cb,
-                f64::from_bits(TAG_UNDEFINED),
-                &[],
-            )
-        },
-        Ok(19.0)
-    );
-    assert_eq!(guard.finish(), Ok(()));
-    unsafe {
-        np::link_unref(link);
+            np::link_unref(link);
+        }
     }
-    drop(value);
-    drop(scope);
     full();
     assert_eq!(DROPS.load(Ordering::SeqCst), 0, "one ref still remains");
     unsafe {

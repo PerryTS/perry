@@ -401,21 +401,22 @@ pub extern "C" fn js_structured_clone(value: f64) -> f64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_structured_clone_with_options(value: f64, options: f64) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(value);
-    let options = scope.root_nanbox_f64(options);
-    let outcome = crate::exception::catch_thrown(|| {
-        let list = crate::thread::structured_clone_transfer_sequence(options.get_nanbox_f64());
-        crate::messaging::port_transfer::serialize(value.get_nanbox_f64(), list, None, |list| list)
+    let outcome = {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let value = scope.root_nanbox_f64(value);
+        let options = scope.root_nanbox_f64(options);
+        crate::exception::catch_thrown(|| {
+            let list = crate::thread::structured_clone_transfer_sequence(options.get_nanbox_f64());
+            crate::messaging::port_transfer::serialize(value.get_nanbox_f64(), list, None, |list| {
+                list
+            })
             .map(|message| {
                 f64::from_bits(unsafe {
                     crate::thread::deserialize_nanbox_on_current_thread(&message.into_received())
                 })
             })
-    });
-    drop(value);
-    drop(options);
-    drop(scope);
+        })
+    };
     match outcome {
         Ok(Ok(value)) => value,
         Ok(Err(error)) => throw_data_clone_error(match error.as_str() {

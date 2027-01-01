@@ -931,27 +931,26 @@ unsafe fn parallel_map_impl(array_val: f64, closure_val: f64, literal_prepare: i
 
                 // Rooted for the whole loop: per-element deserialization below
                 // can allocate and trigger a worker GC.
-                let gc_scope = crate::gc::RuntimeHandleScope::new();
-                let callback = land(launch, &gc_scope);
+                {
+                    let gc_scope = crate::gc::RuntimeHandleScope::new();
+                    let callback = land(launch, &gc_scope);
 
-                for elem_sv in &chunk {
-                    let arg = f64::from_bits(deserialize_nanbox_on_current_thread(elem_sv));
-                    let result =
-                        crate::exception::catch_js_throw(|| call_callback(&callback, &[arg]));
-                    let (value, failed) = settled(result);
-                    let value = serialize_nanbox_for_thread(value.to_bits());
-                    if failed {
-                        thrown = Some(value);
-                        break;
+                    for elem_sv in &chunk {
+                        let arg = f64::from_bits(deserialize_nanbox_on_current_thread(elem_sv));
+                        let result =
+                            crate::exception::catch_js_throw(|| call_callback(&callback, &[arg]));
+                        let (value, failed) = settled(result);
+                        let value = serialize_nanbox_for_thread(value.to_bits());
+                        if failed {
+                            thrown = Some(value);
+                            break;
+                        }
+                        results.push(value);
                     }
-                    results.push(value);
                 }
-
                 // #6185: results are already serialized into agent-independent
                 // form; this arena is about to go away with the scope, so purge
                 // anything this worker left in a global queue.
-                drop(callback);
-                drop(gc_scope);
                 crate::agent::retire_agent(worker_agent);
                 (idx, results, thrown)
             });
@@ -1170,28 +1169,27 @@ unsafe fn parallel_filter_impl(array_val: f64, closure_val: f64, literal_prepare
                 let mut kept = Vec::new();
                 let mut thrown = None;
 
-                let gc_scope = crate::gc::RuntimeHandleScope::new();
-                let callback = land(launch, &gc_scope);
+                {
+                    let gc_scope = crate::gc::RuntimeHandleScope::new();
+                    let callback = land(launch, &gc_scope);
 
-                for elem_sv in &chunk {
-                    let arg = f64::from_bits(deserialize_nanbox_on_current_thread(elem_sv));
-                    let result =
-                        crate::exception::catch_js_throw(|| call_callback(&callback, &[arg]));
-                    let (value, failed) = settled(result);
-                    if failed {
-                        thrown = Some(serialize_nanbox_for_thread(value.to_bits()));
-                        break;
-                    }
-                    let keep = is_truthy_bits(value.to_bits());
-                    if keep {
-                        kept.push(serialize_nanbox_for_thread(arg.to_bits()));
+                    for elem_sv in &chunk {
+                        let arg = f64::from_bits(deserialize_nanbox_on_current_thread(elem_sv));
+                        let result =
+                            crate::exception::catch_js_throw(|| call_callback(&callback, &[arg]));
+                        let (value, failed) = settled(result);
+                        if failed {
+                            thrown = Some(serialize_nanbox_for_thread(value.to_bits()));
+                            break;
+                        }
+                        let keep = is_truthy_bits(value.to_bits());
+                        if keep {
+                            kept.push(serialize_nanbox_for_thread(arg.to_bits()));
+                        }
                     }
                 }
-
                 // #6185: see parallel_map's worker — purge this agent's queue
                 // entries before its arena goes away.
-                drop(callback);
-                drop(gc_scope);
                 crate::agent::retire_agent(worker_agent);
                 (idx, kept, thrown)
             });
@@ -1366,26 +1364,26 @@ unsafe fn spawn_impl(closure_val: f64, literal_prepare: i64) -> *mut crate::prom
         crate::object::shapes::install_worker_shape_seed(&shape_seed);
         class_statics::adopt_inherited_classes(inherited_classes);
         unsafe { prepare_worker_literals(literal_prepare) };
-        let gc_scope = crate::gc::RuntimeHandleScope::new();
-        // Call the function. Every perry build is `panic = "abort"`: a panic in
-        // the body ends the process, so there is no unwind to catch here.
-        let result = unsafe {
-            let callback = land(&launch, &gc_scope);
-            crate::exception::catch_js_throw(|| call_callback(&callback, &[]))
-        };
-        // Serialize the result, or the value the body threw, for transfer back
-        // to the spawning agent: a throw rejects the promise there.
-        let (value, threw) = settled(result);
-        let serialized_result = unsafe { serialize_nanbox_for_thread(value.to_bits()) };
-        queue_thread_result_with_mode(owner_agent, promise_usize, serialized_result, threw);
-
-        // #6185: this worker's arena is about to be unmapped. Drop the shadow
-        // scope first (the result is already serialized into owner-independent
-        // form above), then purge any queue entry still tagged with this agent —
+        {
+            let gc_scope = crate::gc::RuntimeHandleScope::new();
+            // Call the function. Every perry build is `panic = "abort"`: a panic in
+            // the body ends the process, so there is no unwind to catch here.
+            let result = unsafe {
+                let callback = land(&launch, &gc_scope);
+                crate::exception::catch_js_throw(|| call_callback(&callback, &[]))
+            };
+            // Serialize the result, or the value the body threw, for transfer back
+            // to the spawning agent: a throw rejects the promise there.
+            let (value, threw) = settled(result);
+            let serialized_result = unsafe { serialize_nanbox_for_thread(value.to_bits()) };
+            queue_thread_result_with_mode(owner_agent, promise_usize, serialized_result, threw);
+        }
+        // #6185: this worker's arena is about to be unmapped. The handle
+        // scope has ended (the result is already serialized into owner-independent
+        // form above), so purge any queue entry still tagged with this agent —
         // nothing can ever legally settle those, and their pointers are about to
         // dangle. Must run AFTER the result is queued: that entry is tagged with
         // `owner_agent`, not `worker_agent`, so it survives the purge.
-        drop(gc_scope);
         crate::agent::retire_agent(worker_agent);
     });
 

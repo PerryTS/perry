@@ -176,7 +176,7 @@ fn handle_storage_teardown_clears_cache_before_late_scope_drop() {
             assert_eq!(runtime_handle_stack().len(), 0);
             assert_eq!(runtime_handle_stack().capacity(), 0);
             assert!(crate::tls_hot::hot().runtime_handle_stack.get().is_null());
-            drop(self.0.get_mut().take());
+            *self.0.get_mut() = None;
             assert_eq!(runtime_handle_stack().len(), 0);
             eprintln!("{ATTEMPT}");
             // A list names its buffer on the released stack.
