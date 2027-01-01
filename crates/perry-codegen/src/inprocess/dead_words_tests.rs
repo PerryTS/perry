@@ -396,3 +396,104 @@ fn leaves_the_record_alone(asm: &str) {
         "{asm}"
     );
 }
+
+/// The lines between the mark and the call of `name` behind it.
+fn until(asm: &str, name: &str) -> Vec<String> {
+    let lines = instructions(asm);
+    let mark = lines
+        .iter()
+        .position(|l| l.contains(crate::stmt::walk_end::MARK))
+        .expect("a mark");
+    let behind = &lines[mark + 1..];
+    let call = behind
+        .iter()
+        .position(|l| l.starts_with("callq") && l.contains(name))
+        .expect("the call");
+    behind[..call].to_vec()
+}
+
+/// Two values that do not live together may share a spill slot, and the wider
+/// one sizes it. A store of the narrow one is no read of the slot: the result
+/// of the last step is emptied there.
+#[test]
+fn a_mark_empties_a_narrow_word_in_a_wide_slot() {
+    let asm = linux(SHARED);
+    let lines = instructions(&asm);
+    let spilled = |from: &str| -> BTreeSet<String> {
+        lines
+            .iter()
+            .filter_map(|l| l.strip_prefix(from)?.split_once("(%rbp)"))
+            .map(|(at, _)| at.to_string())
+            .collect()
+    };
+    let shared: BTreeSet<i64> = spilled("movq %rax, ")
+        .intersection(&spilled("movaps %xmm0, "))
+        .map(|at| at.parse().unwrap())
+        .collect();
+    assert!(!shared.is_empty(), "the values share a slot\n{asm}");
+    let emptied = stored(&until(&asm, "parse"));
+    assert!(
+        emptied.is_superset(&shared),
+        "{emptied:?} {shared:?}\n{asm}"
+    );
+}
+
+/// The registers are taken, so both values are spilled.
+const SHARED: &str = r#"
+declare i64 @parse()
+declare void @step(i64)
+declare <2 x double> @wide()
+declare void @show(<2 x double>)
+define void @walk() "frame-pointer"="non-leaf" {
+entry:
+  br label %loop
+loop:
+  MARK
+  %tree = call i64 @parse()
+  call void @step(i64 %tree)
+  call void asm sideeffect "", "~{rbx},~{r12},~{r13},~{r14},~{r15},~{dirflag},~{fpsr},~{flags}"()
+  call void @step(i64 %tree)
+  %again = load volatile i1, ptr @flag
+  br i1 %again, label %loop, label %behind
+behind:
+  %pair = call <2 x double> @wide()
+  call void @step(i64 0)
+  call void @show(<2 x double> %pair)
+  call void @show(<2 x double> %pair)
+  ret void
+}
+@flag = external global i1
+"#;
+
+/// A reload folded into its user may read from the middle of the slot, and its
+/// memory operand still names the start. The word it reads stays.
+#[test]
+fn a_mark_leaves_the_word_of_a_displaced_reload_alone() {
+    let asm = linux(DISPLACED);
+    let lines = instructions(&asm);
+    let slot: i64 = lines
+        .iter()
+        .find_map(|l| l.strip_prefix("movaps %xmm0, ")?.split_once("(%rbp)"))
+        .unwrap_or_else(|| panic!("a spill\n{asm}"))
+        .0
+        .parse()
+        .unwrap();
+    let read = format!("movlps {}(%rbp), ", slot + 8);
+    assert!(lines.iter().any(|l| l.starts_with(&read)), "{read}\n{asm}");
+    let emptied = stored(&until(&asm, "other"));
+    assert!(!emptied.contains(&(slot + 8)), "{emptied:?}\n{asm}");
+}
+
+const DISPLACED: &str = r#"
+declare <4 x float> @wide()
+declare <4 x float> @other()
+declare void @show(<4 x float>)
+define void @walk() "frame-pointer"="non-leaf" {
+  %kept = call <4 x float> @wide()
+  MARK
+  %low = call <4 x float> @other()
+  %both = shufflevector <4 x float> %low, <4 x float> %kept, <4 x i32> <i32 6, i32 7, i32 2, i32 3>
+  call void @show(<4 x float> %both)
+  ret void
+}
+"#;

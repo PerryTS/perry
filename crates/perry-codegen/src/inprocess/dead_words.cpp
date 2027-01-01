@@ -250,14 +250,16 @@ public:
       report_fatal_error("a marked function reaches one stack object through another");
 
     // The words: whole callee-saved registers this function writes, then the
-    // spill slots. Then the local objects. Each of them owns whole words, so no
-    // part of a word is left without an owner.
+    // words of the spill slots: two values of different size may share a slot,
+    // and the wide one says nothing about the narrow one. Then the local
+    // objects. Each of them owns whole words, so no part of a word is left
+    // without an owner.
     SmallVector<MCRegister> regs;
     for (const MCPhysReg *reg = MRI.getCalleeSavedRegs(); reg && *reg; ++reg)
       if (!MRI.isReserved(*reg) && MRI.isPhysRegModified(*reg))
         regs.push_back(*reg);
     const unsigned pointer = MF.getDataLayout().getPointerSize();
-    SmallVector<int> slots;
+    SmallVector<std::pair<int, int64_t>> slots;
     DenseMap<int, unsigned> slotAt, objectAt;
     DenseMap<int, int64_t> sizeOf;
     SmallVector<int> objects;
@@ -282,7 +284,8 @@ public:
       sizeOf[index] = size;
       if (frame.isSpillSlotObjectIndex(index)) {
         slotAt[index] = regs.size() + slots.size();
-        slots.push_back(index);
+        for (int64_t at = 0; at < frame.getObjectSize(index); at += pointer)
+          slots.push_back({index, at});
       } else {
         objectAt[index] = objects.size();
         objects.push_back(index);
@@ -292,25 +295,57 @@ public:
     if (!words && objects.empty())
       return false;
 
-    // What an instruction does to a slot: anything but one whole store of it
-    // counts as a read.
+    // Whether the address at operand `at` is the start of the slot. A reload
+    // folded into its user may add a displacement its memory operand does not
+    // tell (`movlps 8(slot)`), and a stack map has operands of its own.
+    const bool x86 = MF.getTarget().getTargetTriple().isX86();
+    auto namesStart = [&](const MachineInstr &instr, unsigned at) {
+      auto is = [&](unsigned behind, int64_t value) {
+        return at + behind < instr.getNumOperands() && instr.getOperand(at + behind).isImm() &&
+               instr.getOperand(at + behind).getImm() == value;
+      };
+      if (!isTargetSpecificOpcode(instr.getOpcode()))
+        return false;
+      if (!x86)
+        return is(1, 0);
+      // Scale, index, displacement.
+      const MachineOperand *index = is(3, 0) ? &instr.getOperand(at + 2) : nullptr;
+      return is(1, 1) && index && index->isReg() && !index->getReg();
+    };
+
+    // What an instruction does to the words of a slot it names: anything but a
+    // store of the whole word counts as a read. An access that does not say
+    // which bytes it touches touches them all.
     auto slotsOf = [&](const MachineInstr &instr, auto &&access) {
       int stored = 0;
       Register value = TII.isStoreToStackSlot(instr, stored);
-      for (const MachineOperand &operand : instr.operands())
-        if (operand.isFI())
-          if (auto at = slotAt.find(operand.getIndex()); at != slotAt.end()) {
-            bool whole = false;
-            if (value && stored == operand.getIndex() && instr.hasOneMemOperand()) {
-              auto size = (*instr.memoperands_begin())->getSize();
-              whole = size.hasValue() && !size.isScalable() &&
-                      int64_t(size.getValue().getFixedValue()) == sizeOf[stored];
+      for (unsigned at = 0; at < instr.getNumOperands(); ++at)
+        if (const MachineOperand &operand = instr.getOperand(at); operand.isFI())
+          if (auto first = slotAt.find(operand.getIndex()); first != slotAt.end()) {
+            const int64_t slot = sizeOf[operand.getIndex()];
+            int64_t to = slot;
+            bool known = false;
+            if (namesStart(instr, at) && instr.hasOneMemOperand()) {
+              const MachineMemOperand &memory = **instr.memoperands_begin();
+              const auto *place =
+                  dyn_cast_or_null<FixedStackPseudoSourceValue>(memory.getPseudoValue());
+              const auto size = memory.getSize();
+              if (place && place->getFrameIndex() == operand.getIndex() && !memory.getOffset() &&
+                  size.hasValue() && !size.isScalable()) {
+                known = true;
+                to = int64_t(size.getValue().getFixedValue());
+              }
             }
-            access(at->second, whole, instr.mayStore());
+            const bool stores = known && value && stored == operand.getIndex();
+            for (int64_t word = 0; word < slot; word += pointer) {
+              const int64_t end = std::min(word + int64_t(pointer), slot);
+              if (word < to)
+                access(first->second + word / pointer, stores && end <= to, instr.mayStore());
+            }
           }
     };
 
-    // Backward: which slots are read later. A call may leave for each landing
+    // Backward: which words are read later. A call may leave for each landing
     // pad of its block, whatever the block does behind it.
     std::vector<BitVector> liveIn(MF.getNumBlockIDs(), BitVector(words));
     auto padsOf = [&](const MachineBasicBlock &block, BitVector &live) {
@@ -554,22 +589,26 @@ public:
         DebugLoc line = here == block.end() ? DebugLoc() : here->getDebugLoc();
         TII.buildClearRegister(reg, block, here, line);
       }
-      SmallVector<int> fill;
+      SmallVector<std::tuple<int, int64_t, int64_t>> fill;
       for (unsigned word : place.words.set_bits())
-        if (word >= regs.size())
-          fill.push_back(slots[word - regs.size()]);
+        if (word >= regs.size()) {
+          auto [index, at] = slots[word - regs.size()];
+          if (!fill.empty() && std::get<0>(fill.back()) == index && std::get<2>(fill.back()) == at)
+            std::get<2>(fill.back()) += pointer;
+          else
+            fill.push_back({index, at, at + pointer});
+        }
       for (unsigned object : place.objects.set_bits())
-        fill.push_back(objects[object]);
+        fill.push_back({objects[object], 0, frame.getObjectSize(objects[object])});
       if (fill.empty())
         return;
       Zero zero(block, here);
       if (!zero)
         return;
-      for (int index : fill) {
-        const int64_t size = frame.getObjectSize(index);
+      for (auto [index, from, to] : fill) {
         const bool wide = frame.getObjectAlign(index) >= 16;
-        for (int64_t offset = 0; offset < size;) {
-          const unsigned step = wide && size - offset >= 16 ? 16 : 8;
+        for (int64_t offset = from; offset < to;) {
+          const unsigned step = wide && offset % 16 == 0 && to - offset >= 16 ? 16 : 8;
           zero.store(index, offset, step);
           offset += step;
         }
