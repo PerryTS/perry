@@ -194,7 +194,8 @@ fn a_set_has_with_a_non_allocating_value_pays_no_temp_slot() {
 /// receiver — a plain local read — must be pushed into a TEMP slot for the
 /// value's duration. `root_reload` would re-derive the shadow-slot load on its
 /// own, but it never emits a temp slot, so the count below is the fix's own
-/// signature: exactly one temp slot with the value, none without it.
+/// signature: the receiver's slot, and that of the method which the own-override
+/// arm reads before the value; none without a collecting value.
 #[test]
 fn a_typed_string_set_receiver_is_temp_rooted_only_when_the_value_collects() {
     under_both_lowerings(|lowering| {
@@ -212,9 +213,9 @@ fn a_typed_string_set_receiver_is_temp_rooted_only_when_the_value_collects() {
         let rooted_slots = temp_root_slots(&rooted);
         assert_eq!(
             rooted_slots.len(),
-            1,
-            "{lowering}: #9523 — the string-arm receiver must be the ONE temp root across \
-             the allocating value; got {rooted_slots:?}:\n{rooted}"
+            2,
+            "{lowering}: #9523 — the receiver and the method of the own-override arm are \
+             the temp roots across the allocating value; got {rooted_slots:?}:\n{rooted}"
         );
 
         let unrooted = main_ir_for(
