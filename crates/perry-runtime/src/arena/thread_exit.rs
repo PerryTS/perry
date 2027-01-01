@@ -164,7 +164,8 @@ mod tests {
     }
 }
 
-/// Is this the end of the process's main thread?
+/// Is this the end of the process's main thread? On Windows: is the process
+/// ending, whichever thread asks. A thread that ends by itself gets `false`.
 pub(super) fn process_ends() -> bool {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     return unsafe { libc::syscall(libc::SYS_gettid) == libc::c_long::from(libc::getpid()) };
