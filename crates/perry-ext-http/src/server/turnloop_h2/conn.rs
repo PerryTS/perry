@@ -74,7 +74,7 @@ use turnloop_http::http2::{self, Event, HeadersKind, Role};
 use crate::server::http2_server::{Http2PendingEvent, origin_frames, push_h2_event};
 use crate::server::http2_session_settings::Http2SettingsState;
 
-use super::budget::PeerBudget;
+use super::budget::{PeerBudget, WaitingAcks};
 use super::stream::{self, H2Stream};
 use super::target::Target;
 
@@ -298,6 +298,7 @@ pub(crate) struct H2Conn {
     pub(crate) pending_controls: Vec<PendingControl>,
     /// What the peer of a server may still take.
     pub(crate) budget: PeerBudget,
+    pub(crate) acks: WaitingAcks,
     /// The peer broke a limit that the core does not enforce: the pump stops
     /// here, and the connection ends with this error.
     pub(crate) broken: Option<Broken>,
@@ -443,7 +444,10 @@ pub(crate) fn intercept(c: &tl::NetCompletion) -> bool {
         tl::NET_DATA => on_data(c.id, unsafe { c.bytes() }),
         tl::NET_EOF => on_eof(c.id),
         tl::NET_WROTE => {
-            with_owned(c.id, stream::announce_drains);
+            with_owned(c.id, |conn| {
+                conn.acks.sent();
+                stream::announce_drains(conn);
+            });
         }
         tl::NET_SHUTDOWN => on_shutdown(c.id),
         tl::NET_CLOSED => on_closed(c.id, c.flags & tl::NET_FLAG_TEARDOWN != 0),
@@ -685,6 +689,7 @@ pub(crate) fn connect_client(
         peer_settings: None,
         pending_controls: Vec::new(),
         budget: PeerBudget::default(),
+        acks: Default::default(),
         broken: None,
         file_reads: Default::default(),
     });
@@ -947,7 +952,7 @@ enum Handshake {
 pub(super) fn feed(id: impl Into<Target>, bytes: &[u8]) {
     let id = id.into();
     let ready = with_owned(id, |conn| {
-        if conn.leaving != Leaving::No {
+        if conn.leaving != Leaving::No || conn.broken.is_some() {
             return false;
         }
         conn.input.extend_from_slice(bytes);
@@ -1016,10 +1021,7 @@ fn prescan(conn: &mut H2Conn) -> Prescan {
 
 fn pump(id: impl Into<Target>) {
     let id = id.into();
-    let in_socket = match id {
-        Target::Session(_) => id.queued_bytes(),
-        Target::Client(_) => 0,
-    };
+    let in_socket = id.queued_bytes();
     let outcome = with_owned(id, |conn| {
         let mut fatal = None;
         conn.budget.memory.in_socket = in_socket;
@@ -1070,7 +1072,14 @@ fn pump(id: impl Into<Target>) {
             }
             let progressed = consumed > 0 || event.is_some();
             if let Some(event) = event {
-                if matches!(kind, Some(1 | 9)) && exceeds_told_limit(conn, &event) {
+                if is_acknowledged(&event) && !conn.acks.add() {
+                    // As in Node, what waits is dropped, and the GOAWAY is all
+                    // that the peer still gets.
+                    if let Some(core) = conn.core.as_mut() {
+                        let _ = core.consume_output(core.output().len());
+                    }
+                    conn.broken = Some((stream::INTERNAL_ERROR, FLOODED, ""));
+                } else if matches!(kind, Some(1 | 9)) && exceeds_told_limit(conn, &event) {
                     take_back(conn, RST_STREAM_LEN);
                     conn.broken = Some((
                         1,
@@ -1092,6 +1101,10 @@ fn pump(id: impl Into<Target>) {
         }
         stream::pump_outbox(conn);
         stream::open_pending(conn);
+        if in_socket == 0 {
+            // No write is ahead of these acknowledgements.
+            conn.acks.sent();
+        }
         match fatal {
             Some((code, _)) => Outcome::Fatal(code),
             None => {
@@ -1106,6 +1119,10 @@ fn pump(id: impl Into<Target>) {
         Some(Outcome::Fatal(code)) => {
             flush_id(id);
             fail_connection(id, code);
+            if code == FLOODED && in_socket > 0 {
+                // The shutdown waits for a peer that reads; Node does not.
+                id.fail(false);
+            }
         }
         Some(Outcome::Ok) => {
             flush_id(id);
@@ -1117,6 +1134,14 @@ fn pump(id: impl Into<Target>) {
 }
 
 const RST_STREAM_LEN: usize = 13;
+
+/// Node's name for a session with too many [`WaitingAcks`].
+pub(crate) const FLOODED: &str = "FLOODED";
+
+/// Whether the core answered with an acknowledgement.
+fn is_acknowledged(event: &Owned) -> bool {
+    matches!(event, Owned::Settings | Owned::Ping { ack: false, .. })
+}
 
 /// Whether the core refused a stream above the limit that the program set and
 /// the peer acknowledged, which nghttp2 takes for an error of the connection.
@@ -1379,7 +1404,7 @@ pub(crate) fn write_raw(conn: &mut H2Conn, frame: &[u8]) {
 /// connection closes.
 fn fail_connection(id: impl Into<Target>, code: &'static str) {
     let id = id.into();
-    use crate::server::http2_server::{fail_server_session, nghttp_error};
+    use crate::server::http2_server::{codec_error, fail_server_session, nghttp_error};
     match peek(id, |conn| {
         (conn.role, conn.session_handle, conn.preface_done)
     }) {
@@ -1391,10 +1416,7 @@ fn fail_connection(id: impl Into<Target>, code: &'static str) {
         }),
         // Limits of our own, which no error of Node names.
         Some((Role::Server, _, _)) if matches!(code, "INTERNAL_ERROR" | "SETTINGS_TIMEOUT") => {}
-        Some((Role::Server, session, _)) => fail_server_session(session, || match code {
-            "FLOW_CONTROL_ERROR" => nghttp_error("Flow control error", -524.0),
-            _ => nghttp_error("Protocol error", -505.0),
-        }),
+        Some((Role::Server, session, _)) => fail_server_session(session, || codec_error(code)),
         None => {}
     }
     let terminated = with_owned(id, |conn| {
@@ -1838,6 +1860,7 @@ mod prescan_tests {
             peer_settings: None,
             pending_controls: Vec::new(),
             budget: PeerBudget::default(),
+            acks: Default::default(),
             broken: None,
             file_reads: Default::default(),
         }
@@ -1965,6 +1988,31 @@ mod prescan_tests {
         assert_eq!(c.owed_settings_acks, 0);
         assert!(prescan(&mut c) == Prescan::Pass);
         assert_eq!(c.input.len(), 9, "the third ack is the core's");
+    }
+
+    /// Only a frame that the core answers with an acknowledgement counts for
+    /// [`WaitingAcks`], and one it refuses does not.
+    #[test]
+    fn what_the_core_acknowledges_counts() {
+        for (kind, len, counts) in [(6, 8, 1), (4, 0, 1), (6, 0, 0), (4, 5, 0), (8, 4, 0)] {
+            let mut c = conn(0, true);
+            assert!(start_core(&mut c));
+            let mut input = http2::PREFACE.to_vec();
+            input.extend(frame(4, 0, 0, &[]));
+            input.extend(frame(kind, 0, 0, &[1; 8][..len]));
+            let core = c.core.as_mut().expect("started");
+            let mut acknowledged = 0;
+            while let Ok(step) = core.receive(&input) {
+                let used = step.consumed;
+                let event = step.event.map(own_event);
+                acknowledged += usize::from(event.as_ref().is_some_and(is_acknowledged));
+                if used == 0 && event.is_none() {
+                    break;
+                }
+                input.drain(..used);
+            }
+            assert_eq!(acknowledged, 1 + counts, "type {kind}, {len} bytes");
+        }
     }
 
     /// A SETTINGS ack with a payload is a FRAME_SIZE_ERROR, and only the core
