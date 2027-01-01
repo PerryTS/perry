@@ -313,16 +313,13 @@ pub fn lower_fn_decl(ctx: &mut LoweringContext, fn_decl: &ast::FnDecl) -> Result
         param_class_expr_entries,
     );
 
-    // After body lowering, check if any return statement returns a native instance.
-    // This handles patterns like: function initDb() { const d = new Database(...); return d; }
-    // where the return type annotation is `any` but the actual value is a native handle.
-    // Also `return createHook(...).enable()` — a factory result with no local
-    // binding (#11568) — so the scan runs even when the body registered no
-    // native instance of its own (the `return <ident>` arm then has nothing to
-    // match and is a no-op).
-    let ni_start = scope_mark.1;
+    // A function without an annotation still tags the caller's binding:
+    // `return createHook(...).enable()` (#11568), or a tagged local.
     if let Some(ref block) = fn_decl.function.body {
-        find_native_return_in_stmts(&block.stmts, ctx, &name, ni_start);
+        find_native_return_in_stmts(&block.stmts, ctx, &name);
+    }
+    if let Some((module, class)) = returned_native_instance(ctx, &body) {
+        ctx.push_func_return_native_instance((name.clone(), module, class));
     }
 
     // Body-based return-type inference: when the function has no explicit

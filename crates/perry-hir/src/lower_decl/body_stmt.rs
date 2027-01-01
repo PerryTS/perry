@@ -638,14 +638,41 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
     Ok(result)
 }
 
-/// Scan AST statements for `return <ident>` where the ident is a native instance.
-/// Registers the containing function in `func_return_native_instances` so callers
-/// can track `const db = initDb()` as returning a native handle.
+/// The native instance a function with the lowered `body` returns through a
+/// local (`const d = new Database(...); return d;`).
+pub(crate) fn returned_native_instance(
+    ctx: &LoweringContext,
+    body: &[Stmt],
+) -> Option<(String, String)> {
+    body.iter().find_map(|stmt| match stmt {
+        Stmt::Return(Some(value), _) => match crate::tdz_check::without_checks(value) {
+            Expr::LocalGet(id) => ctx
+                .native_instance_tag_of(*id)
+                .map(|tag| (tag.module.clone(), tag.class.clone())),
+            _ => None,
+        },
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => returned_native_instance(ctx, then_branch).or_else(|| {
+            let branch = else_branch.as_deref()?;
+            returned_native_instance(ctx, branch)
+        }),
+        Stmt::Try { body, catch, .. } => returned_native_instance(ctx, body).or_else(|| {
+            let catch = catch.as_ref()?;
+            returned_native_instance(ctx, &catch.body)
+        }),
+        _ => None,
+    })
+}
+
+/// Registers `func_name` in `func_return_native_instances` when a `return` of
+/// `stmts` returns the result of a native factory directly.
 pub fn find_native_return_in_stmts(
     stmts: &[ast::Stmt],
     ctx: &mut LoweringContext,
     func_name: &str,
-    ni_start: usize,
 ) {
     for stmt in stmts {
         match stmt {
@@ -663,39 +690,26 @@ pub fn find_native_return_in_stmts(
                         ));
                         return;
                     }
-                    if let ast::Expr::Ident(ident) = arg.as_ref() {
-                        let var = ident.sym.as_ref();
-                        for i in ni_start..ctx.native_instances.len() {
-                            if ctx.native_instances[i].0 == var {
-                                ctx.push_func_return_native_instance((
-                                    func_name.to_string(),
-                                    ctx.native_instances[i].1.clone(),
-                                    ctx.native_instances[i].2.clone(),
-                                ));
-                                return;
-                            }
-                        }
-                    }
                 }
             }
             // Recurse into blocks that may contain returns
             ast::Stmt::Block(block) => {
-                find_native_return_in_stmts(&block.stmts, ctx, func_name, ni_start);
+                find_native_return_in_stmts(&block.stmts, ctx, func_name);
             }
             ast::Stmt::If(if_stmt) => {
                 if let ast::Stmt::Block(ref block) = *if_stmt.cons {
-                    find_native_return_in_stmts(&block.stmts, ctx, func_name, ni_start);
+                    find_native_return_in_stmts(&block.stmts, ctx, func_name);
                 }
                 if let Some(ref alt) = if_stmt.alt
                     && let ast::Stmt::Block(ref block) = **alt
                 {
-                    find_native_return_in_stmts(&block.stmts, ctx, func_name, ni_start);
+                    find_native_return_in_stmts(&block.stmts, ctx, func_name);
                 }
             }
             ast::Stmt::Try(try_stmt) => {
-                find_native_return_in_stmts(&try_stmt.block.stmts, ctx, func_name, ni_start);
+                find_native_return_in_stmts(&try_stmt.block.stmts, ctx, func_name);
                 if let Some(ref handler) = try_stmt.handler {
-                    find_native_return_in_stmts(&handler.body.stmts, ctx, func_name, ni_start);
+                    find_native_return_in_stmts(&handler.body.stmts, ctx, func_name);
                 }
             }
             _ => {}

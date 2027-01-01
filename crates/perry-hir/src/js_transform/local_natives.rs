@@ -14,10 +14,8 @@ use std::collections::HashMap;
 /// await pool.execute(sql, params);       // Transformed to NativeMethodCall
 /// ```
 pub fn fix_local_native_instances(module: &mut Module) {
-    // Build maps for tracking native instances:
-    // - by name (for ExternFuncRef - imported variables)
-    // - by LocalId (for LocalGet - local variables)
-    let mut local_native_instances: HashMap<String, (String, String)> = HashMap::new();
+    // Keyed by binding: an import that a block hides under a native instance of
+    // the same name is another binding (`fix_cross_module_native_instances`).
     let mut local_id_native_instances: HashMap<LocalId, (String, String)> = HashMap::new();
 
     // Issue #341: pre-build a global class → field → native-instance map.
@@ -36,11 +34,7 @@ pub fn fix_local_native_instances(module: &mut Module) {
 
     // Scan init statements for native instance creations (recursively)
     for stmt in &module.init {
-        scan_stmt_for_native_instances(
-            stmt,
-            &mut local_native_instances,
-            &mut local_id_native_instances,
-        );
+        scan_stmt_for_native_instances(stmt, &mut local_id_native_instances);
     }
 
     // Issue #341: also track which locals hold user-class instances,
@@ -52,11 +46,7 @@ pub fn fix_local_native_instances(module: &mut Module) {
 
     // Transform method calls on these native instances in init
     for stmt in &mut module.init {
-        fix_native_instance_stmt_with_locals(
-            stmt,
-            &local_native_instances,
-            &local_id_native_instances,
-        );
+        fix_native_instance_stmt_with_locals(stmt, &local_id_native_instances);
         fix_class_field_stmt(stmt, &class_field_natives, &init_local_user_classes, None);
     }
 
@@ -65,16 +55,14 @@ pub fn fix_local_native_instances(module: &mut Module) {
         // Build per-function local mapping by scanning all statements recursively
         let mut func_local_ids: HashMap<LocalId, (String, String)> =
             local_id_native_instances.clone();
-        let mut func_local_names: HashMap<String, (String, String)> =
-            local_native_instances.clone();
         let mut func_user_classes: HashMap<LocalId, String> = init_local_user_classes.clone();
         for stmt in &func.body {
-            scan_stmt_for_native_instances(stmt, &mut func_local_names, &mut func_local_ids);
+            scan_stmt_for_native_instances(stmt, &mut func_local_ids);
             scan_stmt_for_user_class_instances(stmt, &mut func_user_classes);
         }
         // Transform method calls
         for stmt in &mut func.body {
-            fix_native_instance_stmt_with_locals(stmt, &func_local_names, &func_local_ids);
+            fix_native_instance_stmt_with_locals(stmt, &func_local_ids);
             fix_class_field_stmt(stmt, &class_field_natives, &func_user_classes, None);
         }
     }
@@ -88,14 +76,13 @@ pub fn fix_local_native_instances(module: &mut Module) {
 
         if let Some(ctor) = &mut class.constructor {
             let mut ctor_local_ids = local_id_native_instances.clone();
-            let mut ctor_local_names = local_native_instances.clone();
             let mut ctor_user_classes: HashMap<LocalId, String> = HashMap::new();
             for stmt in &ctor.body {
-                scan_stmt_for_native_instances(stmt, &mut ctor_local_names, &mut ctor_local_ids);
+                scan_stmt_for_native_instances(stmt, &mut ctor_local_ids);
                 scan_stmt_for_user_class_instances(stmt, &mut ctor_user_classes);
             }
             for stmt in &mut ctor.body {
-                fix_native_instance_stmt_with_locals(stmt, &ctor_local_names, &ctor_local_ids);
+                fix_native_instance_stmt_with_locals(stmt, &ctor_local_ids);
                 fix_class_field_stmt(
                     stmt,
                     &class_field_natives,
@@ -106,18 +93,13 @@ pub fn fix_local_native_instances(module: &mut Module) {
         }
         for method in &mut class.methods {
             let mut method_local_ids = local_id_native_instances.clone();
-            let mut method_local_names = local_native_instances.clone();
             let mut method_user_classes: HashMap<LocalId, String> = HashMap::new();
             for stmt in &method.body {
-                scan_stmt_for_native_instances(
-                    stmt,
-                    &mut method_local_names,
-                    &mut method_local_ids,
-                );
+                scan_stmt_for_native_instances(stmt, &mut method_local_ids);
                 scan_stmt_for_user_class_instances(stmt, &mut method_user_classes);
             }
             for stmt in &mut method.body {
-                fix_native_instance_stmt_with_locals(stmt, &method_local_names, &method_local_ids);
+                fix_native_instance_stmt_with_locals(stmt, &method_local_ids);
                 fix_class_field_stmt(
                     stmt,
                     &class_field_natives,
@@ -128,18 +110,13 @@ pub fn fix_local_native_instances(module: &mut Module) {
         }
         for method in &mut class.static_methods {
             let mut method_local_ids = local_id_native_instances.clone();
-            let mut method_local_names = local_native_instances.clone();
             let mut method_user_classes: HashMap<LocalId, String> = HashMap::new();
             for stmt in &method.body {
-                scan_stmt_for_native_instances(
-                    stmt,
-                    &mut method_local_names,
-                    &mut method_local_ids,
-                );
+                scan_stmt_for_native_instances(stmt, &mut method_local_ids);
                 scan_stmt_for_user_class_instances(stmt, &mut method_user_classes);
             }
             for stmt in &mut method.body {
-                fix_native_instance_stmt_with_locals(stmt, &method_local_names, &method_local_ids);
+                fix_native_instance_stmt_with_locals(stmt, &method_local_ids);
                 fix_class_field_stmt(stmt, &class_field_natives, &method_user_classes, None);
             }
         }
@@ -746,20 +723,17 @@ pub fn scan_stmt_for_field_native_instances(
 /// Recursively scan a statement for native instance creations (Let assignments)
 pub fn scan_stmt_for_native_instances(
     stmt: &Stmt,
-    local_names: &mut HashMap<String, (String, String)>,
     local_ids: &mut HashMap<LocalId, (String, String)>,
 ) {
     match stmt {
         Stmt::Let {
             id,
-            name,
             init: Some(init_expr),
             ..
         } => {
             if let Some((native_module, class_name)) =
                 detect_native_instance_creation_with_context(init_expr, local_ids)
             {
-                local_names.insert(name.clone(), (native_module.clone(), class_name.clone()));
                 local_ids.insert(*id, (native_module, class_name));
             }
         }
@@ -769,25 +743,25 @@ pub fn scan_stmt_for_native_instances(
             ..
         } => {
             for s in then_branch {
-                scan_stmt_for_native_instances(s, local_names, local_ids);
+                scan_stmt_for_native_instances(s, local_ids);
             }
             if let Some(else_stmts) = else_branch {
                 for s in else_stmts {
-                    scan_stmt_for_native_instances(s, local_names, local_ids);
+                    scan_stmt_for_native_instances(s, local_ids);
                 }
             }
         }
         Stmt::While { body, .. } => {
             for s in body {
-                scan_stmt_for_native_instances(s, local_names, local_ids);
+                scan_stmt_for_native_instances(s, local_ids);
             }
         }
         Stmt::For { init, body, .. } => {
             if let Some(init_stmt) = init {
-                scan_stmt_for_native_instances(init_stmt.as_ref(), local_names, local_ids);
+                scan_stmt_for_native_instances(init_stmt.as_ref(), local_ids);
             }
             for s in body {
-                scan_stmt_for_native_instances(s, local_names, local_ids);
+                scan_stmt_for_native_instances(s, local_ids);
             }
         }
         Stmt::Try {
@@ -797,16 +771,16 @@ pub fn scan_stmt_for_native_instances(
             ..
         } => {
             for s in body {
-                scan_stmt_for_native_instances(s, local_names, local_ids);
+                scan_stmt_for_native_instances(s, local_ids);
             }
             if let Some(catch_clause) = catch {
                 for s in &catch_clause.body {
-                    scan_stmt_for_native_instances(s, local_names, local_ids);
+                    scan_stmt_for_native_instances(s, local_ids);
                 }
             }
             if let Some(finally_stmts) = finally {
                 for s in finally_stmts {
-                    scan_stmt_for_native_instances(s, local_names, local_ids);
+                    scan_stmt_for_native_instances(s, local_ids);
                 }
             }
         }
@@ -816,51 +790,46 @@ pub fn scan_stmt_for_native_instances(
 
 pub fn fix_native_instance_stmt_with_locals(
     stmt: &mut Stmt,
-    native_instances: &HashMap<String, (String, String)>,
     local_id_instances: &HashMap<LocalId, (String, String)>,
 ) {
     match stmt {
-        Stmt::Expr(expr) => {
-            fix_native_instance_expr_with_locals(expr, native_instances, local_id_instances)
-        }
+        Stmt::Expr(expr) => fix_native_instance_expr_with_locals(expr, local_id_instances),
         Stmt::Let { init, .. } => {
             if let Some(e) = init {
-                fix_native_instance_expr_with_locals(e, native_instances, local_id_instances);
+                fix_native_instance_expr_with_locals(e, local_id_instances);
             }
         }
-        Stmt::Return(Some(e), _) => {
-            fix_native_instance_expr_with_locals(e, native_instances, local_id_instances)
-        }
+        Stmt::Return(Some(e), _) => fix_native_instance_expr_with_locals(e, local_id_instances),
         Stmt::Return(None, _) => {}
         Stmt::If {
             condition,
             then_branch,
             else_branch,
         } => {
-            fix_native_instance_expr_with_locals(condition, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(condition, local_id_instances);
             for s in then_branch {
-                fix_native_instance_stmt_with_locals(s, native_instances, local_id_instances);
+                fix_native_instance_stmt_with_locals(s, local_id_instances);
             }
             if let Some(else_stmts) = else_branch {
                 for s in else_stmts {
-                    fix_native_instance_stmt_with_locals(s, native_instances, local_id_instances);
+                    fix_native_instance_stmt_with_locals(s, local_id_instances);
                 }
             }
         }
         Stmt::While { condition, body } => {
-            fix_native_instance_expr_with_locals(condition, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(condition, local_id_instances);
             for s in body {
-                fix_native_instance_stmt_with_locals(s, native_instances, local_id_instances);
+                fix_native_instance_stmt_with_locals(s, local_id_instances);
             }
         }
         Stmt::DoWhile { body, condition } => {
             for s in body {
-                fix_native_instance_stmt_with_locals(s, native_instances, local_id_instances);
+                fix_native_instance_stmt_with_locals(s, local_id_instances);
             }
-            fix_native_instance_expr_with_locals(condition, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(condition, local_id_instances);
         }
         Stmt::Labeled { body, .. } => {
-            fix_native_instance_stmt_with_locals(body, native_instances, local_id_instances);
+            fix_native_instance_stmt_with_locals(body, local_id_instances);
         }
         Stmt::For {
             init,
@@ -869,20 +838,16 @@ pub fn fix_native_instance_stmt_with_locals(
             body,
         } => {
             if let Some(init_stmt) = init {
-                fix_native_instance_stmt_with_locals(
-                    init_stmt.as_mut(),
-                    native_instances,
-                    local_id_instances,
-                );
+                fix_native_instance_stmt_with_locals(init_stmt.as_mut(), local_id_instances);
             }
             if let Some(cond) = condition {
-                fix_native_instance_expr_with_locals(cond, native_instances, local_id_instances);
+                fix_native_instance_expr_with_locals(cond, local_id_instances);
             }
             if let Some(upd) = update {
-                fix_native_instance_expr_with_locals(upd, native_instances, local_id_instances);
+                fix_native_instance_expr_with_locals(upd, local_id_instances);
             }
             for s in body {
-                fix_native_instance_stmt_with_locals(s, native_instances, local_id_instances);
+                fix_native_instance_stmt_with_locals(s, local_id_instances);
             }
         }
         Stmt::Try {
@@ -892,42 +857,32 @@ pub fn fix_native_instance_stmt_with_locals(
             ..
         } => {
             for s in body {
-                fix_native_instance_stmt_with_locals(s, native_instances, local_id_instances);
+                fix_native_instance_stmt_with_locals(s, local_id_instances);
             }
             if let Some(catch_clause) = catch {
                 for s in &mut catch_clause.body {
-                    fix_native_instance_stmt_with_locals(s, native_instances, local_id_instances);
+                    fix_native_instance_stmt_with_locals(s, local_id_instances);
                 }
             }
             if let Some(finally_stmts) = finally {
                 for s in finally_stmts {
-                    fix_native_instance_stmt_with_locals(s, native_instances, local_id_instances);
+                    fix_native_instance_stmt_with_locals(s, local_id_instances);
                 }
             }
         }
-        Stmt::Throw(e) => {
-            fix_native_instance_expr_with_locals(e, native_instances, local_id_instances)
-        }
+        Stmt::Throw(e) => fix_native_instance_expr_with_locals(e, local_id_instances),
         Stmt::Switch {
             discriminant,
             cases,
             ..
         } => {
-            fix_native_instance_expr_with_locals(
-                discriminant,
-                native_instances,
-                local_id_instances,
-            );
+            fix_native_instance_expr_with_locals(discriminant, local_id_instances);
             for case in cases {
                 if let Some(test) = &mut case.test {
-                    fix_native_instance_expr_with_locals(
-                        test,
-                        native_instances,
-                        local_id_instances,
-                    );
+                    fix_native_instance_expr_with_locals(test, local_id_instances);
                 }
                 for s in &mut case.body {
-                    fix_native_instance_stmt_with_locals(s, native_instances, local_id_instances);
+                    fix_native_instance_stmt_with_locals(s, local_id_instances);
                 }
             }
         }
@@ -938,7 +893,6 @@ pub fn fix_native_instance_stmt_with_locals(
 
 pub fn fix_native_instance_expr_with_locals(
     expr: &mut Expr,
-    native_instances: &HashMap<String, (String, String)>,
     local_id_instances: &HashMap<LocalId, (String, String)>,
 ) {
     match expr {
@@ -962,11 +916,7 @@ pub fn fix_native_instance_expr_with_locals(
                     if let Some((native_module, native_class)) = found {
                         // Transform args first
                         for arg in args.iter_mut() {
-                            fix_native_instance_expr_with_locals(
-                                arg,
-                                native_instances,
-                                local_id_instances,
-                            );
+                            fix_native_instance_expr_with_locals(arg, local_id_instances);
                         }
                         let args_owned: Vec<Expr> = std::mem::take(args);
                         let object_expr = std::mem::replace(object.as_mut(), Expr::Undefined);
@@ -983,43 +933,13 @@ pub fn fix_native_instance_expr_with_locals(
                         return;
                     }
                 }
-                // Check for ExternFuncRef (imported native instance)
-                if let Expr::ExternFuncRef { name, .. } = object.as_ref()
-                    && let Some((native_module, native_class)) = native_instances.get(name)
-                {
-                    // Transform args first
-                    for arg in args.iter_mut() {
-                        fix_native_instance_expr_with_locals(
-                            arg,
-                            native_instances,
-                            local_id_instances,
-                        );
-                    }
-                    let args_owned: Vec<Expr> = std::mem::take(args);
-                    let object_expr = std::mem::replace(object.as_mut(), Expr::Undefined);
-
-                    // Transform to NativeMethodCall
-                    *expr = Expr::NativeMethodCall {
-                        byte_offset: *byte_offset,
-                        module: native_module.clone(),
-                        class_name: Some(native_class.clone()),
-                        object: Some(Box::new(object_expr)),
-                        method: property.clone(),
-                        args: args_owned,
-                    };
-                    return;
-                }
                 // A chained call's receiver (`a.b().c()`) is walked once
                 // here, so the generic recursion below does not revisit it.
                 if matches!(
                     object.as_ref(),
                     Expr::Call { .. } | Expr::RegionCall { .. } | Expr::NativeMethodCall { .. }
                 ) {
-                    fix_native_instance_expr_with_locals(
-                        object,
-                        native_instances,
-                        local_id_instances,
-                    );
+                    fix_native_instance_expr_with_locals(object, local_id_instances);
                     recursed_into_property_object = true;
                 }
             }
@@ -1031,10 +951,10 @@ pub fn fix_native_instance_expr_with_locals(
                 // revisit the same receiver at every chain level, making long
                 // non-native fluent chains exponential.
             } else {
-                fix_native_instance_expr_with_locals(callee, native_instances, local_id_instances);
+                fix_native_instance_expr_with_locals(callee, local_id_instances);
             }
             for arg in args {
-                fix_native_instance_expr_with_locals(arg, native_instances, local_id_instances);
+                fix_native_instance_expr_with_locals(arg, local_id_instances);
             }
         }
         Expr::Await(inner, _) => {
@@ -1055,37 +975,7 @@ pub fn fix_native_instance_expr_with_locals(
                 {
                     // Transform args first
                     for arg in args.iter_mut() {
-                        fix_native_instance_expr_with_locals(
-                            arg,
-                            native_instances,
-                            local_id_instances,
-                        );
-                    }
-                    let args_owned: Vec<Expr> = std::mem::take(args);
-                    let object_expr = std::mem::replace(object.as_mut(), Expr::Undefined);
-
-                    // Replace the inner Call with NativeMethodCall (wrapped by Await)
-                    *inner.as_mut() = Expr::NativeMethodCall {
-                        byte_offset: *byte_offset,
-                        module: native_module.clone(),
-                        class_name: Some(native_class.clone()),
-                        object: Some(Box::new(object_expr)),
-                        method: property.clone(),
-                        args: args_owned,
-                    };
-                    return;
-                }
-                // Check for ExternFuncRef
-                if let Expr::ExternFuncRef { name, .. } = object.as_ref()
-                    && let Some((native_module, native_class)) = native_instances.get(name)
-                {
-                    // Transform args first
-                    for arg in args.iter_mut() {
-                        fix_native_instance_expr_with_locals(
-                            arg,
-                            native_instances,
-                            local_id_instances,
-                        );
+                        fix_native_instance_expr_with_locals(arg, local_id_instances);
                     }
                     let args_owned: Vec<Expr> = std::mem::take(args);
                     let object_expr = std::mem::replace(object.as_mut(), Expr::Undefined);
@@ -1102,7 +992,7 @@ pub fn fix_native_instance_expr_with_locals(
                     return;
                 }
             }
-            fix_native_instance_expr_with_locals(inner, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(inner, local_id_instances);
         }
         // #8510: the AST lowerer's any-receiver fallback folds a zero-argument
         // `.values()` into ArrayValues before this pass knows that the local is
@@ -1128,32 +1018,32 @@ pub fn fix_native_instance_expr_with_locals(
                 };
                 return;
             }
-            fix_native_instance_expr_with_locals(array, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(array, local_id_instances);
         }
         // Recurse into other expressions
         Expr::Binary { left, right, .. } => {
-            fix_native_instance_expr_with_locals(left, native_instances, local_id_instances);
-            fix_native_instance_expr_with_locals(right, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(left, local_id_instances);
+            fix_native_instance_expr_with_locals(right, local_id_instances);
         }
         Expr::Unary { operand, .. } => {
-            fix_native_instance_expr_with_locals(operand, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(operand, local_id_instances);
         }
         Expr::StringCoerce(value) | Expr::TemplateStringCoerce(value) => {
-            fix_native_instance_expr_with_locals(value, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(value, local_id_instances);
         }
         Expr::Logical { left, right, .. } => {
-            fix_native_instance_expr_with_locals(left, native_instances, local_id_instances);
-            fix_native_instance_expr_with_locals(right, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(left, local_id_instances);
+            fix_native_instance_expr_with_locals(right, local_id_instances);
         }
         Expr::Compare { left, right, .. } => {
-            fix_native_instance_expr_with_locals(left, native_instances, local_id_instances);
-            fix_native_instance_expr_with_locals(right, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(left, local_id_instances);
+            fix_native_instance_expr_with_locals(right, local_id_instances);
         }
         Expr::LocalSet(_, value) => {
-            fix_native_instance_expr_with_locals(value, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(value, local_id_instances);
         }
         Expr::GlobalSet(_, value) => {
-            fix_native_instance_expr_with_locals(value, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(value, local_id_instances);
         }
         Expr::Conditional {
             condition,
@@ -1161,52 +1051,48 @@ pub fn fix_native_instance_expr_with_locals(
             else_expr,
             ..
         } => {
-            fix_native_instance_expr_with_locals(condition, native_instances, local_id_instances);
-            fix_native_instance_expr_with_locals(then_expr, native_instances, local_id_instances);
-            fix_native_instance_expr_with_locals(else_expr, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(condition, local_id_instances);
+            fix_native_instance_expr_with_locals(then_expr, local_id_instances);
+            fix_native_instance_expr_with_locals(else_expr, local_id_instances);
         }
         Expr::Array(elements, _) => {
             for elem in elements {
-                fix_native_instance_expr_with_locals(elem, native_instances, local_id_instances);
+                fix_native_instance_expr_with_locals(elem, local_id_instances);
             }
         }
         Expr::ArraySpread(elements) => {
             for elem in elements {
                 match elem {
-                    crate::ir::ArrayElement::Expr(e) => fix_native_instance_expr_with_locals(
-                        e,
-                        native_instances,
-                        local_id_instances,
-                    ),
-                    crate::ir::ArrayElement::Spread(e) => fix_native_instance_expr_with_locals(
-                        e,
-                        native_instances,
-                        local_id_instances,
-                    ),
+                    crate::ir::ArrayElement::Expr(e) => {
+                        fix_native_instance_expr_with_locals(e, local_id_instances)
+                    }
+                    crate::ir::ArrayElement::Spread(e) => {
+                        fix_native_instance_expr_with_locals(e, local_id_instances)
+                    }
                     crate::ir::ArrayElement::Hole => {}
                 }
             }
         }
         Expr::Object(properties) => {
             for (_, value) in properties {
-                fix_native_instance_expr_with_locals(value, native_instances, local_id_instances);
+                fix_native_instance_expr_with_locals(value, local_id_instances);
             }
         }
         Expr::ObjectSpread { parts } => {
             for value in parts.iter_mut().flatten() {
-                fix_native_instance_expr_with_locals(value, native_instances, local_id_instances);
+                fix_native_instance_expr_with_locals(value, local_id_instances);
             }
         }
         Expr::PropertyGet { object, .. } => {
-            fix_native_instance_expr_with_locals(object, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(object, local_id_instances);
         }
         Expr::PropertySet { object, value, .. } => {
-            fix_native_instance_expr_with_locals(object, native_instances, local_id_instances);
-            fix_native_instance_expr_with_locals(value, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(object, local_id_instances);
+            fix_native_instance_expr_with_locals(value, local_id_instances);
         }
         Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
-            fix_native_instance_expr_with_locals(object, native_instances, local_id_instances);
-            fix_native_instance_expr_with_locals(index, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(object, local_id_instances);
+            fix_native_instance_expr_with_locals(index, local_id_instances);
         }
         Expr::IndexSet {
             object,
@@ -1214,25 +1100,25 @@ pub fn fix_native_instance_expr_with_locals(
             value,
             ..
         } => {
-            fix_native_instance_expr_with_locals(object, native_instances, local_id_instances);
-            fix_native_instance_expr_with_locals(index, native_instances, local_id_instances);
-            fix_native_instance_expr_with_locals(value, native_instances, local_id_instances);
+            fix_native_instance_expr_with_locals(object, local_id_instances);
+            fix_native_instance_expr_with_locals(index, local_id_instances);
+            fix_native_instance_expr_with_locals(value, local_id_instances);
         }
         Expr::NativeMethodCall { object, args, .. } => {
             if let Some(obj) = object {
-                fix_native_instance_expr_with_locals(obj, native_instances, local_id_instances);
+                fix_native_instance_expr_with_locals(obj, local_id_instances);
             }
             for arg in args {
-                fix_native_instance_expr_with_locals(arg, native_instances, local_id_instances);
+                fix_native_instance_expr_with_locals(arg, local_id_instances);
             }
         }
         Expr::New { args, .. } | Expr::SuperCall(args, _) => {
             for arg in args {
-                fix_native_instance_expr_with_locals(arg, native_instances, local_id_instances);
+                fix_native_instance_expr_with_locals(arg, local_id_instances);
             }
         }
         _ => crate::walker::walk_expr_children_mut(expr, &mut |child| {
-            fix_native_instance_expr_with_locals(child, native_instances, local_id_instances)
+            fix_native_instance_expr_with_locals(child, local_id_instances)
         }),
     }
 }

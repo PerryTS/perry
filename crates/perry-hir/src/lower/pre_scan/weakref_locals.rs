@@ -73,10 +73,10 @@ pub(crate) fn pre_scan_weakref_locals(ast_module: &ast::Module, ctx: &mut Loweri
                 let name = ident.id.sym.to_string();
                 match classify_new(new_expr, shadowed) {
                     Some("WeakRef") => {
-                        ctx.weakref_locals.insert(name);
+                        ctx.weakref_locals.insert(ident.id.span.lo.0);
                     }
                     Some("FinalizationRegistry") => {
-                        ctx.finreg_locals.insert(name);
+                        ctx.finreg_locals.insert(ident.id.span.lo.0);
                     }
                     Some("Proxy") => {
                         ctx.proxy_locals.insert(name);
@@ -115,11 +115,8 @@ pub(crate) fn pre_scan_weakref_locals(ast_module: &ast::Module, ctx: &mut Loweri
                 {
                     let sub = sub_prop.sym.as_ref();
                     if sub == "win32" || sub == "posix" {
-                        ctx.register_subns_path_alias(
-                            ident.id.sym.to_string(),
-                            root.sym.to_string(),
-                            sub.to_string(),
-                        );
+                        ctx.subns_path_aliases
+                            .insert(ident.id.span.lo.0, (root.sym.to_string(), sub.to_string()));
                     }
                 }
             }

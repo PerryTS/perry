@@ -128,8 +128,7 @@ pub(crate) fn lower_new_member_native(
             }));
         }
 
-        let is_net_module =
-            obj_name == "net" || ctx.lookup_builtin_module_alias(obj_name) == Some("net");
+        let is_net_module = ctx.is_builtin_module_namespace(obj_name, "net");
         if is_net_module && let Some(method) = net_constructor(prop_ident.sym.as_ref()) {
             let method = method.to_string();
             let args = new_expr
@@ -162,10 +161,8 @@ pub(crate) fn lower_new_member_native(
         // also tagged under `("http", "Agent")` so they share the
         // method surface — only the constructor's default protocol
         // differs.
-        let is_http_module =
-            obj_name == "http" || ctx.lookup_builtin_module_alias(obj_name) == Some("http");
-        let is_https_module =
-            obj_name == "https" || ctx.lookup_builtin_module_alias(obj_name) == Some("https");
+        let is_http_module = ctx.is_builtin_module_namespace(obj_name, "http");
+        let is_https_module = ctx.is_builtin_module_namespace(obj_name, "https");
         if (is_http_module || is_https_module) && prop_ident.sym.as_ref() == "Agent" {
             let args = new_expr
                 .args
@@ -217,8 +214,7 @@ pub(crate) fn lower_new_member_native(
                 callee_text: None,
             }));
         }
-        let is_url_module =
-            obj_name == "url" || ctx.lookup_builtin_module_alias(obj_name) == Some("url");
+        let is_url_module = ctx.is_builtin_module_namespace(obj_name, "url");
         if is_url_module && prop_ident.sym.as_ref() == "Url" {
             return Ok(Some(Expr::NativeMethodCall {
                 byte_offset: new_byte_offset,
@@ -229,23 +225,22 @@ pub(crate) fn lower_new_member_native(
                 args: Vec::new(),
             }));
         }
-        let dns_module =
-            if obj_name == "dns" || ctx.lookup_builtin_module_alias(obj_name) == Some("dns") {
-                Some("dns".to_string())
-            } else if ctx.lookup_builtin_module_alias(obj_name) == Some("dns/promises") {
-                Some("dns/promises".to_string())
-            } else {
-                ctx.lookup_native_module(obj_name)
-                    .and_then(|(module_name, method)| {
-                        if matches!(module_name, "dns" | "dns/promises")
-                            && (method.is_none() || method == Some("default"))
-                        {
-                            Some(module_name.to_string())
-                        } else {
-                            None
-                        }
-                    })
-            };
+        let dns_module = if ctx.is_builtin_module_namespace(obj_name, "dns") {
+            Some("dns".to_string())
+        } else if ctx.lookup_builtin_module_alias(obj_name) == Some("dns/promises") {
+            Some("dns/promises".to_string())
+        } else {
+            ctx.lookup_native_module(obj_name)
+                .and_then(|(module_name, method)| {
+                    if matches!(module_name, "dns" | "dns/promises")
+                        && (method.is_none() || method == Some("default"))
+                    {
+                        Some(module_name.to_string())
+                    } else {
+                        None
+                    }
+                })
+        };
         if let Some(module_name) = dns_module
             && prop_ident.sym.as_ref() == "Resolver"
         {
@@ -268,8 +263,7 @@ pub(crate) fn lower_new_member_native(
                 args,
             }));
         }
-        let is_module_module = obj_name == "module"
-            || ctx.lookup_builtin_module_alias(obj_name) == Some("module")
+        let is_module_module = ctx.is_builtin_module_namespace(obj_name, "module")
             || ctx
                 .lookup_native_module(obj_name)
                 .map(|(module_name, _)| module_name == "module")
@@ -294,8 +288,7 @@ pub(crate) fn lower_new_member_native(
                 args,
             }));
         }
-        let is_vm_module = obj_name == "vm"
-            || ctx.lookup_builtin_module_alias(obj_name) == Some("vm")
+        let is_vm_module = ctx.is_builtin_module_namespace(obj_name, "vm")
             || ctx
                 .lookup_native_module(obj_name)
                 .map(|(module_name, method)| {
@@ -371,10 +364,8 @@ pub(crate) fn lower_new_member_native(
                 return Ok(Some(Expr::WebAssemblyModuleNew(Box::new(bytes))));
             }
         }
-        let is_util_module = obj_name == "util"
-            || obj_name == "sys"
-            || ctx.lookup_builtin_module_alias(obj_name) == Some("util")
-            || ctx.lookup_builtin_module_alias(obj_name) == Some("sys")
+        let is_util_module = ctx.is_builtin_module_namespace(obj_name, "util")
+            || ctx.is_builtin_module_namespace(obj_name, "sys")
             || ctx
                 .lookup_native_module(obj_name)
                 .map(|(module_name, method)| {
@@ -394,9 +385,7 @@ pub(crate) fn lower_new_member_native(
                 .unwrap_or_default();
             return Ok(Some(Expr::NativeMethodCall {
                 byte_offset: new_byte_offset,
-                module: if obj_name == "sys"
-                    || ctx.lookup_builtin_module_alias(obj_name) == Some("sys")
-                {
+                module: if ctx.is_builtin_module_namespace(obj_name, "sys") {
                     "sys".to_string()
                 } else {
                     "util".to_string()
@@ -408,8 +397,8 @@ pub(crate) fn lower_new_member_native(
             }));
         }
         let module_alias = obj_ident.sym.as_ref();
-        let is_worker_threads_module = module_alias == "worker_threads"
-            || ctx.lookup_builtin_module_alias(module_alias) == Some("worker_threads")
+        let is_worker_threads_module = ctx
+            .is_builtin_module_namespace(module_alias, "worker_threads")
             || match ctx.lookup_native_module(module_alias) {
                 Some((module_name, _)) => is_worker_threads_module_name(module_name),
                 None => false,

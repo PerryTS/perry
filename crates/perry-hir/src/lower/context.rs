@@ -4,6 +4,7 @@
 //! visibility and are re-exported from `lower/mod.rs` so the existing
 //! `expr_*` submodules and the rest of the crate keep compiling unchanged.
 
+use super::lowering_context::NativeInstanceTag;
 use crate::types::{FuncId, LocalId, Type, TypeParam};
 use std::collections::{HashMap, HashSet};
 
@@ -1714,20 +1715,33 @@ impl LoweringContext {
         alias_matches || (name == module && !self.shadows_unqualified_global(name))
     }
 
-    /// #1750: record `const w = <root>.win32` / `.posix` so that later
-    /// `w.<method>(...)` calls dispatch like `path.<sub>.<method>(...)`. The
-    /// root identifier is stored unresolved (imports aren't processed yet at
-    /// pre-scan time); the `path` check happens when the call is lowered.
-    pub(crate) fn register_subns_path_alias(&mut self, local: String, root: String, sub: String) {
-        self.subns_path_aliases.insert(local, (root, sub));
-    }
-
-    /// Look up a local recorded by `register_subns_path_alias`, returning
-    /// `(root_identifier_name, sub_namespace)`.
+    /// The `path` sub-namespace `name` was declared as (`const w = path.win32`):
+    /// `(root identifier name, sub-namespace)`. The root is stored unresolved,
+    /// because the pre-scan runs before the imports are registered (#1750).
     pub(crate) fn lookup_subns_path_alias(&self, name: &str) -> Option<(&str, &str)> {
         self.subns_path_aliases
-            .get(name)
+            .get(&self.declaration_position(name)?)
             .map(|(root, sub)| (root.as_str(), sub.as_str()))
+    }
+
+    /// `name` denotes a binding declared `= new WeakRef(...)`.
+    pub(crate) fn is_weakref_local(&self, name: &str) -> bool {
+        self.declaration_position(name)
+            .is_some_and(|at| self.weakref_locals.contains(&at))
+    }
+
+    /// `name` denotes a binding declared `= new FinalizationRegistry(...)`.
+    pub(crate) fn is_finreg_local(&self, name: &str) -> bool {
+        self.declaration_position(name)
+            .is_some_and(|at| self.finreg_locals.contains(&at))
+    }
+
+    /// Where the binding `name` denotes here is declared. A fact the pre-scan
+    /// of the module finds about a declarator is stored by this position,
+    /// because a name alone can denote another binding.
+    fn declaration_position(&self, name: &str) -> Option<u32> {
+        let id = self.lookup_local(name)?;
+        self.local_source_spans.get(&id).map(|span| span.start)
     }
 
     /// Register `local_name` as a native instance of `module_name`/`class_name`.
@@ -1772,53 +1786,54 @@ impl LoweringContext {
             return false;
         }
         // Push the new index onto this name's shadow stack (innermost last).
-        let idx = self.native_instances.len();
-        self.native_instances_index
-            .entry(local_name.clone())
-            .or_default()
-            .push(idx);
-        self.native_instances
-            .push((local_name, module_name, class_name));
+        self.push_native_instance_tag(local_name, module_name, class_name);
         true
     }
 
-    /// Shadow any prior native-instance tag for `local_name` by pushing a
-    /// tombstone (empty module). `native_instances` is module-global and
-    /// last-match-wins, so without this a fresh binding of a name that an
-    /// unrelated `new FormData()`/`new Response()`/etc. earlier registered
-    /// (e.g. a minified bundle reusing the local `i`) would inherit the stale
-    /// native tag — routing a plain `i.exports` read through FormData's native
-    /// method dispatch (→ 0) instead of an ordinary property read. A real
-    /// native binding re-registers AFTER this tombstone, so last-match-wins
-    /// keeps the correct tag. (Next.js app-page-turbo `require` fix.)
-    pub(crate) fn shadow_native_instance(&mut self, local_name: String) {
-        self.native_instances
-            .push((local_name, String::new(), String::new()));
+    fn push_native_instance_tag(&mut self, name: String, module: String, class: String) {
+        let binding = self.lookup_local(&name);
+        self.native_instances_index
+            .entry(name.clone())
+            .or_default()
+            .push(self.native_instances.len());
+        self.native_instances.push(NativeInstanceTag {
+            name,
+            module,
+            class,
+            binding,
+        });
     }
 
-    /// Tombstone a stale native-instance tag for `name` ONLY if one is currently
-    /// live, so a fresh binding (var-decl OR function parameter) of that name
-    /// shadows it. A function PARAMETER named the same as a leaked native
-    /// instance (e.g. a minified `function(e){…}` whose `e` collides with an
-    /// earlier `e = new Response()` in another factory) must NOT route
-    /// `e.<method>` through the stale native dispatch — that folds named reads to
-    /// 0 (the same class as the Fragment `i.exports` wall, but for params: in
-    /// the Next.js app-page bundle superstruct's `enums(e){ e.map(…).join() }`
-    /// saw `e.map`/`e.length`/`e.constructor` all read 0 while `e[0]` and
-    /// `Array.prototype.map.call(e)` worked → `(number).join is not a function`).
+    /// Give the tags of `name` pushed since `mark` to the binding `id`. A
+    /// declarator tags its name before the binding exists, when the name still
+    /// denotes an outer one.
+    pub(crate) fn bind_native_instance_tags(&mut self, mark: usize, name: &str, id: LocalId) {
+        for tag in self.native_instances.iter_mut().skip(mark) {
+            if tag.name == name {
+                tag.binding = Some(id);
+            }
+        }
+    }
+
+    /// Drop the native-instance tag of the binding `local_name` denotes, by a
+    /// tombstone (empty module): `var i = new FormData()` followed by
+    /// `var i = {}` writes the same binding, which a later read must not route
+    /// through FormData's methods.
+    pub(crate) fn shadow_native_instance(&mut self, local_name: String) {
+        self.push_native_instance_tag(local_name, String::new(), String::new());
+    }
+
+    /// For a binding of `name` that was just made or written: claims the tag a
+    /// pre-scan left for this callback parameter, and otherwise drops the tag an
+    /// earlier declarator of the same `var` left.
     pub(crate) fn shadow_native_instance_if_present(&mut self, name: &str) {
-        // A pre-scan registered this exact param name as a native instance for
-        // the callback now being lowered (e.g. `res` for a request handler).
-        // That tag is the FRESH, intended one — the
-        // param IS the native instance — so its own param binding must NOT
-        // tombstone it. One-shot: consume the protection so a later, unrelated
-        // param of the same name still shadows a genuinely stale tag.
-        // Consume only when this binding is at the depth the pre-scan anchored
-        // the protection to (the callback's own param scope). A same-named
-        // binding at any other depth must NOT consume it; `exit_scope` drops a
-        // never-consumed entry when the callback scope unwinds.
+        // `exit_scope` drops a protection whose parameter never came.
         if self.prescan_protected_native_params.get(name).copied() == Some(self.scope_depth) {
             self.prescan_protected_native_params.remove(name);
+            let binding = self.lookup_local(name);
+            if let Some(tag) = self.last_native_instance_tag_mut(name) {
+                tag.binding = binding;
+            }
             return;
         }
         if self.lookup_native_instance(name).is_some() {
@@ -1826,17 +1841,30 @@ impl LoweringContext {
         }
     }
 
-    /// Mark `name` as a pre-scan-designated native-instance param so the very
-    /// next `shadow_native_instance_if_present(name)` (the callback's own param
-    /// binding) skips tombstoning it. The pre-scan runs in the CALLER's scope,
-    /// one level above the callback, so anchor to `scope_depth + 1` (the
-    /// callback's param scope): the consume matches at exactly that depth, and a
-    /// never-consumed entry is dropped when the callback scope exits — it can't
-    /// linger into the caller scope and shadow a later, unrelated same-named
-    /// binding. See `prescan_protected_native_params`.
+    /// Keep the tag a pre-scan just pushed for the callback parameter `name`
+    /// until that parameter claims it (`shadow_native_instance_if_present`).
+    /// Until then it belongs to no binding, so an outer `name` in the other
+    /// arguments of the call does not read it. The pre-scan runs in the
+    /// caller's scope, one level above the parameter's.
     pub(crate) fn protect_native_param(&mut self, name: String) {
+        if let Some(tag) = self.last_native_instance_tag_mut(&name) {
+            tag.binding = None;
+        }
         self.prescan_protected_native_params
             .insert(name, self.scope_depth + 1);
+    }
+
+    fn last_native_instance_tag_mut(&mut self, name: &str) -> Option<&mut NativeInstanceTag> {
+        let &idx = self.native_instances_index.get(name)?.last()?;
+        self.native_instances.get_mut(idx)
+    }
+
+    /// The tag of the binding `id`, if its last declarator left one.
+    pub(crate) fn native_instance_tag_of(&self, id: LocalId) -> Option<&NativeInstanceTag> {
+        self.native_instances
+            .iter()
+            .rfind(|tag| tag.binding == Some(id))
+            .filter(|tag| !tag.module.is_empty())
     }
 
     /// Truncate `native_instances` back to `mark`, keeping the
@@ -1890,50 +1918,27 @@ impl LoweringContext {
             matches!((module, class), ("module", "Module") | ("repl", _))
         }
 
-        // Tombstone shadowing (see `shadow_native_instance`): if the most
-        // recent `native_instances` entry for `name` is a tombstone (empty
-        // module), this binding deliberately shadows any older native tag of
-        // the same name — resolve to no native instance so the read/call
-        // lowers as an ordinary property access.
-        if let Some((_, module, _)) = self
-            .native_instances
-            .iter()
-            .rev()
-            .find(|(n, _, _)| n == name)
-            && module.is_empty()
-        {
+        // A tag belongs to the binding it was made for, never to the spelling:
+        // a sibling block, a loop head or a parameter can reuse the name for an
+        // object of another class.
+        let binding = self.lookup_local(name);
+        let tag = self.native_instances_index.get(name).and_then(|stack| {
+            stack
+                .iter()
+                .rev()
+                .map(|&idx| &self.native_instances[idx])
+                .find(|tag| tag.binding == binding)
+        });
+        if tag.is_some_and(|tag| tag.module.is_empty()) {
             return None;
         }
-
-        // Issue #1132 — walk the scoped instances back-to-front so a
-        // later (inner-scope) registration shadows an earlier
-        // (outer-scope) one with the same name. `native_instances` is
-        // a push-only Vec ordered by registration; an inner arrow
-        // callback that re-binds a name already tagged by an outer
-        // callback (the classic `createServer((req, res) => httpGet(…,
-        // (res) => …))` shape) pushes its tag AFTER the outer one, so
-        // last-match-wins is the correct lexical-shadowing direction.
-        // (Pre-fix this was `.iter().find()` — first-match — so the
-        // inner `res` always resolved to the outer `("http",
-        // "ServerResponse")` tag and `res.on('data')` misrouted
-        // through ServerResponse dispatch instead of IncomingMessage.)
-        //
-        // Indexed (#5271): `native_instances_index[name]` is the shadow stack
-        // of indices for this name, innermost (last) on top — so the top index
-        // is exactly the entry the old `.rev().find()` would have selected.
-        // The `exposes_plain_object_fields` filter is then applied to THAT
-        // entry only (matching `.find().filter()`, which never falls through to
-        // an earlier match when the top one is filtered out).
-        self.native_instances_index
-            .get(name)
-            .and_then(|stack| stack.last())
-            .map(|&idx| &self.native_instances[idx])
+        tag
             // `node:repl` constructors allocate real heap objects/errors with
             // bound methods; routing them through handle-dispatch native
             // getters turns ordinary fields like `Recoverable.err` into
             // zero-arg FFI calls.
-            .filter(|(_, module, class)| !exposes_plain_object_fields(module, class))
-            .map(|(_, module, class)| (module.as_str(), class.as_str()))
+            .filter(|tag| !exposes_plain_object_fields(&tag.module, &tag.class))
+            .map(|tag| (tag.module.as_str(), tag.class.as_str()))
             .or_else(|| {
                 // #9847/#9858: assignment-derived native tags use the
                 // RESOLVED binding, not the spelling. Consulted before the
@@ -1949,24 +1954,17 @@ impl LoweringContext {
                 if self.local_id_native_instances.is_empty() {
                     return None;
                 }
-                let id = self.lookup_local(name)?;
                 self.local_id_native_instances
-                    .get(&id)
+                    .get(&binding?)
                     .filter(|(module, class)| !exposes_plain_object_fields(module, class))
                     .map(|(module, class)| (module.as_str(), class.as_str()))
             })
             .or_else(|| {
-                // Check module-level instances (survive scope exits).
-                // Same last-match-wins rule for consistency — the index stores
-                // the LAST pushed entry per name.
-                //
-                // #9847 KNOWN HOLE, stated plainly (the same one #7775 left for
-                // proxies): a receiver that resolves to NO local — a bare
-                // global, or a module-level binding referenced from a function
-                // body lowered before that binding was pre-registered — is
-                // still answered by spelling alone. That arm is kept because
-                // dropping it would regress the genuine cross-function handles
-                // that reach the lowering only through a name.
+                // A name that resolves to no local: an undeclared global a
+                // function assigned a handle to.
+                if binding.is_some() {
+                    return None;
+                }
                 self.module_native_instances_index
                     .get(name)
                     .map(|&idx| &self.module_native_instances[idx])
@@ -1999,12 +1997,14 @@ impl LoweringContext {
         self.func_return_native_instances.push(entry);
     }
 
-    /// Push a module-level native instance (module-scoped, never truncated)
-    /// and update its perf index. `lookup_native_instance`'s fallback arm
-    /// scans these in reverse (last-match-wins), so the index stores the LAST
-    /// pushed entry per name (overwrite).
+    /// Tag `entry.0` for the whole module, past the scope exits that drop a
+    /// scoped tag: by its binding, or by its name when it has none.
     pub(crate) fn push_module_native_instance(&mut self, entry: (String, String, String)) {
         nativeinst_registry_diag("push_module", &entry.0, &entry.1, &entry.2);
+        if let Some(id) = self.lookup_local(&entry.0) {
+            self.register_local_id_native_instance(id, entry.1, entry.2);
+            return;
+        }
         let idx = self.module_native_instances.len();
         self.module_native_instances_index
             .insert(entry.0.clone(), idx);
