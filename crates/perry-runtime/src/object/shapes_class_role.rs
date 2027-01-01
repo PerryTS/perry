@@ -41,7 +41,7 @@ pub(crate) fn shape_is_plain_record(class_id: u32, proto: u64, kind: ShapeObject
     if (PROTO_ID_CLASS..PROTO_ID_UNIQUE).contains(&proto) {
         return false;
     }
-    kind.is_ordinary_layout() && identity_prototype_word(PROTO_ID_CLASS | u64::from(class_id)) == 0
+    kind.is_ordinary_family() && identity_prototype_word(PROTO_ID_CLASS | u64::from(class_id)) == 0
 }
 
 /// A receiver can reach a class method holder through its current identity.

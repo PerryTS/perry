@@ -233,6 +233,10 @@ pub(crate) unsafe fn class_instance_set_may_intercept(
             // Reached the canonical Object.prototype: per-key check, then done.
             return object_proto_may_intercept_key(key);
         }
+        // A typed array answers every numeric key itself.
+        if crate::typedarray_hook_slots::lookup_typed_array_kind(p).is_some() {
+            return true;
+        }
         // Per-KEY intercepting descriptor on this class prototype. A blanket
         // `object_has_descriptors(p)` bail is too coarse — every class prototype
         // carries descriptors (constructor / method install), which would defeat

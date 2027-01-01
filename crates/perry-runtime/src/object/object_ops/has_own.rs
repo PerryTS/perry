@@ -278,12 +278,8 @@ fn object_has_own_generic(obj_value: f64, key_value: f64) -> f64 {
                 let scope = crate::gc::RuntimeHandleScope::new();
                 let obj_handle = scope.root_nanbox_u64(obj_value.to_bits());
                 let key_value = super::super::js_to_property_key(key_value);
-                let obj_value = f64::from_bits(obj_handle.get_nanbox_u64());
-                (
-                    obj_value,
-                    crate::JSValue::from_bits(obj_value.to_bits()),
-                    key_value,
-                )
+                // The elements and overflow answers above know only folded keys.
+                return js_object_has_own(f64::from_bits(obj_handle.get_nanbox_u64()), key_value);
             };
 
         // A Proxy is a small registered id, not a heap object — route
