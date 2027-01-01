@@ -483,17 +483,6 @@ pub struct CompilerDebugArgs {
     #[arg(long, value_name = "FILE", help_heading = COMPILER)]
     pub typed_feedback_profile: Option<PathBuf>,
 
-    /// Report the calls at which the garbage collector must find live values
-    #[arg(
-        long,
-        value_name = "FORMAT",
-        value_enum,
-        num_args = 0..=1,
-        default_missing_value = "text",
-        help_heading = COMPILER
-    )]
-    pub statepoint_report: Option<StatepointReportFormat>,
-
     /// With --facts dev, stop at this unknown value (default: 1)
     #[arg(
         long,
@@ -556,13 +545,6 @@ pub struct NativeHostArgs {
 /// Output format for `--opt-report`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum OptReportFormat {
-    Text,
-    Json,
-}
-
-/// Output format for `--statepoint-report`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum StatepointReportFormat {
     Text,
     Json,
 }
@@ -636,6 +618,9 @@ pub struct CompilationContext {
     /// R-STDIO-VALUE-REACH, `perry_hir::stdio_reach`): the static half of
     /// `optimized_libs::links_process_stdio`.
     pub(crate) reaches_process_stdio: bool,
+    /// Some module reads `process` or `console` from a value that is not the
+    /// global object by name.
+    pub(crate) reads_console_or_process_member: bool,
     pub(crate) uses_messaging: bool,
     pub(crate) uses_event_target: bool,
     /// The program may read `navigator` / `Navigator` (named, or through an
@@ -1582,6 +1567,7 @@ impl CompilationContext {
             uses_performance_now: false,
             uses_os: false,
             reaches_process_stdio: false,
+            reads_console_or_process_member: false,
             uses_messaging: false,
             uses_event_target: false,
             uses_navigator: false,

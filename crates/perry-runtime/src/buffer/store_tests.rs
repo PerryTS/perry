@@ -4,6 +4,7 @@ use crate::value::JSValue;
 
 #[test]
 fn placement_capacity_and_native_output_copies() {
+    crate::pheap::scan::test_force_scan();
     let _lock = crate::gc::global_side_table_test_lock();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let _policy = crate::gc::ByteStorePolicyTestGuard::new(256);
@@ -121,6 +122,7 @@ fn the_place_of_a_new_uint8_array_follows_from_its_length() {
 
 #[test]
 fn large_concat_uses_native_store_and_preserves_buffer_identity() {
+    crate::pheap::scan::test_force_scan();
     let Some(_isolated) = crate::test_support::isolated_process_guard() else {
         return;
     };
@@ -172,6 +174,7 @@ fn large_concat_uses_native_store_and_preserves_buffer_identity() {
 
 #[test]
 fn every_typed_owner_uses_native_placement_and_header_length() {
+    crate::pheap::scan::test_force_scan();
     let _lock = crate::gc::global_side_table_test_lock();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -256,6 +259,42 @@ fn uint8_owner_is_native_and_detach_reads_header_length() {
     }));
 }
 
+/// Scan targets: an external birth step and a full owed to the precise
+/// safepoint are served by the next owned-backing birth itself (no compiled
+/// poll will), after the birth, and the newborn survives that collection.
+#[test]
+fn owned_birth_serves_the_owed_collection_on_scan_targets_and_survives_it() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    crate::pheap::scan::test_force_scan();
+    // One step of external births (accounting only) owes the safepoint.
+    crate::gc::gc_note_external_side_alloc(16 * 1024 * 1024);
+    crate::gc::gc_note_external_side_free(16 * 1024 * 1024);
+    crate::gc::test_owe_full_to_safepoint();
+    assert!(crate::gc::test_safepoint_owed());
+    let collections = crate::gc::byte_store_test_collection_count();
+    // Control: with the service removed the birth leaves the request owed.
+    crate::gc::test_sabotage_scan_service(true);
+    let unserved = super::super::js_uint8array_alloc(131072);
+    assert!(!unserved.is_null());
+    assert_eq!(crate::gc::byte_store_test_collection_count(), collections);
+    assert!(crate::gc::test_safepoint_owed());
+    crate::gc::test_sabotage_scan_service(false);
+    let ptr = super::super::js_uint8array_alloc(131072);
+    assert!(
+        crate::gc::byte_store_test_collection_count() > collections,
+        "the birth did not serve the owed collection"
+    );
+    assert!(!crate::gc::test_safepoint_owed());
+    assert!(super::super::header::has_owned_backing(ptr as usize));
+    assert_eq!(unsafe { length(ptr as usize) }, 131072);
+    let value = crate::value::js_nanbox_pointer(ptr as i64);
+    super::super::bytes::no_gc(|proof| unsafe {
+        let body = super::super::bytes::bytes_mut(value, proof).unwrap();
+        body[131071] = 23;
+        assert_eq!(body[131071], 23);
+    });
+}
+
 #[test]
 fn collecting_during_native_birth_turns_the_birth_witness_red() {
     let child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -291,6 +330,7 @@ fn generic_byte_copy_has_no_buffer_pool_provenance() {
 
 #[test]
 fn native_typed_transfer_preserves_owner_byte_extent() {
+    crate::pheap::scan::test_force_scan();
     let _lock = crate::gc::global_side_table_test_lock();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -336,6 +376,7 @@ fn native_typed_transfer_preserves_owner_byte_extent() {
 
 #[test]
 fn structured_clone_copies_native_typed_owners_before_detach() {
+    crate::pheap::scan::test_force_scan();
     let _lock = crate::gc::global_side_table_test_lock();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let scope = crate::gc::RuntimeHandleScope::new();

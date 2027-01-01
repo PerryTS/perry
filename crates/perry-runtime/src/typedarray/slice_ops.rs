@@ -130,9 +130,9 @@ pub extern "C" fn js_typed_array_slice_value(
     unsafe {
         let len = crate::buffer::store::validated_length(ta as usize) as i32;
         // The conversions run program code that can collect: `end` is read
-        // from its root, and the receiver (which does not move) stays alive.
+        // from its root, and the receiver stays alive.
         let scope = crate::gc::RuntimeHandleScope::new();
-        scope.root_raw_const_ptr(ta);
+        let _receiver = scope.root_raw_const_ptr(ta);
         let end = scope.root_nanbox_f64(end);
         // ToIntegerOrInfinity: NaN is 0, and `as` ends at the bounds of i32,
         // which no length passes.
@@ -362,7 +362,7 @@ pub extern "C" fn js_typed_array_subarray(
     // `begin`'s conversion can collect: `end` is read from its root, and the
     // receiver (which does not move) stays alive.
     let scope = crate::gc::RuntimeHandleScope::new();
-    scope.root_raw_const_ptr(ta);
+    let _kept = scope.root_raw_const_ptr(ta);
     let end = scope.root_nanbox_f64(end);
     unsafe {
         let kind = crate::typedarray::element_kind(ta);

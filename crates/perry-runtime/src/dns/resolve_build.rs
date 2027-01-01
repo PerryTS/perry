@@ -36,7 +36,7 @@ pub(crate) fn deterministic_resolve_records(kind: RecordKind, name: &str) -> f64
 pub(crate) fn build_resolve_value(kind: RecordKind, records: &[ResolvedRecord]) -> f64 {
     match kind {
         RecordKind::A | RecordKind::Aaaa => {
-            let values: Vec<f64> = records
+            let values: crate::gc::HeldValues = records
                 .iter()
                 .filter_map(|r| match &r.data {
                     Answer::Addr(ip) => Some(str_value(&ip.to_string())),
@@ -46,7 +46,7 @@ pub(crate) fn build_resolve_value(kind: RecordKind, records: &[ResolvedRecord]) 
             array_value_from_values(&values)
         }
         RecordKind::Cname | RecordKind::Ns | RecordKind::Ptr => {
-            let values: Vec<f64> = records
+            let values: crate::gc::HeldValues = records
                 .iter()
                 .filter_map(|r| match &r.data {
                     Answer::Name(name) => Some(str_value(name)),
@@ -56,7 +56,7 @@ pub(crate) fn build_resolve_value(kind: RecordKind, records: &[ResolvedRecord]) 
             array_value_from_values(&values)
         }
         RecordKind::Mx => {
-            let values: Vec<f64> = records
+            let values: crate::gc::HeldValues = records
                 .iter()
                 .filter_map(|r| match &r.data {
                     Answer::Mx(mx) => Some(mx_record(&mx.exchange, mx.priority as f64)),
@@ -66,7 +66,7 @@ pub(crate) fn build_resolve_value(kind: RecordKind, records: &[ResolvedRecord]) 
             array_value_from_values(&values)
         }
         RecordKind::Txt => {
-            let values: Vec<f64> = records
+            let values: crate::gc::HeldValues = records
                 .iter()
                 .filter_map(|r| match &r.data {
                     Answer::Txt(chunks) => {
@@ -94,7 +94,7 @@ pub(crate) fn build_resolve_value(kind: RecordKind, records: &[ResolvedRecord]) 
             })
             .unwrap_or_else(empty_array_value),
         RecordKind::Srv => {
-            let values: Vec<f64> = records
+            let values: crate::gc::HeldValues = records
                 .iter()
                 .filter_map(|r| match &r.data {
                     Answer::Srv(srv) => Some(srv_record(
@@ -109,7 +109,7 @@ pub(crate) fn build_resolve_value(kind: RecordKind, records: &[ResolvedRecord]) 
             array_value_from_values(&values)
         }
         RecordKind::Naptr => {
-            let values: Vec<f64> = records
+            let values: crate::gc::HeldValues = records
                 .iter()
                 .filter_map(|r| match &r.data {
                     Answer::Naptr(n) => Some(naptr_record(
@@ -126,7 +126,7 @@ pub(crate) fn build_resolve_value(kind: RecordKind, records: &[ResolvedRecord]) 
             array_value_from_values(&values)
         }
         RecordKind::Tlsa => {
-            let values: Vec<f64> = records
+            let values: crate::gc::HeldValues = records
                 .iter()
                 .filter_map(|r| match &r.data {
                     Answer::Tlsa(t) => Some(tlsa_record(
@@ -141,7 +141,7 @@ pub(crate) fn build_resolve_value(kind: RecordKind, records: &[ResolvedRecord]) 
             array_value_from_values(&values)
         }
         RecordKind::Caa => {
-            let values: Vec<f64> = records
+            let values: crate::gc::HeldValues = records
                 .iter()
                 .filter_map(|r| match &r.data {
                     Answer::Caa(caa) => {
@@ -153,7 +153,7 @@ pub(crate) fn build_resolve_value(kind: RecordKind, records: &[ResolvedRecord]) 
             array_value_from_values(&values)
         }
         RecordKind::Any => {
-            let values: Vec<f64> = records.iter().map(build_any_record).collect();
+            let values: crate::gc::HeldValues = records.iter().map(build_any_record).collect();
             array_value_from_values(&values)
         }
     }

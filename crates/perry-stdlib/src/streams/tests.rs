@@ -56,11 +56,10 @@ fn stream_ids_live_outside_pointer_tag_small_handle_band() {
     );
 }
 
-/// Full traces: the first after the last access of a record keeps it.
+/// Full traces: the first after the last access of a record keeps it. The ids
+/// in the test's own frames do not count.
 fn collect_twice() {
-    for _ in 0..2 {
-        perry_runtime::gc::js_gc_collect();
-    }
+    perry_runtime::gc::testing::collect_rooted_only(2);
 }
 
 /// A dropped stream goes, open or closed, with its writer and its transform;
@@ -95,14 +94,12 @@ fn an_id_lives_as_long_as_something_names_it() {
     let held_controller = alloc_writable(0, 0, 0, 1.0);
     // The writer names its stream, the writable side its transform, and a
     // controller is a word of its own.
-    for held in [
+    let _held = scope.root_nanbox_f64_slice(&[
         stream_value(closed),
         held_writer.value(),
         stream_value(held_side),
         state::writable_controller_value(held_controller),
-    ] {
-        scope.root_nanbox_f64(held);
-    }
+    ]);
 
     settle_starts();
     perry_runtime::gc::js_gc_collect();
@@ -133,10 +130,11 @@ fn a_weak_entry_goes_with_its_stream() {
     let _serial = serial_guard();
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let map = js_weakmap_new();
-    let map = scope.root_nanbox_f64(perry_runtime::value::js_nanbox_pointer(map as i64));
+    let map = perry_runtime::value::js_nanbox_pointer(map as i64);
     let stream = || stream_value(alloc_writable(0, 0, 0, 1.0));
     let (dropped, held, queued) = (stream(), stream(), stream());
-    scope.root_nanbox_f64(held);
+    let kept = scope.root_nanbox_f64_slice(&[map, held]);
+    let map = &kept[0];
     for (key, value) in [(dropped, 1.0), (held, 2.0), (queued, 3.0)] {
         js_weakmap_set(map.get_nanbox_f64(), key, value);
     }
@@ -213,12 +211,6 @@ fn delivering_native_bodies(count: usize) -> Vec<usize> {
         .collect()
 }
 
-#[inline(never)]
-fn scrub_stack() -> u64 {
-    let words = std::hint::black_box([0u64; 512]);
-    words.iter().sum()
-}
-
 /// GC objects: an unreferenced ReadableStream is reclaimed by the collector
 /// (its payload drops), and a dropped fetch body paused at capacity tells its
 /// producer so (`alive` turns false; the engine then aborts the exchange). A
@@ -229,18 +221,15 @@ fn unreferenced_paused_native_body_is_reclaimed_and_reports_dead() {
     let dropped = std::rc::Rc::new(std::cell::Cell::new(0u32));
     let paused = paused_native_bodies(32, native::NATIVE_BODY_WINDOW, &dropped);
     let delivering = delivering_native_bodies(8);
-    scrub_stack();
-    perry_runtime::gc::js_gc_collect();
-    perry_runtime::gc::js_gc_collect();
+    perry_runtime::gc::testing::collect_rooted_only(2);
     let dead = paused.iter().filter(|&&ctx| !native_alive(ctx)).count();
     assert_eq!(
         dropped.get() as usize,
         dead,
         "every reclaimed body counts its death on the producer's cell"
     );
-    // A stray conservative stack word may pin one; reclaim is the rule.
     assert!(
-        dead >= 24,
+        dead == 32,
         "only {dead} of 32 dropped paused bodies were reclaimed"
     );
     assert!(
@@ -265,13 +254,11 @@ fn dropped_native_body_paused_below_the_pause_credit_is_reclaimed() {
     let _serial = serial_guard();
     let dropped = std::rc::Rc::new(std::cell::Cell::new(0u32));
     let paused = paused_native_bodies(32, native::NATIVE_BODY_WINDOW - 4096, &dropped);
-    scrub_stack();
-    perry_runtime::gc::js_gc_collect();
-    perry_runtime::gc::js_gc_collect();
+    perry_runtime::gc::testing::collect_rooted_only(2);
     let dead = paused.iter().filter(|&&ctx| !native_alive(ctx)).count();
     assert_eq!(dropped.get() as usize, dead);
     assert!(
-        dead >= 24,
+        dead == 32,
         "only {dead} of 32 dropped bodies paused at 4096 bytes of credit were reclaimed"
     );
     for ctx in paused {
@@ -645,12 +632,13 @@ extern "C" fn collecting_pair_getter(
         1,
         calls + 1.0,
     );
-    perry_runtime::gc::gc_collect_minor();
+    perry_runtime::gc::testing::rooted_only(perry_runtime::gc::gc_collect_minor);
     getter.with_const_ptr::<ClosureHeader, _>(|closure| {
         perry_runtime::closure::js_closure_set_capture_f64(
             closure as *mut ClosureHeader,
             2,
-            (receiver.get_nanbox_f64().to_bits() != receiver_before) as u8 as f64,
+            perry_runtime::gc::testing::kept(receiver.get_nanbox_f64(), receiver_before) as u8
+                as f64,
         );
     });
     endpoint
@@ -662,14 +650,14 @@ fn pipe_through_pair_survives_a_moving_getter() {
     // Rust unit tests bypass the generated program's startup. Register the
     // handle/accessor roots before the getters deliberately collect.
     perry_runtime::gc::gc_init();
-    struct RestoreGc(i32);
+    struct RestoreGc;
     impl Drop for RestoreGc {
         fn drop(&mut self) {
             perry_runtime::gc::js_gc_write_barriers_emitted(0);
-            perry_runtime::gc::js_gc_force_evacuation_test_override(self.0);
         }
     }
-    let _restore = RestoreGc(perry_runtime::gc::js_gc_force_evacuation_test_override(1));
+    let _restore = RestoreGc;
+    perry_runtime::gc::testing::poison();
     perry_runtime::gc::js_gc_write_barriers_emitted(1);
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     unsafe {
@@ -751,10 +739,9 @@ fn pipe_through_pair_survives_a_moving_getter() {
             ),
         );
         assert_eq!(output.to_bits(), readable.get_nanbox_f64().to_bits());
-        assert_ne!(
-            pair.get_raw_mut_ptr::<ObjectHeader>(),
-            pair_before,
-            "the getters must have moved the transform pair"
+        assert!(
+            perry_runtime::gc::testing::kept(pair.get_raw_mut_ptr::<ObjectHeader>(), pair_before),
+            "the getters' collections must have reached the transform pair"
         );
         for getter in [getter, writer_getter] {
             getter.with_mut_ptr::<ClosureHeader, _>(|closure| {
@@ -766,7 +753,7 @@ fn pipe_through_pair_survives_a_moving_getter() {
                 assert_eq!(
                     perry_runtime::closure::js_closure_get_capture_f64(closure, 2),
                     1.0,
-                    "each endpoint getter must move its receiver"
+                    "each endpoint getter's collection must reach its receiver"
                 );
             });
         }
@@ -1181,14 +1168,14 @@ extern "C" fn collecting_sink_algorithm(
 fn writable_requests_settle_across_a_moving_sink() {
     let _serial = serial_guard();
     perry_runtime::gc::gc_init();
-    struct RestoreGc(i32);
+    struct RestoreGc;
     impl Drop for RestoreGc {
         fn drop(&mut self) {
             perry_runtime::gc::js_gc_write_barriers_emitted(0);
-            perry_runtime::gc::js_gc_force_evacuation_test_override(self.0);
         }
     }
-    let _restore = RestoreGc(perry_runtime::gc::js_gc_force_evacuation_test_override(1));
+    let _restore = RestoreGc;
+    perry_runtime::gc::testing::poison();
     perry_runtime::gc::js_gc_write_barriers_emitted(1);
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     unsafe {

@@ -155,7 +155,8 @@ unsafe extern "C" fn thread_exit_finalizer(_resource: *mut c_void, _hint: *mut c
     THREAD_EXIT_RAN.fetch_add(1, Ordering::SeqCst);
 }
 
-/// (c) A thread that exits with releases still queued runs them at exit.
+/// (c) A thread's end point runs the releases still queued and those of its
+/// live cells.
 #[test]
 fn thread_exit_drains_pending_releases() {
     THREAD_EXIT_RAN.store(0, Ordering::SeqCst);
@@ -168,6 +169,10 @@ fn thread_exit_drains_pending_releases() {
         full_collection();
         THREAD_EXIT_RAN_BEFORE_EXIT.store(THREAD_EXIT_RAN.load(Ordering::SeqCst), Ordering::SeqCst);
         assert_eq!(crate::native_handle::deferred_release_count(), 5);
+        for i in 6..=8 {
+            owned_handle(i, thread_exit_finalizer);
+        }
+        crate::native_handle::release_thread_handles();
     })
     .join()
     .unwrap();
@@ -178,9 +183,64 @@ fn thread_exit_drains_pending_releases() {
     );
     assert_eq!(
         THREAD_EXIT_RAN.load(Ordering::SeqCst),
-        5,
-        "thread exit ran the queue"
+        8,
+        "the end point ran the queue and the live cells, each once"
     );
+}
+
+struct LateState(std::cell::Cell<usize>);
+impl Drop for LateState {
+    fn drop(&mut self) {
+        self.0.set(0);
+    }
+}
+std::thread_local! {
+    static LATE_STATE: LateState = const { LateState(std::cell::Cell::new(1)) };
+}
+static LATE_STATE_SEEN: AtomicUsize = AtomicUsize::new(0);
+static LATE_STATE_GONE: AtomicUsize = AtomicUsize::new(0);
+
+/// Uses a thread-local with a destructor, as an engine's `block_on` does.
+unsafe extern "C" fn late_state_finalizer(_resource: *mut c_void, _hint: *mut c_void) {
+    match LATE_STATE.try_with(|state| state.0.get()) {
+        Ok(_) => LATE_STATE_SEEN.fetch_add(1, Ordering::SeqCst),
+        Err(_) => LATE_STATE_GONE.fetch_add(1, Ordering::SeqCst),
+    };
+}
+
+/// (c2) A foreign release never runs in a thread-local destructor, where the
+/// thread-locals it uses may be gone: at the end point it finds them, and a
+/// thread that has no end point runs none.
+#[test]
+fn foreign_releases_never_run_in_a_thread_local_destructor() {
+    for end_point in [true, false] {
+        LATE_STATE_SEEN.store(0, Ordering::SeqCst);
+        LATE_STATE_GONE.store(0, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            let _guard = GcTestIsolationGuard::new();
+            for i in 1..=2 {
+                owned_handle(i, late_state_finalizer);
+            }
+            let no_conservative = ConservativeScanDisabledGuard::new();
+            full_collection();
+            drop(no_conservative);
+            owned_handle(3, late_state_finalizer);
+            assert_eq!(crate::native_handle::deferred_release_count(), 2);
+            // Registered after the queue and the cell registry, so destroyed
+            // before them.
+            LATE_STATE.with(|state| state.0.set(2));
+            if end_point {
+                crate::native_handle::release_thread_handles();
+            }
+        })
+        .join()
+        .unwrap();
+        assert_eq!(LATE_STATE_GONE.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            LATE_STATE_SEEN.load(Ordering::SeqCst),
+            if end_point { 3 } else { 0 }
+        );
+    }
 }
 
 per_test_global! {
@@ -188,6 +248,10 @@ per_test_global! {
 }
 
 struct Probe;
+/// A fixture whose drop reports to shared counters.
+impl crate::native_payload::Payload for Probe {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Foreign;
+}
 
 impl Drop for Probe {
     fn drop(&mut self) {

@@ -1,8 +1,8 @@
 //! Native acceptance for the record read's existing dense-own-prefix proof.
 use std::process::Command;
 
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 const EXPECTED: &str = "dense 1,2,3,\n\
 custom-proto 1,31,3,\n\
@@ -35,7 +35,6 @@ fn record_own_prefix_preserves_mutation_protocol_and_moving_roots() {
         .env("PERRY_GC_INSTRUMENTS", "1")
         // Diagnostic hook installation is selected separately from the archive.
         .env("PERRY_GC_DIAG", "1")
-        .envs(gc_verify::COMPILE_ENV)
         .arg(&entry)
         .arg("-o")
         .arg(&binary)
@@ -49,8 +48,7 @@ fn record_own_prefix_preserves_mutation_protocol_and_moving_roots() {
     for moving in [false, true] {
         let mut run = Command::new(&binary);
         if moving {
-            run.env("PERRY_GC_FORCE_EVACUATE", "1")
-                .envs(gc_verify::RUN_ENV);
+            run.envs(gc_stress::ENV);
         }
         let output = run.output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -61,20 +59,7 @@ fn record_own_prefix_preserves_mutation_protocol_and_moving_roots() {
             "moving={moving}"
         );
         if moving {
-            gc_verify::assert_verified(&String::from_utf8_lossy(&output.stderr), "moving gc");
-            let relocated: u64 = stderr
-                .lines()
-                .filter_map(|line| line.strip_prefix("[gc-copy-minor] ran "))
-                .filter(|line| !line.contains("in_place=true"))
-                .flat_map(|line| line.split_whitespace())
-                .filter_map(|field| field.split_once('='))
-                .filter(|(key, _)| matches!(*key, "copied_objects" | "promoted_objects"))
-                .map(|(_, value)| value.parse::<u64>().unwrap())
-                .sum();
-            assert!(
-                relocated > 0,
-                "the moving-GC arm must actually relocate objects: {stderr}"
-            );
+            gc_stress::assert_output_ran(&output, "moving gc");
         }
     }
 }

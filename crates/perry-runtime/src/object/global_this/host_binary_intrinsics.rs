@@ -123,7 +123,7 @@ fn iterator_values<'s>(
     scope: &'s RuntimeHandleScope,
     source: f64,
     method: f64,
-) -> Vec<crate::gc::RuntimeHandle<'s>> {
+) -> crate::gc::RootedSlice<'s> {
     let source = scope.root_nanbox_f64(source);
     let method = scope.root_nanbox_f64(method);
     let iterator = scope.root_nanbox_f64(invoke(
@@ -135,7 +135,7 @@ fn iterator_values<'s>(
         fail(b"Iterator must be an object")
     }
     let next = scope.root_nanbox_f64(named(iterator.get_nanbox_f64(), "next"));
-    let mut values = Vec::new();
+    let mut values = crate::gc::RootedSlice::new();
     loop {
         // A nested scope truncates the shared handle stack at exit. Publish
         // retained values only after it exits, otherwise that exit also removes

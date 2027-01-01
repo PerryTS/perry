@@ -147,16 +147,15 @@ thread_local! {
     ///   targets with the copy's O(1) page-metadata classifier instead of a
     ///   full-heap `build_valid_pointer_set()` BTreeSet.
     ///
-    /// Currency + pruning: `scan_weak_holders_roots_mut` rewrites stored
-    /// addresses through evacuation without rooting them; the copied-minor
-    /// pass follows forwarding and drops dead holders; the full/fallback
-    /// cycles drop dead holders via `prune_dead_weak_holders`.
+    /// The registry roots nothing; `prune_dead_weak_holders` drops the dead
+    /// holders of a collection.
     static WEAK_HOLDERS: RefCell<crate::fast_hash::PtrHashSet<usize>> =
         const { RefCell::new(crate::fast_hash::new_ptr_hash_set()) };
 }
 
 /// True while at least one live weak-target holder is registered on this
 /// thread. Gates the copied-minor weak-processing pass (see `WEAK_HOLDERS`).
+#[cfg(test)]
 pub(crate) fn weak_target_holders_allocated() -> bool {
     WEAK_HOLDERS.with(|holders| !holders.borrow().is_empty())
 }
@@ -168,6 +167,7 @@ fn weak_holder_register(holder: *const ObjectHeader) {
     if crate::gc::host_active() {
         return;
     }
+    crate::pheap::cmark::weak_holder_born(holder as usize);
     WEAK_HOLDERS.with(|holders| {
         holders.borrow_mut().insert(holder as usize);
     });
@@ -227,8 +227,12 @@ pub(crate) fn weak_collection_entries(obj: *const ObjectHeader) -> Vec<(f64, f64
         (0..(*store).len)
             .filter_map(|i| {
                 let entry = &*(*store).entries().add(i as usize);
-                (entry.key != TAG_UNDEFINED)
-                    .then(|| (f64::from_bits(entry.key), f64::from_bits(entry.value)))
+                (entry.key != TAG_UNDEFINED).then(|| {
+                    (
+                        read_barrier::weak_read_barrier_f64(entry.key),
+                        read_barrier::weak_read_barrier_f64(entry.value),
+                    )
+                })
             })
             .collect()
     }
@@ -388,7 +392,9 @@ pub(crate) fn weak_target_is_immortal(ptr: usize) -> bool {
         // The old predicate: only a well-known symbol was kept.
         return crate::symbol::is_well_known_symbol(ptr);
     }
-    crate::gc::image_cells::is_image_cell(ptr) || crate::symbol::in_symbol_space(ptr)
+    crate::value::addr_class::is_handle_band(ptr)
+        || crate::gc::image_cells::is_image_cell(ptr)
+        || crate::symbol::in_symbol_space(ptr)
 }
 
 #[cfg(test)]
@@ -463,38 +469,16 @@ pub(crate) fn weak_target_current(
     }
 }
 
-/// [`weak_target_array`] for a copying minor: the end of `ptr`'s forwarding
-/// chain (`CopyingPointerSet::classify_current`).
-#[inline]
-fn weak_target_array_copied<T>(
-    ptr: usize,
-    ptrs: &crate::gc::CopyingPointerSet,
-    judge: impl FnOnce(usize, bool) -> T,
-) -> Option<T> {
-    if growth_stub_judged_at_itself() {
-        let cp = ptrs.classify(ptr)?;
-        return Some(judge(ptr, ptrs.weak_target_died(cp)));
-    }
-    let (current, cp) = ptrs.classify_current(ptr)?;
-    // A chain that ends at a stub names no array any more: dead, the full's
-    // answer (`died_in_this_minor` is "not dead" for every stub).
-    let lost = unsafe { (*cp.header).gc_flags } & crate::gc::GC_FLAG_FORWARDED != 0;
-    Some(judge(current, lost || ptrs.weak_target_died(cp)))
-}
-
-/// Copied-minor twin of [`weak_target_current`].
-pub(crate) fn weak_target_current_copied(
+/// The header of the cell a kept weak target names, an array that grew where it
+/// is now; none for a handle, an immortal cell or a word that names no cell.
+pub(crate) fn weak_target_header(
     target_bits: u64,
-    ptrs: &crate::gc::CopyingPointerSet,
-) -> u64 {
-    if target_bits == TAG_UNDEFINED || crate::value::is_js_handle(f64::from_bits(target_bits)) {
-        return target_bits;
-    }
-    heap_ptr_from_tagged_bits(target_bits)
-        .and_then(|ptr| weak_target_array_copied(ptr, ptrs, |current, _| current))
-        .map_or(target_bits, |current| {
-            crate::value::with_heap_ref_addr(target_bits, current)
-        })
+    valid_ptrs: &crate::gc::ValidPointerSet,
+) -> Option<*mut crate::gc::GcHeader> {
+    let ptr = heap_ptr_from_tagged_bits(weak_target_current(target_bits, valid_ptrs))?;
+    valid_ptrs
+        .contains(&ptr)
+        .then(|| unsafe { header_from_user_addr(ptr) })
 }
 
 pub(crate) fn weak_target_should_clear(
@@ -534,28 +518,6 @@ pub(crate) fn weak_target_should_clear(
             };
     }
     unsafe { !header_is_live(header) }
-}
-
-/// Parent-only half of [`is_weak_target_trace_slot`]: can `header` own a weak
-/// target slot at all?
-///
-/// Exactly the classes and owned storage the slot predicate recognises. A `false` here
-/// proves `is_weak_target_trace_slot` is `false` for EVERY slot of this
-/// object, which lets a scan that walks hundreds of slots per parent decide it
-/// once instead of per slot.
-#[inline]
-pub(crate) unsafe fn header_may_hold_weak_target_slots(header: *mut crate::gc::GcHeader) -> bool {
-    if !header.is_null() && (*header).obj_type == crate::gc::GC_TYPE_WEAK_STORAGE {
-        return true;
-    }
-    if header.is_null() || crate::gc_type_is_not_object!((*header).obj_type) {
-        return false;
-    }
-    let obj = (header as *mut u8).add(crate::gc::GC_HEADER_SIZE) as *mut ObjectHeader;
-    matches!(
-        (*obj).class_id,
-        CLASS_ID_WEAKREF | CLASS_ID_FINALIZATION_RECORD
-    )
 }
 
 /// True when `slot` is a weak target edge and must not be treated as a
@@ -1076,100 +1038,6 @@ impl WeakLiveness for FullCycleLiveness<'_> {
     }
 }
 
-/// Copied-minor liveness: probe the copy's page-metadata classifier. Callers
-/// pass value words that have ALREADY been made current — weak target slots by
-/// `repair_weak_slots`, holder strong fields (entries array, records) by the
-/// collector's evacuation rewrite — so this does not itself follow forwarding.
-struct CopiedMinorLiveness<'a> {
-    ptrs: &'a crate::gc::CopyingPointerSet,
-}
-
-impl WeakLiveness for CopiedMinorLiveness<'_> {
-    fn target_should_clear(&self, target_bits: u64) -> bool {
-        weak_target_should_clear_copied(target_bits, self.ptrs)
-    }
-    fn current_target(&self, target_bits: u64) -> u64 {
-        weak_target_current_copied(target_bits, self.ptrs)
-    }
-    unsafe fn as_live_array(&self, bits: u64) -> Option<*mut ArrayHeader> {
-        classify_gc_type_child(bits, self.ptrs, crate::gc_array_type_pat!())
-            .map(|ptr| ptr as *mut ArrayHeader)
-    }
-    unsafe fn as_live_object_with_class(
-        &self,
-        bits: u64,
-        class_id: u32,
-    ) -> Option<*mut ObjectHeader> {
-        let ptr = classify_object_child(bits, self.ptrs)?;
-        let obj = ptr as *mut ObjectHeader;
-        ((*obj).class_id == class_id).then_some(obj)
-    }
-}
-
-/// Copied-minor twin of `weak_target_should_clear`. A weak target is collected
-/// iff the classifier attributes it to this heap and it died in this minor
-/// (`gc::died_in_this_minor`), or it is a malloc object this minor's malloc
-/// sweep frees.
-///
-/// * A classifier miss (`None`) means "not a collectible heap object" — a
-///   handle-band id (Proxy / node:http / fetch / Web-Stream) or any non-heap
-///   pointer — so KEEP it: treating "not in valid_ptrs" as dead would FALSE-tombstone live
-///   handle-band weak keys ≥0x1000 on the first GC.
-/// * A copied minor does not mark the old generation, so an old or longlived
-///   target is kept whatever its mark bit says (a full collection judges it).
-///   The young set the minor traces is judged by its mark bit: from-space and
-///   the blocks a traced minor promotes in place. A dead object there is not
-///   handed back: the same minor frees the young-large and malloc objects only
-///   it held.
-pub(crate) fn weak_target_should_clear_copied(
-    target_bits: u64,
-    ptrs: &crate::gc::CopyingPointerSet,
-) -> bool {
-    if target_bits == TAG_UNDEFINED {
-        return false;
-    }
-    let target = f64::from_bits(target_bits);
-    if crate::value::is_js_handle(target) {
-        return false;
-    }
-    let Some(ptr) = heap_ptr_from_tagged_bits(target_bits) else {
-        return false;
-    };
-    // An array that grew is judged where it is now: its stub is never marked,
-    // and `died_in_this_minor` answers "not dead" for every stub.
-    // Band-id handle / non-heap pointer: not collectible, keep.
-    weak_target_array_copied(ptr, ptrs, |_, died| died).unwrap_or(false)
-}
-
-/// Resolve `bits` to a heap object of `obj_type` using the copied-minor
-/// classifier, without following forwarding (the caller's fields are already
-/// current). Returns the user address, or `None` if not a valid heap object of
-/// that type.
-///
-/// This intentionally does NOT gate on the mark bit: it resolves a STRONG child
-/// of a holder whose liveness `resolve_live_holder_copied` already established
-/// (a FinalizationRegistry's entries array and records). Requiring MARKED would
-/// wrongly drop an entries array or record that was PROMOTED to old-gen (a minor
-/// doesn't mark old-gen), delaying finalization — the original
-/// `object_value_to_array` / `object_value_with_class` resolvers only checked
-/// validity + `obj_type`, never MARKED.
-unsafe fn classify_object_child(bits: u64, ptrs: &crate::gc::CopyingPointerSet) -> Option<usize> {
-    let ptr = heap_ptr_from_tagged_bits(bits)?;
-    let cp = ptrs.classify(ptr)?;
-    crate::gc_type_is_object!(unsafe { (*cp.header).obj_type }).then_some(ptr)
-}
-
-#[inline(never)]
-unsafe fn classify_gc_type_child(
-    bits: u64,
-    ptrs: &crate::gc::CopyingPointerSet,
-    obj_type: u8,
-) -> Option<usize> {
-    let ptr = heap_ptr_from_tagged_bits(bits)?;
-    let cp = ptrs.classify(ptr)?;
-    (unsafe { (*cp.header).obj_type } == obj_type).then_some(ptr)
-}
-
 /// What a registry-scoped weak pass should do with a holder address.
 enum HolderDisposition {
     /// Live holder at its current address: process its weak slots.
@@ -1181,46 +1049,6 @@ enum HolderDisposition {
     /// Provably dead (unmarked nursery holder) or unclassifiable (stale /
     /// recycled address): remove it from the registry.
     Drop,
-}
-
-/// Decide the disposition of a registered holder in a copied minor. Copied-minor
-/// only: it reads pre-flip from-space headers, so the FORWARDED bit and the
-/// forwarding address are still valid.
-///
-/// A copied minor traces its young set only (`gc::died_in_this_minor`), not
-/// the old generation. So:
-/// * a live young holder is evacuated (FORWARDED) or marked in place; the
-///   copy or the object carries MARKED and had its weak slots repaired this
-///   cycle → `Process`;
-/// * a holder that died in this minor → `Drop`;
-/// * an unmarked OLD/longlived holder can be neither proven dead nor live
-///   here → `Keep`: the minor clears its targets that died in this minor, and
-///   a full GC queues its jobs.
-unsafe fn resolve_weak_holder_copied(
-    ptrs: &crate::gc::CopyingPointerSet,
-    addr: usize,
-) -> HolderDisposition {
-    let Some(cp) = ptrs.classify(addr) else {
-        return HolderDisposition::Drop;
-    };
-    let (cur_addr, cur) = if (*cp.header).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 {
-        let fwd = crate::gc::forwarding_address(cp.header) as usize;
-        match ptrs.classify(fwd) {
-            Some(cp2) => (fwd, cp2),
-            None => return HolderDisposition::Drop,
-        }
-    } else {
-        (addr, cp)
-    };
-    if header_is_live(cur.header) {
-        // MARKED|PINNED ⇒ scanned this cycle ⇒ weak slots repaired ⇒ processable.
-        return HolderDisposition::Process(cur_addr);
-    }
-    if ptrs.died_in_this_minor(cur) {
-        HolderDisposition::Drop
-    } else {
-        HolderDisposition::Keep
-    }
 }
 
 /// Resumable full/fallback weak processing. Lives in [`sliced`], which carries
@@ -1260,61 +1088,6 @@ unsafe fn resolve_weak_holder_full(
     }
 }
 
-/// Copied-minor weak processing (#6182). Iterates ONLY the registered holders
-/// — following each through evacuation and dropping dead ones — instead of
-/// walking the whole arena, and tombstones dead weak targets with the O(1)
-/// page-metadata classifier instead of a full-heap valid-pointer BTreeSet.
-///
-/// Runs at the copied-minor completion point AFTER `repair_weak_slots` and
-/// BEFORE the from-space flip, so weak target slots and holder strong fields
-/// are already current and dead holders' from-space headers are still intact.
-pub(crate) fn process_weak_targets_from_registry(
-    ptrs: &crate::gc::CopyingPointerSet,
-    enqueue_callbacks: bool,
-) {
-    let liveness = CopiedMinorLiveness { ptrs };
-    // Snapshot addresses so the registry can be mutated (rekey moved holders,
-    // drop dead ones) while iterating. Holders don't allocate GC objects in
-    // the helpers below, so no re-entrant `WEAK_HOLDERS` borrow occurs.
-    let snapshot: Vec<usize> =
-        WEAK_HOLDERS.with(|holders| holders.borrow().iter().copied().collect());
-    for addr in snapshot {
-        match unsafe { resolve_weak_holder_copied(ptrs, addr) } {
-            HolderDisposition::Drop => {
-                WEAK_HOLDERS.with(|holders| {
-                    holders.borrow_mut().remove(&addr);
-                });
-                crate::gc::note_weak_holder_moved(addr, None);
-            }
-            // Old holder: a minor never marks or frees it, so it may be dead,
-            // and only a full cycle may queue its jobs. Its young targets that
-            // died here must still be cleared now: after the flip their slots
-            // would name reused from-space, which the full can take for live.
-            // A cleared cell stays `Collected` until a full queues it.
-            HolderDisposition::Keep => unsafe {
-                dispatch_weak_holder(addr as *mut ObjectHeader, &liveness, false);
-            },
-            HolderDisposition::Process(current) => {
-                if current != addr {
-                    WEAK_HOLDERS.with(|holders| {
-                        let mut holders = holders.borrow_mut();
-                        holders.remove(&addr);
-                        holders.insert(current);
-                    });
-                    crate::gc::note_weak_holder_moved(addr, Some(current));
-                }
-                unsafe {
-                    dispatch_weak_holder(
-                        current as *mut ObjectHeader,
-                        &liveness,
-                        enqueue_callbacks,
-                    );
-                }
-            }
-        }
-    }
-}
-
 /// Dispatch a single live weak holder (WeakRef / FinalizationRegistry /
 /// FinalizationRegistry) to its tombstone helper. Shared by both passes; the
 /// liveness strategy is the only thing that differs.
@@ -1331,46 +1104,6 @@ unsafe fn dispatch_weak_holder(
         }
         _ => {}
     }
-}
-
-/// Mutable-root scanner keeping the `WEAK_HOLDERS` addresses current across
-/// evacuation (#6182). Metadata-only: `visit_metadata_usize_slot` rewrites a
-/// forwarded address in rewrite/verify phases and emits NOTHING during mark, so
-/// registering this scanner never keeps a dead holder alive. Copied-minor
-/// currency is handled independently by `process_weak_targets_from_registry`
-/// (the GC test harness clears the scanner registry); this covers full-cycle
-/// evacuation, where the registered scanners ARE the rewrite mechanism.
-pub(crate) fn scan_weak_holders_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
-    if !visitor.is_metadata_rewrite_phase() {
-        return;
-    }
-    // Derived key bits cannot survive relocation and must never be traced.
-    WEAK_HOLDERS.with(|holders| {
-        let mut holders = holders.borrow_mut();
-        if holders.is_empty() {
-            return;
-        }
-        // Rebuild only when an address actually moved — a `HashSet` can't
-        // rewrite keys in place. Mirrors `scan_descriptor_roots_mut`.
-        let needs_rebuild = holders
-            .iter()
-            .any(|&addr| rewritten_holder_addr(visitor, addr) != addr);
-        if needs_rebuild {
-            let old = std::mem::take(&mut *holders);
-            let mut rebuilt = crate::fast_hash::new_ptr_hash_set();
-            for addr in old {
-                rebuilt.insert(rewritten_holder_addr(visitor, addr));
-            }
-            *holders = rebuilt;
-        }
-    });
-}
-
-#[inline]
-fn rewritten_holder_addr(visitor: &mut crate::gc::RuntimeRootVisitor<'_>, addr: usize) -> usize {
-    let mut a = addr;
-    visitor.visit_metadata_usize_slot(&mut a);
-    a
 }
 
 /// Drop dead weak holders from the registry (#6182). Used by the full /
@@ -1573,6 +1306,7 @@ fn record_registry_job(registry: f64, domain: Option<crate::async_context::JobDo
         }) {
             return;
         }
+        crate::gc::gc_weak_made_root(registry.to_bits());
         jobs.push_back(PendingFinalizationJob { registry, domain });
     });
 }
@@ -1657,6 +1391,9 @@ extern "C" fn run_finalization_cleanup_job(
         if callback_ptr < 0x1000 || !crate::closure::is_closure_ptr(callback_ptr) {
             continue;
         }
+        // The job can be drained while the scope of the timer or immediate that
+        // collected is still open; a cleanup callback runs in none (ids 0/0).
+        crate::async_hook_slots::enter_id_zero(undefined);
         let returned = crate::exception::trap(|| {
             crate::promise::host_calls::call1(
                 callback_ptr as *const crate::closure::ClosureHeader,
@@ -1664,6 +1401,8 @@ extern "C" fn run_finalization_cleanup_job(
                 held.get_nanbox_f64(),
             )
         });
+        crate::async_hook_slots::unwind_execution_scope();
+        drop(held);
         drop(cell_scope);
         if returned.is_none() {
             let mut domain = crate::async_context::job_domain::current();
@@ -1746,7 +1485,7 @@ pub(crate) fn discard_cancelled_finalization_jobs() {
     let scope = crate::gc::RuntimeHandleScope::new();
     // A rebuild allocates. Root every extracted registry before the first one,
     // then release their recorded cells' held values without callbacks.
-    let rooted: Vec<_> = jobs
+    let rooted: crate::gc::RootedSlice<'_> = jobs
         .iter()
         .map(|&registry| scope.root_nanbox_f64(registry))
         .collect();
@@ -1954,10 +1693,10 @@ pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
     let adder_handle = scope.root_nanbox_f64(adder);
 
     fn add_entry(
-        map_handle: crate::gc::RuntimeHandle<'_>,
-        adder_handle: crate::gc::RuntimeHandle<'_>,
+        map_handle: &crate::gc::RuntimeHandle<'_>,
+        adder_handle: &crate::gc::RuntimeHandle<'_>,
         entry: f64,
-        iter_to_close: Option<crate::gc::RuntimeHandle<'_>>,
+        iter_to_close: Option<&crate::gc::RuntimeHandle<'_>>,
     ) {
         // The entry's "0" / "1" getters and the adder are user code: every value
         // needed after one of them is read back from its root.
@@ -1991,8 +1730,8 @@ pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
             let arr_ptr = js_nanbox_get_pointer(arr_handle.get_nanbox_f64()) as *mut ArrayHeader;
             if !arr_ptr.is_null() {
                 let mut i = 0;
-                while let Some(entry) = crate::collection_iter::array_step_value(arr_handle, i) {
-                    add_entry(map_handle, adder_handle, entry, None);
+                while let Some(entry) = crate::collection_iter::array_step_value(&arr_handle, i) {
+                    add_entry(&map_handle, &adder_handle, entry, None);
                     i += 1;
                 }
             }
@@ -2008,7 +1747,7 @@ pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
                 else {
                     break;
                 };
-                add_entry(map_handle, adder_handle, entry, Some(iter_handle));
+                add_entry(&map_handle, &adder_handle, entry, Some(&iter_handle));
             }
         }
     }
@@ -2064,7 +1803,7 @@ pub extern "C" fn js_weakset_init_iterable(set: f64, iterable: f64) -> f64 {
     let adder = crate::collection_iter::normalize_callable_value(adder);
     let adder_handle = scope.root_nanbox_f64(adder);
 
-    let add_value = |element: f64, iter_to_close: Option<crate::gc::RuntimeHandle<'_>>| {
+    let add_value = |element: f64, iter_to_close: Option<&crate::gc::RuntimeHandle<'_>>| {
         let adder = adder_handle.get_nanbox_f64();
         let set = set_handle.get_nanbox_f64();
         let result = crate::collection_iter::call_with_this_capturing_throw(adder, set, &[element]);
@@ -2083,7 +1822,7 @@ pub extern "C" fn js_weakset_init_iterable(set: f64, iterable: f64) -> f64 {
             let arr_ptr = js_nanbox_get_pointer(arr_handle.get_nanbox_f64()) as *mut ArrayHeader;
             if !arr_ptr.is_null() {
                 let mut i = 0;
-                while let Some(element) = crate::collection_iter::array_step_value(arr_handle, i) {
+                while let Some(element) = crate::collection_iter::array_step_value(&arr_handle, i) {
                     add_value(element, None);
                     i += 1;
                 }
@@ -2100,7 +1839,7 @@ pub extern "C" fn js_weakset_init_iterable(set: f64, iterable: f64) -> f64 {
                 else {
                     break;
                 };
-                add_value(element, Some(iter_handle));
+                add_value(element, Some(&iter_handle));
             }
         }
     }

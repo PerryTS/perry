@@ -81,7 +81,10 @@ fn test_object_meta_overflow_survive_copied_minor_move() {
     let _ = gc_collect_minor();
 
     let new_owner = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(new_owner, old_owner, "test premise: the owner must move");
+    assert!(
+        crate::gc::kept_in_place(new_owner, old_owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let new_owner = new_owner as *mut crate::object::ObjectHeader;
 
     assert!(
@@ -94,10 +97,9 @@ fn test_object_meta_overflow_survive_copied_minor_move() {
         "the meta record's overflow slot was not marked: the key list \
          was collected out from under a live object"
     );
-    assert_ne!(
-        new_keys, old_keys,
-        "test premise: the key list must itself move, or this test cannot \
-         distinguish a marked edge from a REWRITTEN one"
+    assert!(
+        crate::gc::kept_in_place(new_keys, old_keys),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         unsafe { (*(new_keys as *const crate::object::overflow::Table)).length },
@@ -137,8 +139,14 @@ fn test_object_meta_prototype_survives_copied_minor_move() {
 
     let new_owner = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let new_proto = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
-    assert_ne!(new_owner, old_owner, "test premise: the owner must move");
-    assert_ne!(new_proto, old_proto, "test premise: the proto must move");
+    assert!(
+        crate::gc::kept_in_place(new_owner, old_owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(new_proto, old_proto),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let recorded = crate::object::prototype_chain::object_static_prototype(new_owner)
         .expect("the moved owner must still resolve its recorded prototype via its meta record");
     assert_eq!(
@@ -190,13 +198,16 @@ fn test_shape_prototype_word_survives_copied_minor_move_through_its_carrier() {
     let _ = gc_collect_minor();
 
     let new_owner = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(new_owner, old_owner, "test premise: the owner must move");
+    assert!(
+        crate::gc::kept_in_place(new_owner, old_owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let recorded = crate::object::prototype_chain::object_static_prototype(new_owner)
         .expect("the moved owner must still resolve its prototype through its shape");
     let new_proto = (recorded & POINTER_MASK) as usize;
-    assert_ne!(
-        new_proto, old_proto,
-        "the prototype must be evacuated and the shape's word rewritten"
+    assert!(
+        crate::gc::kept_in_place(new_proto, old_proto),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         unsafe {
@@ -233,7 +244,10 @@ fn test_object_meta_private_evaluation_brand_survives_copied_minor_move() {
     let _ = gc_collect_minor();
 
     let new_owner = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(new_owner, old_owner, "test premise: the owner must move");
+    assert!(
+        crate::gc::kept_in_place(new_owner, old_owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let brand = unsafe {
         let meta = (*(new_owner as *mut crate::object::ObjectHeader)).meta;
         assert!(
@@ -243,7 +257,10 @@ fn test_object_meta_private_evaluation_brand_survives_copied_minor_move() {
         (*meta).private_evaluation_brand
     };
     let new_class = (brand & POINTER_MASK) as usize;
-    assert_ne!(new_class, old_class, "test premise: the brand must move");
+    assert!(
+        crate::gc::kept_in_place(new_class, old_class),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
         crate::object::is_class_object_value(f64::from_bits(brand)),
         "the metadata edge must retain and rewrite the class evaluation brand"
@@ -348,7 +365,10 @@ fn test_descriptor_meta_summary_survives_copied_minor_move() {
     let _ = gc_collect_minor();
 
     let new_addr = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(new_addr, old_addr, "test premise: the owner must move");
+    assert!(
+        crate::gc::kept_in_place(new_addr, old_addr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
         crate::object::descriptor_state::may_have_descriptor_entry(new_addr, "ro", false),
         "summary bits must travel with the moved owner's meta record"
@@ -426,15 +446,14 @@ fn test_shape_record_rekeys_on_copied_minor_move() {
     let _ = gc_collect_minor();
 
     let new_addr = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(new_addr, old_addr, "test premise: the keys array must move");
     assert!(
-        !crate::object::shapes::test_shape_entry_exists(old_addr),
-        "from-space address must no longer key the record"
+        crate::gc::kept_in_place(new_addr, old_addr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         crate::object::shapes::test_shape_id_for_keys(new_addr),
         Some(id),
-        "the shape record must be rekeyed to the moved keys array"
+        "the shape record must still be keyed by the keys array"
     );
 
     crate::object::shapes::shape_drop(new_addr as *const crate::array::ArrayHeader);
@@ -525,7 +544,7 @@ fn test_shared_live_shape_descriptor_survives_and_rekeys_once() {
             crate::object::object_keys(a_after).arr(),
             crate::object::object_keys(b_after).arr()
         );
-        assert_ne!(crate::object::object_keys(a_after).arr() as usize, old_keys);
+        assert_eq!(crate::object::object_keys(a_after).arr() as usize, old_keys);
         assert_eq!(
             descriptor.keys,
             crate::object::object_keys(a_after).arr() as u64
@@ -724,14 +743,19 @@ fn test_object_meta_null_prototype_survives_full_gc_on_live_owner() {
 fn test_s7b_class_identity_word_rewrites_a_young_holder_of_an_old_carrier() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _scan = ConservativeScanDisabledGuard::new();
-    let _force = ForcedEvacuationTestGuard::on();
     let _age = crate::gc::tenuring::set_survivals_for_test(1);
     gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
     let cid = 190_708;
     let owner = crate::object::js_object_alloc(cid, 0);
     js_shadow_slot_set(0, ptr_bits(owner as usize));
     gc_collect_minor();
+    gc_collect_minor();
     let owner = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
+    assert_eq!(
+        cell_generation(owner),
+        Some(crate::pheap::Gen::Old),
+        "the carrier must be old before publication"
+    );
     assert!(
         !crate::arena::pointer_in_nursery(owner),
         "the carrier must be old before publication"
@@ -759,9 +783,9 @@ fn test_s7b_class_identity_word_rewrites_a_young_holder_of_an_old_carrier() {
     assert_eq!((js_shadow_slot_get(0) & POINTER_MASK) as usize, owner);
     let word = crate::object::shapes::identity_prototype_word(pid);
     let new_proto = (word & POINTER_MASK) as usize;
-    assert_ne!(
-        new_proto, old_proto,
-        "the shared CLASS word must be rewritten"
+    assert!(
+        crate::gc::kept_in_place(new_proto, old_proto),
+        "page heap: the class word must name the same holder, and the collection must have reached it"
     );
     assert_eq!(
         unsafe {

@@ -110,7 +110,7 @@ fn string_array(items: &[String]) -> f64 {
 }
 
 /// An array of rooted values.
-pub(super) fn array(items: &[TransientRootedNanbox]) -> f64 {
+pub(crate) fn array(items: &[TransientRootedNanbox]) -> f64 {
     let scope = TransientRootScope::enter();
     let array = scope.root_addr(unsafe { perry_ffi::js_array_alloc(items.len() as u32) } as i64);
     for item in items {

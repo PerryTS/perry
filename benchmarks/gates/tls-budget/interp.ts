@@ -263,7 +263,11 @@ const FIB = "let fib = fun n if n <= 1 then n else fib (n - 1) + fib (n - 2) in 
 const SUMLOOP = "let go = fun i if i <= 0 then 0 else i + go (i - 1) in go 250";
 const STRWORK = 'let cat = fun i if i <= 0 then "" else cat (i - 1) + "x" in cat 400';
 
-function main(): void {
+// As in asyncpipe.ts: the one-second attach delay plus the eight-second sample
+// with a margin. The plain run is shorter than that on a fast host.
+const PROFILE_MIN_MILLISECONDS = 12000;
+
+function interpret(): number {
   let checksum = 0;
   const progs: string[] = [FIB, SUMLOOP, STRWORK];
   for (let round = 0; round < 400; round++) {
@@ -278,6 +282,26 @@ function main(): void {
       }
     }
   }
-  console.log(checksum);
+  return checksum;
+}
+
+function main(): void {
+  const profileMode =
+    process.argv.length > 2 && process.argv[2] === "--tls-budget-profile";
+  const profileDeadline = profileMode ? Date.now() + PROFILE_MIN_MILLISECONDS : 0;
+  let result = 0;
+  let repetition = 0;
+  do {
+    const next = interpret();
+    if (repetition > 0 && next !== result) {
+      throw new Error(`non-deterministic checksum at repetition ${repetition}`);
+    }
+    result = next;
+    repetition = repetition + 1;
+  } while (profileMode && Date.now() < profileDeadline);
+  if (profileMode) {
+    console.error(`[tls-budget] completed=${repetition}`);
+  }
+  console.log(result);
 }
 main();

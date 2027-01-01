@@ -787,8 +787,18 @@ pub(super) fn delete_transition_generation(
 /// ONE stable address; the reverse-index list under it grows by one per
 /// iteration and every later publish walks it (measured at 2.06 s -> 53.6 s on
 /// `bench_populated_delete` before the sweep existed).
+///
+/// A function's row stays: the list is its bag's, and the function names the row
+/// until it is stamped again.
 fn retire_family_except(keys: u64, keep: LayoutWord) {
-    let mut inner = crate::state::state().shapes.inner.borrow_mut();
+    let table = &crate::state::state().shapes;
+    let of_function = |id: LayoutWord| {
+        table
+            .slab()
+            .get_handle(id)
+            .is_some_and(|record| record.object_kind().is_function_layout())
+    };
+    let mut inner = table.inner.borrow_mut();
     // The family here is almost always exactly `{predecessor, keep}` — the
     // previous publish swept everything else. Lift that single id out without
     // the `Vec` the general case needs (the table borrow cannot be held across
@@ -799,7 +809,7 @@ fn retire_family_except(keys: u64, keep: LayoutWord) {
     let mut more_than_one = false;
     if let Some(ids) = inner.owned_families.get(&keys) {
         for &other in ids.as_slice() {
-            if other == keep {
+            if other == keep || of_function(other) {
                 continue;
             }
             if only_stale.is_none() {
@@ -823,7 +833,7 @@ fn retire_family_except(keys: u64, keep: LayoutWord) {
             ids.as_slice()
                 .iter()
                 .copied()
-                .filter(|&other| other != keep)
+                .filter(|&other| other != keep && !of_function(other))
                 .collect()
         })
         .unwrap_or_default();

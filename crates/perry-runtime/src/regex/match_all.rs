@@ -308,7 +308,7 @@ pub(crate) fn next_owned(iter: *mut ObjectHeader, owner: Option<f64>) -> Result<
         if text.with_const_ptr::<StringHeader, _>(|s| unsafe { (*s).utf16_len == 0 }) {
             let index = scope.root_nanbox_f64(dispatch::get(&matcher, b"lastIndex")?);
             let index = dispatch::to_length(&index)?;
-            let subject = subject(input)?;
+            let subject = subject(input.dup())?;
             let length =
                 input.with_const_ptr::<StringHeader, _>(|s| unsafe { (*s).utf16_len as usize });
             let index = advance(&subject, index, length, unicode, &mut budget)?;

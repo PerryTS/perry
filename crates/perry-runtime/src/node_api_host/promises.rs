@@ -59,7 +59,10 @@ unsafe fn settle_deferred(
         if reject {
             crate::promise::js_promise_reject(promise, f64::from_bits(value_bits));
         } else {
-            crate::promise::js_promise_resolve(promise, f64::from_bits(value_bits));
+            crate::promise::assimilate::promise_resolve_assimilating(
+                promise,
+                f64::from_bits(value_bits),
+            );
         }
         f64::from_bits(crate::value::TAG_UNDEFINED)
     }) {
@@ -142,6 +145,7 @@ pub(crate) unsafe extern "C" fn napi_adjust_external_memory(
     };
     if change_in_bytes > 0 {
         crate::gc::gc_note_external_side_alloc(change_in_bytes as usize);
+        crate::gc::external_birth_point();
     } else if change_in_bytes < 0 {
         crate::gc::gc_note_external_side_free(change_in_bytes.unsigned_abs() as usize);
     }

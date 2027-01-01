@@ -202,7 +202,7 @@ fn z8_churn_releases_every_codec_at_completion_and_drops_every_payload() {
 }
 
 thread_local! {
-    static Z9_MOVED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static Z9_REACHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// In every `data`: a minor collection (which moves young strings) and a
@@ -223,21 +223,88 @@ extern "C" fn data_then_collect(
         let _ = crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
     }
     let after = crate::node_stream::native_hooks::test_inflight_chunk(stream);
-    if before.to_bits() != after.to_bits() {
-        Z9_MOVED.with(|m| m.set(m.get() + 1));
+    if crate::gc::testing::kept(after, before) {
+        Z9_REACHED.with(|m| m.set(m.get() + 1));
     }
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// Z9: a collection that moves the chunk in flight, between two steps of one
-/// write, leaves the output correct: the runner borrows the input for one
-/// step only and re-derives it from the traced chunk.
+/// The listener of Z9b: at the first chunk the program takes the input's bytes away.
+extern "C" fn data_then_transfer(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    chunk: f64,
+) -> f64 {
+    let mut out = Vec::new();
+    crate::node_stream::test_append_chunk_bytes(chunk, &mut out);
+    let first = DATA.with(|d| {
+        let mut d = d.borrow_mut();
+        d.extend_from_slice(&out);
+        d.len() == out.len()
+    });
+    if first {
+        let stream = crate::closure::js_closure_get_capture_f64(closure, 0);
+        let input = crate::node_stream::native_hooks::test_inflight_chunk(stream);
+        let input = crate::value::js_nanbox_get_pointer(input) as usize;
+        let bytes = crate::buffer::buffer_backing_array_buffer(input);
+        // The new owner stays reachable: its bytes are live memory for as long as
+        // the stream runs, and a held address would read them.
+        let moved = crate::buffer::array_buffer_transfer(bytes, &[], false);
+        crate::closure::js_closure_set_capture_f64(closure.cast_mut(), 1, moved);
+        assert_eq!(unsafe { crate::buffer::store::length(input) }, 0);
+        Z9_REACHED.with(|m| m.set(1));
+    }
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+/// Z9b: the runner borrows the input for one step only. Cells do not move, so a
+/// collection leaves a held address valid; a listener that transfers the chunk's
+/// ArrayBuffer does not. The next step sees the detached chunk: no byte more of it.
 #[test]
-fn z9_moving_gc_inside_data_keeps_the_output_correct() {
+fn z9b_a_chunk_transferred_inside_data_is_read_no_further() {
     let _reset = FamilyReset::new();
-    // Compiled code would emit barriers: young objects move in a minor. Only
-    // precise roots, so a stale native pointer is not rescued by a
-    // conservative pin.
+    Z9_REACHED.with(|m| m.set(0));
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let rot = scope.root_nanbox_f64(new_rot13(Rot13Opts {
+        step_out: 64,
+        decode_strings: false,
+        ..Default::default()
+    }));
+    let l = crate::value::js_nanbox_pointer(crate::closure::js_closure_alloc(
+        crate::fn_info!(data_then_transfer, 1),
+        2,
+    ) as i64);
+    crate::closure::js_closure_set_capture_f64(
+        crate::value::js_nanbox_get_pointer(l) as *mut crate::closure::ClosureHeader,
+        0,
+        rot.get_nanbox_f64(),
+    );
+    crate::node_stream::js_node_stream_method_on(handle(rot.get_nanbox_f64()), name("data"), l);
+    let text = b"The quick brown fox jumps over the lazy dog. ".repeat(64);
+    crate::node_stream::js_node_stream_method_write(
+        handle(rot.get_nanbox_f64()),
+        buffer(&text),
+        f64::from_bits(TAG_UNDEFINED),
+        f64::from_bits(TAG_UNDEFINED),
+    );
+    pump();
+    assert_eq!(Z9_REACHED.with(|m| m.get()), 1, "the listener ran");
+    let out = DATA.with(|d| d.borrow().clone());
+    assert!(
+        out == rot13_bytes(&text[..64], 1),
+        "{} bytes came out, the first step had 64",
+        out.len()
+    );
+}
+
+/// Z9: a collection that runs while a chunk is in flight, between two steps of one
+/// write, leaves the output correct: the runner borrows the input for one
+/// step only and the chunk stays alive through the traced stream.
+#[test]
+fn z9_gc_inside_data_keeps_the_output_correct() {
+    let _reset = FamilyReset::new();
+    // Only precise roots: the chunk lives through the stream, not through a
+    // word of this stack.
     struct Barriers;
     impl Drop for Barriers {
         fn drop(&mut self) {
@@ -247,12 +314,8 @@ fn z9_moving_gc_inside_data_keeps_the_output_correct() {
     crate::gc::js_gc_write_barriers_emitted(1);
     let _barriers = Barriers;
     let _no_stack = super::support::ConservativeScanDisabledGuard::new();
-    // The bytes a chunk moved out of read as poison, so a slice held across
-    // the move cannot pass by reading the stale copy.
-    let _poison =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
-    let copies_before = crate::gc::copying_minor_cycles();
-    Z9_MOVED.with(|m| m.set(0));
+    let copies_before = crate::gc::collections_run();
+    Z9_REACHED.with(|m| m.set(0));
     let scope = crate::gc::RuntimeHandleScope::new();
     let rot = scope.root_nanbox_f64(new_rot13(Rot13Opts {
         step_out: 64,
@@ -281,15 +344,21 @@ fn z9_moving_gc_inside_data_keeps_the_output_correct() {
         );
     }
     pump();
-    let moved = Z9_MOVED.with(|m| m.get());
+    let reached = Z9_REACHED.with(|m| m.get());
     eprintln!(
-        "z9: chunk moved under a step {moved} times; copying minors {}",
-        crate::gc::copying_minor_cycles() - copies_before
+        "z9: chunk in flight reached by a collection under {reached} steps; collections {}",
+        crate::gc::collections_run() - copies_before
     );
-    assert!(moved > 0, "the witness is armed: a chunk moved mid-write");
+    assert!(
+        reached > 0,
+        "the witness is armed: a collection reached the chunk in flight mid-write"
+    );
     let expected = rot13_bytes(text.repeat(4).as_bytes(), 1);
     let out = DATA.with(|d| d.borrow().clone());
-    assert!(out == expected, "output correct after moving collections");
+    assert!(
+        out == expected,
+        "output correct after collections in mid-write"
+    );
 }
 
 /// Z10: a worker that wrote to a deferred stream and exits with the step
@@ -318,7 +387,8 @@ fn z10_worker_exit_with_a_step_queued_runs_no_step() {
             unsafe { crate::native_handle::finalize_native_handle_at_teardown(cell) };
             crate::timer::js_event_loop_check_phase();
         }
-        // Thread exit: the queued immediate dies with the heap.
+        // Thread end: the queued immediate dies with the heap.
+        crate::native_handle::release_thread_handles();
         (
             STEP_JOBS_SEEN.load(Ordering::SeqCst),
             STEPS.load(Ordering::SeqCst),

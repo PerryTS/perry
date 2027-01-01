@@ -58,6 +58,7 @@ pub(crate) mod function_cell;
 mod function_owner;
 mod interp;
 mod iterate;
+pub(crate) mod module;
 mod target;
 pub(crate) use class::construct_derived;
 pub(crate) use interp::function_text;
@@ -256,13 +257,17 @@ pub(crate) fn lookup_fn(id: f64) -> Option<Rc<InterpFn>> {
 ///
 /// Flipping it to default-on is a separate, evidence-gated decision.
 ///
+/// Where a collection starts in compiled code only (wasm, R-COMPILED-POINT,
+/// `gc::policy::owe_to_compiled_code`) it is always on: a loop in interpreted
+/// code reaches no compiled point, and would never free anything.
+///
 /// Parsed BY VALUE (`1`/`on`/`true`), never by presence — see #7993.
 #[inline]
 pub(crate) fn interp_safepoint() {
-    if !interp_safepoints_enabled() {
+    if !crate::pheap::scan::compiled_points_only() && !interp_safepoints_enabled() {
         return;
     }
-    crate::gc::js_gc_loop_safepoint();
+    crate::gc::runtime_loop_safepoint();
 }
 
 fn interp_safepoints_enabled() -> bool {
@@ -712,7 +717,13 @@ fn eval_direct_in_entered(
 /// a throw). A local `Vec` freed on return would let the next script's parse
 /// reuse an address and resolve to this script's function.
 fn register_script(source: &str, place: TextPlace) -> (f64, function_owner::FunctionPin) {
-    let statements = parse_statements(source, place);
+    register_statements(source, parse_statements(source, place))
+}
+
+fn register_statements(
+    source: &str,
+    statements: Vec<ast::Stmt>,
+) -> (f64, function_owner::FunctionPin) {
     let strict = has_use_strict(&statements);
     let id = register_fn(InterpFn {
         body: InterpBody::Block(statements),

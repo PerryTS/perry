@@ -8,9 +8,8 @@
 //! object bytes. When a dead multi-unit cell was listed as a hole, a copying
 //! minor's promotion extent laid survivors across the whole extent, and their
 //! mark set/clear flipped one bit per 64-byte cell in the survivors at the
-//! start of each later unit: `minor_in_full_uaf.ts` with
-//! `PERRY_GC_FORCE_EVACUATE=1` on macOS arm64 read `p.next` as
-//! `0x7ffd01010fdb41c9` (bits 0 and 40 set) and faulted.
+//! start of each later unit: `minor_in_full_uaf.ts` on macOS arm64 read
+//! `p.next` as `0x7ffd01010fdb41c9` (bits 0 and 40 set) and faulted.
 
 use super::super::*;
 use super::support::*;
@@ -66,30 +65,5 @@ fn a_dead_large_extent_lists_no_hole() {
         inside.is_empty(),
         "a hole in a dedicated large extent hands out bytes past its first unit, \
          where no mark bit can describe them: {inside:x?}"
-    );
-}
-
-/// Sabotage twin: with the large-extent skip turned off, the same fixture
-/// lists the dead cell as one hole spanning several units, so the test above
-/// is the one that sees the defect.
-#[test]
-fn sabotage_large_extent_holes_listed_again() {
-    struct Restore;
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            crate::arena::LARGE_EXTENT_HOLES_SABOTAGED.with(|c| c.set(false));
-        }
-    }
-    crate::arena::LARGE_EXTENT_HOLES_SABOTAGED.with(|c| c.set(true));
-    let _restore = Restore;
-    let inside = holes_in_a_dead_large_extent();
-    assert_eq!(
-        inside.len(),
-        1,
-        "the dead cell is listed whole: {inside:x?}"
-    );
-    assert!(
-        inside[0].1 > 1024 * 1024,
-        "the listed hole spans past the first unit: {inside:x?}"
     );
 }

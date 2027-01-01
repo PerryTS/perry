@@ -1,0 +1,1 @@
+- Freed memory goes back to the operating system on a helper thread, so a program no longer stands still for it: with 1 GB freed, a 5 ms timer was up to 100 ms late, and is now late by a few milliseconds at most.

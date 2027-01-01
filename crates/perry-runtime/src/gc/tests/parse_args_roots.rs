@@ -1,22 +1,52 @@
-//! `util.parseArgs` holds the config, each option descriptor, each default
-//! and each non-string argument across allocations and user getters. A
-//! copying minor forced from a descriptor getter (after the earlier
-//! descriptors' defaults were read, and after the arguments were read) must
-//! leave every value the result carries at its live address. The sabotage
-//! twin applies a default from the raw value read before the getter ran,
-//! and proves the check sees a missed root.
+//! `util.parseArgs` holds each default and each non-string argument across
+//! user getters. A descriptor getter that runs after they were read drops every
+//! other reference to them and takes a young collection: only parseArgs' own
+//! handles can keep the values its result carries. The sabotage twin leaves the
+//! defaults unrooted and proves that the collection then frees them.
 
 use super::super::*;
 use super::support::*;
 
 use crate::gc::RuntimeHandleScope;
-
-thread_local! {
-    static GETTER_COPIED_OBJECTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
+use std::cell::Cell;
 
 const DEFAULT_TEXT: &str = "a default long enough for the heap";
 const ELEMENT_TEXT: &str = "a multiple default element on the heap";
+
+/// Cell addresses the getter works on. Plain integers, not roots: the cells do
+/// not move, and the config names the containers for the whole call.
+#[derive(Clone, Copy, Default)]
+struct Fixture {
+    /// Option descriptors whose `default` the getter overwrites.
+    a: usize,
+    c: usize,
+    /// The `args` array whose element the getter overwrites.
+    args: usize,
+    /// The watched values: `a`'s default, `c`'s array and its element, the
+    /// non-string argument (complemented).
+    default: usize,
+    array: usize,
+    element: usize,
+    argument: usize,
+}
+
+/// What the collection inside the getter left alive.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Kept {
+    /// The collection ran and freed a cell that nothing names.
+    collected: bool,
+    default: bool,
+    array: bool,
+    element: bool,
+    argument: bool,
+}
+
+thread_local! {
+    static FIXTURE: Cell<Fixture> = Cell::new(Fixture::default());
+    static KEPT: Cell<Kept> = Cell::new(Kept::default());
+    /// The getter's collection reads no stack word, and the getter throws.
+    static BLIND: Cell<bool> = const { Cell::new(false) };
+}
 
 fn object_value(obj: *mut crate::object::ObjectHeader) -> f64 {
     f64::from_bits(ptr_bits(obj as usize))
@@ -31,23 +61,53 @@ fn addr_of(value: f64) -> usize {
     (value.to_bits() & POINTER_MASK) as usize
 }
 
-unsafe fn forwarded(value: f64) -> bool {
-    let header =
-        (addr_of(value) as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-    (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
-}
-
 unsafe fn string_text(value: f64) -> String {
     crate::string::with_string_value_bytes(value, |b| String::from_utf8_lossy(b).into_owned())
         .expect("a string")
 }
 
-extern "C" fn moving_type_getter(
+extern "C" fn inert_getter(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    GETTER_COPIED_OBJECTS.with(|c| c.set(c.get() + trace.copying_nursery.copied_objects));
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// `b.type`: drop the config's references to the watched values, then collect.
+extern "C-unwind" fn collecting_type_getter(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let fixture = FIXTURE.with(Cell::get);
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    unsafe {
+        let scope = RuntimeHandleScope::new();
+        for descriptor in [fixture.a, fixture.c] {
+            let descriptor = scope.root_nanbox_f64(f64::from_bits(ptr_bits(descriptor)));
+            set(&descriptor, "default", undefined);
+        }
+        crate::array::js_array_set_f64(fixture.args as *mut _, 0, undefined);
+    }
+    let dead = young_leaf();
+    #[cfg(not(target_arch = "wasm32"))]
+    if BLIND.get() {
+        crate::pheap::scan::test_blind_scan();
+    }
+    let before = gc_collection_count();
+    let _ = gc_collect_minor();
+    let alive = |addr| cell_generation(addr).is_some();
+    KEPT.with(|kept| {
+        kept.set(Kept {
+            collected: gc_collection_count() > before && !alive(dead),
+            default: alive(fixture.default),
+            array: alive(fixture.array),
+            element: alive(fixture.element),
+            argument: alive(!fixture.argument),
+        })
+    });
+    if BLIND.get() {
+        crate::exception::test_throw(undefined);
+    }
     string_value("boolean")
 }
 
@@ -55,13 +115,10 @@ unsafe fn new_object(scope: &RuntimeHandleScope) -> crate::gc::RuntimeHandle<'_>
     scope.root_nanbox_f64(object_value(crate::object::js_object_alloc_plain(0)))
 }
 
-/// `obj[name] = value`: the value rooted, the key born, then both re-read.
-unsafe fn set(
-    scope: &RuntimeHandleScope,
-    obj: &crate::gc::RuntimeHandle<'_>,
-    name: &str,
-    value: f64,
-) {
+/// `obj[name] = value`: the value rooted, the key born, then both re-read. The
+/// handle on the value ends with the call.
+unsafe fn set(obj: &crate::gc::RuntimeHandle<'_>, name: &str, value: f64) {
+    let scope = RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
     let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
     crate::object::js_object_set_field_by_name(
@@ -79,167 +136,179 @@ unsafe fn get(obj: f64, name: &str) -> f64 {
     )
 }
 
-/// `{ args: [arg], allowPositionals: true, options: {
-///      a: { type: "string", default: DEFAULT_TEXT },
-///      c: { type: "string", multiple: true, default: [ELEMENT_TEXT] },
-///      b: { get type() { <moving minor>; return "boolean" } } } }`
-unsafe fn moving_config(scope: &RuntimeHandleScope, arg: &crate::gc::RuntimeHandle<'_>) -> f64 {
-    let a = new_object(scope);
-    set(scope, &a, "type", string_value("string"));
-    set(scope, &a, "default", string_value(DEFAULT_TEXT));
-
-    let c = new_object(scope);
-    set(scope, &c, "type", string_value("string"));
-    set(
-        scope,
-        &c,
-        "multiple",
-        f64::from_bits(crate::value::TAG_TRUE),
-    );
-    let elements = scope.root_raw_mut_ptr(crate::array::js_array_alloc(0));
-    let element = string_value(ELEMENT_TEXT);
-    elements.set_raw_mut_ptr(crate::array::js_array_push_f64(
-        elements.get_raw_mut_ptr(),
-        element,
-    ));
-    set(
-        scope,
-        &c,
-        "default",
-        f64::from_bits(ptr_bits(elements.get_raw_const_ptr::<u8>() as usize)),
-    );
-
-    let b = new_object(scope);
-    let getter = crate::closure::js_closure_alloc(crate::fn_info!(moving_type_getter, 0), 0);
+/// `{ get [name]() {...} }`. An accessor makes the descriptor no plain data, so
+/// parseArgs reads its fields by name and keeps none of them in field slots.
+unsafe fn define_getter(
+    obj: &crate::gc::RuntimeHandle<'_>,
+    name: &str,
+    getter: *mut crate::closure::ClosureHeader,
+) {
+    let scope = RuntimeHandleScope::new();
     let getter = scope.root_nanbox_f64(f64::from_bits(ptr_bits(getter as usize)));
-    let bag = new_object(scope);
-    set(scope, &bag, "get", getter.get_nanbox_f64());
-    let type_key = scope.root_nanbox_f64(string_value("type"));
+    let bag = new_object(&scope);
+    set(&bag, "get", getter.get_nanbox_f64());
+    let key = scope.root_nanbox_f64(string_value(name));
     crate::object::js_object_define_property(
-        b.get_nanbox_f64(),
-        type_key.get_nanbox_f64(),
+        obj.get_nanbox_f64(),
+        key.get_nanbox_f64(),
         bag.get_nanbox_f64(),
     );
+}
+
+unsafe fn one_element_array(scope: &RuntimeHandleScope, value: f64) -> f64 {
+    let array = scope.root_raw_mut_ptr(crate::array::js_array_alloc(0));
+    array.set_raw_mut_ptr(crate::array::js_array_push_f64(
+        array.get_raw_mut_ptr(),
+        value,
+    ));
+    f64::from_bits(ptr_bits(array.get_raw_const_ptr::<u8>() as usize))
+}
+
+/// `{ args: [{}], allowPositionals: true, options: {
+///      a: { type: "string", default: DEFAULT_TEXT, get note() {} },
+///      c: { type: "string", multiple: true, default: [ELEMENT_TEXT], get note() {} },
+///      b: { get type() { <drop the values, collect>; return "boolean" } } } }`
+///
+/// No handle of the fixture outlives the call; the caller roots the config.
+unsafe fn collecting_config() -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let scope = &scope;
+    let yes = f64::from_bits(crate::value::TAG_TRUE);
+    let note = || crate::closure::js_closure_alloc(crate::fn_info!(inert_getter, 0), 0);
+    let mut fixture = Fixture::default();
+
+    let a = new_object(scope);
+    set(&a, "type", string_value("string"));
+    let default = string_value(DEFAULT_TEXT);
+    set(&a, "default", default);
+    define_getter(&a, "note", note());
+    fixture.a = addr_of(a.get_nanbox_f64());
+    fixture.default = addr_of(default);
+
+    let c = new_object(scope);
+    set(&c, "type", string_value("string"));
+    set(&c, "multiple", yes);
+    let element = string_value(ELEMENT_TEXT);
+    let array = one_element_array(scope, element);
+    set(&c, "default", array);
+    define_getter(&c, "note", note());
+    fixture.c = addr_of(c.get_nanbox_f64());
+    fixture.array = addr_of(array);
+    fixture.element = addr_of(element);
+
+    let b = new_object(scope);
+    let getter =
+        crate::closure::js_closure_alloc(crate::fn_info!(unwind collecting_type_getter, 0), 0);
+    define_getter(&b, "type", getter);
 
     let options = new_object(scope);
-    set(scope, &options, "a", a.get_nanbox_f64());
-    set(scope, &options, "c", c.get_nanbox_f64());
-    set(scope, &options, "b", b.get_nanbox_f64());
+    set(&options, "a", a.get_nanbox_f64());
+    set(&options, "c", c.get_nanbox_f64());
+    set(&options, "b", b.get_nanbox_f64());
 
-    let args = scope.root_raw_mut_ptr(crate::array::js_array_alloc(0));
-    args.set_raw_mut_ptr(crate::array::js_array_push_f64(
-        args.get_raw_mut_ptr(),
-        arg.get_nanbox_f64(),
-    ));
+    let argument = new_object(scope).get_nanbox_f64();
+    let args = one_element_array(scope, argument);
+    fixture.args = addr_of(args);
+    fixture.argument = !addr_of(argument);
 
     let config = new_object(scope);
-    set(
-        scope,
-        &config,
-        "args",
-        f64::from_bits(ptr_bits(args.get_raw_const_ptr::<u8>() as usize)),
-    );
-    set(
-        scope,
-        &config,
-        "allowPositionals",
-        f64::from_bits(crate::value::TAG_TRUE),
-    );
-    set(scope, &config, "options", options.get_nanbox_f64());
+    set(&config, "args", args);
+    set(&config, "allowPositionals", yes);
+    set(&config, "options", options.get_nanbox_f64());
+    FIXTURE.with(|f| f.set(fixture));
     config.get_nanbox_f64()
 }
 
-struct Outcome {
-    copied: usize,
-    default_stale: bool,
-}
-
-unsafe fn run(stale_default: bool) -> Outcome {
+unsafe fn run(unrooted_defaults: bool) -> Kept {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
     register_runtime_handle_root_scanner_for_tests();
-    GETTER_COPIED_OBJECTS.with(|c| c.set(0));
+    KEPT.with(|kept| kept.set(Kept::default()));
 
-    let scope = RuntimeHandleScope::new();
-    let arg = new_object(&scope);
-    let config = moving_config(&scope, &arg);
-
-    crate::util_parse_args::sabotage::set_stale_default(stale_default);
+    let config = collecting_config();
+    crate::util_parse_args::sabotage::set_unrooted_defaults(unrooted_defaults);
     let result = crate::util_parse_args::js_util_parse_args(config);
-    crate::util_parse_args::sabotage::set_stale_default(false);
-    let copied = GETTER_COPIED_OBJECTS.with(|c| c.get());
+    crate::util_parse_args::sabotage::set_unrooted_defaults(false);
 
-    assert!(
-        !forwarded(result),
-        "parseArgs returned a pre-collection address"
-    );
-    let values = get(result, "values");
-    assert!(
-        !forwarded(values),
-        "result.values is a pre-collection address"
-    );
-    // A missed root leaves values.a at its pre-collection address: either the
-    // forwarding header is still there, or the nursery was reset under it.
-    let a = get(values, "a");
-    let default_stale = forwarded(a)
-        || crate::string::with_string_value_bytes(a, |b| b == DEFAULT_TEXT.as_bytes())
-            != Some(true);
-    if !stale_default {
-        let c = get(values, "c");
-        assert!(!forwarded(c), "values.c is a pre-collection address");
-        let c = addr_of(c) as *const crate::array::ArrayHeader;
-        assert_eq!((*c).length, 1);
-        let element = crate::array::js_array_get_f64(c, 0);
-        assert!(
-            !forwarded(element),
-            "values.c[0] is a pre-collection address"
-        );
+    let kept = KEPT.with(Cell::get);
+    if !unrooted_defaults {
+        let fixture = FIXTURE.with(Cell::get);
+        let values = get(result, "values");
+        assert_eq!(addr_of(get(values, "a")), fixture.default);
+        assert_eq!(string_text(get(values, "a")), DEFAULT_TEXT);
+        assert_eq!(addr_of(get(values, "c")), fixture.array);
+        let element = crate::array::js_array_get_f64(fixture.array as *const _, 0);
+        assert_eq!(addr_of(element), fixture.element);
         assert_eq!(string_text(element), ELEMENT_TEXT);
-
         assert_eq!(get(values, "b").to_bits(), crate::value::TAG_UNDEFINED);
-        let positionals = get(result, "positionals");
-        assert!(!forwarded(positionals));
-        let positional = crate::array::js_array_get_f64(
-            addr_of(positionals) as *const crate::array::ArrayHeader,
-            0,
-        );
-        assert!(
-            !forwarded(positional),
-            "positionals[0] is a pre-collection address"
-        );
+        let positionals = addr_of(get(result, "positionals"));
         assert_eq!(
-            positional.to_bits(),
-            arg.get_nanbox_f64().to_bits(),
+            addr_of(crate::array::js_array_get_f64(positionals as *const _, 0)),
+            !fixture.argument,
             "positionals[0] is the argument"
         );
     }
-    Outcome {
-        copied,
-        default_stale,
-    }
+    kept
+}
+
+/// Red control for the argument: root `undefined` instead of the value in
+/// `args_from_array` (`util_parse_args.rs`); the defaults have the twin below.
+#[test]
+fn parse_args_alone_keeps_its_values_across_a_collecting_getter() {
+    assert_eq!(
+        unsafe { run(false) },
+        Kept {
+            collected: true,
+            default: true,
+            array: true,
+            element: true,
+            argument: true,
+        }
+    );
+}
+
+/// The parsed arguments are a list on the Rust heap, which only a held list
+/// makes a root: here the getter's collection reads no stack word and visits
+/// no list of live handles. The getter then throws, because the frames above
+/// it have lost their own handles.
+///
+/// Red control: `PERRY_HELD_WORD_SABOTAGE=skip` (held words are not read).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn parse_args_holds_its_parsed_arguments_in_a_list() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_runtime_handle_root_scanner_for_tests();
+    let config: crate::gc::HeldValues = std::iter::once(unsafe { collecting_config() }).collect();
+    BLIND.set(true);
+    let thrown =
+        crate::exception::catch_thrown(|| crate::util_parse_args::js_util_parse_args(config[0]));
+    assert!(thrown.is_err());
+    assert_eq!(
+        KEPT.get(),
+        Kept {
+            collected: true,
+            default: true,
+            array: true,
+            element: true,
+            argument: true,
+        }
+    );
 }
 
 #[test]
-fn parse_args_values_survive_a_minor_inside_the_descriptor_walk() {
-    let outcome = unsafe { run(false) };
-    assert!(
-        outcome.copied > 0,
-        "the descriptor getter moved nothing -- the checks would be vacuous"
-    );
-    assert!(
-        !outcome.default_stale,
-        "values.a is a pre-collection address"
-    );
-}
-
-/// Sabotage twin: the same run with the default held raw across the getter.
-#[test]
-fn parse_args_sabotage_unrooted_default_is_caught() {
-    let outcome = unsafe { run(true) };
-    assert!(outcome.copied > 0, "the descriptor getter moved nothing");
-    assert!(
-        outcome.default_stale,
-        "an unrooted default was not caught: the test cannot see a missed root"
+fn parse_args_defaults_die_in_the_getter_without_their_handles() {
+    assert_eq!(
+        unsafe { run(true) },
+        Kept {
+            collected: true,
+            default: false,
+            array: false,
+            element: false,
+            argument: true,
+        },
+        "the fixture or the runtime keeps a default alive some other way"
     );
 }
 
@@ -250,18 +319,12 @@ unsafe fn result_shape(tokens: bool) {
     let args = scope.root_raw_mut_ptr(crate::array::js_array_alloc(0));
     let config = new_object(&scope);
     set(
-        &scope,
         &config,
         "args",
         f64::from_bits(ptr_bits(args.get_raw_const_ptr::<u8>() as usize)),
     );
     if tokens {
-        set(
-            &scope,
-            &config,
-            "tokens",
-            f64::from_bits(crate::value::TAG_TRUE),
-        );
+        set(&config, "tokens", f64::from_bits(crate::value::TAG_TRUE));
     }
     let result = scope.root_nanbox_f64(crate::util_parse_args::js_util_parse_args(
         config.get_nanbox_f64(),

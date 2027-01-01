@@ -26,7 +26,7 @@ pub(crate) fn proxy_set_prototype_of(proxy_boxed: f64, proto: f64) -> f64 {
             false,
         ));
     if revoked {
-        return revoked_return();
+        return revoked_return("setPrototypeOf");
     }
     // Root target/proto/handler before `handler_trap`, which allocates a key
     // string (and may fire a handler getter) — either can trigger a GC that

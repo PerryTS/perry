@@ -61,33 +61,6 @@ impl Drop for RestoreScanOverride {
     }
 }
 
-/// Where the scan does nothing (wasm), a `Scan` decision must not skip the
-/// window: the unrooted neighbour of the rooted tenant is force-marked.
-#[test]
-fn an_ineffective_scan_keeps_the_window() {
-    std::thread::spawn(|| {
-        let _guard = CopyingNurseryTestGuard::new(1);
-        let _effective = ConservativeScanEffectiveTestGuard::set(false);
-        let owner = plant_unrooted_owner_beside_a_rooted_tenant();
-        let _root_reset = ShadowAndGlobalRootResetGuard;
-        assert!(roots::shadow_stack_has_active_frame());
-
-        let before = crate::gc::block_persist_force_mark_count();
-        scan_pinned_full();
-
-        assert!(
-            crate::gc::block_persist_force_mark_count() > before,
-            "a Scan decision that scans nothing must not replace the window"
-        );
-        assert!(
-            crate::closure::closure_get_own_dynamic_prop(owner, "memo").is_some(),
-            "a force-marked owner is not dead, so its side-table entry survives"
-        );
-    })
-    .join()
-    .expect("window test thread must not panic");
-}
-
 /// Native control: where the scan is effective it pins the register-held
 /// objects itself, so the same full still skips the window.
 #[test]

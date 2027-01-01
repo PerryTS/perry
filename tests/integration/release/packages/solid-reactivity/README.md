@@ -56,36 +56,14 @@ points use its web renderer; they are not a native hyperscript API. See
 [Solid's universal-renderer contract](https://github.com/solidjs/solid/blob/main/packages/solid/universal/README.md)
 for the host operations and the separate universal JSX transform.
 
-## Moving-GC verification finding
-
-On main `d36a1af0c`, the normal fixture matches the Node oracle. A forced
-copying run with seed 4644 and protected from-space also matches (22 copying
-minors, 14,022 moved objects on macOS arm64). Enabling the evacuation verifier
-exposes a failure during store creation:
+## GC stress
 
 ```sh
-PERRY_GC_SCHEDULE_SEED=4644 PERRY_GC_SCHEDULE_RATE=1 \
-PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_VERIFY_EVACUATION=1 \
+env $(cat scripts/gc/stress.env) \
   tests/integration/release/packages/solid-reactivity/out
 ```
 
-The verifier reports `stale forwarded pointer in remembered dirty ranges` at
-the fifth scheduled collection. A store-only reduction also reproduces a
-stale pointer in `heap fields`. The signal-only probe passes verification.
-This finding needs resolution before declaring the native bridge's GC audit
-complete; normal output parity alone does not resolve it.
-
-Further isolation identified the reported field as the effect computation's
-`sources` array after growing from capacity 8 to 16. Both the old forwarding
-stub and its target are tenured. Array growth deliberately retains such
-aliases for `clean_arr_ptr` to follow, whereas the verifier currently rejects
-any forwarded reference. The follow-up needs to distinguish those retained
-growth aliases from evacuation originals that are about to be reclaimed.
-
-The correction is proposed in [#9822](https://github.com/PerryTS/perry/pull/9822).
-With that change, this fixture matches all 20 oracle lines with both protected
-from-space and evacuation verification enabled: seed 4644/rate 1 completes
-22 copying minors and moves 14,022 objects. Seeds 1/rate 0.25 and 42/rate 0.1
-also pass, completing six and one copying minors respectively. The runtime
-regressions also check that direct and indirect nursery forwarding references
-are still rejected.
+The output must match the Node oracle, and the `[poison]` line on stderr must
+count collections. A verifier finding of the old, moving collector on this
+fixture was a false report about array growth, corrected in
+[#9822](https://github.com/PerryTS/perry/pull/9822).

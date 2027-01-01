@@ -93,15 +93,6 @@ const ADDON_NAMED_PROPS_MAIN: &str =
 #[cfg(unix)]
 const ADDON_NAMED_PROPS_EXPECTED: &str =
     include_str!("fixtures/node_api_host/addon_named_props_expected.txt");
-#[cfg(unix)]
-const ADDON_TYPEDARRAY_INFO_C: &str =
-    include_str!("fixtures/node_api_host/addon_typedarray_info.c");
-#[cfg(unix)]
-const ADDON_TYPEDARRAY_INFO_MAIN: &str =
-    include_str!("fixtures/node_api_host/addon_typedarray_info_main.js");
-#[cfg(unix)]
-const ADDON_TYPEDARRAY_INFO_EXPECTED: &str =
-    include_str!("fixtures/node_api_host/addon_typedarray_info_expected.txt");
 #[cfg(target_os = "linux")]
 const ADDON_LAZY_SYMBOL_C: &str = include_str!("fixtures/node_api_host/addon_lazy_symbol.c");
 #[cfg(target_os = "linux")]
@@ -110,10 +101,6 @@ const ADDON_LAZY_SYMBOL_MAIN: &str =
 #[cfg(target_os = "linux")]
 const ADDON_LAZY_SYMBOL_EXPECTED: &str =
     include_str!("fixtures/node_api_host/addon_lazy_symbol_expected.txt");
-#[cfg(windows)]
-const ADDON_DEF: &str = include_str!("fixtures/node_api_host/addon.def");
-#[cfg(windows)]
-const ADDON_LOOKUP_C: &str = include_str!("fixtures/node_api_host/addon_lookup.c");
 const HOST_SYMBOLS: &str =
     include_str!("../../perry-runtime-manifest/src/node_api_host_symbols.txt");
 
@@ -195,7 +182,20 @@ fn compile_addon_from(root: &Path, package: &Path, code: &str, link: &[&str]) {
     {
         let definition = root.join("addon.def");
         let import_library = root.join("app.lib");
-        std::fs::write(&definition, ADDON_DEF).expect("write addon export definition");
+        let words: BTreeSet<_> = code
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .collect();
+        let named: Vec<_> = HOST_SYMBOLS
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| line.split_whitespace().next())
+            .filter(|name| words.contains(name))
+            .collect();
+        std::fs::write(
+            &definition,
+            format!("LIBRARY app.exe\nEXPORTS\n{}\n", named.join("\n")),
+        )
+        .expect("write addon export definition");
         let machine = match std::env::consts::ARCH {
             "x86_64" => "i386:x86-64",
             "aarch64" => "arm64",
@@ -683,78 +683,6 @@ module.exports = addon
     assert!(
         denied_diagnostic.contains("perry.nativeAddons"),
         "denied compile omitted policy guidance: {denied_diagnostic}"
-    );
-}
-
-/// An addon as node-gyp links it: it delay-loads the host. The host has what
-/// the addon imports and what its text names; a name built at run time ends
-/// the program with a message.
-#[cfg(windows)]
-#[test]
-fn an_addon_that_looks_functions_up_gets_those_its_file_names() {
-    if !require_tool("clang") || !require_tool("llvm-dlltool") {
-        return;
-    }
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path();
-    let package = root.join("node_modules/fixture-addon");
-    std::fs::create_dir_all(&package).expect("create fixture package");
-    for (path, text) in [
-        (
-            root.join("package.json"),
-            r#"{"name":"lookup","private":true,"perry":{"nativeAddons":["fixture-addon"]}}"#,
-        ),
-        (
-            package.join("package.json"),
-            r#"{"name":"fixture-addon","version":"1.0.0","main":"index.js"}"#,
-        ),
-        (
-            package.join("index.js"),
-            "module.exports = require('./addon.node')\n",
-        ),
-        (
-            root.join("main.ts"),
-            "const addon = require('fixture-addon')\nconsole.log(addon.lookup(0))\nconsole.log(addon.lookup(1))\n",
-        ),
-    ] {
-        std::fs::write(path, text).expect("write fixture");
-    }
-    compile_addon_from(
-        root,
-        &package,
-        ADDON_LOOKUP_C,
-        &["-Wl,/delayload:app.exe", "-ldelayimp"],
-    );
-
-    let bytes = std::fs::read(package.join("addon.node")).expect("read addon");
-    let addon = object::File::parse(&*bytes).expect("parse addon");
-    let named = addon_imports::node_api_imports(&addon).expect("read addon names");
-    assert!(named.contains("napi_create_function"), "{named:?}");
-    assert!(named.contains("napi_create_double"), "{named:?}");
-    assert!(!named.contains("napi_create_symbol"), "{named:?}");
-    let reach = addon_imports::addon_reach(&addon).expect("read addon reach");
-    assert!(reach.is_empty(), "{reach:?}");
-
-    let executable = root.join("app.exe");
-    let compile = compile_app(root, &root.join("main.ts"), &executable);
-    assert!(
-        compile.status.success(),
-        "compile failed\n{}\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-    let host_bytes = std::fs::read(&executable).expect("read host");
-    let served = served_exports(&object::File::parse(&*host_bytes).expect("parse host"));
-    assert!(served.is_superset(&named), "{served:?}");
-    assert!(!served.contains("napi_create_symbol"), "{served:?}");
-
-    let output = Command::new(&executable).output().expect("run host");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "4.5\n", "{stderr}");
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
-    assert!(
-        stderr.contains("addon.node called a Node-API function that this program does not contain"),
-        "{stderr}"
     );
 }
 
@@ -1534,95 +1462,6 @@ fn named_property_operations_match_node() {
     }
 }
 
-/// napi_get_typedarray_info and napi_create_typedarray answer as Node does:
-/// Node's `napi_typedarray_type` numbering, length, byte offset and data for
-/// plain, offset, Buffer, detached and out-of-bounds views, a NULL data
-/// pointer once detached, and the same ArrayBuffer as `view.buffer`.
-#[cfg(unix)]
-#[test]
-fn typedarray_info_matches_node() {
-    if !require_tool("clang") {
-        return;
-    }
-
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path();
-    let package = root.join("node_modules/fixture-typedarray-info");
-    std::fs::create_dir_all(&package).expect("create fixture package");
-    std::fs::write(
-        root.join("package.json"),
-        r#"{
-  "name": "perry-node-api-typedarray-info-e2e",
-  "private": true,
-  "perry": {
-    "compilePackages": ["fixture-typedarray-info"],
-    "allow": { "compilePackages": ["fixture-typedarray-info"] },
-    "nativeAddons": ["fixture-typedarray-info"]
-  }
-}"#,
-    )
-    .expect("write project manifest");
-    std::fs::write(
-        package.join("package.json"),
-        r#"{"name":"fixture-typedarray-info","version":"1.0.0","main":"index.js"}"#,
-    )
-    .expect("write addon manifest");
-    std::fs::write(
-        package.join("index.js"),
-        "module.exports = require(\"./addon.node\")\n",
-    )
-    .expect("write addon wrapper");
-    let source = root.join("addon_typedarray_info.c");
-    std::fs::write(&source, ADDON_TYPEDARRAY_INFO_C).expect("write typedarray info fixture");
-    let mut clang = Command::new("clang");
-    clang.current_dir(root).arg("-shared");
-    #[cfg(not(target_os = "macos"))]
-    clang.arg("-fPIC");
-    #[cfg(target_os = "macos")]
-    clang.args(["-undefined", "dynamic_lookup"]);
-    clang.arg("-o").arg(package.join("addon.node")).arg(&source);
-    run(clang, "typedarray info fixture build");
-    let entry = root.join("main.js");
-    std::fs::write(&entry, ADDON_TYPEDARRAY_INFO_MAIN).expect("write typedarray info entry");
-
-    let executable = root.join("app");
-    let compile = compile_app(root, &entry, &executable);
-    assert!(
-        compile.status.success(),
-        "typedarray info compile failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-    let perry = Command::new(&executable)
-        .current_dir(root)
-        .output()
-        .expect("run typedarray info executable");
-    assert_eq!(
-        String::from_utf8_lossy(&perry.stdout),
-        ADDON_TYPEDARRAY_INFO_EXPECTED,
-        "Perry must answer typed-array info as Node does\nstderr:\n{}",
-        String::from_utf8_lossy(&perry.stderr)
-    );
-    assert!(perry.status.success(), "status: {:?}", perry.status);
-    if command_available("node") {
-        let node = run(
-            {
-                let mut command = Command::new("node");
-                command.current_dir(root).arg(&entry);
-                command
-            },
-            "typedarray info Node differential",
-        );
-        assert_eq!(
-            String::from_utf8_lossy(&node.stdout),
-            ADDON_TYPEDARRAY_INFO_EXPECTED,
-            "the checked-in transcript must still be Node's"
-        );
-    } else {
-        eprintln!("SKIP: node is unavailable for the differential");
-    }
-}
-
 /// An addon that references a symbol nothing defines, on a path it never
 /// calls, loads with the default binding and runs (Node's `process.dlopen`
 /// defaults to `RTLD_LAZY`; prebuilt addons built against another ICU major
@@ -2202,9 +2041,14 @@ watcher.writeSnapshot(root, snapshot, {{ backend: "brute-force" }}).then(() => {
     );
 }
 
+#[path = "fixtures/node_api_host/addon_edges.rs"]
+mod addon_edges;
 #[path = "fixtures/node_api_host/addon_handed_values.rs"]
 mod addon_handed_values;
 
+#[cfg(windows)]
+#[path = "fixtures/node_api_host/addon_lookup.rs"]
+mod addon_lookup;
 #[path = "fixtures/node_api_host/closed_addon.rs"]
 mod closed_addon;
 #[path = "fixtures/node_api_host/computed_require.rs"]
@@ -2214,3 +2058,6 @@ mod exported_loader;
 
 #[path = "fixtures/node_api_host/payload.rs"]
 mod payload;
+#[cfg(unix)]
+#[path = "fixtures/node_api_host/typedarray_info.rs"]
+mod typedarray_info;

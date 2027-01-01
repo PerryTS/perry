@@ -19,8 +19,8 @@ pub(super) fn plain_source(value: f64) -> Option<*const MapHeader> {
 
 /// Copies all entries of `source` into `map`, which has none yet.
 pub(super) fn copy_entries(
-    map: crate::gc::RuntimeHandle<'_>,
-    source: crate::gc::RuntimeHandle<'_>,
+    map: &crate::gc::RuntimeHandle<'_>,
+    source: &crate::gc::RuntimeHandle<'_>,
 ) {
     unsafe {
         let (used, size) =

@@ -2,7 +2,7 @@
 // string's inline payload and then allocate the destination before copying it.
 // Keep the two paths under allocation pressure together so moving alloc-point
 // collections can exercise the source-rooting contract as that GC path evolves.
-// parity-env: PERRY_GC_SCHEDULE_SEED=1 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 
 const astral = "🦆";
 

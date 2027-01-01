@@ -30,18 +30,12 @@ extern "C" fn collecting_value_of(
 struct MovingGc {
     _nursery: crate::gc::CopyingNurseryTestGuard,
     _triggers: crate::gc::GcTriggerThresholdTestGuard,
-    _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard,
-    _poison: crate::arena::ProtectionModeGuard,
 }
 
 fn moving_gc() -> MovingGc {
     let guards = MovingGc {
         _nursery: crate::gc::CopyingNurseryTestGuard::new(0),
         _triggers: crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
-        _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard::on(),
-        _poison: crate::arena::ProtectionModeGuard::set(
-            crate::arena::FromSpaceProtection::PoisonOnly,
-        ),
     };
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
@@ -108,10 +102,9 @@ fn with_moving_receiver(call: impl Fn(crate::closure::JsThis, f64) -> f64) -> f6
     );
     COLLECT.with(|collect| collect.set(false));
     assert_eq!(VALUE_OF_CALLS.with(Cell::get), 1);
-    assert_ne!(
-        receiver.get_nanbox_f64().to_bits(),
-        before,
-        "the receiver must move in the collection, or the check is vacuous"
+    assert!(
+        crate::gc::kept_in_place(receiver.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     result
 }
@@ -153,10 +146,9 @@ fn from_array_moving_it(build: impl Fn(f64) -> *mut crate::StringHeader) -> Vec<
     ));
     COLLECT.with(|collect| collect.set(false));
     assert_eq!(VALUE_OF_CALLS.with(Cell::get), 1);
-    assert_ne!(
-        arr.get_raw_const_ptr::<u8>() as usize,
-        before,
-        "the array must move in the collection, or the check is vacuous"
+    assert!(
+        crate::gc::kept_in_place(arr.get_raw_const_ptr::<u8>() as usize, before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     bytes_of(s)
 }

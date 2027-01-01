@@ -138,6 +138,8 @@ handle-floor | crates/perry-runtime/src/object/util_types.rs | 1
 handle-floor | crates/perry-runtime/src/object/with_env.rs | 1
 handle-floor | crates/perry-runtime/src/os/signal.rs | 1
 handle-floor | crates/perry-runtime/src/perf_hooks.rs | 2
+# A raw stack word of the conservative scan: only looked up in the region list (`cell_of`), dereferenced if a cell holds it.
+handle-floor | crates/perry-runtime/src/pheap/scan.rs | 1
 handle-floor | crates/perry-runtime/src/process.rs | 2
 handle-floor | crates/perry-runtime/src/process/env_misc.rs | 1
 handle-floor | crates/perry-runtime/src/process/node_module.rs | 2
@@ -214,7 +216,7 @@ lone-valid-obj-ptr | crates/perry-runtime/src/object/object_ops/descriptor_helpe
 lone-valid-obj-ptr | crates/perry-runtime/src/object/object_ops/from_entries.rs | 1
 lone-valid-obj-ptr | crates/perry-runtime/src/object/object_ops/has_own.rs | 1
 lone-valid-obj-ptr | crates/perry-runtime/src/object/object_ops/keys_array.rs | 1
-lone-valid-obj-ptr | crates/perry-runtime/src/object/util_types.rs | 3
+lone-valid-obj-ptr | crates/perry-runtime/src/object/util_types.rs | 2
 lone-valid-obj-ptr | crates/perry-runtime/src/process/env_misc.rs | 1
 lone-valid-obj-ptr | crates/perry-runtime/src/symbol/get.rs | 1
 lone-valid-obj-ptr | crates/perry-runtime/src/typed_feedback.rs | 6

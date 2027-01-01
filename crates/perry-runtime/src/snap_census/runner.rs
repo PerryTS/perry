@@ -4,8 +4,9 @@
 //!
 //! **Run.** On the first module evaluation the runner turns on: it suppresses
 //! collection (nothing moves until the boundary, so an address names one
-//! object), closes the inline bump bound (every birth goes through
-//! `ArenaBlock::alloc`, which logs it), logs the objects that already exist as
+//! object), closes the open runs of the page heap and hands out one cell a run
+//! from then on (every birth goes through a runtime entry, which logs it:
+//! `snap_census::birth`), logs the objects that already exist as
 //! runtime births, and opens a perf counter of user instructions. Frames are
 //! module evaluations (`run_path_initializer`) and promise jobs (a job runs as
 //! the init that enqueued it); every access is the top frame's. The run ends
@@ -607,6 +608,23 @@ impl Cells {
             }
             i = i - (i % 64) - 1;
         }
+    }
+
+    /// The living birth whose extent holds `word`. None between the cells (the
+    /// headers of a region, a page or a large run, and free cells).
+    fn holder(&self, word: usize) -> Option<usize> {
+        self.object_start(word).filter(|&h| {
+            self.sizes
+                .get(h as u64)
+                .is_some_and(|s| word < h + s as usize)
+        })
+    }
+
+    /// The init that bore the living birth that holds `word` (0: the runtime,
+    /// also for the objects found at the census start).
+    fn birth_init(&self, word: usize) -> Option<u32> {
+        let h = self.holder(word)?;
+        Some(self.born_by.get(h as u64).map_or(0, |(init, _)| init))
     }
 
     /// Clear the start bits of `[lo, hi)` (the part inside the reservation);
@@ -1261,7 +1279,7 @@ unsafe fn start_census(out: String) {
         crate::gc::gc_suppress();
     }
     // The objects that exist now are the runtime's (init 0).
-    crate::arena::arena_walk_objects_with_block_index(|header, _| {
+    crate::arena::arena_walk_objects(|header| {
         let size = (*(header as *const crate::gc::GcHeader)).size as usize;
         st.cells.set_start(header as usize);
         st.cells.sizes.insert(header as u64, size as u32);
@@ -1330,7 +1348,8 @@ unsafe fn start_census(out: String) {
         "initial_environment",
         input_record::Value::input_value(&raw_env),
     );
-    crate::arena::refresh_inline_allocation_limit();
+    // A run opened before now would hand cells to compiled code unlogged.
+    crate::pheap::retire_all();
 }
 
 /// Record the realm section's image cells (header + size, back to back,
@@ -1701,11 +1720,7 @@ fn init_enter_with(addr: usize, forced: Option<Reach>) {
     st.seq += 1;
     let id = st.inits.len() as u32;
     assert!((id as usize) < MAX_INITS, "snap census: too many inits");
-    super::inventory::at_init(id, &st.out, !st.noprotect, &|a| {
-        let b = st.births.as_slice();
-        let i = b.partition_point(|x| x.addr <= a);
-        (i > 0 && a < b[i - 1].addr + b[i - 1].size as usize).then(|| b[i - 1].init)
-    });
+    super::inventory::at_init(id, &st.out, !st.noprotect, &|a| st.cells.birth_init(a));
     let mut init = blank_init(addr, parent_id, reach);
     init.enter_seq = st.seq;
     init.open = true;
@@ -2112,11 +2127,16 @@ pub(super) fn host(class: Effect, what: &'static str) {
 }
 
 pub(super) fn birth(addr: usize, size: usize) {
+    // A worker or helper thread has a page heap of its own; its cells belong
+    // to no init, and its births must not touch the main thread's log.
+    if !on_main_thread() {
+        return;
+    }
     let _input_logging = input_record::Scope::enter();
     let st = state();
     st.inputs.allocated_bytes += size as u64;
     let top = st.frames.last().map_or(0, |f| f.init);
-    // Memory handed out again (a free-list slot, a rewound bump) holds new
+    // Memory handed out again (a freed cell, a freed page) holds new
     // locations: an earlier birth there and what members of D did to its
     // words are gone.
     if st.cells.birth(addr, size, top, st.inputs.seq) {
@@ -3286,7 +3306,6 @@ pub(super) fn boundary(at: &'static str) {
             libc::mprotect(b as *mut _, e - b, libc::PROT_READ | libc::PROT_WRITE);
         });
     }
-    crate::arena::refresh_inline_allocation_limit();
     write_report(st);
     input_record::write(st).expect("write ordered input record");
     // The check run proves the image at the boundary; what runs after it
@@ -3299,13 +3318,15 @@ pub(super) fn boundary(at: &'static str) {
         return;
     }
     crate::gc::gc_unsuppress();
-    // Births sorted by address for the census attribution.
-    st.births.as_mut_slice().sort_unstable_by_key(|b| b.addr);
+    // Births sorted by address for the census attribution; of the births at
+    // one address (a cell handed out again) the last logged stays last.
+    st.births.as_mut_slice().sort_by_key(|b| b.addr);
 }
 
 /// R5: the imaged cells (births of inits outside D, the runtime's included)
 /// are write-protected for the rest of the run; collection stays off so they
-/// keep their addresses; new births go to fresh blocks.
+/// keep their addresses; the open runs are closed, so new births take the free
+/// pages first.
 unsafe fn arm_rset(st: &mut State) {
     let mut cand: Vec<(usize, usize)> = st
         .births
@@ -3318,7 +3339,7 @@ unsafe fn arm_rset(st: &mut State) {
     st.cand_writes = vec![0; cand.len()];
     st.cand_ptr_writes = vec![0; cand.len()];
     st.cand = cand;
-    crate::arena::arena_start_fresh_general_block();
+    crate::pheap::retire_all();
     let mut last = 0usize;
     for i in 0..st.cand.len() {
         let (a, e) = st.cand[i];
@@ -5833,6 +5854,10 @@ fn k2b_enter_rows(st: &mut State) {
         k4_queue_rows(st);
     }
 }
+
+#[cfg(test)]
+#[path = "birth_tests.rs"]
+pub(super) mod birth_tests;
 
 #[cfg(test)]
 mod cells_tests {

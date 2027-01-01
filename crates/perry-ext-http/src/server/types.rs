@@ -3,7 +3,6 @@
 
 use perry_ffi::{ArrayHeader, BufferHeader, JsString, JsValue, StringHeader, read_utf8};
 
-pub const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
 pub const PTR_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 pub const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
 pub const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;

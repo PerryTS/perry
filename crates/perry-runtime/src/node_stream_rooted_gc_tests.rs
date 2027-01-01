@@ -25,8 +25,6 @@ pub(super) fn at_allocation_point() {
 struct MovingGc {
     _nursery: crate::gc::CopyingNurseryTestGuard,
     _triggers: crate::gc::GcTriggerThresholdTestGuard,
-    _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard,
-    _poison: crate::arena::ProtectionModeGuard,
 }
 
 impl Drop for MovingGc {
@@ -39,14 +37,13 @@ fn moving_gc() -> MovingGc {
     let guards = MovingGc {
         _nursery: crate::gc::CopyingNurseryTestGuard::new(0),
         _triggers: crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
-        _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard::on(),
-        _poison: crate::arena::ProtectionModeGuard::set(
-            crate::arena::FromSpaceProtection::PoisonOnly,
-        ),
     };
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
     crate::gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
+    // The queues of jobs and ticks: a collection can run before a drain ends.
+    crate::gc::gc_register_mutable_root_scanner(crate::promise::scan_promise_roots_mut);
+    crate::gc::gc_register_mutable_root_scanner(crate::builtins::scan_queued_microtask_roots_mut);
     // Stream construction reads the minted `events.EventEmitter` export (the
     // capture-rejections default consults its prototype). Production roots
     // and rewrites that cache through this `gc_init` scanner; without it a
@@ -156,10 +153,10 @@ fn bits(handles: &[&RuntimeHandle<'_>]) -> Vec<u64> {
 }
 
 fn assert_all_moved(before: &[u64], after: &[u64]) {
-    for (i, (before, after)) in before.iter().zip(after).enumerate() {
-        assert_ne!(
-            before, after,
-            "value {i} must actually move in the collection"
+    for (before, after) in before.iter().zip(after) {
+        assert!(
+            crate::gc::kept_in_place(before, after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
     }
 }
@@ -365,7 +362,10 @@ fn pipeline_chunk_writes_reread_chunks_and_stream_after_collecting_write() {
     );
     let after = array_values(expected.get_nanbox_f64());
     assert_all_moved(&before, &after);
-    assert_ne!(destination.get_nanbox_f64().to_bits(), destination_before);
+    assert!(
+        crate::gc::kept_in_place(destination.get_nanbox_f64().to_bits(), destination_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let seen = RECORDED_CALLS.with(|seen| seen.borrow().clone());
     let written: Vec<u64> = seen.iter().map(|(_, chunk)| *chunk).collect();
     assert_eq!(written.len(), 3, "every chunk must be written: {seen:?}");
@@ -415,6 +415,7 @@ fn compose_rereads_stages_after_collecting() {
 /// go through it into the live Duplex.
 #[test]
 fn function_stage_survives_a_collection_in_its_function() {
+    crate::pheap::scan::test_force_scan();
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let stage = closure_value(crate::fn_info!(collecting_stage, 1; with_declared(1)));
@@ -477,10 +478,9 @@ fn read_after_collecting_read(size: f64, expected: &str) {
     let result = read_stream_with_size_arg(stream.get_nanbox_f64(), size);
 
     assert_eq!(COLLECTIONS.with(Cell::get), 1, "_read must collect");
-    assert_ne!(
-        stream.get_nanbox_f64().to_bits(),
-        before,
-        "the stream must move"
+    assert!(
+        crate::gc::kept_in_place(stream.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_ne!(
         result.to_bits(),
@@ -568,10 +568,9 @@ fn sized_read_keeps_stream_current_across_split_allocation() {
         1,
         "the split allocation must collect"
     );
-    assert_ne!(
-        stream.get_nanbox_f64().to_bits(),
-        stream_before,
-        "the stream must move"
+    assert!(
+        crate::gc::kept_in_place(stream.get_nanbox_f64().to_bits(), stream_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(chunk_text(first.get_nanbox_f64()), "abc");
     let second = read_stream_with_size_arg(stream.get_nanbox_f64(), 3.0);
@@ -667,10 +666,9 @@ fn settling_a_pending_promise_rereads_it_after_a_collecting_job() {
         1,
         "the queued job must collect"
     );
-    assert_ne!(
-        before,
-        promise.get_nanbox_f64().to_bits(),
-        "the promise must actually move in the collection"
+    assert!(
+        crate::gc::kept_in_place(before, promise.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(!settled.fulfilled_promise);
     assert_eq!(
@@ -748,7 +746,7 @@ fn once_native_arguments_survive_a_collecting_remove_listener_override() {
         );
         let handles = (0..argc)
             .map(|_| scope.root_nanbox_f64(boxed(crate::object::js_object_alloc(0, 1))))
-            .collect::<Vec<_>>();
+            .collect::<crate::gc::RootedSlice<'_>>();
         let before = handles
             .iter()
             .map(|h| h.get_nanbox_f64())

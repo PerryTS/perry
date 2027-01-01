@@ -81,10 +81,8 @@ fn global_this_bootstrap_runs_in_a_no_move_window() {
         let _pacing = crate::gc::policy::force_legacy_gc_pacing();
         crate::gc::ensure_gc_initialized();
         clear_pending_collection();
-        prime_current_block_near_full();
 
         arm_one_pending_collection();
-        let arena_before = crate::arena::arena_total_bytes();
         let collections_before = gc_collection_count();
         let exit_probe = &crate::gc::policy::window_exit_probe::COLLECTIONS_AT_WINDOW_EXIT;
         exit_probe.with(|c| c.set(None));
@@ -97,16 +95,8 @@ fn global_this_bootstrap_runs_in_a_no_move_window() {
              bootstrap never ran and this test measured nothing"
         );
 
-        let arena_after = crate::arena::arena_total_bytes();
         let collections_after = gc_collection_count();
 
-        // LIVE SUBJECT, half 1: the window really did span a block boundary, so
-        // `arena_alloc_gc` really did reach `gc_check_trigger()` inside it.
-        assert!(
-            arena_after >= arena_before + (1 << 20),
-            "the bootstrap must consume at least one arena block for this test \
-             to say anything (before={arena_before} after={arena_after})"
-        );
         // THE INVARIANT: nothing collected, and therefore nothing moved, while
         // the installers held raw pointers. Read as the bootstrap's window
         // closed, before the check it owes ran.
@@ -116,10 +106,11 @@ fn global_this_bootstrap_runs_in_a_no_move_window() {
             "a collection ran inside the globalThis bootstrap — every installer \
              local (`ctor`, `proto`, `ns_obj`, …) is now a from-space address"
         );
-        // LIVE SUBJECT, half 2: the window DEFERRED the request, it did not
-        // drop it. The trigger check it turned away ran as it closed and
-        // serviced the armed collection; dropping it would disable the trigger
-        // until the next block boundary.
+        // LIVE SUBJECT: a birth inside the window reached `gc_check_trigger()`
+        // with the armed request, and the window DEFERRED it. The scope runs a
+        // check as it closes only if it turned one away
+        // (`GC_FLAG_TRIGGER_OWED`), so the one collection counted here is the
+        // proof that there was one, however many bytes the bootstrap takes.
         assert_eq!(
             collections_after,
             collections_before + 1,

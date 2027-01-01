@@ -1,7 +1,7 @@
+// parity-gc: stress
 // DESIGN-p4l1 §5.4 fixture 13: a loop that allocates and reads a field-held
 // array 10^5 times, so collections run between the field load and the
-// element load of other iterations. Run under PERRY_GC_MOVING_LOOP_POLLS=1
-// and a seeded PERRY_GC_STRESS as well.
+// element load of other iterations.
 
 class Grid {
   cells: number[] = new Array(64).fill(0);

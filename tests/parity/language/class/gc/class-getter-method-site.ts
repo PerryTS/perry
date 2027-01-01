@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=41
+// parity-gc: stress
 // A class getter read at a method-call site (`l.push(...)` on a receiver whose
 // type is not known) runs inside the runtime's class prototype chain walk.
 // The getter allocates enough to collect, so a moving collection relocates the

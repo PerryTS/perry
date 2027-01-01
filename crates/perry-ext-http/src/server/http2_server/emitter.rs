@@ -190,9 +190,11 @@ pub(crate) fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option<f64> {
             let listeners: Vec<i64> = listeners.iter().map(|l| original(*l)).collect();
             array_of(&listeners, |listener| handle_to_pointer_f64(*listener))
         }
-        "rawListeners" => array_of(&listeners_of(handle, &event), |listener| {
-            handle_to_pointer_f64(*listener)
-        }),
+        "rawListeners" => {
+            let scope = TransientRootScope::enter();
+            let listeners = scope.root_addrs(&listeners_of(handle, &event));
+            array_of(&listeners, |listener| request::raw_listener(listener.get()))
+        }
         "eventNames" => array_of(&names(handle), |name| string_value(name)),
         "emit" => bool_value(emit_now(handle, &event, args.get(1..).unwrap_or(&[]))),
         // Perry warns of no leak, so there is no limit to keep.
@@ -215,8 +217,7 @@ fn array_of<T>(items: &[T], value: impl Fn(&T) -> f64) -> f64 {
     headers::array(&items)
 }
 
-/// The callbacks to run for `event`, without the `once` ones from now on. For an
-/// event with more arguments than a `once` wrapper passes on.
+/// The callbacks to run for `event`, without the `once` ones from now on.
 pub(super) fn take(handle: i64, event: &str) -> Vec<i64> {
     let scope = TransientRootScope::enter();
     let listeners = scope.root_addrs(&listeners_of(handle, event));
@@ -248,18 +249,7 @@ fn emit_now(handle: i64, event: &str, args: &[f64]) -> bool {
         // SAFETY: The listener and its arguments are rooted, and nothing
         // collects between their last read and the call.
         unsafe {
-            // A `once` wrapper would pass on only what its event carries.
-            let target = match request::once_target(listener.get()) {
-                Some(_) => {
-                    let target = scope.root_addr(original(listener.get()));
-                    if !remove(handle, event, listener.get()) {
-                        continue;
-                    }
-                    target.get()
-                }
-                None => listener.get(),
-            };
-            let listener = JsClosure::from_raw(target as *const RawClosureHeader);
+            let listener = JsClosure::from_raw(listener.get() as *const RawClosureHeader);
             let args: Vec<f64> = args.iter().map(|arg| arg.get()).collect();
             if !listener.is_null() {
                 listener.call_slice(JsThis::from_f64(handle_to_pointer_f64(handle)), &args);

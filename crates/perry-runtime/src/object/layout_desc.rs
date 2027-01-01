@@ -905,7 +905,7 @@ unsafe fn finish_layout_object(
     // creates carrier duty, not a structural mutation: it must not enter
     // the mutation publisher (which can inspect lazily materialized keys).
     if !crate::arena::pointer_in_nursery(obj as usize) {
-        super::shapes::note_old_generation_carrier(super::shapes::shape_record_for_word(id));
+        super::shapes::note_carrier_born_old(LayoutWord(id.0));
     }
     super::shapes::store_kind::check_store_facts(obj);
     if d.class_id != 0 {
@@ -1048,7 +1048,7 @@ pub(crate) unsafe fn alloc_derived_layout_object(
     debug_assert_word_admits(obj, 0, shape);
     mark_layout_object_facts(obj, d);
     if !crate::arena::pointer_in_nursery(obj as usize) {
-        super::shapes::note_old_generation_carrier(super::shapes::shape_record_for_word(shape));
+        super::shapes::note_carrier_born_old(shape);
     }
     // The prototype edge lives outside the heap, as for every created birth.
     crate::gc::runtime_shade_external_edge(proto_bits);
@@ -2486,6 +2486,9 @@ mod windows_atom_bounds_tests {
     }
 }
 
+#[cfg(any(test, all(feature = "wasm-image-selftest", target_family = "wasm")))]
+#[path = "layout_desc/atom_record_rule.rs"]
+mod atom_record_rule;
 #[cfg(test)]
 #[path = "layout_section_tests.rs"]
 mod layout_section_tests;

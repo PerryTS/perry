@@ -120,12 +120,9 @@ pub(crate) unsafe fn property_bag_ensure(owner: usize) -> *mut crate::object::Ob
 }
 
 /// Keep a proxy id visible to any full collection that starts while a native
-/// proxy operation is running. The returned scope owns the slot; the handle
-/// itself need not be retained because slots live until the scope is dropped.
-fn pin_proxy_for_native_call(proxy_boxed: f64) -> crate::gc::RuntimeHandleScope {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let _ = scope.root_nanbox_f64(proxy_boxed);
-    scope
+/// proxy operation is running, until the returned pin is dropped.
+fn pin_proxy_for_native_call(proxy_boxed: f64) -> crate::gc::PinnedValue {
+    crate::gc::PinnedValue::new(proxy_boxed)
 }
 
 fn proxy_arg_is_object(value: f64) -> bool {
@@ -288,7 +285,7 @@ pub(crate) fn is_array_proxy_step(value: f64) -> Option<f64> {
         .map(|e| (e.target, e.revoked))
         .unwrap_or((f64::from_bits(TAG_UNDEFINED), false));
     if revoked {
-        revoked_return_with_message("Cannot perform 'IsArray' on a proxy that has been revoked");
+        revoked_return("IsArray");
     }
     Some(target)
 }
@@ -365,12 +362,10 @@ fn handler_trap(handler: f64, trap_name: &str) -> f64 {
     f64::from_bits(result.bits())
 }
 
-/// Raise a "proxy revoked" TypeError via `js_throw`. Does not return.
-fn revoked_return() -> f64 {
-    revoked_return_with_message("Cannot perform operation on a proxy that has been revoked")
-}
-
-fn revoked_return_with_message(msg: &str) -> f64 {
+/// Raise the TypeError of `operation` (the name of its trap) on a revoked
+/// Proxy via `js_throw`. Does not return.
+fn revoked_return(operation: &str) -> f64 {
+    let msg = format!("Cannot perform '{operation}' on a proxy that has been revoked");
     let msg_handle = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
     let err = crate::error::CoreError::type_error(msg_handle);
     let boxed = err;

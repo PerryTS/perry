@@ -24,10 +24,18 @@ pub(super) fn abandon_body(
     let scope = crate::gc::RuntimeHandleScope::new();
     let error = error.root(&scope);
     // Rooted before the registry lets go of them.
+    let mut records = crate::gc::RootedSlice::new();
     let published: Vec<_> = MODULE_PATH_REGISTRY
         .with(|r| r.unfinished_publications(boundary))
         .into_iter()
-        .map(|(path, record)| (path, scope.root_nanbox_f64(f64::from_bits(record))))
+        .map(|(path, record)| {
+            (
+                path,
+                scope
+                    .root_nanbox_f64(f64::from_bits(record))
+                    .held(&mut records),
+            )
+        })
         .collect();
     MODULE_PATH_REGISTRY.with(|r| r.finish_module_boundary(boundary, Some(error.caught())));
     for (path, record) in &published {

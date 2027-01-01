@@ -132,10 +132,9 @@ fn a_moved_string_does_not_reuse_its_position() {
 
     let before = address(&input);
     gc_collect_minor();
-    assert_ne!(
-        address(&input),
-        before,
-        "the witness string must have moved"
+    assert!(
+        crate::gc::kept_in_place(address(&input), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let uses = hints::hint_uses();
     let third = search_from(&receiver, &input, second.1).unwrap();

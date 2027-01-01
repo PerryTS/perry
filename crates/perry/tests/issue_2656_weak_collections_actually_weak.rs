@@ -6,10 +6,7 @@
 //! reachable only through the collection becomes collectible — while live
 //! entries are retained and values are released when their key dies.
 //!
-//! Verified under the default GC (and the auto-evacuation policy). The
-//! `PERRY_GC_FORCE_EVACUATE` full-evacuation stress mode is out of scope here:
-//! it over-collects weak targets generally (FinalizationRegistry too) and is
-//! also subject to the separate strong-array-in-closure bug #5467.
+//! Verified under the default GC.
 
 use std::path::PathBuf;
 use std::process::Command;

@@ -78,7 +78,8 @@ pub extern "C" fn js_perf_mark_resource_timing(
             );
         }
         let scope = RuntimeHandleScope::new();
-        let timing = scope.root_args(&[timing_info]);
+        let timing_buf = [timing_info];
+        let timing = scope.root_args(&timing_buf);
         // Node asserts the cache mode is one of the two fetch-spec values
         // before reading anything else, and an assertion failure surfaces as
         // `Error [ERR_INTERNAL_ASSERTION]`, not a TypeError.
@@ -109,9 +110,10 @@ pub extern "C" fn js_perf_mark_resource_timing(
             // Node adds the fetch spec's fixed 300-byte header allowance.
             JSValue::number(num_of(encoded_body_size).unwrap_or(f64::NAN) + 300.0)
         };
-        let connection = scope.root_args(&[f64::from_bits(
+        let connection_buf = [f64::from_bits(
             option_value(timing, "finalConnectionTimingInfo").bits(),
-        )]);
+        )];
+        let connection = scope.root_args(&connection_buf);
         let connection_field = |key: &str| option_value(connection, key);
         let entry = PerfEntry {
             name: name.clone(),

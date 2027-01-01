@@ -47,3 +47,10 @@ mimalloc symbols, `mi_arena_from_index` (`arena.c`) and `_mi_subproc_main` (`ini
 update of the vendored sources must keep them or change the test with it.
 `c_src/mimalloc/v3/include/mimalloc/internal.h` gives both accessors C linkage
 so the same test links when MSVC compiles the allocator as C++.
+
+`src/arena.c`, `src/theap.c`, `include/mimalloc.h` and `src/extended.rs`, marked `Perry:`:
+`mi_collect` is also available as its two halves, `mi_collect_thread` (the calling thread's own
+pages) and `mi_arenas_purge` (free slices back to the OS, from any thread, in bounded portions), so
+that the kernel's work is done beside the program (`crates/perry-runtime/src/gc/give_back.rs`).
+A purge that nobody forced, which upstream runs over whole arenas inside an allocation or a free,
+gives back one range (at most 64 slices) and is due again a hundredth of the purge delay later.

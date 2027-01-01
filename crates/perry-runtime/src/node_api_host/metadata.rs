@@ -39,6 +39,9 @@ struct ObjectMetadata {
     external_finalizer: Option<FinalizerRecord>,
     finalizers: Vec<FinalizerRecord>,
     type_tag: Option<NapiTypeTag>,
+    /// The native class whose `[[Construct]]` made the object
+    /// (`NativeCallbackRecord::class`).
+    class: Option<usize>,
 }
 
 mod finalizer_storage {
@@ -116,6 +119,18 @@ fn object_owner(env: NapiEnv, value: NapiValue) -> Result<usize, NapiStatus> {
         return Err(NapiStatus::ObjectExpected);
     }
     owner_from_bits(bits).ok_or(NapiStatus::ObjectExpected)
+}
+
+pub(super) fn set_class(object: u64, class: usize) {
+    if let Some(owner) = owner_from_bits(object) {
+        with_metadata(owner, true, |metadata| metadata.class = Some(class));
+    }
+}
+
+pub(super) fn is_of_class(object: u64, class: usize) -> bool {
+    owner_from_bits(object)
+        .and_then(|owner| with_metadata(owner, false, |metadata| metadata.class == Some(class)))
+        .unwrap_or(false)
 }
 
 pub(crate) fn attach_external_finalizer(
@@ -243,7 +258,7 @@ pub(crate) unsafe extern "C" fn napi_unwrap(
     }
     let owner = match object_owner(env, object) {
         Ok(owner) => owner,
-        Err(status) => return set_status(env, status, "value must be an object"),
+        Err(_) => return set_status(env, NapiStatus::InvalidArg, "value must be an object"),
     };
     let data = with_metadata(owner, false, |metadata| {
         metadata.wrap.as_ref().map(|wrap| wrap.data)
@@ -264,7 +279,7 @@ pub(crate) unsafe extern "C" fn napi_remove_wrap(
 ) -> NapiStatus {
     let owner = match object_owner(env, object) {
         Ok(owner) => owner,
-        Err(status) => return set_status(env, status, "value must be an object"),
+        Err(_) => return set_status(env, NapiStatus::InvalidArg, "value must be an object"),
     };
     let wrap = with_metadata(owner, false, |metadata| metadata.wrap.take()).flatten();
     let Some(wrap) = wrap else {

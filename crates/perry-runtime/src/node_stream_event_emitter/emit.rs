@@ -4,31 +4,44 @@
 //! emitter's surface (construction, listener registry, capture policy).
 use super::*;
 
-/// Up to this many arguments are read back without a heap allocation.
+/// The arguments of one `emit`, rooted for its dispatch window. Up to
+/// [`INLINE_ARGS`] are held without a heap allocation.
 const INLINE_ARGS: usize = 4;
 
-/// The arguments of one `emit`, rooted for its dispatch window.
-pub(crate) struct RootedArgs<'scope>(crate::gc::RootedRun<'scope>);
+pub(crate) enum RootedArgs<'scope> {
+    Inline(
+        [Option<crate::gc::RuntimeHandle<'scope>>; INLINE_ARGS],
+        usize,
+    ),
+    Heap(crate::gc::RootedSlice<'scope>),
+}
 
 impl<'scope> RootedArgs<'scope> {
-    #[inline]
     pub(crate) fn new(scope: &'scope crate::gc::RuntimeHandleScope, args: &[f64]) -> Self {
-        RootedArgs(scope.root_nanbox_run(args))
+        if args.len() > INLINE_ARGS {
+            return RootedArgs::Heap(scope.root_nanbox_f64_slice(args));
+        }
+        let mut handles = [None, None, None, None];
+        for (handle, arg) in handles.iter_mut().zip(args) {
+            *handle = Some(scope.root_nanbox_f64(*arg));
+        }
+        RootedArgs::Inline(handles, args.len())
     }
 
     /// The arguments as they are now (a collection may have moved them).
-    #[inline]
     pub(crate) fn with_live<R>(&self, f: impl FnOnce(&[f64]) -> R) -> R {
-        let len = self.0.len();
-        if len > INLINE_ARGS {
-            let live: Vec<f64> = (0..len).map(|at| self.0.get(at)).collect();
-            return f(&live);
+        match self {
+            RootedArgs::Inline(handles, len) => {
+                let mut live = [0f64; INLINE_ARGS];
+                for (slot, handle) in live.iter_mut().zip(handles.iter().flatten()) {
+                    *slot = handle.get_nanbox_f64();
+                }
+                f(&live[..*len])
+            }
+            RootedArgs::Heap(handles) => f(
+                &crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(handles),
+            ),
         }
-        let mut live = [0f64; INLINE_ARGS];
-        for (at, slot) in live[..len].iter_mut().enumerate() {
-            *slot = self.0.get(at);
-        }
-        f(&live[..len])
     }
 }
 

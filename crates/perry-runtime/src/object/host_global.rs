@@ -90,7 +90,7 @@ pub(crate) fn invoke_function(target: f64, receiver: f64, arguments: &[f64]) -> 
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let receiver = unsafe { super::host_objects::root_native_callback_value(&scope, receiver) };
-    let roots: Vec<_> = arguments
+    let roots: crate::gc::RootedSlice<'_> = arguments
         .iter()
         .map(|&arg| unsafe { super::host_objects::root_native_callback_value(&scope, arg) })
         .collect();
@@ -124,7 +124,6 @@ pub(crate) fn reject_codegen(kind: u32, function: u64) -> ! {
         "native AOT code generation must return a denial"
     );
     let reason = scope.root_nanbox_u64(result.bits).get_nanbox_f64();
-    drop(scope);
     crate::exception::throw_open(reason)
 }
 extern "C" fn native_eval(

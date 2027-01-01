@@ -1,0 +1,1 @@
+The first `deltaMs` of an `onFrame` callback could be the time since the last frame of an earlier callback that had been collected and whose place in memory the new one took. It is now 0, as for every new callback.

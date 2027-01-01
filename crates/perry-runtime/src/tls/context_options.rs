@@ -431,7 +431,7 @@ pub(super) fn read_secure_context_options(options: f64) -> f64 {
             unsafe { set_rooted_object_field(&read, name, value) };
         }
     }
-    let obj = read;
+    let obj = &read;
     if crate::value::js_is_truthy(rooted_field(&obj, "secureProtocol")) != 0 {
         for bound in ["minVersion", "maxVersion"] {
             let version = JSValue::from_bits(rooted_field(&obj, bound).to_bits());

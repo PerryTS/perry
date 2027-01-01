@@ -121,7 +121,6 @@
 - [Internals: memory model](internals/memory-model.md)
   - [Garbage collector](internals/garbage-collector.md)
     - [When the collector runs](internals/gc-pacing.md)
-    - [How long one step can take](internals/gc-step-bounds.md)
   - [The GC rooting invariant](internals/gc-rooting-invariant.md)
     - [Finding a rooting bug](internals/gc-rooting-checks.md)
   - [WeakMap and WeakSet storage](internals/weak-collections.md)

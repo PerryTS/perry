@@ -43,7 +43,6 @@ pub(crate) unsafe fn set_lazy_index(
 type ParseResultFn = unsafe fn(*const StringHeader) -> Result<JSValue, crate::error::CoreError>;
 static PARSE_RESULT: Hook<ParseResultFn> = Hook::empty();
 static PARSE: Hook<unsafe extern "C" fn(*const StringHeader) -> JSValue> = Hook::empty();
-static SCAN_PARSE: Hook<fn(&mut crate::gc::RuntimeRootVisitor<'_>)> = Hook::empty();
 static NOTE_CARRIERS: Hook<fn()> = Hook::empty();
 static AFTER_COLD_READ: Hook<unsafe fn(*mut LazyArrayHeader, bool, bool)> = Hook::empty();
 
@@ -64,15 +63,9 @@ pub(crate) unsafe fn parse(text: *const StringHeader) -> JSValue {
         .get()
         .map_or_else(JSValue::undefined, |parse| parse(text))
 }
-pub(crate) fn scan_parser_roots(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
-    let scan = SCAN_PARSE.peek();
-    // Scanner fixtures control their root registry. Hook::get's test fallback
-    // would install unrelated scanners in the middle of that collection.
-    #[cfg(test)]
-    let scan = scan.or(Some(crate::json::scan_parser_roots_mut));
-    if let Some(scan) = scan {
-        scan(visitor);
-    }
+/// Set by the first fill of the parser's tables, whoever parses.
+pub(crate) fn install_carriers_note() {
+    NOTE_CARRIERS.set(crate::json::note_parse_shape_cache_carriers);
 }
 pub(crate) fn note_carriers() {
     if let Some(note) = NOTE_CARRIERS.get() {
@@ -91,8 +84,6 @@ pub(crate) fn install() {
     COLD_GET.set(crate::json_tape::lazy_get_rooted_impl);
     PARSE.set(crate::json::js_json_parse);
     PARSE_RESULT.set(crate::json::js_json_parse_core_result);
-    SCAN_PARSE.set(crate::json::scan_parser_roots_mut);
-    NOTE_CARRIERS.set(crate::json::note_parse_shape_cache_carriers);
     AFTER_COLD_READ.set(crate::json::traversal_feedback::after_cold_read);
 }
 static REGISTER_ROOTS: Hook<fn()> = Hook::empty();

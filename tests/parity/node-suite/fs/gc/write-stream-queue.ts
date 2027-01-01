@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=18473 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=1 PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_VERIFY_EVACUATION=1
+// parity-gc: stress
 // The writes a file stream has accepted, their callbacks and a pending close
 // survive collections between its fs requests.
 import fs from 'node:fs';

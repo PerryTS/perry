@@ -331,14 +331,16 @@ fn web_locks_lock_object(name: &str, mode: WebLockMode) -> f64 {
     web_locks_object_value(obj)
 }
 
-fn web_locks_snapshot_array<'a>(
-    items: impl Iterator<Item = (&'a String, WebLockMode, &'a String)>,
-) -> *mut crate::array::ArrayHeader {
+/// `(name, mode, clientId)`, copied out of the state: the objects of a snapshot
+/// are allocated with the state not borrowed, since a collection scans it.
+type WebLockInfo = (String, WebLockMode, String);
+
+fn web_locks_snapshot_array(items: &[WebLockInfo]) -> *mut crate::array::ArrayHeader {
     let mut array = crate::array::js_array_alloc(0);
     for (name, mode, client_id) in items {
         array = crate::array::js_array_push_f64(
             array,
-            web_locks_lock_info_object(name, mode, client_id),
+            web_locks_lock_info_object(name, *mode, client_id),
         );
     }
     array
@@ -347,20 +349,20 @@ fn web_locks_snapshot_array<'a>(
 fn web_locks_query_snapshot() -> f64 {
     let (held, pending) = WORKER_THREADS_WEB_LOCKS.with(|state| {
         let state = state.borrow();
-        let held = web_locks_snapshot_array(
-            state
-                .held
-                .iter()
-                .map(|item| (&item.name, item.mode, &item.client_id)),
-        );
-        let pending = web_locks_snapshot_array(
-            state
-                .pending
-                .iter()
-                .map(|item| (&item.name, item.mode, &item.client_id)),
-        );
+        let held: Vec<WebLockInfo> = state
+            .held
+            .iter()
+            .map(|item| (item.name.clone(), item.mode, item.client_id.clone()))
+            .collect();
+        let pending: Vec<WebLockInfo> = state
+            .pending
+            .iter()
+            .map(|item| (item.name.clone(), item.mode, item.client_id.clone()))
+            .collect();
         (held, pending)
     });
+    let held = web_locks_snapshot_array(&held);
+    let pending = web_locks_snapshot_array(&pending);
     let snapshot = crate::object::js_object_alloc(0, 0);
     web_locks_set_field(snapshot, "held", web_locks_object_value(held));
     web_locks_set_field(snapshot, "pending", web_locks_object_value(pending));
@@ -406,6 +408,9 @@ fn web_locks_call_callback(
     arg: f64,
     output_promise: *mut crate::promise::Promise,
 ) -> *mut crate::promise::Promise {
+    // A refused request is in no table, and a callback can steal its own lock.
+    let _output =
+        crate::gc::PinnedValue::new(crate::value::js_nanbox_pointer(output_promise as i64));
     let callback = f64::from_bits(callback_bits);
     let args = web_locks_request_args(callback, arg);
     let source = crate::promise::js_promise_try(callback, args as *const crate::array::ArrayHeader);
@@ -479,8 +484,15 @@ fn web_locks_reject_stolen(promises: Vec<*mut crate::promise::Promise>) {
     if promises.is_empty() {
         return;
     }
+    // The locks are out of the table: nothing else need name their promises.
+    let promises: crate::gc::HeldValues = promises
+        .into_iter()
+        .map(|promise| crate::value::js_nanbox_pointer(promise as i64))
+        .collect();
     let reason = web_locks_steal_reason();
-    for promise in promises {
+    let _reason = crate::gc::PinnedValue::new(reason);
+    for &promise in &promises {
+        let promise = crate::value::js_nanbox_get_pointer(promise) as *mut crate::promise::Promise;
         crate::promise::js_promise_reject(promise, reason);
     }
 }
@@ -604,6 +616,8 @@ extern "C" fn worker_threads_locks_request(
     }
 
     let output_promise = crate::promise::js_promise_new();
+    let _output =
+        crate::gc::PinnedValue::new(crate::value::js_nanbox_pointer(output_promise as i64));
     let client_id = worker_threads_web_locks_client_id();
     let callback_bits = callback.to_bits();
 

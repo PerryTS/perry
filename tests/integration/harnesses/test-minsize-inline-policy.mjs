@@ -6,6 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { gcStress, collections } from './gc_stress.mjs';
 import { prepareRequireRuntime } from '../../../scripts/test/require_runtime.mjs';
 
 // Text emission spells attributes inline; LLVM's native printer interns groups.
@@ -56,8 +57,6 @@ const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).d
 const compilerHash = hash(compiler);
 const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('PERRY_')));
 if (process.env.PERRY_RUNTIME_DIR) baseEnv.PERRY_RUNTIME_DIR = process.env.PERRY_RUNTIME_DIR;
-// The moving runs set GC instrument knobs; link the instruments they need.
-baseEnv.PERRY_GC_INSTRUMENTS = '1';
 // Optional local toolchains may include wasm-host in their coherent graph.
 const wasmArgs = process.env.PERRY_TEST_WASM === '1' ? ['--enable-wasm-runtime'] : [];
 const rows = [];
@@ -105,18 +104,14 @@ try {
         // Native execution must not load the source to satisfy the oracle.
         fs.renameSync(source, source + '.hidden');
         try {
-          for (const moving of [false, true]) {
-            const runLabel = `${label}-${moving ? 'moving' : 'ordinary'}`;
-            const actual = run(runLabel, output, [], 20000, moving ? {
-              PERRY_GC_SCHEDULE_SEED: '7', PERRY_GC_SCHEDULE_RATE: '0.05', PERRY_GC_SCHEDULE_ALLOC_KB: '0',
-              PERRY_GC_DIAG: '1', PERRY_GC_VERIFY_EVACUATION: '1', PERRY_GC_PROTECT_FROMSPACE: '1',
-            } : {});
+          for (const stress of [false, true]) {
+            const runLabel = `${label}-${stress ? 'stress' : 'ordinary'}`;
+            const actual = run(runLabel, output, [], stress ? 120000 : 20000, stress ? gcStress : {});
             assert.equal(actual.stdout, oracle, `${runLabel}: exact Node mismatch`);
-            const counters = actual.stderr.match(/\[gc-schedule\] done:.*copying_minors=(\d+) moved_objects=(\d+) loop_polls=(\d+)/);
-            if (moving) assert(counters && counters.slice(1).every(n => Number(n) > 0), 'collection must actually move objects');
-            const row = { roots, transport, opt, moving, bytes: fs.statSync(output).size,
-              sha256: hash(output), copyingMinors: Number(counters?.[1] ?? 0),
-              movedObjects: Number(counters?.[2] ?? 0), loopPolls: Number(counters?.[3] ?? 0) };
+            const counts = collections(actual.stderr);
+            if (stress) assert(counts.youngs > 0 && counts.fulls > 0, 'the stress run must collect');
+            const row = { roots, transport, opt, stress, bytes: fs.statSync(output).size,
+              sha256: hash(output), ...counts };
             rows.push(row); console.log('PASS minsize-inline ' + JSON.stringify(row));
           }
         } finally { fs.renameSync(source + '.hidden', source); }

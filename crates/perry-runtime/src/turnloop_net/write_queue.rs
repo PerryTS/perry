@@ -313,6 +313,21 @@ pub(super) fn unread(driver: &turnloop::Loop, handle: Handle) -> bool {
     .unwrap_or(false)
 }
 
+/// Read and drop what the peer sent. Winsock answers a close with unread bytes
+/// with a reset, and the peer then loses what it was sent and did not read yet.
+#[cfg(windows)]
+pub(super) fn discard_unread(driver: &turnloop::Loop, handle: Handle) {
+    with_socket(driver, handle, |socket| {
+        let mut bytes = [std::mem::MaybeUninit::uninit(); 16 * 1024];
+        // A peer that goes on sending does not hold the loop here.
+        for _ in 0..64 {
+            if !socket.recv(&mut bytes).is_ok_and(|read| read > 0) {
+                break;
+            }
+        }
+    });
+}
+
 #[cfg(not(any(unix, windows)))]
 pub(super) fn unread(_driver: &turnloop::Loop, _handle: Handle) -> bool {
     false

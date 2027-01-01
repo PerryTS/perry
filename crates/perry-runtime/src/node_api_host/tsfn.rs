@@ -396,6 +396,9 @@ fn maybe_finalize(handle: usize, inner: &Arc<ThreadsafeFunctionInner>, env: Napi
     if let Ok(mut js) = inner.js.lock() {
         js.function_bits = None;
     }
+    with_env_mut(env, |env| {
+        env.tsfns.retain(|tsfn| !Arc::ptr_eq(tsfn, inner));
+    });
     if let Ok(mut registry) = TSFN_REGISTRY.lock() {
         registry.remove(&handle);
     }

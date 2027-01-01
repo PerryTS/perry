@@ -100,7 +100,6 @@ fn perex_reuse_serves_a_whole_global_loop_across_moving_collections() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     // Non-ASCII storage (the byte representation, not the ASCII layout). Every
@@ -115,29 +114,35 @@ fn perex_reuse_serves_a_whole_global_loop_across_moving_collections() {
 
     let input = text(&scope, SUBJECT.as_bytes());
     let reused = regex(&scope, PATTERN, "gu");
-    let subject = BoundSubject::new(unsafe { HeapSubject::new(input) }.unwrap()).unwrap();
+    let subject = BoundSubject::new(unsafe { HeapSubject::new(input.dup()) }.unwrap()).unwrap();
     let mut setup = Budget::new(api::WORK);
-    let reuse = Reuse::new(&scope, &reused, input, &subject, &mut setup);
+    let reuse = Reuse::new(&scope, &reused, input.dup(), &subject, &mut setup);
     let input_before = input.with_const_ptr::<StringHeader, _>(|p| p as usize);
     let program_before =
         unsafe { (*crate::regex::regexp_data_ptr(receiver_ptr(&reused))).perex_program as usize };
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     let (reused_matches, reused_work) = global_loop(&reused, &input, Some(&reuse));
 
     assert_eq!(reused_matches, expected);
     assert!(
-        copying_minor_cycles() > cycles,
+        crate::gc::collections_run() > cycles,
         "the loop must actually collect"
     );
-    assert_ne!(
-        input.with_const_ptr::<StringHeader, _>(|p| p as usize),
-        input_before,
-        "the bound subject must have been relocated during the loop"
+    assert!(
+        crate::gc::kept_in_place(
+            input.with_const_ptr::<StringHeader, _>(|p| p as usize),
+            input_before
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        unsafe { (*crate::regex::regexp_data_ptr(receiver_ptr(&reused))).perex_program as usize },
-        program_before,
-        "the reused program must have moved, and still be recognised as the same cell"
+    assert!(
+        crate::gc::kept_in_place(
+            unsafe {
+                (*crate::regex::regexp_data_ptr(receiver_ptr(&reused))).perex_program as usize
+            },
+            program_before
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     // The same operation on identical, independent objects without reuse.
@@ -165,16 +170,15 @@ fn perex_reuse_uses_the_receivers_current_program_after_recompile() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let input = text(&scope, b"aaa bbb aaa");
     let receiver = regex(&scope, "a+", "g");
-    let subject = BoundSubject::new(unsafe { HeapSubject::new(input) }.unwrap()).unwrap();
+    let subject = BoundSubject::new(unsafe { HeapSubject::new(input.dup()) }.unwrap()).unwrap();
     let reuse = Reuse::new(
         &scope,
         &receiver,
-        input,
+        input.dup(),
         &subject,
         &mut Budget::new(api::WORK),
     );
@@ -223,7 +227,8 @@ fn perex_reuse_binds_a_different_string_afresh() {
     let bound_input = text(&scope, b"x1");
     let other_input = text(&scope, b"yy22");
     let receiver = regex(&scope, "\\d+", "");
-    let subject = BoundSubject::new(unsafe { HeapSubject::new(bound_input) }.unwrap()).unwrap();
+    let subject =
+        BoundSubject::new(unsafe { HeapSubject::new(bound_input.dup()) }.unwrap()).unwrap();
     let reuse = Reuse::new(
         &scope,
         &receiver,
@@ -256,9 +261,9 @@ fn non_ascii_loop_work(repeats: usize, reuse: bool) -> usize {
     let local = RuntimeHandleScope::new();
     let input = text(&local, "ä1 ö22 ".repeat(repeats).as_bytes());
     let receiver = regex(&local, "[a-zäö]+\\d+", "gu");
-    let subject = BoundSubject::new(unsafe { HeapSubject::new(input) }.unwrap()).unwrap();
+    let subject = BoundSubject::new(unsafe { HeapSubject::new(input.dup()) }.unwrap()).unwrap();
     let mut setup = Budget::new(api::WORK);
-    let reused = Reuse::new(&local, &receiver, input, &subject, &mut setup);
+    let reused = Reuse::new(&local, &receiver, input.dup(), &subject, &mut setup);
     let (matches, work) =
         global_loop_collecting(&receiver, &input, reuse.then_some(&reused), false);
     assert_eq!(matches.len(), 2 * repeats);

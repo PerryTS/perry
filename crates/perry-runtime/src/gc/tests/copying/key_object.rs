@@ -17,7 +17,10 @@ fn a_moved_key_object_keeps_its_key() {
     collect_minor_trace(GcTriggerKind::Direct);
 
     let moved = f64::from_bits(js_shadow_slot_get(0));
-    assert_ne!(moved.to_bits(), key, "the key must have moved");
+    assert!(
+        crate::gc::kept_in_place(moved.to_bits(), key),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let held = crate::key_object::asymmetric_key(moved).unwrap();
     assert_eq!(held.text.as_str(), "text");
     assert!(held.private);

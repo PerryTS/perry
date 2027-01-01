@@ -106,6 +106,7 @@ pub(crate) fn remember_parse_string(
     {
         return;
     }
+    super::own_parser_roots();
     PARSE_STRING_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache
@@ -203,6 +204,7 @@ pub(crate) unsafe fn remember_parse_object_template(
         values,
         len: len as u8,
     };
+    super::own_parser_roots();
     PARSE_OBJECT_TEMPLATE.with(|cache| *cache.borrow_mut() = Some(entry));
 }
 

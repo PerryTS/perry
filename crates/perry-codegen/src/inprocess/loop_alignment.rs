@@ -1,6 +1,6 @@
 //! Give AArch64 functions containing final worker-interrupt or GC back-edge
-//! polls a modest entry alignment. Reuse those existing polls, including
-//! statepoint-wrapped calls, instead of constructing another loop analysis.
+//! polls a modest entry alignment. Reuse those existing polls instead of
+//! constructing another loop analysis.
 //! Functions without a recognized poll retain the target's default alignment.
 
 use inkwell::module::Module;
@@ -28,10 +28,6 @@ fn align_polled_functions(module: &Module<'_>, aarch64: bool) -> usize {
         interrupt.is_some_and(|f| f.as_value_ref() == callee)
             || gc_poll.is_some_and(|f| f.as_value_ref() == callee)
     };
-    let statepoint = c"llvm.experimental.gc.statepoint";
-    let statepoint_id = unsafe {
-        llvm_sys::core::LLVMLookupIntrinsicID(statepoint.as_ptr(), statepoint.to_bytes().len())
-    };
     let mut changed = 0;
     for function in module.get_functions() {
         let has_poll = function.get_basic_blocks().iter().any(|block| {
@@ -40,16 +36,9 @@ fn align_polled_functions(module: &Module<'_>, aarch64: bool) -> usize {
                     instruction.get_opcode(),
                     InstructionOpcode::Call | InstructionOpcode::Invoke
                 ) && unsafe {
-                    let instruction = instruction.as_value_ref();
-                    let callee = llvm_sys::core::LLVMGetCalledValue(instruction);
-                    is_poll(callee)
-                        || (statepoint_id != 0
-                            && !llvm_sys::core::LLVMIsAFunction(callee).is_null()
-                            && llvm_sys::core::LLVMGetIntrinsicID(callee) == statepoint_id
-                            && llvm_sys::core::LLVMGetNumArgOperands(instruction) > 2
-                            // LLVM 22 Statepoint.h: CalledFunctionPos = 2.
-                            // Call/invoke arguments precede their other operands.
-                            && is_poll(llvm_sys::core::LLVMGetOperand(instruction, 2)))
+                    is_poll(llvm_sys::core::LLVMGetCalledValue(
+                        instruction.as_value_ref(),
+                    ))
                 }
             })
         });
@@ -75,7 +64,6 @@ declare void @js_gc_loop_safepoint()
 declare void @consume(i64, i64, ptr)
 declare void @unrelated()
 declare i32 @personality(...)
-declare token @llvm.experimental.gc.statepoint.p0(i64 immarg, i32 immarg, ptr, i32 immarg, i32 immarg, ...)
 define void @looping(i1 %again) {
 entry:
   br label %loop
@@ -95,24 +83,6 @@ loop:
 exit:
   ret void
 }
-define void @gc_wrapped(i1 %again) gc "statepoint-example" {
-entry:
-  br label %loop
-loop:
-  %s = call token (i64, i32, ptr, i32, i32, ...) @llvm.experimental.gc.statepoint.p0(i64 0, i32 0, ptr elementtype(void ()) @js_gc_loop_safepoint, i32 0, i32 0, i32 0, i32 0)
-  br i1 %again, label %loop, label %exit
-exit:
-  ret void
-}
-define void @worker_wrapped(i1 %again) gc "statepoint-example" {
-entry:
-  br label %loop
-loop:
-  %s = call token (i64, i32, ptr, i32, i32, ...) @llvm.experimental.gc.statepoint.p0(i64 0, i32 0, ptr elementtype(void ()) @js_loop_interrupt, i32 0, i32 0, i32 0, i32 0)
-  br i1 %again, label %loop, label %exit
-exit:
-  ret void
-}
 define void @worker_invoke(i1 %again) personality ptr @personality {
 entry:
   br label %loop
@@ -125,19 +95,6 @@ exit:
 fail:
   %pad = landingpad { ptr, i32 } cleanup
   resume { ptr, i32 } %pad
-}
-define void @gc_wrapped_invoke(i1 %again) gc "statepoint-example" personality ptr @personality {
-entry:
-  br label %loop
-loop:
-  %s = invoke token (i64, i32, ptr, i32, i32, ...) @llvm.experimental.gc.statepoint.p0(i64 0, i32 0, ptr elementtype(void ()) @js_gc_loop_safepoint, i32 0, i32 0, i32 0, i32 0) to label %polled unwind label %fail
-polled:
-  br i1 %again, label %loop, label %exit
-exit:
-  ret void
-fail:
-  %pad = landingpad token cleanup
-  ret void
 }
 define void @passes_poll_as_argument() {
   call void @consume(i64 0, i64 0, ptr @js_gc_loop_safepoint)
@@ -155,10 +112,6 @@ define void @unknown_callee(ptr %callee) {
   call void %callee()
   ret void
 }
-define void @unrelated_wrapped() gc "statepoint-example" {
-  %s = call token (i64, i32, ptr, i32, i32, ...) @llvm.experimental.gc.statepoint.p0(i64 0, i32 0, ptr elementtype(void ()) @unrelated, i32 0, i32 0, i32 0, i32 0)
-  ret void
-}
 define void @stronger() align 256 {
 entry:
   call void @js_loop_interrupt()
@@ -173,15 +126,8 @@ entry:
         let module = parse_ir_text(&context, IR, "alignment_test").unwrap();
         module.verify().unwrap();
         let before = module.print_to_string().to_string();
-        assert_eq!(align_polled_functions(&module, true), 6);
-        for name in [
-            "looping",
-            "gc_direct",
-            "gc_wrapped",
-            "worker_wrapped",
-            "worker_invoke",
-            "gc_wrapped_invoke",
-        ] {
+        assert_eq!(align_polled_functions(&module, true), 3);
+        for name in ["looping", "gc_direct", "worker_invoke"] {
             assert_eq!(
                 module
                     .get_function(name)
@@ -196,7 +142,6 @@ entry:
             "passes_poll_as_argument",
             "unrecognized_loop",
             "unknown_callee",
-            "unrelated_wrapped",
         ] {
             assert_eq!(
                 module
@@ -242,14 +187,14 @@ entry:
             .as_global_value()
             .set_alignment(64);
         module
-            .get_function("gc_wrapped")
+            .get_function("worker_invoke")
             .unwrap()
             .as_global_value()
             .set_alignment(128);
-        assert_eq!(align_polled_functions(&module, true), 4);
+        assert_eq!(align_polled_functions(&module, true), 1);
         assert_eq!(
             module
-                .get_function("gc_wrapped")
+                .get_function("worker_invoke")
                 .unwrap()
                 .as_global_value()
                 .get_alignment(),

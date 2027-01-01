@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 // #17631: after a call that gives undefined the runtime asks for the method by
 // its name. The name can be a string built at run time, and the method can run
 // code that collects: the question is still about the same name.

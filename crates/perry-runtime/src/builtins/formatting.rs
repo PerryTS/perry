@@ -1222,10 +1222,16 @@ fn format_weak_wrapper(
     use crate::weakref::WeakWrapperKind;
 
     let scope = crate::gc::RuntimeHandleScope::new();
-    let weak_entries = || -> Vec<_> {
+    let mut weak_keep = crate::gc::RootedSlice::new();
+    let mut weak_entries = || -> Vec<_> {
         crate::weakref::weak_collection_entries(obj_ptr)
             .into_iter()
-            .map(|(key, value)| (scope.root_nanbox_f64(key), scope.root_nanbox_f64(value)))
+            .map(|(key, value)| {
+                (
+                    scope.root_nanbox_f64(key).held(&mut weak_keep),
+                    scope.root_nanbox_f64(value).held(&mut weak_keep),
+                )
+            })
             .collect()
     };
     match crate::weakref::weak_wrapper_kind(obj_ptr)? {
@@ -1483,7 +1489,13 @@ unsafe fn format_object_as_json(
         match class_name_ref {
             Some(name) => Some(name.to_string()),
             None if boxed_base.is_none() && is_null_proto => {
-                Some("[Object: null prototype]".to_string())
+                let object = crate::value::js_nanbox_pointer(obj_ptr as i64);
+                let kind = if crate::object::is_es_module_namespace(object) {
+                    "Module"
+                } else {
+                    "Object"
+                };
+                Some(format!("[{kind}: null prototype]"))
             }
             None => None,
         }
@@ -1808,6 +1820,7 @@ unsafe fn class_prototype_accessor_parts(
         }
     }
     let scope = crate::gc::RuntimeHandleScope::new();
+    let mut accessors = crate::gc::RootedSlice::new();
     let mut found = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     {
@@ -1837,8 +1850,8 @@ unsafe fn class_prototype_accessor_parts(
                     }
                     if let Some(acc) = crate::object::get_accessor_descriptor(proto_addr, &name) {
                         // One getter can move the closures of the next.
-                        let get = scope.root_nanbox_u64(acc.get);
-                        let set = scope.root_nanbox_u64(acc.set);
+                        let get = scope.root_nanbox_u64(acc.get).held(&mut accessors);
+                        let set = scope.root_nanbox_u64(acc.set).held(&mut accessors);
                         found.push((name.clone(), get, set));
                     }
                     level.push(name);
@@ -1931,6 +1944,19 @@ fn format_accessor_property(
     receiver: f64,
     depth: usize,
 ) -> String {
+    if crate::object::is_es_module_namespace(receiver) {
+        // The accessor of an export is internal: the program sees a value.
+        let value = crate::exception::catch_js_throw(|| {
+            let _own_settings = InspectSettingsGuard::for_program_code();
+            f64::from_bits(
+                unsafe { crate::object::invoke_accessor_getter(acc.get, receiver) }.bits(),
+            )
+        });
+        return value.map_or_else(
+            |_| special("<uninitialized>"),
+            |value| format_jsvalue_for_json(value, depth + 1),
+        );
+    }
     let has_getter = acc.get != 0;
     let has_setter = acc.set != 0;
     let label = match (has_getter, has_setter) {

@@ -1159,8 +1159,11 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             unsafe { install_web_builtin_to_string_tag(proto(), "URL") };
             // Record %URL.prototype% for the native constructor (#11585): it
             // must not re-read `globalThis.URL`, which user code can replace.
-            crate::object::URL_INTRINSIC_PROTO_PTR
-                .store(proto() as i64, std::sync::atomic::Ordering::Release);
+            // The one of a vm context is not the program's.
+            if crate::array::birth_writes_thread_entries() {
+                crate::object::URL_INTRINSIC_PROTO_PTR
+                    .store(proto() as i64, std::sync::atomic::Ordering::Release);
+            }
             // Install order is Node's own key order: `toString`, then the
             // WebIDL component accessors, then `toJSON`.
             install_proto_method(

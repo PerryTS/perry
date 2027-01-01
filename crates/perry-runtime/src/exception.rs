@@ -28,7 +28,7 @@
 //! before JS resumes. An outer command handler reports uncaught exceptions.
 
 #[cfg(any(target_os = "wasi", all(test, not(windows))))]
-mod wasm;
+pub(crate) mod wasm;
 
 pub(crate) mod marks;
 pub use marks::{caller_frame_mark, frame_mark};
@@ -966,6 +966,8 @@ mod tests {
     /// The pad's restore rolls the runtime handle stack back to the scopes
     /// that are still live: the trap frame's own scope keeps its handle, the
     /// abandoned frames' handles are gone.
+    // Real handle scopes exist only where the collector does not scan the stack.
+    #[cfg(target_arch = "wasm32")]
     #[test]
     fn a_pad_restores_runtime_handles_across_unwound_frames() {
         #[inline(never)]
@@ -1047,13 +1049,14 @@ mod tests {
     }
 
     /// A throw from deep inside a trap's body (hundreds of Rust frames, each
-    /// holding a runtime handle) lands in that trap's pad, and the pad rolls
+    /// holding a list of handles) lands in that trap's pad, and the pad rolls
     /// the handle stack back to the trap's entry.
     #[test]
     fn a_throw_at_depth_lands_in_the_trap_pad() {
         #[inline(never)]
         fn descend(n: usize, scope: &RuntimeHandleScope) -> usize {
-            let _h = scope.root_nanbox_f64(f64::from_bits(0x7FFD_0000_0000_0000 | n as u64));
+            // A list of handles has an entry on the handle stack on every target.
+            let _h = scope.root_nanbox_f64_slice(&[n as f64]);
             if n == 0 {
                 test_throw(13.0)
             }

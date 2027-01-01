@@ -18,6 +18,10 @@ pub struct AsymmetricKey {
     /// 0 a private key of a type that Perry cannot use.
     pub asym_type: u8,
 }
+/// Zeroizes and frees its own text.
+impl crate::native_payload::Payload for AsymmetricKey {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Leaf;
+}
 
 /// Without the text: a debug print can end up in a log.
 impl std::fmt::Debug for AsymmetricKey {
@@ -30,6 +34,10 @@ impl std::fmt::Debug for AsymmetricKey {
 #[derive(Clone)]
 pub struct SecretKey {
     pub bytes: Zeroizing<Vec<u8>>,
+}
+/// Zeroizes and frees its own bytes.
+impl crate::native_payload::Payload for SecretKey {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Leaf;
 }
 
 /// The public message can carry a key without exposing its material.
@@ -562,6 +570,7 @@ mod tests {
 
     #[test]
     fn a_dead_key_object_drops_its_key_once() {
+        crate::pheap::scan::test_force_scan();
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         let scope = crate::gc::RuntimeHandleScope::new();

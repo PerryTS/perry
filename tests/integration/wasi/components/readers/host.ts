@@ -10,6 +10,9 @@ function check(ok: boolean, message: string): void { if (!ok) throw new Error(me
 const bytes = readFileSync(process.argv[2]);
 const context = new AsyncLocalStorage<object>();
 async function delay(): Promise<void> { await new Promise<void>(resolve => setTimeout(resolve, 1)); }
+async function until(condition: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 1000 && !condition(); turn++) await delay();
+}
 async function main(): Promise<void> {
   const first = load(bytes, {});
   const data = first.exports["test:producer/data"];
@@ -38,10 +41,10 @@ async function main(): Promise<void> {
 
   const abandoned = load(bytes, {});
   await (async () => { await abandoned.exports["test:producer/data"].make(); })();
-  gc();
-  await delay();
-  gc();
-  await delay();
+  for (let turn = 0; turn < 1000 && abandoned.exports["test:producer/data"].drops() === 0; turn++) {
+    gc();
+    await delay();
+  }
   check(abandoned.exports["test:producer/data"].drops() === 1, "unread future GC closes its producer and payload");
   abandoned.dispose();
 
@@ -58,7 +61,7 @@ async function main(): Promise<void> {
   check(streamData.drops() === 1, "stream payload destructor runs once");
   const unopened = await streamData.make();
   unopened.dispose();
-  await delay();
+  await until(() => streamData.drops() === 2);
   check(streamData.drops() === 2, "closing unread stream retires its queued payload");
   streaming.dispose();
 
@@ -96,7 +99,7 @@ async function main(): Promise<void> {
     const pending = waiting.read();
     let cancelled = false;
     const observed = pending.catch(() => { cancelled = true; });
-    await delay();
+    await until(() => entered);
     check(entered, "producer really suspended inside async import");
     let duplicate = false;
     try { waiting.read(); } catch (_) { duplicate = true; }
@@ -105,7 +108,7 @@ async function main(): Promise<void> {
     await observed;
     check(cancelled, "disposing a pending read rejects its observer");
     release();
-    await delay();
+    await until(() => pausedData.drops() === iteration);
     check(pausedData.drops() === iteration && pausedData.writes() === 0,
           "soft cancellation retires payload and leaves the component reusable");
   }
@@ -120,10 +123,11 @@ async function main(): Promise<void> {
   try { forgotten.read(); } catch (_) { closed = true; }
   check(closed, "collecting an unobserved pending read closes it even while its handle remains live");
   release();
-  await delay();
+  await until(() => pausedData.drops() === 3);
   check(pausedData.drops() === 3 && pausedData.writes() === 0,
         "GC cancellation retires the suspended payload exactly once");
   paused.dispose();
   console.log("PASS component readers: ownership, temporary await, context, GC cancellation");
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+// An undisposed component with a suspended task would keep the process alive.
+main().catch(error => { console.error(error); process.exit(1); });

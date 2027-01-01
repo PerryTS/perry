@@ -32,7 +32,7 @@ pub(super) fn lower(ctx: &mut FnCtx<'_>, value: &str, source: u32) -> (String, S
             "js_array_record_enter_counted",
             &[(DOUBLE, value), (PTR, &slot), (I32, &writable)],
         );
-        let source = ctx.block().load(DOUBLE, &slot);
+        let source = crate::array_record_stack::take_from_home(ctx, &slot);
         (verdict, source)
     };
     if crate::expr::array_program_facts(&ctx.wpfacts) != 0 {

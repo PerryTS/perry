@@ -84,7 +84,8 @@ impl<'s> CallbackLoop<'s> {
     ) -> Self {
         let rooted = !loop_roots_sabotaged();
         if rooted {
-            scope.root_raw_const_ptr(ta);
+            // `Self::ta` is the same word.
+            let _ = scope.root_raw_const_ptr(ta);
         }
         Self {
             scope,
@@ -107,10 +108,11 @@ impl<'s> CallbackLoop<'s> {
             })
     }
 
-    /// Root `value` until the loop ends.
+    /// Root `value` until the loop ends. The caller returns `value` after the
+    /// loop, so its own local roots it where the collector scans the stack.
     pub(super) fn keep(&self, value: f64) {
         if self.callback.is_some() {
-            self.scope.root_nanbox_f64(value);
+            let _ = self.scope.root_nanbox_f64(value);
         }
     }
 

@@ -91,6 +91,8 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
             event,
         ));
     }
+    // A `once` listener has left its list: the exchange holds it.
+    let request_listeners = exchange_roots.root_addrs(&request_listeners);
     // An HTTP/2 answer given before the body arrived ends after it.
     if is_h2 {
         crate::server::response_end::hold_tail(pending.response_handle());
@@ -117,6 +119,7 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
     }
     // Node emits `'request'` from the compat layer's own `'stream'` listener,
     // so a throw out of it also skips the server's other `'stream'` listeners.
+    let request_listeners: Vec<i64> = request_listeners.iter().map(|it| it.get()).collect();
     let mut thrown = emit_catching(server_this, &request_listeners, || {
         let socket = connection.as_ref().filter(|_| dropped);
         let second = socket.map_or_else(|| res_root.get(), |socket| socket.value());
@@ -150,13 +153,14 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
         // An HTTP/1.1 request's body reaches its stream after the `'request'`
         // callbacks run, as on the HTTP path (`server::process_pending`).
         crate::server::http_server::deliver_heap_body(req_root.get(), connection.as_ref());
+        // A once-listener has left the session: only this list names it.
         let of_session = own_stream_listeners(pending.response_handle());
+        let of_session = exchange_roots.root_addrs(&of_session);
         if !of_session.is_empty() && pending.h2_stream_handle == 0 {
             super::server_stream::of_compat(pending.response_handle());
             pending.h2_stream_handle = attached(pending.response_handle());
         }
         if announces || !of_session.is_empty() {
-            let of_session = exchange_roots.root_addrs(&of_session);
             let block = &pending.h2_stream_headers;
             let headers = exchange_roots.root_nanbox(headers::headers_object(block));
             let raw = exchange_roots.root_nanbox(headers::raw_headers(block));
@@ -169,6 +173,7 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
                     )
                 })
                 .unwrap_or_default();
+            let stream_listeners = exchange_roots.root_addrs(&stream_listeners);
             // Unless the listener asked for the stream already.
             if attached(pending.response_handle()) == 0 {
                 super::server_stream::attach_exchange(
@@ -183,6 +188,7 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
             // END_HEADERS, and END_STREAM.
             let flags = f64::from(4 | u32::from(ended));
             let stream = handle_to_pointer_f64(pending.h2_stream_handle);
+            let stream_listeners: Vec<i64> = stream_listeners.iter().map(|it| it.get()).collect();
             emit(server_this, &stream_listeners, || {
                 [stream, headers.get(), flags, raw.get()]
             });
@@ -656,7 +662,11 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
         } => {
             let listeners = session_listeners(session_handle, "goaway");
             emit(handle_to_pointer_f64(session_handle), &listeners, || {
-                [code, last_stream_id, buffer_value_from_bytes(&opaque_data)]
+                let data = match opaque_data.is_empty() {
+                    true => f64::from_bits(TAG_UNDEFINED),
+                    false => buffer_value_from_bytes(&opaque_data),
+                };
+                [code, last_stream_id, data]
             });
             // Node closes the session after a NO_ERROR GOAWAY's listeners ran,
             // and destroys it after any other's.
@@ -762,6 +772,7 @@ mod tests {
             ping_sent: Default::default(),
             settings_sent: Default::default(),
             server_timeout: false,
+            closes_last: false,
             identity_callback: 0,
             turnloop_conn: 0,
             destroy_error: f64::from_bits(TAG_UNDEFINED),

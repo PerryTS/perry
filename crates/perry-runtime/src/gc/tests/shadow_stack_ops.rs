@@ -236,7 +236,10 @@ fn bound_slot_survives_and_is_rewritten_by_a_copying_minor() {
         storage,
         "slot read must observe the rewritten compiled local"
     );
-    assert_ne!(moved, child, "test did not actually evacuate the object");
+    assert!(
+        crate::gc::kept_in_place(moved, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
 }
 
 #[test]
@@ -257,7 +260,10 @@ fn native_stack_roots_survive_nested_frame_growth_and_real_evacuation() {
         for (index, old) in [(0, tagged_child), (1, bare_child)] {
             roots.with_const_ptr(index, |ptr: *const u8| {
                 let moved = ptr as usize;
-                assert_ne!(moved, old, "the test must actually evacuate each object");
+                assert!(
+ crate::gc::kept_in_place(moved, old),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
                 assert!(
                     crate::arena::pointer_in_nursery(moved)
                         || crate::arena::pointer_in_old_gen(moved)
@@ -282,9 +288,16 @@ fn unbound_slot_survives_and_is_rewritten_by_a_copying_minor() {
     let _ = gc_collect_minor();
 
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(moved, child, "test did not actually evacuate the object");
+    assert!(
+        crate::gc::kept_in_place(moved, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(moved) || crate::arena::pointer_in_old_gen(moved));
 }
+
+// ---------------------------------------------------------------------------
+// 1./2. Liveness and rewritability across a real evacuating collection.
+// ---------------------------------------------------------------------------
 
 /// `js_shadow_slot_bind` must root the word the mutator has in the slot at the
 /// moment of the call. Re-reading the compiled local at a later safepoint
@@ -341,7 +354,7 @@ fn active_count_is_nonzero_whenever_this_threads_barrier_is_armed() {
     incremental_mark_barrier_disable();
     assert!(!incremental_mark_barrier_active());
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     let armed = IncrementalMarkBarrierTestGuard::new(&valid_ptrs);
     assert!(incremental_mark_barrier_active());
     assert_ne!(
@@ -742,7 +755,10 @@ fn inline_bound_slot_survives_and_is_rewritten_by_a_copying_minor() {
 
     let moved = (storage & POINTER_MASK) as usize;
     assert_ne!(moved, 0, "inline-bound local was cleared by the collection");
-    assert_ne!(moved, child, "test did not actually evacuate the object");
+    assert!(
+        crate::gc::kept_in_place(moved, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
         crate::arena::pointer_in_nursery(moved) || crate::arena::pointer_in_old_gen(moved),
         "inline-bound local must hold a live heap address after collection"

@@ -5,10 +5,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
+
+import gc_stress
 
 
 def main():
@@ -70,9 +71,8 @@ def main():
         run(name, [host, caller / "world.wit", composed, *flags])
         assert marker in (out / (name + ".log")).read_text()
     log = (out / "moving.log").read_text()
-    copied = sum(int(n) for n in re.findall(r"\[gc-copy-minor\][^\n]*\bcopied_objects=(\d+)", log))
-    assert copied > 0 and "evacuation_ok" in log, "cancellation moving GC was not exercised"
-    (out / "moving.json").write_text(json.dumps(dict(copiedObjects=copied, evacuationVerified=True), indent=2) + "\n")
+    assert gc_stress.guest_quarantined(log), "the cancellation stress run did not collect"
+    (out / "moving.json").write_text(json.dumps(dict(guestQuarantined=True), indent=2) + "\n")
     paths = [host, generator, component, composed, caller / "world.wit", caller / "supervisor.c", *generated.iterdir()]
     (out / "artifact-identity.json").write_text(json.dumps({str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}, indent=2) + "\n")
 

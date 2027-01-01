@@ -254,7 +254,7 @@ fn mapped_arguments_parameter_is_never_released_by_its_frame() {
 }
 
 #[test]
-fn plain_async_step_counts_only_enclosing_cells_and_frame_keeps_its_own() {
+fn plain_async_step_is_born_fresh_with_its_cells() {
     // An activation frame: OWN is named by the step closure's terminal
     // `ReleaseBoxes`, OUTER is an ordinary captured-and-reassigned local.
     const OWN: u32 = 40;
@@ -284,11 +284,10 @@ fn plain_async_step_counts_only_enclosing_cells_and_frame_keeps_its_own() {
         2,
         "premise: both cells are minted by this frame:\n{ir}"
     );
-    assert_eq!(
-        ir.matches("call void @js_closure_set_box_capture_ptr(")
-            .count(),
-        1,
-        "the enclosing cell is a counted edge, the activation's own is not:\n{ir}"
+    assert!(
+        ir.contains("call i64 @js_closure_alloc_small(")
+            && !ir.contains("call i64 @js_closure_alloc_with_captures_singleton("),
+        "a cached step closure would keep what its activation last awaited:\n{ir}"
     );
     let per_ret = releases_before_each_ret(&ir);
     assert!(

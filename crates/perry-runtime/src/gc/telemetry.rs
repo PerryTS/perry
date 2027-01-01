@@ -73,12 +73,13 @@ fn temp_root_depth() -> usize {
 /// where the sweep already reclaims.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct CollectionCounts {
-    /// Copying minor: objects/bytes moved to the survivor space and promoted.
+    /// Young collection: nothing is copied (`copied` stays 0); cells and bytes
+    /// that became old where they are.
     pub(super) copied_objects: u64,
     pub(super) copied_bytes: u64,
     pub(super) promoted_objects: u64,
     pub(super) promoted_bytes: u64,
-    /// Copying minor: remembered slots visited.
+    /// Young collection: remembered parents it began with.
     pub(super) rem_slots: u64,
     /// Budgeted/full cycle: objects the mark drained, and live arena bytes
     /// the sweep found after it.
@@ -342,6 +343,7 @@ pub(super) struct BlockPersistTraceStats {
     pub(super) marked_objects: usize,
 }
 
+#[cfg(any(test, perry_diagnostics))]
 #[derive(Clone, Copy, Default)]
 pub(super) struct EvacuationTraceStats {
     // Compatibility fields: historically these were the moved counts.
@@ -359,43 +361,26 @@ pub(super) struct EvacuationTraceStats {
     pub(super) retained_forwarded_stub_bytes: usize,
 }
 
+#[cfg(any(test, perry_diagnostics))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
 pub(super) enum CopiedMinorFallbackReason {
     #[default]
     None,
     NotAttempted,
-    BarriersInactive,
-    ConservativeStack,
-    CopyOnlyRoots,
-    MallocRegistryUnavailable,
-    PinnedYoungRoot,
-    PinnedYoungDirtySlot,
-    PinnedYoungTransitive,
-    /// The caller asked for the non-copying fallback so old-page defrag could
-    /// be selected (`gc/idle_compact.rs`); the fast path was not declined on
-    /// its own merits.
-    IdleCompaction,
 }
 
+#[cfg(any(test, perry_diagnostics))]
 impl CopiedMinorFallbackReason {
-    #[cfg(any(perry_diagnostics, test))]
     #[inline]
     pub(super) const fn as_str(self) -> &'static str {
         match self {
             Self::None => "none",
             Self::NotAttempted => "not_attempted",
-            Self::BarriersInactive => "barriers_inactive",
-            Self::ConservativeStack => "conservative_stack",
-            Self::CopyOnlyRoots => "copy_only_roots",
-            Self::MallocRegistryUnavailable => "malloc_registry_unavailable",
-            Self::PinnedYoungRoot => "pinned_young_root",
-            Self::PinnedYoungDirtySlot => "pinned_young_dirty_slot",
-            Self::PinnedYoungTransitive => "pinned_young_transitive",
-            Self::IdleCompaction => "idle_compaction",
         }
     }
 }
 
+#[cfg(any(test, perry_diagnostics))]
 #[derive(Clone, Copy, Default)]
 pub(super) struct CopyingNurseryTraceStats {
     pub(super) eligible: bool,
@@ -430,12 +415,6 @@ pub(super) struct CopyingNurseryTraceStats {
     pub(super) malloc_validation_lookups: usize,
     pub(super) malloc_registry_rebuilds: u64,
     pub(super) malloc_sweep_due: bool,
-    /// #7645: the eligibility preflight's two young-graph walks were provably
-    /// no-ops (no young pin has ever been created, and the malloc-registry
-    /// question was already answered) and were skipped. This is the live-
-    /// subject flag for the "the second traversal is gone" claim: a row with
-    /// `eligible=true` and `preflight_skipped=false` did the old work.
-    pub(super) preflight_skipped: bool,
     pub(super) fallback_reason: CopiedMinorFallbackReason,
     /// #7742: this cycle promoted the young generation whole, in place —
     /// nothing was copied and nothing moved.
@@ -444,9 +423,6 @@ pub(super) struct CopyingNurseryTraceStats {
     /// row with `in_place_promotion=true` and zero here promoted nothing and
     /// proves nothing.
     pub(super) in_place_promoted_objects: usize,
-    /// Bytes promoted by that path — `promoted_bytes` minus what the same
-    /// cycle tenured by copy. The promoted cohort counts only these (#10241).
-    pub(super) in_place_promoted_bytes: usize,
     pub(super) in_place_promoted_blocks: usize,
     /// Bytes on the promoted blocks that were NOT live — the footprint this
     /// technique trades for the speed, retained until the next full.
@@ -509,6 +485,7 @@ pub(super) struct ShadowRootTraceStats {
     pub(super) slots_scanned: usize,
     pub(super) nonzero_slots: usize,
     pub(super) pointer_roots: usize,
+    #[cfg(any(test, perry_diagnostics))]
     pub(super) rewritten_slots: usize,
 }
 
@@ -523,10 +500,6 @@ impl ShadowRootTraceStats {
             self.pointer_roots = self.pointer_roots.saturating_add(1);
         }
     }
-
-    pub(super) fn record_rewrite(&mut self) {
-        self.rewritten_slots = self.rewritten_slots.saturating_add(1);
-    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -535,6 +508,7 @@ pub(super) struct RootSourceSlotTraceStats {
     pub(super) slots_scanned: usize,
     pub(super) nonzero_slots: usize,
     pub(super) pointer_roots: usize,
+    #[cfg(any(test, perry_diagnostics))]
     pub(super) rewritten_slots: usize,
 }
 
@@ -553,11 +527,6 @@ impl RootSourceSlotTraceStats {
     #[inline]
     pub(super) fn record_registered_scanners(&mut self, count: usize) {
         self.registered_scanners = self.registered_scanners.max(count);
-    }
-
-    #[inline]
-    pub(super) fn record_rewrite(&mut self) {
-        self.rewritten_slots = self.rewritten_slots.saturating_add(1);
     }
 }
 
@@ -990,8 +959,11 @@ pub(super) struct GcCycleTrace {
     pub(super) shadow_roots: ShadowRootTraceStats,
     pub(super) root_sources: RootSourcesTraceStats,
     pub(super) layout_scans: LayoutScanTraceStats,
+    #[cfg(any(test, perry_diagnostics))]
     pub(super) evacuation_policy: EvacuationPolicyDecision,
+    #[cfg(any(test, perry_diagnostics))]
     pub(super) evacuation: EvacuationTraceStats,
+    #[cfg(any(test, perry_diagnostics))]
     pub(super) copying_nursery: CopyingNurseryTraceStats,
     pub(super) block_persist: BlockPersistTraceStats,
     pub(super) sweep: SweepTraceStats,
@@ -1052,8 +1024,11 @@ impl GcCycleTrace {
             shadow_roots: ShadowRootTraceStats::default(),
             root_sources: RootSourcesTraceStats::default(),
             layout_scans: LayoutScanTraceStats::default(),
+            #[cfg(any(test, perry_diagnostics))]
             evacuation_policy: EvacuationPolicyDecision::default(),
+            #[cfg(any(test, perry_diagnostics))]
             evacuation: EvacuationTraceStats::default(),
+            #[cfg(any(test, perry_diagnostics))]
             copying_nursery: CopyingNurseryTraceStats {
                 fallback_reason: CopiedMinorFallbackReason::NotAttempted,
                 ..CopyingNurseryTraceStats::default()
@@ -1397,10 +1372,6 @@ impl GcCycleTrace {
             "baseline_bytes": pacing_baseline,
             "backoff_shift": pacing_shift,
             "escalate_at_or_above_bytes": pacing_threshold,
-            // Which arm paced this cycle. Without it a run that never armed the
-            // survival-adaptive band is indistinguishable from one that did and
-            // simply had nothing to skip.
-            "retaining": super::policy::major_pacing_retaining(),
             // #7865: the reading actually compared against
             // `escalate_at_or_above_bytes`. Emitted because a gate that cannot see the left-hand
             // side cannot prove which way the comparison went.
@@ -1584,11 +1555,6 @@ fn set_test_last_gc_trace_json(event: serde_json::Value) {
     TEST_LAST_GC_TRACE_JSON.with(|slot| {
         *slot.borrow_mut() = Some(event);
     });
-}
-
-#[cfg(test)]
-pub(super) fn take_test_last_gc_trace_json() -> Option<serde_json::Value> {
-    TEST_LAST_GC_TRACE_JSON.with(|slot| slot.borrow_mut().take())
 }
 
 #[inline]

@@ -34,6 +34,8 @@ mod message_port;
 mod native_dispatch;
 pub(crate) use native_dispatch::dispatch as dispatch_worker_threads_callable;
 #[cfg(test)]
+mod message_port_listener_option_tests;
+#[cfg(test)]
 mod message_port_receiver_tests;
 #[cfg(test)]
 mod receive_tests;
@@ -1368,7 +1370,7 @@ pub extern "C" fn js_worker_threads_message_channel_new() -> f64 {
     message_port::register_codec();
     let (a, b) = port_transport::pair();
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let port_values: Vec<_> = [a, b]
+    let port_values: perry_runtime::gc::RootedSlice<'_> = [a, b]
         .into_iter()
         .map(|lease| scope.root_nanbox_f64(message_port::new_owned_port(lease)))
         .collect();
@@ -1450,7 +1452,7 @@ fn worker_new_started(
         async_id: 0,
         trigger_async_id: 0,
     }; 3];
-    let mut resource_handles = Vec::with_capacity(3);
+    let mut resource_handles = perry_runtime::gc::RootedSlice::with_capacity(3);
     for (index, type_name) in ["WORKER", "MESSAGEPORT", "MESSAGEPORT"]
         .into_iter()
         .enumerate()

@@ -277,7 +277,7 @@ fn table_of_rows(data: &crate::gc::RuntimeHandle<'_>, properties: Option<Vec<Str
 
 /// A Map's or Set's table. Its entries are read before any of them is
 /// formatted, so a hook that adds one on each call does not extend it.
-fn table_of_entries(entry_headers: &[&str], entries: &[Vec<crate::gc::RuntimeHandle<'_>>]) {
+fn table_of_entries(entry_headers: &[&str], entries: &[crate::gc::RootedSlice<'_>]) {
     let mut headers = vec!["(iteration index)".to_string()];
     headers.extend(entry_headers.iter().map(|header| header.to_string()));
     let rows: Vec<Vec<String>> = entries

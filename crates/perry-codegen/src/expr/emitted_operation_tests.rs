@@ -36,7 +36,7 @@ fn assembly(expr: Expr) -> String {
         was_unrolled: false,
         construct_only: false,
     });
-    let _roots = crate::codegen::helpers::NativeRootsPin::native();
+    let _roots = crate::codegen::helpers::NativeRootsPin::scan();
     let ir = compile_module(
         &module,
         CompileOptions {

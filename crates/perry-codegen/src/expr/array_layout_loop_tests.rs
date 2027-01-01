@@ -375,6 +375,8 @@ fn value_numeric_and_property_consumers_share_checked_element_reads() {
 }
 #[test]
 fn const_and_mutable_module_arrays_keep_global_roots_across_allocating_loops() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let base = vec![
         Stmt::Let {
             lexical: false,

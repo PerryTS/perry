@@ -115,7 +115,7 @@ pub(crate) fn upgrade_request(value: f64) -> Option<turnloop_http::http1::Head> 
 #[cfg(test)]
 mod tests {
     use super::{PTR_MASK, upgrade_head_arg};
-    use crate::server::types::POINTER_TAG;
+    use crate::POINTER_TAG;
 
     fn head_bytes(data: &[u8]) -> Vec<u8> {
         let arg = upgrade_head_arg(data);

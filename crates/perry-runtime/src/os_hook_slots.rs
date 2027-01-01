@@ -255,6 +255,10 @@ pub(crate) fn js_process_stdin() -> f64 {
         .map_or_else(|| stdio_unreached("process.stdin"), |run| run())
 }
 static JS_PROCESS_STDOUT: Hook<extern "C" fn() -> f64> = Hook::empty();
+/// `process.stdout`, or `None` as in [`js_process_stderr_if_linked`].
+pub(crate) fn js_process_stdout_if_linked() -> Option<f64> {
+    JS_PROCESS_STDOUT.get().map(|run| run())
+}
 /// `process.stdout` as a stream object (filled by the `process-stdio`
 /// install). Empty = [`stdio_unreached`].
 pub(crate) fn js_process_stdout() -> f64 {

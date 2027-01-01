@@ -115,10 +115,6 @@
     "count": 1,
     "reason": "diagnostic: counts words by exact tag"
   },
-  "crates/perry-runtime/src/gc/fromspace_scan.rs": {
-    "count": 1,
-    "reason": "diagnostic: names the exact tag in a report"
-  },
   "crates/perry-runtime/src/object/dynamic_key_read/census.rs": {
     "count": 2,
     "reason": "diagnostic: counts keys by exact tag"

@@ -68,7 +68,6 @@ fn an_instance_of_the_method_evaluation_reads_its_own_fields() {
 fn the_named_receiver_follows_a_collection() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(scan_borrowed_method_roots_mut);
     let cid = 0x6F63;
@@ -79,7 +78,10 @@ fn the_named_receiver_follows_a_collection() {
     let before = receiver.get_nanbox_f64().to_bits();
     crate::gc::gc_collect_minor();
     let after = receiver.get_nanbox_f64();
-    assert_ne!(before, after.to_bits(), "fixture: the receiver moved");
+    assert!(
+        crate::gc::kept_in_place(before, after.to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(js_borrowed_method_reads(cid, after), 1);
 }
 

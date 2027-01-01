@@ -1,45 +1,17 @@
-// #7647 end-to-end gate fixture: the "tape=0 + from-space-scan
-// parse-then-churn" check for the whole layout-state family
-// (#7630 / #7633 / #7635 / #7643 / #7644).
+// #7647 end-to-end gate fixture for the layout-state family: parse, churn, read back.
 //
-// Driven by scripts/gc/gc_parse_churn_layout_gate.sh, never run bare in CI.
+// Driven by scripts/gc/gc_parse_churn_layout_gate.sh.
 //
-// SHAPE. `RECORDS` JSON records, each with two pointer-bearing string
-// fields. Matches #7643's own reproduction numbers (4,000 records, 2 fields
-// -> "dangling=8000 owners=4000" on the sabotaged runtime). Field values are
-// unique per record and per field (so any cross-record or cross-field
-// corruption is individually detectable) and long enough (>5 chars) to be
-// real heap `StringHeader`s rather than inline SSO values. The JSON text is
-// a top-level array sized inside the [1 KB, 16 MB) window `js_json_parse`'s
-// Auto mode routes through the LAZY TAPE (`json_tape`, default) -- the exact
-// shape #7635 found makes a naive parse-then-churn-then-read probe vacuous,
-// because the tape defers materializing each record until its first read,
-// and a probe that reads only after the churn churns an empty heap.
+// SHAPE. `RECORDS` JSON records with two string fields each. Values are unique per record and
+// field, so a corrupted slot is detected, and longer than 5 characters, so they are heap strings
+// and not inline values. The text is a top-level array in the size window `js_json_parse` routes
+// to the lazy tape by default; the gate runs with `PERRY_JSON_TAPE=0`, so every record is built
+// before the churn starts.
 //
-// Each record's two strings are reachable ONLY through that record's own
-// field slots -- nothing here keeps a second, parallel reference to them.
-// That is #7635's second (discriminating) probe shape: a child reachable
-// solely via the slot the collector's layout state is supposed to trace
-// strands with nowhere else to be found alive from.
+// Each string is reachable only through its record's field. A record whose layout state says it
+// holds no references loses the string at a collection.
 //
-// WHAT DEFEATS THE LAZINESS. The gate script runs this fixture with
-// `PERRY_JSON_TAPE=0`, which forces every `JSON.parse` call through the
-// direct parser regardless of blob size or shape -- the whole record cohort
-// is a real materialized tree the moment `JSON.parse` returns, before the
-// churn loop below allocates a single byte. This file does not itself prove
-// that happened; the gate script does, by cross-checking the from-space
-// scan's own `objects=` census against `RECORDS` (a lazily-parsed cohort
-// would leave only a handful of tape/lazy-array objects live, not
-// thousands of real record objects) -- see that script's header for why
-// that is a genuine "was this eager" signal and not merely trust in the
-// env var.
-//
-// WHAT THIS FILE ASSERTS ON ITS OWN. Byte-exact field values after the
-// churn: `MISMATCHES` must be `0`. A build that strands a child does not
-// necessarily crash (evacuation COPIES rather than zeroes, so a stale
-// pointer can still read old, now-reclaimed-and-possibly-reused bytes) --
-// this file's own comparison is the belt to the from-space scan's
-// suspenders, and either one failing is real.
+// This file asserts byte-exact field values after the churn: `MISMATCHES` must be 0.
 
 const RECORDS = 4000;
 

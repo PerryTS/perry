@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=41 PERRY_GC_SCHEDULE_ALLOC_KB=0
+// parity-gc: stress
 // for...in retains its output and current receiver while Proxy traps run JS.
 // The inherited proxy fires after own keys have already grown the output past
 // its initial capacity. Churn in each trap exposes stale locals under the GC

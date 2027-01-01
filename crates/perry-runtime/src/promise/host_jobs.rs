@@ -114,7 +114,7 @@ pub extern "C" fn perry_discard_pending_promise_jobs_v1() -> bool {
     }
     let pending = TASK_QUEUE.with(|queue| std::mem::take(&mut *queue.borrow_mut()));
     let scope = crate::gc::RuntimeHandleScope::new();
-    super::scanners::root_pending_tasks(&scope, &pending);
+    let _roots = super::scanners::root_pending_tasks(&scope, &pending);
     for task in pending {
         if let Task::AsyncStep(_, _, _, _, _, activation, _, _) = &task {
             crate::r#box::release_async_box_activation(*activation);

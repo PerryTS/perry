@@ -42,7 +42,7 @@ pub(crate) fn proxy_get_own_property_descriptor(
         return crate::object::js_object_get_own_property_descriptor(target, property_key);
     };
     if revoked {
-        return revoked_return();
+        return revoked_return("getOwnPropertyDescriptor");
     }
 
     // The handler lookup, trap, and descriptor field getters can all run JS.

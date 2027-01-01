@@ -13,11 +13,8 @@ pub(crate) fn construct_rooted_arguments(function: f64, args: &[f64], new_target
     let previous_current = scope.root_nanbox_f64(js_new_target_value());
     let args: Vec<UnsafeCell<f64>> = args.iter().copied().map(UnsafeCell::new).collect();
     let argument_scope = crate::gc::RuntimeHandleScope::new();
-    for cell in &args {
-        unsafe {
-            argument_scope.root_nanbox_cell(cell);
-        }
-    }
+    // SAFETY: the cells outlive the guard, which ends first.
+    let argument_roots = unsafe { argument_scope.root_cells(&args) };
     let result = crate::exception::catch_thrown(|| unsafe {
         js_new_function_construct_with_new_target(
             function.get_nanbox_f64(),
@@ -28,6 +25,7 @@ pub(crate) fn construct_rooted_arguments(function: f64, args: &[f64], new_target
     });
     CURRENT_NEW_TARGET.with(|cell| cell.set(previous_current.get_nanbox_f64().to_bits()));
     crate::object::js_new_target_set(previous_target.get_nanbox_f64());
+    drop(argument_roots);
     drop(argument_scope);
     drop(args);
     match result {

@@ -15,21 +15,14 @@
 # throws inside a `.then()` after the response is already sent, so
 # `verify.mjs` still exits 0 when it fires (#8161).
 #
-# Known state (#8163, reopened): #8211 rooted the two holders behind the
-# forced-evacuation arm, but a default-GC residual remains — a default-mode
-# copying minor occasionally strands a stale closure, and ~1-2% of the batches
-# that follow one lose a response (`TypeError: value is not a function` in the
-# host log right after a `[gc-copy-minor] ran` line, then an empty body in
-# `verify.mjs`). With the default 10 verifier passes per process this fixture
-# is therefore intermittently RED until that residual lands. Two passes per
-# process finished before the first copying minor (~pass 3), which is how the
-# fixture read green while #8040's 100-iteration bullet was red; set
-# `PERRY_NEXT_ROUTE_VERIFIERS_PER_START=2` to recover exactly the old
-# coverage.
+# #8163: with the old, moving collector ~1-2% of the batches that followed a
+# young collection lost a response (`TypeError: value is not a function` in the
+# host log, then an empty body in `verify.mjs`). A process reaches its first
+# collection only after some passes, hence 10 verifier passes per process.
 #
-# Odd cold starts run under FORCED evacuation with a seeded GC schedule and
-# the moving-GC liveness assert (its two #8163 holders were fixed in #8211;
-# `PERRY_NEXT_ROUTE_FORCED_GC=0` turns that arm off for a normal-only run).
+# Odd cold starts are GC stress runs (`scripts/gc/stress.env`): a collection at
+# every birth, freed memory poisoned. `PERRY_NEXT_ROUTE_GC_STRESS=0` turns that
+# arm off for a normal-only run.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -39,7 +32,7 @@ PERRY_BIN="${PERRY_BIN:-$REPO_ROOT/target/release/perry}"
 PORT_BASE="${PERRY_NEXT_ROUTE_PORT:-31836}"
 COLD_STARTS="${PERRY_NEXT_ROUTE_COLD_STARTS:-10}"
 # Verifier passes per cold start: restart/ABI/parity/bypass-guard coverage
-# across N fresh processes. Each 10-pass process runs ~2-3 copying minors
+# across N fresh processes. Each 10-pass process runs ~2-3 collections
 # (the first lands around pass 3), so this arm is sensitive to per-collection
 # bugs — but a fresh process lives permanently in the early/small-heap regime
 # and never reaches the grown heap where collections accelerate. Collection
@@ -195,16 +188,12 @@ run_cold_start() {
   local port=$((PORT_BASE + index + 1))
   local log="$BUILD_DIR/perry-${mode}-${index}.log"
   : >"$log"
-  if [[ "$mode" == "forced" ]]; then
-    # A forced-evacuation flag proves nothing unless the process actually runs
-    # a copying minor and moves a live object. Keep the production request
-    # workload deterministic under a small heap, disable the two known
-    # non-moving fallbacks, and emit the diagnostics consumed by the repository's
-    # evacuation-liveness checker below.
-    env PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 \
-      PERRY_GC_DIAG=1 PERRY_GC_TRACE=1 PERRY_GC_HEAP_LIMIT=8 \
-      PERRY_GC_INCREMENTAL=0 PERRY_CONSERVATIVE_STACK_SCAN=off \
-      PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_SEED=8036 \
+  local ready_tenths=150
+  if [[ "$mode" == "stress" ]]; then
+    ready_tenths=6000
+    # The list holds words without blanks.
+    # shellcheck disable=SC2046
+    env $(cat "$REPO_ROOT/scripts/gc/stress.env") \
       PORT="$port" HOSTNAME=127.0.0.1 NODE_ENV=production \
       "$HOST_BIN" "$RUNTIME_IMAGE" "$STDLIB_IMAGE" "$APP_IMAGE" >>"$log" 2>&1 &
   else
@@ -213,7 +202,7 @@ run_cold_start() {
   fi
   SERVER_PID=$!
   local ready=0
-  for _ in $(seq 1 150); do
+  for _ in $(seq 1 "$ready_tenths"); do
     kill -0 "$SERVER_PID" 2>/dev/null || fail "$mode cold start $index exited during startup"
     if grep -q "PERRY_NEXT_APP_ROUTE_READY" "$log"; then ready=1; break; fi
     sleep 0.1
@@ -228,10 +217,11 @@ run_cold_start() {
       fail "$mode cold start $index: $label verifier $verifier/$VERIFIERS_PER_START failed"
     }
   done
-  if [[ "$mode" == "forced" ]]; then
-    python3 "$REPO_ROOT/scripts/gc/gc_evacuation_liveness_assert.py" \
-      "$log" --probe "$NAME-$mode-$index" \
-      || fail "$mode cold start $index did not prove moving-GC liveness"
+  if [[ "$mode" == "stress" ]]; then
+    # The server is killed, so it prints no counts; this line comes with the first page a
+    # collection freed.
+    grep -q '^\[poison\] on: first quarantined page ' "$log" \
+      || fail "$mode cold start $index did not collect"
   fi
   if grep -Eiq "$FORBIDDEN_DIAGNOSTICS" "$log"; then
     grep -Ein "$FORBIDDEN_DIAGNOSTICS" "$log" | head -20 | sed 's/^/    /'
@@ -244,9 +234,9 @@ run_cold_start() {
 # structurally blind to (#8163).
 #
 # `run_cold_start` makes TWO verifier passes per process, and in NORMAL mode two
-# passes run **zero copying minors** — measured, and the reason this arm asserts
+# passes run **zero collections** — measured, and the reason this arm asserts
 # its own collection count below. So the cold-start loop's normal arm cannot
-# exercise a moving-GC holder at all; only its forced arm moves anything.
+# exercise a holder the collector misses; only its stress arm collects.
 #
 # The residual #8163 failure is a holder that survives the DEFAULT (unforced)
 # collector and costs roughly one broken request per hundred verifier passes in
@@ -266,7 +256,7 @@ run_cold_start() {
 # Those percentages are a CONSERVATIVE FLOOR, not a model: they assume the ~1/100
 # failure is independent per pass, and it is not. The failures track COLLECTIONS,
 # and collections accelerate as the heap grows. Measured over one 100-pass run,
-# copying minors landed at passes
+# young collections of the old collector landed at passes
 #
 #   3 5 11 19 28 36 43 49 54 59 64 68 72 76 79 82 86 89 92 94 97 99
 #
@@ -286,8 +276,7 @@ run_cold_start() {
 #
 # OFF by default (0) because a meaningful N is slow — it is the acceptance
 # instrument for closing #8163, not a per-run check. It deliberately runs the
-# server in NORMAL mode: forcing evacuation would measure the arm that is
-# already fixed.
+# server in NORMAL mode: the stress arm is the one above.
 run_warm_soak() {
   local passes="${PERRY_NEXT_ROUTE_WARM_PASSES:-0}"
   [[ "$passes" =~ ^[0-9]+$ ]] || fail "PERRY_NEXT_ROUTE_WARM_PASSES must be a non-negative integer"
@@ -300,7 +289,7 @@ run_warm_soak() {
   local log="$BUILD_DIR/perry-warm-soak.log"
   : >"$log"
   echo "  [warm soak] 1 warm process x $passes verifier passes (default GC)"
-  env PERRY_GC_DIAG=1 PORT="$port" HOSTNAME=127.0.0.1 NODE_ENV=production \
+  env PERRY_GC_LOG=1 PORT="$port" HOSTNAME=127.0.0.1 NODE_ENV=production \
     "$HOST_BIN" "$RUNTIME_IMAGE" "$STDLIB_IMAGE" "$APP_IMAGE" >>"$log" 2>&1 &
   SERVER_PID=$!
   local ready=0
@@ -339,7 +328,7 @@ run_warm_soak() {
       if grep -qE 'Unexpected end of JSON input|TypeError: value is not a function|failed to pipe response' <<<"$slice"; then
         residual_passes+=("$pass")
       elif grep -qE 'UND_ERR_[A-Z_]+|HeadersTimeoutError|BodyTimeoutError' <<<"$slice"; then
-        timeout_passes+=("$pass(+$(grep -c '\[gc-copy-minor\] ran' <<<"$slice") minors)")
+        timeout_passes+=("$pass(+$(grep -c '^\[gc-log\] kind=' <<<"$slice") collections)")
       else
         other_passes+=("$pass")
       fi
@@ -348,11 +337,11 @@ run_warm_soak() {
   done
   cleanup_server
 
-  local minors
-  minors="$(grep -c '\[gc-copy-minor\] ran' "$log" || true)"
+  local collections
+  collections="$(grep -c '^\[gc-log\] kind=' "$log" || true)"
   local type_errors
   type_errors="$(grep -c 'TypeError: value is not a function' "$log" || true)"
-  echo "  [warm soak] passes=$passes copying_minors=$minors host_type_errors=$type_errors"
+  echo "  [warm soak] passes=$passes collections=$collections host_type_errors=$type_errors"
   echo "  [warm soak] residual=${#residual_passes[@]} timeout=${#timeout_passes[@]} other=${#other_passes[@]}"
 
   # A client timeout is NOT this arm's subject and must not fail it — that is
@@ -377,10 +366,8 @@ run_warm_soak() {
   fi
 
   # A soak that ran no collections proves nothing about a GC holder, so a clean
-  # run must still show its subject was live — the same rule the forced arm's
-  # evacuation-liveness assert applies (CLAUDE.md: a gate must assert its
-  # subject RAN, not merely that nothing threw).
-  (( minors > 0 )) || fail "warm soak ran $passes passes with ZERO copying minors — it exercised nothing"
+  # run must still show that it collected, as the stress arm does.
+  (( collections > 0 )) || fail "warm soak ran $passes passes with ZERO collections — it exercised nothing"
 
   # State what a green run of THIS size does and does not license.
   python3 - "$passes" <<'PY'
@@ -393,30 +380,29 @@ print(f"  [warm soak] clean at N={n}: {conf:.0f}% confidence the ~1/100 residual
 PY
 }
 
-# The forced-evacuation arm is ON by default: odd cold starts run under forced
-# evacuation with the moving-GC liveness assert. It was opt-in (and red) while
-# #8163 was open — a stale closure reached Next's `Reflect.get` adapter from
+# The GC stress arm is ON by default, on odd cold starts. #8163 is its subject:
+# a stale closure reached Next's `Reflect.get` adapter from
 # `HEADERS_METHOD_VALUE_CACHE`, and a second one reached the `res.end()` tail
 # from `ServerResponse.once_listeners`; both were holders outside the GC heap
-# that no root scanner marked or rewrote. `PERRY_NEXT_ROUTE_FORCED_GC=0` runs
-# the normal arm only; it is a knob, not a skip, and never `continue-on-error`.
-FORCED_GC="${PERRY_NEXT_ROUTE_FORCED_GC:-1}"
-if [[ "$FORCED_GC" == "1" ]]; then
-  echo "  [6/7] $COLD_STARTS cold processes (alternating normal / FORCED-evacuation), $VERIFIERS_PER_START 21-request verifier runs each ($TOTAL_BATCHES batches)"
+# that no root scanner marked. `PERRY_NEXT_ROUTE_GC_STRESS=0` runs the normal
+# arm only; it is a knob, not a skip, and never `continue-on-error`.
+GC_STRESS="${PERRY_NEXT_ROUTE_GC_STRESS:-1}"
+if [[ "$GC_STRESS" == "1" ]]; then
+  echo "  [6/7] $COLD_STARTS cold processes (alternating normal / GC stress), $VERIFIERS_PER_START 21-request verifier runs each ($TOTAL_BATCHES batches)"
 else
   echo "  [6/7] $COLD_STARTS cold processes, $VERIFIERS_PER_START 21-request verifier runs each ($TOTAL_BATCHES batches)"
-  echo "        forced-evacuation arm OFF (PERRY_NEXT_ROUTE_FORCED_GC=0)"
+  echo "        GC stress arm OFF (PERRY_NEXT_ROUTE_GC_STRESS=0)"
 fi
 for index in $(seq 0 $((COLD_STARTS - 1))); do
-  if [[ "$FORCED_GC" == "1" ]] && (( index % 2 == 1 )); then mode="forced"; else mode="normal"; fi
+  if [[ "$GC_STRESS" == "1" ]] && (( index % 2 == 1 )); then mode="stress"; else mode="normal"; fi
   run_cold_start "$index" "$mode"
 done
 
 run_warm_soak
 
 echo "  [7/7] production AppRouteRouteModule.handle parity complete: $TOTAL_BATCHES verifier batches over $COLD_STARTS cold starts, 0 bypass-guard fires"
-if [[ "$FORCED_GC" == "1" ]]; then
-  echo "PASS $NAME ($TOTAL_BATCHES batches, with forced-evacuation arm)"
+if [[ "$GC_STRESS" == "1" ]]; then
+  echo "PASS $NAME ($TOTAL_BATCHES batches, with GC stress arm)"
 else
-  echo "PASS $NAME ($TOTAL_BATCHES batches, forced-evacuation arm not run — PERRY_NEXT_ROUTE_FORCED_GC=0)"
+  echo "PASS $NAME ($TOTAL_BATCHES batches, GC stress arm not run — PERRY_NEXT_ROUTE_GC_STRESS=0)"
 fi

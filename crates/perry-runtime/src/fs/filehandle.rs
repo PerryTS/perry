@@ -273,13 +273,21 @@ extern "C" fn read_lines_next_impl(
         let mut states = states.borrow_mut();
         let state = states.get_mut(&id)?;
         if state.index >= state.lines.len() {
-            close_filehandle_fd(state.fd, state.handle);
-            return states.remove(&id)?.failure.map(Err);
+            return states.remove(&id).map(Err);
         }
         let line = state.lines[state.index].clone();
         state.index += 1;
         Some(Ok(line))
     });
+    // The close can allocate: it runs with the registry not borrowed.
+    let next = match next {
+        Some(Err(ended)) => {
+            close_filehandle_fd(ended.fd, ended.handle);
+            ended.failure.map(Err)
+        }
+        Some(Ok(line)) => Some(Ok(line)),
+        None => None,
+    };
     let line = match next {
         Some(Ok(line)) => line,
         // SAFETY: the failure is plain data; the value goes straight to the rejection.
@@ -706,24 +714,32 @@ fn read_stream_iter_action(id: usize) -> StreamIterAction {
         maybe_close_iter_handle(close);
         return StreamIterAction::Aborted(signal.get_nanbox_f64());
     }
-    STREAM_ITER_REGISTRY.with(|states| {
+    // The read of the handle's `fd` makes a key, and the error objects below
+    // are allocated too: each may collect, and the root scanner borrows the
+    // registry, so neither happens inside the borrow.
+    let live = STREAM_ITER_REGISTRY.with(|states| {
+        let states = states.borrow();
+        let state = states.get(&id).filter(|state| !state.done)?;
+        Some((state.handle, state.fd))
+    });
+    let Some((handle, own_fd)) = live else {
+        return StreamIterAction::Done(None);
+    };
+    let fd = filehandle_field_fd(handle).unwrap_or(own_fd);
+    let action = STREAM_ITER_REGISTRY.with(|states| {
         let mut states = states.borrow_mut();
-        let Some(state) = states.get_mut(&id) else {
-            return StreamIterAction::Done(None);
+        let Some(state) = states.get_mut(&id).filter(|state| !state.done) else {
+            return Ok(StreamIterAction::Done(None));
         };
-        if state.done {
-            return StreamIterAction::Done(None);
-        }
         if matches!(state.remaining, Some(0)) {
             state.done = true;
             let close = state.auto_close.then_some((state.fd, state.handle));
-            return StreamIterAction::Done(close);
+            return Ok(StreamIterAction::Done(close));
         }
 
-        let fd = filehandle_field_fd(state.handle).unwrap_or(state.fd);
         if fd < 0 || !fd_is_registered(fd) {
             state.done = true;
-            return StreamIterAction::Reject(crate::fs::validate::ebadf_error("read"), None);
+            return Err((None, None));
         }
         let max_len = state
             .remaining
@@ -734,29 +750,26 @@ fn read_stream_iter_action(id: usize) -> StreamIterAction {
         let read_result = FD_REGISTRY.with(|registry| {
             let mut registry = registry.borrow_mut();
             let Some(file) = registry.get_mut(&fd) else {
-                return Err(crate::fs::validate::ebadf_error("read"));
+                return Err(None);
             };
             let read = match state.position {
                 Some(position) => file.read_at(&mut bytes, position),
                 None => file.read(&mut bytes),
             };
-            match read {
-                Ok(n) => Ok(n),
-                Err(err) => Err(unsafe { fs_error_no_path(&err, "read") }),
-            }
+            read.map_err(Some)
         });
         let n = match read_result {
             Ok(n) => n,
             Err(err) => {
                 state.done = true;
                 let close = state.auto_close.then_some((state.fd, state.handle));
-                return StreamIterAction::Reject(err, close);
+                return Err((err, close));
             }
         };
         if n == 0 {
             state.done = true;
             let close = state.auto_close.then_some((state.fd, state.handle));
-            return StreamIterAction::Done(close);
+            return Ok(StreamIterAction::Done(close));
         }
         bytes.truncate(n);
         if let Some(position) = state.position.as_mut() {
@@ -765,7 +778,15 @@ fn read_stream_iter_action(id: usize) -> StreamIterAction {
         if let Some(remaining) = state.remaining.as_mut() {
             *remaining = remaining.saturating_sub(n as u64);
         }
-        StreamIterAction::Batch(bytes)
+        Ok(StreamIterAction::Batch(bytes))
+    });
+    // `None`: the descriptor is not open.
+    action.unwrap_or_else(|(err, close)| {
+        let err = match err {
+            Some(err) => unsafe { fs_error_no_path(&err, "read") },
+            None => crate::fs::validate::ebadf_error("read"),
+        };
+        StreamIterAction::Reject(err, close)
     })
 }
 

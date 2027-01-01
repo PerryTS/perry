@@ -64,7 +64,10 @@ type Mark = extern "C" fn(u64, *mut c_void);
 // gets inert definitions below instead; see `handle.rs` for the same split.
 #[cfg(not(all(test, not(feature = "runtime-link"))))]
 unsafe extern "C" {
-    fn perry_ffi_gc_request_handle_collection();
+    fn perry_ffi_gc_handle_birth_point();
+    fn perry_ffi_gc_request_handle_collection(grown: usize, left: usize);
+    fn perry_ffi_gc_handle_born();
+    fn perry_ffi_gc_free_handle_ids(round: u32) -> bool;
     fn perry_ffi_gc_register_pool_handle_trace(
         phase: extern "C" fn(u32) -> bool,
         observe: extern "C" fn(u64, Mark, *mut c_void) -> bool,
@@ -75,7 +78,21 @@ unsafe extern "C" {
 
 #[cfg(all(test, not(feature = "runtime-link")))]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn perry_ffi_gc_request_handle_collection() {}
+unsafe extern "C" fn perry_ffi_gc_handle_birth_point() {}
+
+#[cfg(all(test, not(feature = "runtime-link")))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn perry_ffi_gc_request_handle_collection(_grown: usize, _left: usize) {}
+
+#[cfg(all(test, not(feature = "runtime-link")))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn perry_ffi_gc_handle_born() {}
+
+#[cfg(all(test, not(feature = "runtime-link")))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn perry_ffi_gc_free_handle_ids(_round: u32) -> bool {
+    false
+}
 
 #[cfg(all(test, not(feature = "runtime-link")))]
 #[unsafe(no_mangle)]
@@ -415,8 +432,10 @@ impl Epoch {
 }
 
 /// Called on every registration in the shared band: keeps traces coming while
-/// the band is running low, whoever is consuming it.
+/// the band is running low, whoever is consuming it, and pays for the marking a
+/// requested trace needs.
 pub fn note_registration() {
+    unsafe { perry_ffi_gc_handle_born() };
     let reserve = EPOCH
         .try_with(|epoch| {
             let mut epoch = epoch.borrow_mut();
@@ -445,9 +464,73 @@ pub fn note_registration() {
     request_full_trace();
 }
 
-/// Ask for a full trace at the next safe poll. Never collects synchronously.
+/// Runs a handle trace this mutator owes ([`request_full_trace`]): the
+/// allocation point of a registration, which allocates no cell. Called with no
+/// registry lock held. The reserve functions do not pass here: the event loop
+/// reserves connection ids under a borrow of its own tables, and its boundary
+/// serves the request.
+#[inline]
+pub(crate) fn birth_point() {
+    unsafe { perry_ffi_gc_handle_birth_point() };
+}
+
+/// Ask for a full trace at the next safe poll. Never collects synchronously. The trace
+/// may take a while to come, but no longer than the ids that are left allow.
 pub fn request_full_trace() {
-    unsafe { perry_ffi_gc_request_handle_collection() };
+    let parked = PARKED.try_with(|map| map.borrow().0.len()).unwrap_or(0);
+    let live = EPOCH.try_with(|epoch| epoch.borrow().live).unwrap_or(0);
+    let (grown, left) = (parked.saturating_sub(live), REGISTRATIONS.available_ids());
+    unsafe { perry_ffi_gc_request_handle_collection(grown, left) };
+}
+
+/// The shared band has no id left for `register`. Ids nothing names are free after a
+/// full trace, or the second: run them here and try again. For a caller at a birth
+/// point ([`birth_point`]), with no registry lock held.
+pub fn retry_with_freed_ids<T, E>(
+    error: E,
+    mut register: impl FnMut() -> Result<T, E>,
+) -> Result<T, E> {
+    let mut last = Err(error);
+    for round in 0.. {
+        if !unsafe { perry_ffi_gc_free_handle_ids(round) } {
+            break;
+        }
+        last = register();
+        if last.is_ok() {
+            break;
+        }
+    }
+    last
+}
+
+/// Does the trace after this collection release the record of `id` if it meets no word
+/// that names it? What [`payload_edges_are_rooted`] will answer in that trace: a record
+/// parked since the last one is young there.
+fn next_trace_judges(id: Handle) -> bool {
+    let parked = PARKED.try_with(|parked| parked.borrow().0.get(&id).copied());
+    let current = EPOCH.try_with(|epoch| epoch.borrow().current).unwrap_or(0);
+    parked
+        .ok()
+        .flatten()
+        .is_some_and(|parked| parked.epoch < current)
+}
+
+impl crate::GcRootVisitor<'_> {
+    /// Visit the edges of the payload registered as `id` with `visit`. A full mark skips
+    /// a payload it reaches only through a word that names the id
+    /// ([`payload_edges_are_rooted`]); a young collection that starts a marking cycle is
+    /// told whose edges these are.
+    pub fn payload(&mut self, id: Handle, visit: impl FnOnce(&mut Self)) {
+        match self.scan() {
+            crate::handle::RootScan::Full if !payload_edges_are_rooted(id) => {}
+            crate::handle::RootScan::CycleStart if next_trace_judges(id) => {
+                self.judged_edges_of(id as u64);
+                visit(self);
+                self.judged_edges_of(0);
+            }
+            _ => visit(self),
+        }
+    }
 }
 
 /// Ids this mutator has parked (tests and diagnostics).
