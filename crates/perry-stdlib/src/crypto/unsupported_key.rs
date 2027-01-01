@@ -276,7 +276,12 @@ pub(super) fn unsupported_private_key(pem: &str) -> Option<Zeroizing<String>> {
             number()?;
             let params = [number()?, number()?, number()?].map(|value| value.encoded);
             number()?;
-            pkcs8(DSA, &encode(SEQUENCE, &params), number()?.encoded)
+            let secret = number()?.encoded;
+            // The numbers of another kind of key are more.
+            if !fields.is_empty() {
+                return None;
+            }
+            pkcs8(DSA, &encode(SEQUENCE, &params), secret)
         }
         _ => return None,
     };
@@ -286,18 +291,22 @@ pub(super) fn unsupported_private_key(pem: &str) -> Option<Zeroizing<String>> {
 }
 
 const RSA_ENCRYPTION: &[u8] = b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01";
+const TRUSTED_CERTIFICATE: &str = "TRUSTED CERTIFICATE";
 const PUBLIC_LABELS: [&str; 5] = [
     "PUBLIC KEY",
     "RSA PUBLIC KEY",
     "CERTIFICATE",
     "X509 CERTIFICATE",
-    "TRUSTED CERTIFICATE",
+    TRUSTED_CERTIFICATE,
 ];
 
 /// The first public key of `text`, or else the key of its first certificate, as
 /// SPKI PEM. OpenSSL reads a block between other blocks and text; the parsers
 /// want one clean block.
 pub(super) fn public_key_block(text: &str) -> Option<String> {
+    if damaged_block(text, "PUBLIC KEY").is_some() {
+        return None;
+    }
     let der = PUBLIC_LABELS.iter().find_map(|label| {
         let der = pem_block(text, label)?;
         let content = only(&der, SEQUENCE);
@@ -338,15 +347,59 @@ fn certificate_spki(mut der: &[u8]) -> Option<&[u8]> {
         .map(|value| value.encoded)
 }
 
+/// What OpenSSL says of the first block of `text` with this `label`, when its
+/// bytes are no structure of an SPKI or a certificate. Both start with a
+/// SEQUENCE in a SEQUENCE.
+fn damaged_block(text: &str, label: &str) -> Option<KeyRefusal> {
+    const WRONG_TAG: KeyRefusal = (
+        "error:068000A8:asn1 encoding routines::wrong tag",
+        "ERR_OSSL_ASN1_WRONG_TAG",
+    );
+    const FIELD_MISSING: KeyRefusal = (
+        "error:06800079:asn1 encoding routines::field missing",
+        "ERR_OSSL_ASN1_FIELD_MISSING",
+    );
+    const TOO_LONG: KeyRefusal = (
+        "error:0680009B:asn1 encoding routines::too long",
+        "ERR_OSSL_ASN1_TOO_LONG",
+    );
+    const HEADER_TOO_LONG: KeyRefusal = (
+        "error:0680007B:asn1 encoding routines::header too long",
+        "ERR_OSSL_ASN1_HEADER_TOO_LONG",
+    );
+    let der = pem_block(text, label)?;
+    let header = match der.get(1) {
+        Some(&length) if length > 0x80 => 2 + usize::from(length & 0x7f),
+        _ => 2,
+    };
+    if der.len() < header {
+        return Some(HEADER_TOO_LONG);
+    }
+    if der[0] != SEQUENCE {
+        return Some(WRONG_TAG);
+    }
+    let Some(Value { mut content, .. }) = next(&mut der.as_slice()) else {
+        return Some(TOO_LONG);
+    };
+    match next(&mut content) {
+        None if content.is_empty() => Some(FIELD_MISSING),
+        Some(first) if first.tag == SEQUENCE && first.content.is_empty() => Some(FIELD_MISSING),
+        Some(first) if first.tag != SEQUENCE => Some(WRONG_TAG),
+        _ => None,
+    }
+}
+
 /// Whether `text` has the first line of a public key or a certificate,
-/// readable or not.
+/// readable or not. OpenSSL passes over a trusted certificate that it cannot
+/// read.
 pub(super) fn names_public_key(text: &str) -> bool {
     text.match_indices("-----BEGIN ").any(|(at, begin)| {
         let label = &text[at + begin.len()..];
         PUBLIC_LABELS.iter().any(|name| {
-            label
-                .strip_prefix(name)
-                .is_some_and(|rest| rest.starts_with("-----"))
+            *name != TRUSTED_CERTIFICATE
+                && label
+                    .strip_prefix(name)
+                    .is_some_and(|rest| rest.starts_with("-----"))
         })
     })
 }
@@ -389,6 +442,14 @@ pub(crate) fn unsupported_key_type(pem: &str) -> Option<&'static str> {
         _ => pkcs8_type(&der),
     };
     name.filter(|name| !name.is_empty())
+}
+
+/// Why no public key could be read from `pem`.
+pub(super) fn public_key_refusal(pem: &str) -> KeyRefusal {
+    ["PUBLIC KEY", "CERTIFICATE", "X509 CERTIFICATE"]
+        .iter()
+        .find_map(|label| damaged_block(pem, label))
+        .unwrap_or_else(|| key_refusal(pem))
 }
 
 /// Why no key could be read from `pem`.

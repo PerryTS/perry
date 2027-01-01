@@ -474,6 +474,9 @@ pub const GC_TYPE_BUFFER_UINT8ARRAY: u8 = 0x40;
 /// type byte carries `BYTES_TYPE_VIEW` too). Emitted DataView accessors
 /// (`lower_call/dataview_intrinsic.rs`) admit exactly this brand.
 pub const GC_TYPE_BUFFER_DATA_VIEW: u8 = 0x4d;
+/// `gc::GC_TYPE_DATE_CELL`: a `Date`. An emitted setter call tests it before its
+/// arguments (`property_get/read_first.rs`).
+pub const GC_TYPE_DATE_CELL: u8 = 17;
 /// `gc::GC_TYPE_BUFFER_ARRAY_BUFFER`: an `ArrayBuffer` owner. An emitted
 /// DataView `buffer` read answers a view's owner of exactly this type
 /// (`property_get/data_view_named.rs`).
@@ -1282,6 +1285,10 @@ pub const METHOD_SITE_BY_NAME: u64 = 0x7FFC_0000_0000_0010;
 /// `bits | 2 == METHOD_SITE_BY_NAME_DIRECT` tests for either by-name answer.
 pub const METHOD_SITE_BY_NAME_DIRECT: u64 = 0x7FFC_0000_0000_0012;
 const _: () = assert!(METHOD_SITE_BY_NAME | 2 == METHOD_SITE_BY_NAME_DIRECT);
+/// Set in the site operand of a call half, or in the dispatch id of a by-name
+/// spread call, whose method was read before the
+/// arguments. Neither a site number nor a dispatch id has it.
+pub const METHOD_SITE_LOOKED_UP: u64 = 1 << 63;
 /// What a native handle's method dispatcher returns when it ran no method: the
 /// receiver has none of that name, or is no handle it knows. A method that ran
 /// may return `undefined`. In the same never-a-value namespace.

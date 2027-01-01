@@ -728,6 +728,9 @@ pub extern "C" fn js_object_values_value(value: f64) -> *mut ArrayHeader {
     {
         return out;
     }
+    if let Some(exports) = super::super::deferred_namespace::enumerable_copy(value) {
+        return js_object_values_value(exports);
+    }
     let jv = JSValue::from_bits(value.to_bits());
     if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
         return unsafe {
@@ -946,6 +949,9 @@ pub extern "C" fn js_object_entries_value(value: f64) -> *mut ArrayHeader {
         && let Some(out) = ordinary_keys::own_enumerable_values_of_value(value.to_bits(), true)
     {
         return out;
+    }
+    if let Some(exports) = super::super::deferred_namespace::enumerable_copy(value) {
+        return js_object_entries_value(exports);
     }
     let jv = JSValue::from_bits(value.to_bits());
     if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
