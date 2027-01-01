@@ -78,3 +78,37 @@ fn string_classifier_checks_type_layout_and_empty_singleton() {
 pub(super) fn image_string() -> *const StringHeader {
     &IMAGE.string
 }
+
+/// An image string is marked as the one atom of its text. Without a record that the
+/// atom table reads, a text made at run time gets a second atom, and the property
+/// that this string names is not found. A record outside the bounds of its section
+/// is no record.
+#[test]
+#[cfg(not(target_family = "wasm"))]
+fn every_image_string_is_the_atom_of_its_text() {
+    crate::test_support::bootstrap_test_thread();
+    let (start, end) = super::image::bounds();
+    let mut read = 0;
+    let mut lost = Vec::new();
+    for addr in (start + GC_HEADER_SIZE..end).step_by(8) {
+        // SAFETY: `header` checks the bounds and the header before the text is read.
+        let text = unsafe {
+            if super::image::header(addr).is_none() {
+                continue;
+            }
+            let string = addr as *const StringHeader;
+            std::slice::from_raw_parts(
+                crate::string::string_data(string),
+                (*string).byte_len as usize,
+            )
+        };
+        read += 1;
+        let hash = crate::object::runtime_layouts::atom_hash(text);
+        let atom = crate::string::atom_lookup(text, hash).map(|atom| atom as usize);
+        if atom != Some(addr) && addr != image_string() as usize {
+            lost.push(String::from_utf8_lossy(text));
+        }
+    }
+    assert!(read > 500, "only {read} image strings read");
+    assert!(lost.is_empty(), "no atom record in the section: {lost:?}");
+}

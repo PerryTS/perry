@@ -103,3 +103,25 @@ fn runtime_atom_list_is_the_section() {
         "add to runtime_layouts/atom_list.rs: {missing:?}"
     );
 }
+
+/// COFF keeps read-only and writable records apart, also under one section name. The
+/// bounds then enclose one of the two sections, and the records of the other are lost.
+#[test]
+#[cfg(windows)]
+fn no_section_is_linked_in_two_parts() {
+    use std::io::Read;
+    let mut image = [0; 4096];
+    std::fs::File::open(std::env::current_exe().unwrap())
+        .and_then(|mut file| file.read_exact(&mut image))
+        .unwrap();
+    let word = |at: usize| usize::from(u16::from_le_bytes([image[at], image[at + 1]]));
+    let pe = word(0x3c);
+    let table = pe + 24 + word(pe + 20);
+    let mut names: Vec<_> = (0..word(pe + 6))
+        .map(|i| String::from_utf8_lossy(&image[table + 40 * i..][..8]).into_owned())
+        .collect();
+    assert!(names.iter().any(|name| name == ".perryat"), "{names:?}");
+    names.sort();
+    let twice: Vec<_> = names.windows(2).filter(|two| two[0] == two[1]).collect();
+    assert!(twice.is_empty(), "linked in two parts: {twice:?}");
+}
