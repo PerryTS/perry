@@ -437,7 +437,7 @@ enum TrackedGcStorage {
 /// The injected lookups keep the safety policy independently testable: a
 /// low-address arena range must win on allocator membership, while every
 /// handle-band value must be rejected before either lookup runs.
-#[inline]
+#[inline(always)]
 fn classify_tracked_gc_header_with(
     addr: usize,
     arena_range_base: impl FnOnce(usize) -> Option<usize>,
