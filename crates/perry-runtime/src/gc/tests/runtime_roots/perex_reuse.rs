@@ -67,29 +67,30 @@ pub(super) fn global_loop_collecting(
     let mut matches = Vec::new();
     let roots = RuntimeHandleScope::active_len_for_tests();
     loop {
-        let iteration = RuntimeHandleScope::new();
-        // Re-read both addresses every search: the previous one collected.
-        let found = input
-            .with_const_ptr::<StringHeader, _>(|input| {
-                api::execute_with_resources(
-                    receiver_ptr(receiver),
-                    input,
-                    true,
-                    &mut budget,
-                    &memory,
-                    &mut || {
-                        if collect {
-                            gc_collect_minor();
-                        }
-                        Ok(())
-                    },
-                    reuse,
-                )
-            })
-            .unwrap();
-        let Some(found) = found else { break };
-        matches.push(first_item(&iteration, found.array));
-        drop(iteration);
+        {
+            let iteration = RuntimeHandleScope::new();
+            // Re-read both addresses every search: the previous one collected.
+            let found = input
+                .with_const_ptr::<StringHeader, _>(|input| {
+                    api::execute_with_resources(
+                        receiver_ptr(receiver),
+                        input,
+                        true,
+                        &mut budget,
+                        &memory,
+                        &mut || {
+                            if collect {
+                                gc_collect_minor();
+                            }
+                            Ok(())
+                        },
+                        reuse,
+                    )
+                })
+                .unwrap();
+            let Some(found) = found else { break };
+            matches.push(first_item(&iteration, found.array));
+        }
         assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
     }
     (matches, api::WORK - budget.remaining())
@@ -202,9 +203,10 @@ fn perex_reuse_uses_the_receivers_current_program_after_recompile() {
             .unwrap()
             .map(|found| first_item(scope, found.array))
     };
-    let first = RuntimeHandleScope::new();
-    assert_eq!(search(&first).as_deref(), Some(&b"aaa"[..]));
-    drop(first);
+    {
+        let first = RuntimeHandleScope::new();
+        assert_eq!(search(&first).as_deref(), Some(&b"aaa"[..]));
+    }
     // RegExp.prototype.compile publishes a new program and resets lastIndex.
     let pattern = text(&scope, b"b+");
     let flags = text(&scope, b"g");

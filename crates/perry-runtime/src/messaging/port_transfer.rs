@@ -87,27 +87,25 @@ pub fn serialize(
     source: Option<Lease>,
     admit: impl FnOnce(f64) -> f64,
 ) -> Result<crate::thread::SerializedValue, String> {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(value);
-    let transfer = scope.root_nanbox_f64(transfer);
-    let mut prepared = Prepared::default();
-    let outcome = crate::exception::catch_thrown(|| {
-        let list = admit(transfer.get_nanbox_f64());
-        prepared = prepare(list, source)?;
-        unsafe {
-            crate::thread::serialize_message_with_ports(
-                value.get_nanbox_u64(),
-                &prepared.buffers,
-                &prepared.ports,
-                source,
-                None,
-            )
-        }
-    });
-    drop(prepared);
-    drop(value);
-    drop(transfer);
-    drop(scope);
+    let outcome = {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let value = scope.root_nanbox_f64(value);
+        let transfer = scope.root_nanbox_f64(transfer);
+        let mut prepared = Prepared::default();
+        crate::exception::catch_thrown(|| {
+            let list = admit(transfer.get_nanbox_f64());
+            prepared = prepare(list, source)?;
+            unsafe {
+                crate::thread::serialize_message_with_ports(
+                    value.get_nanbox_u64(),
+                    &prepared.buffers,
+                    &prepared.ports,
+                    source,
+                    None,
+                )
+            }
+        })
+    };
     match outcome {
         Ok(result) => result,
         Err(error) => crate::exception::rethrow_caught(error),

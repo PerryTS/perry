@@ -140,11 +140,8 @@ pub(super) fn call_values(
     slots.extend(values.iter().copied().map(std::cell::UnsafeCell::new));
     let scope = RuntimeHandleScope::new();
     // SAFETY: `slots` is neither moved nor dropped before the guard.
-    let rooted = unsafe { scope.root_cells(&slots) };
-    let result = invoke(method, receiver, &slots, memory);
-    drop(rooted);
-    drop(scope);
-    result
+    let _rooted = unsafe { scope.root_cells(&slots) };
+    invoke(method, receiver, &slots, memory)
 }
 
 /// Call `method` with the arguments held in `cells`, which the caller has
@@ -307,14 +304,11 @@ pub(super) fn call_native(
     let count = args.slots.len();
     args.reset(count)?;
     let scope = RuntimeHandleScope::new();
-    // SAFETY: `args` is borrowed until the guard is dropped below.
-    let rooted = unsafe { args.root(&scope) };
+    // SAFETY: `args` is borrowed until the guard ends with this function.
+    let _rooted = unsafe { args.root(&scope) };
     let args = &*args;
     fill(&mut |i, value| args.set(i, value))?;
-    let result = invoke(method, receiver, args.cells(), memory);
-    drop(rooted);
-    drop(scope);
-    result
+    invoke(method, receiver, args.cells(), memory)
 }
 
 /// How many units of output pieces a replacement or split appends between GC

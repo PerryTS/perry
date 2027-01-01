@@ -392,24 +392,31 @@ fn try_text_mark(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<Opti
 }
 
 /// `process.env.f()` calls with `process.env` as `this`: the callee is a member
-/// of that object, not a read of a variable.
+/// of that object, not a read of a variable. Only a call that gives the result
+/// of `lowered` is meant.
 pub(super) fn env_method_receiver(lowered: &mut Expr) {
-    let callee = match lowered {
-        Expr::Call { callee, .. } | Expr::CallSpread { callee, .. } => callee.as_mut(),
+    match lowered {
         Expr::Conditional {
             then_expr,
             else_expr,
             ..
         } => {
             env_method_receiver(then_expr);
-            return env_method_receiver(else_expr);
+            env_method_receiver(else_expr);
         }
         Expr::ScopedTemp { value, body, .. } => {
             env_method_receiver(value);
-            return env_method_receiver(body);
+            env_method_receiver(body);
         }
-        _ => return,
+        result => env_callee_as_member(result),
+    }
+}
+
+fn env_callee_as_member(call: &mut Expr) {
+    let (Expr::Call { callee, .. } | Expr::CallSpread { callee, .. }) = call else {
+        return;
     };
+    let callee = callee.as_mut();
     let object = Box::new(Expr::ProcessEnv);
     *callee = match std::mem::replace(callee, Expr::Undefined) {
         Expr::EnvGet(property) => Expr::PropertyGet {

@@ -57,48 +57,48 @@ fn perex_lifecycle_reclaims_evicted_programs_when_their_only_receivers_die() {
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     super::perex_public::register_host_roots();
     let before = programs();
-    let survivor_scope = RuntimeHandleScope::new();
-    let (survivor, dead_addresses) = {
-        let temporary = RuntimeHandleScope::new();
-        let ordinary = regex(&temporary, r"needle\d+", "");
-        let lookbehind = regex(&temporary, r"(?<=pre)\d+", "");
-        let quantified = regex(&temporary, r"(a?b??)*", "");
-        assert!(matches(&ordinary, "needle42"));
-        assert!(matches(&lookbehind, "pre77"));
-        assert!(matches(&quantified, "ab"));
-        assert_eq!(programs(), before + 3);
-        let dead = [ordinary, quantified].map(|re| {
-            re.with_const_ptr(|re: *const RegExpHeader| {
-                (re as usize, crate::regex::test_regexp_program_address(re))
-            })
-        });
-        // Handed to `survivor_scope` below with nothing allocating in between.
-        (lookbehind.with_mut_ptr(|re: *mut RegExpHeader| re), dead)
-    };
-    let survivor = survivor_scope.root_raw_mut_ptr(survivor);
-    let old = survivor.with_const_ptr(crate::regex::test_regexp_program_address);
-    crate::regex::perex_cache::clear_for_tests();
-    gc_collect_minor();
-    assert_eq!(
-        programs(),
-        before + 1,
-        "evicted dead programs must be reclaimed"
-    );
-    assert!(
-        crate::gc::kept_in_place(
-            survivor.with_const_ptr(|p| crate::regex::test_regexp_program_address(p)),
-            old
-        ),
-        "page heap: the value must name the same cell after the call, and a collection must have reached it"
-    );
-    for (header, program) in dead_addresses {
-        assert!(!heap_objects().contains(&header));
-        assert!(!heap_objects().contains(&program));
+    {
+        let survivor_scope = RuntimeHandleScope::new();
+        let (survivor, dead_addresses) = {
+            let temporary = RuntimeHandleScope::new();
+            let ordinary = regex(&temporary, r"needle\d+", "");
+            let lookbehind = regex(&temporary, r"(?<=pre)\d+", "");
+            let quantified = regex(&temporary, r"(a?b??)*", "");
+            assert!(matches(&ordinary, "needle42"));
+            assert!(matches(&lookbehind, "pre77"));
+            assert!(matches(&quantified, "ab"));
+            assert_eq!(programs(), before + 3);
+            let dead = [ordinary, quantified].map(|re| {
+                re.with_const_ptr(|re: *const RegExpHeader| {
+                    (re as usize, crate::regex::test_regexp_program_address(re))
+                })
+            });
+            // Handed to `survivor_scope` below with nothing allocating in between.
+            (lookbehind.with_mut_ptr(|re: *mut RegExpHeader| re), dead)
+        };
+        let survivor = survivor_scope.root_raw_mut_ptr(survivor);
+        let old = survivor.with_const_ptr(crate::regex::test_regexp_program_address);
+        crate::regex::perex_cache::clear_for_tests();
+        gc_collect_minor();
+        assert_eq!(
+            programs(),
+            before + 1,
+            "evicted dead programs must be reclaimed"
+        );
+        assert!(
+            crate::gc::kept_in_place(
+                survivor.with_const_ptr(|p| crate::regex::test_regexp_program_address(p)),
+                old
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        for (header, program) in dead_addresses {
+            assert!(!heap_objects().contains(&header));
+            assert!(!heap_objects().contains(&program));
+        }
+        assert!(matches(&survivor, "pre77"));
+        assert!(!matches(&survivor, "nope77"));
     }
-    assert!(matches(&survivor, "pre77"));
-    assert!(!matches(&survivor, "nope77"));
-    drop(survivor);
-    drop(survivor_scope);
     gc_collect_minor();
     assert_eq!(
         programs(),
@@ -259,49 +259,49 @@ fn regexp_active_binding_survives_eviction_and_relocation() {
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     super::perex_public::register_host_roots();
     let before = programs();
-    let scope = RuntimeHandleScope::new();
-    let raw = {
-        let temporary = RuntimeHandleScope::new();
-        let re = regex(&temporary, "active-binding", "");
-        re.with_const_ptr::<RegExpHeader, _>(|re| unsafe {
-            (*crate::regex::regexp_data_ptr(re)).perex_program
-        })
-    };
-    // No collecting operation between extracting the live cache entry and
-    // rooting it in the outer scope, after the temporary scope has ended.
-    let owner = unsafe { crate::regex::perex_owner::GcProgram::from_cached(&scope, raw) };
-    let program = api::bind_program(owner, &mut Budget::new(api::WORK)).unwrap();
-    let old = program.with_view(|p| p.words().as_ptr() as usize).unwrap();
-    crate::regex::perex_cache::clear_for_tests();
-    gc_collect_minor();
-    assert_eq!(programs(), before + 1);
-    assert!(
-        crate::gc::kept_in_place(
-            program.with_view(|p| p.words().as_ptr() as usize).unwrap(),
-            old
-        ),
-        "page heap: the value must name the same cell after the call, and a collection must have reached it"
-    );
-    let subject =
-        BoundSubject::new(crate::regex::perex_glob::NativeText("active-binding")).unwrap();
-    assert!(
-        host::find(
-            &program,
-            &subject,
-            0,
-            host::CaptureMode::Full,
-            host::SearchLimits {
-                budget: &mut Budget::new(api::WORK),
-                memory: &MemoryBudget::new(api::SCRATCH_BYTES),
-                quantum: api::QUANTUM,
-            },
-            &mut host::poll
-        )
-        .unwrap()
-        .is_some()
-    );
-    drop(program);
-    drop(scope);
+    {
+        let scope = RuntimeHandleScope::new();
+        let raw = {
+            let temporary = RuntimeHandleScope::new();
+            let re = regex(&temporary, "active-binding", "");
+            re.with_const_ptr::<RegExpHeader, _>(|re| unsafe {
+                (*crate::regex::regexp_data_ptr(re)).perex_program
+            })
+        };
+        // No collecting operation between extracting the live cache entry and
+        // rooting it in the outer scope, after the temporary scope has ended.
+        let owner = unsafe { crate::regex::perex_owner::GcProgram::from_cached(&scope, raw) };
+        let program = api::bind_program(owner, &mut Budget::new(api::WORK)).unwrap();
+        let old = program.with_view(|p| p.words().as_ptr() as usize).unwrap();
+        crate::regex::perex_cache::clear_for_tests();
+        gc_collect_minor();
+        assert_eq!(programs(), before + 1);
+        assert!(
+            crate::gc::kept_in_place(
+                program.with_view(|p| p.words().as_ptr() as usize).unwrap(),
+                old
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        let subject =
+            BoundSubject::new(crate::regex::perex_glob::NativeText("active-binding")).unwrap();
+        assert!(
+            host::find(
+                &program,
+                &subject,
+                0,
+                host::CaptureMode::Full,
+                host::SearchLimits {
+                    budget: &mut Budget::new(api::WORK),
+                    memory: &MemoryBudget::new(api::SCRATCH_BYTES),
+                    quantum: api::QUANTUM,
+                },
+                &mut host::poll
+            )
+            .unwrap()
+            .is_some()
+        );
+    }
     gc_collect_minor();
     assert_eq!(programs(), before);
 }
@@ -395,40 +395,40 @@ fn perex_automaton_storage_follows_its_program_through_collections() {
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     super::perex_public::register_host_roots();
     let before = caches();
-    let survivor_scope = RuntimeHandleScope::new();
-    let survivor = {
-        let temporary = RuntimeHandleScope::new();
-        let re = regex(&temporary, r"^(\d{4})-(\d{2}) needle\d+$", "");
-        assert_eq!(caches(), before, "construction allocates no storage");
-        assert!(matches(&re, "2024-10 needle42"));
-        assert_eq!(caches(), before + 1, "the first search allocates it");
-        re.with_mut_ptr(|re: *mut RegExpHeader| re)
-    };
-    let survivor = survivor_scope.root_raw_mut_ptr(survivor);
-    let old = survivor.with_const_ptr(crate::regex::test_regexp_program_address);
-    crate::regex::perex_cache::clear_for_tests();
-    gc_collect_minor();
-    gc_collect_minor();
-    assert!(
-        crate::gc::kept_in_place(
-            survivor.with_const_ptr(|p| crate::regex::test_regexp_program_address(p)),
-            old
-        ),
-        "page heap: the value must name the same cell after the call, and a collection must have reached it"
-    );
-    assert_eq!(caches(), before + 1, "the storage follows its program");
-    crate::gc::js_gc_collect();
-    crate::gc::js_gc_collect();
-    assert_eq!(
-        caches(),
-        before + 1,
-        "a full collection keeps the live program's storage"
-    );
-    assert!(matches(&survivor, "1999-01 needle7"));
-    assert!(!matches(&survivor, "1999-01 nope7"));
-    assert_eq!(caches(), before + 1, "no second allocation");
-    drop(survivor);
-    drop(survivor_scope);
+    {
+        let survivor_scope = RuntimeHandleScope::new();
+        let survivor = {
+            let temporary = RuntimeHandleScope::new();
+            let re = regex(&temporary, r"^(\d{4})-(\d{2}) needle\d+$", "");
+            assert_eq!(caches(), before, "construction allocates no storage");
+            assert!(matches(&re, "2024-10 needle42"));
+            assert_eq!(caches(), before + 1, "the first search allocates it");
+            re.with_mut_ptr(|re: *mut RegExpHeader| re)
+        };
+        let survivor = survivor_scope.root_raw_mut_ptr(survivor);
+        let old = survivor.with_const_ptr(crate::regex::test_regexp_program_address);
+        crate::regex::perex_cache::clear_for_tests();
+        gc_collect_minor();
+        gc_collect_minor();
+        assert!(
+            crate::gc::kept_in_place(
+                survivor.with_const_ptr(|p| crate::regex::test_regexp_program_address(p)),
+                old
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        assert_eq!(caches(), before + 1, "the storage follows its program");
+        crate::gc::js_gc_collect();
+        crate::gc::js_gc_collect();
+        assert_eq!(
+            caches(),
+            before + 1,
+            "a full collection keeps the live program's storage"
+        );
+        assert!(matches(&survivor, "1999-01 needle7"));
+        assert!(!matches(&survivor, "1999-01 nope7"));
+        assert_eq!(caches(), before + 1, "no second allocation");
+    }
     crate::regex::perex_cache::clear_for_tests();
     gc_collect_minor();
     crate::gc::js_gc_collect();

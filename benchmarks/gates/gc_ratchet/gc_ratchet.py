@@ -37,6 +37,7 @@ import collections
 import dataclasses
 import json
 import math
+import operator
 import os
 import platform
 import re
@@ -1533,6 +1534,15 @@ def evaluate(
         elif status != "pass":
             reason = correctness.get("reason") or "no correctness report"
             failures.append(f"{name}: correctness was not verified against the Node oracle ({reason})")
+
+        # What `measure` refuses, for a saved file. The rows compare medians, so the
+        # summaries must be those of the samples.
+        heap = [cur_entry["metrics"][metric] for metric in ("heap_total_bytes", "heap_used_bytes")]
+        if any(recorded != distribution(recorded["samples"]) for recorded in heap):
+            failures.append(f"{name}: heap summary is inconsistent with its samples")
+        total, used = (recorded["samples"] for recorded in heap)
+        if len(total) != len(used) or any(map(operator.lt, total, used)):
+            failures.append(f"{name}: probe emitted a heap total below its used bytes")
 
         # Liveness, asserted rather than inferred from the bands: with a small count the
         # allowance floor is as large as the count, so a collapse to 0 would score "ok".

@@ -114,56 +114,54 @@ pub(crate) unsafe fn serialize_message_with_ports(
     for (index, &buffer) in transfer.iter().enumerate() {
         validate_message_buffer(buffer, &transfer[..index])?;
     }
-    let scope = gc::RuntimeHandleScope::new();
-    let _roots: crate::gc::RootedSlice<'_> = transfer
-        .iter()
-        .map(|&addr| scope.root_raw_mut_ptr(addr as *mut u8))
-        .collect();
-    let backings: Vec<_> = transfer
-        .iter()
-        .map(|&addr| crate::buffer::view::backing_of(addr))
-        .collect();
-    let outcome = crate::exception::catch_thrown(|| {
-        write_value(CloneMode::Message, bits, uncloneable, &backings, ports)
-    });
-    let mut value = match outcome {
-        Ok(value) => value,
-        Err(error) => {
-            drop(backings);
-            drop(_roots);
-            drop(scope);
-            crate::exception::rethrow_caught(error);
+    let error = 'thrown: {
+        let scope = gc::RuntimeHandleScope::new();
+        let _roots: crate::gc::RootedSlice<'_> = transfer
+            .iter()
+            .map(|&addr| scope.root_raw_mut_ptr(addr as *mut u8))
+            .collect();
+        let backings: Vec<_> = transfer
+            .iter()
+            .map(|&addr| crate::buffer::view::backing_of(addr))
+            .collect();
+        let outcome = crate::exception::catch_thrown(|| {
+            write_value(CloneMode::Message, bits, uncloneable, &backings, ports)
+        });
+        let mut value = match outcome {
+            Ok(value) => value,
+            Err(error) => break 'thrown error,
+        };
+        if let Some(name) = super::first_unsupported_transfer_type(&value) {
+            return Err(
+                if name.starts_with("Object that needs transfer")
+                    || name.starts_with("Cannot clone object")
+                {
+                    name.to_string()
+                } else {
+                    format!("{name} could not be cloned.")
+                },
+            );
         }
+        // Getters may legitimately transfer a listed buffer in an inner clone.
+        // Preserve that inner commit, but reject before moving any outer ports.
+        for &buffer in transfer {
+            require_attached_transfer_buffer(buffer)?;
+        }
+        let tickets = crate::messaging::port_transport::commit(ports, source)?;
+        match &mut value {
+            SerializedValue::Message { data, .. } => {
+                std::sync::Arc::get_mut(data).unwrap().ports = tickets;
+            }
+            SerializedValue::UnreadableMessage(ports) => *ports = tickets,
+            _ => unreachable!("successful message serialization produces a packet"),
+        }
+        commit_transfers(&mut value);
+        for &buffer in transfer {
+            crate::buffer::detach_array_buffer(buffer);
+        }
+        return Ok(value);
     };
-    if let Some(name) = super::first_unsupported_transfer_type(&value) {
-        return Err(
-            if name.starts_with("Object that needs transfer")
-                || name.starts_with("Cannot clone object")
-            {
-                name.to_string()
-            } else {
-                format!("{name} could not be cloned.")
-            },
-        );
-    }
-    // Getters may legitimately transfer a listed buffer in an inner clone.
-    // Preserve that inner commit, but reject before moving any outer ports.
-    for &buffer in transfer {
-        require_attached_transfer_buffer(buffer)?;
-    }
-    let tickets = crate::messaging::port_transport::commit(ports, source)?;
-    match &mut value {
-        SerializedValue::Message { data, .. } => {
-            std::sync::Arc::get_mut(data).unwrap().ports = tickets;
-        }
-        SerializedValue::UnreadableMessage(ports) => *ports = tickets,
-        _ => unreachable!("successful message serialization produces a packet"),
-    }
-    commit_transfers(&mut value);
-    for &buffer in transfer {
-        crate::buffer::detach_array_buffer(buffer);
-    }
-    Ok(value)
+    crate::exception::rethrow_caught(error)
 }
 
 /// Commit only after unsupported-value validation. There are no GC allocations
@@ -226,64 +224,60 @@ unsafe fn write_value(
     transfer: &[usize],
     ports: &[crate::messaging::port_transport::Lease],
 ) -> SerializedValue {
-    let scope = gc::RuntimeHandleScope::new();
-    let root = scope.root_nanbox_u64(bits);
-    loop {
-        let mut writer = Writer {
-            mode,
-            transfer,
-            ports,
-            uncloneable,
-            scope: &scope,
-            sources: Vec::new(),
-            roots: gc::RootedSlice::new(),
-            seen: PtrHashMap::default(),
-            resizable: PtrHashMap::default(),
-            layouts: PtrHashMap::default(),
-            strings: PtrHashMap::default(),
-            epoch: gc::forwarding_epoch(),
-            data: CloneMessage::default(),
-            failure: None,
-            next_index: 0,
-            to_build: Vec::new(),
-        };
-        let value = writer.value(root.get_nanbox_u64());
-        match &writer.failure {
-            Some(Failure::Unsupported(name)) => return SerializedValue::Unsupported(name),
-            Some(Failure::Thrown(thrown)) => {
-                let caught = thrown.caught();
-                drop(value);
-                drop(writer);
-                drop(root);
-                drop(scope);
-                crate::exception::rethrow_caught(caught);
-            }
-            None => {}
-        }
-        if writer.to_build.is_empty() {
-            // A later getter can resize the backing. Transfers still commit;
-            // only the receiver observes the failed read.
-            for (&index, bounds) in &writer.resizable {
-                let available = bounds.snapshot.unwrap_or_else(|| {
-                    let (root, _) = writer.sources[index as usize].as_ref().unwrap();
-                    root.with_const_ptr::<u8, _>(|p| crate::buffer::store::length(p as usize))
-                });
-                if bounds.required > available {
-                    return SerializedValue::UnreadableMessage(Vec::new());
-                }
-            }
-            return if mode == CloneMode::Message {
-                SerializedValue::Message {
-                    root: Box::new(value),
-                    data: std::sync::Arc::new(writer.data),
-                }
-            } else {
-                value
+    let caught = 'thrown: {
+        let scope = gc::RuntimeHandleScope::new();
+        let root = scope.root_nanbox_u64(bits);
+        loop {
+            let mut writer = Writer {
+                mode,
+                transfer,
+                ports,
+                uncloneable,
+                scope: &scope,
+                sources: Vec::new(),
+                roots: gc::RootedSlice::new(),
+                seen: PtrHashMap::default(),
+                resizable: PtrHashMap::default(),
+                layouts: PtrHashMap::default(),
+                strings: PtrHashMap::default(),
+                epoch: gc::forwarding_epoch(),
+                data: CloneMessage::default(),
+                failure: None,
+                next_index: 0,
+                to_build: Vec::new(),
             };
+            let value = writer.value(root.get_nanbox_u64());
+            match &writer.failure {
+                Some(Failure::Unsupported(name)) => return SerializedValue::Unsupported(name),
+                Some(Failure::Thrown(thrown)) => break 'thrown thrown.caught(),
+                None => {}
+            }
+            if writer.to_build.is_empty() {
+                // A later getter can resize the backing. Transfers still commit;
+                // only the receiver observes the failed read.
+                for (&index, bounds) in &writer.resizable {
+                    let available = bounds.snapshot.unwrap_or_else(|| {
+                        let (root, _) = writer.sources[index as usize].as_ref().unwrap();
+                        root.with_const_ptr::<u8, _>(|p| crate::buffer::store::length(p as usize))
+                    });
+                    if bounds.required > available {
+                        return SerializedValue::UnreadableMessage(Vec::new());
+                    }
+                }
+                return if mode == CloneMode::Message {
+                    SerializedValue::Message {
+                        root: Box::new(value),
+                        data: std::sync::Arc::new(writer.data),
+                    }
+                } else {
+                    value
+                };
+            }
+            drop(value);
+            build_pending(&writer.to_build);
         }
-        drop(value);
-        build_pending(&writer.to_build);
-    }
+    };
+    crate::exception::rethrow_caught(caught)
 }
 
 /// Values the writer met but could not read without allocating.

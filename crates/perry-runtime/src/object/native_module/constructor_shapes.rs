@@ -535,20 +535,20 @@ extern "C" fn own_static_thunk(
     // The provider reads these slots across allocations; expose rewriteable
     // argument cells to the collector rather than copying unrooted doubles.
     let args = [a, b, c, d, e].map(std::cell::UnsafeCell::new);
-    let argument_scope = crate::gc::RuntimeHandleScope::new();
-    // SAFETY: the cells outlive the guard.
-    let argument_roots = unsafe { argument_scope.root_cells(&args) };
-    let result = crate::exception::catch_thrown(|| unsafe {
-        let dispatch: crate::value::JsNativeNetDispatchFn = std::mem::transmute(ptr);
-        dispatch(
-            method.as_ptr(),
-            method.len(),
-            args.as_ptr().cast(),
-            args.len(),
-        )
-    });
-    drop(argument_roots);
-    drop(argument_scope);
+    let result = {
+        let argument_scope = crate::gc::RuntimeHandleScope::new();
+        // SAFETY: the cells outlive the guard.
+        let _argument_roots = unsafe { argument_scope.root_cells(&args) };
+        crate::exception::catch_thrown(|| unsafe {
+            let dispatch: crate::value::JsNativeNetDispatchFn = std::mem::transmute(ptr);
+            dispatch(
+                method.as_ptr(),
+                method.len(),
+                args.as_ptr().cast(),
+                args.len(),
+            )
+        })
+    };
     match result {
         Ok(value) => value,
         Err(error) => crate::exception::rethrow_caught(error),

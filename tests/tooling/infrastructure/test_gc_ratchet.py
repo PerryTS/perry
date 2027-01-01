@@ -454,6 +454,18 @@ class GateFailTests(unittest.TestCase):
         _, failures = evaluate(baseline, current, profile="shared_ci")
         self.assertTrue(any("heap_used_bytes" in failure for failure in _hard(failures)))
 
+    def test_a_saved_total_below_the_live_bytes_is_refused(self):
+        current = _measurement(_pair({"heap_total_bytes": 0.0}))
+        rows, failures = evaluate(_baseline(_pair()), current, profile="shared_ci")
+        self.assertIn("01_probe: probe emitted a heap total below its used bytes", _hard(failures))
+        self.assertIn("02_other", {row.probe for row in rows})
+
+    def test_a_saved_heap_median_that_is_not_of_its_samples_is_refused(self):
+        current = _measurement()
+        current["probes"]["01_probe"]["metrics"]["heap_total_bytes"]["median"] = 0
+        _, failures = evaluate(_baseline(), current, profile="shared_ci")
+        self.assertIn("01_probe: heap summary is inconsistent with its samples", _hard(failures))
+
     def test_one_falsely_retained_nursery_block_fails(self):
         # The smallest regression the campaign could plausibly introduce: a
         # single 1 MiB nursery block kept alive by a stale stack word.

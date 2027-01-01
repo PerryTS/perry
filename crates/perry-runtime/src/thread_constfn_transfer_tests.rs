@@ -751,15 +751,16 @@ fn constfn_transfer_compiled_anon_header_preserves_actual_worker_wire() {
                 ANON_REP
             );
             assert_eq!(shapes::class_proto_id(ANON), shapes::class_proto_id(0));
-            let handles = gc::RuntimeHandleScope::new();
-            let mut cells = Vec::new();
-            for (payload, expected) in objects.iter().zip([17.0, 29.0]) {
-                let bits = deserialize_nanbox_on_current_thread(payload);
-                let object = handles.root_raw_mut_ptr(
-                    JSValue::from_bits(bits).as_pointer::<crate::object::ObjectHeader>()
-                        as *mut crate::object::ObjectHeader,
-                );
-                object.with_mut_ptr::<crate::object::ObjectHeader, _>(|object| {
+            {
+                let handles = gc::RuntimeHandleScope::new();
+                let mut cells = Vec::new();
+                for (payload, expected) in objects.iter().zip([17.0, 29.0]) {
+                    let bits = deserialize_nanbox_on_current_thread(payload);
+                    let object = handles.root_raw_mut_ptr(
+                        JSValue::from_bits(bits).as_pointer::<crate::object::ObjectHeader>()
+                            as *mut crate::object::ObjectHeader,
+                    );
+                    object.with_mut_ptr::<crate::object::ObjectHeader, _>(|object| {
                     assert_eq!((*object).class_id, ANON);
                     assert_eq!(
                         shapes::object_shape_stamp(object),
@@ -784,23 +785,23 @@ fn constfn_transfer_compiled_anon_header_preserves_actual_worker_wire() {
                     assert_eq!(capture_body(cell, closure::JsThis::UNDEFINED), expected);
                     cells.push(cell as usize);
                 });
+                }
+                assert_ne!(cells[0], cells[1], "same body keeps distinct captures");
+                let mut contradiction = objects.remove(0);
+                let SerializedValue::Object { fields, .. } = &mut contradiction else {
+                    unreachable!()
+                };
+                fields[0] = SerializedValue::Inline(TAG_TRUE);
+                let bits = deserialize_nanbox_on_current_thread(&contradiction);
+                let object = JSValue::from_bits(bits).as_pointer::<crate::object::ObjectHeader>();
+                assert_eq!(
+                    shapes::object_shape_descriptor(object)
+                        .unwrap()
+                        .special_constfn_mask,
+                    0,
+                    "wire cannot override a contradictory current numeric lane"
+                );
             }
-            assert_ne!(cells[0], cells[1], "same body keeps distinct captures");
-            let mut contradiction = objects.remove(0);
-            let SerializedValue::Object { fields, .. } = &mut contradiction else {
-                unreachable!()
-            };
-            fields[0] = SerializedValue::Inline(TAG_TRUE);
-            let bits = deserialize_nanbox_on_current_thread(&contradiction);
-            let object = JSValue::from_bits(bits).as_pointer::<crate::object::ObjectHeader>();
-            assert_eq!(
-                shapes::object_shape_descriptor(object)
-                    .unwrap()
-                    .special_constfn_mask,
-                0,
-                "wire cannot override a contradictory current numeric lane"
-            );
-            drop(handles);
             crate::agent::retire_agent(agent);
         })
         .join()
