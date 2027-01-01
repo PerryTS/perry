@@ -13,6 +13,7 @@ use perry_hir::expected_argument_count;
 
 mod class_birth_image;
 mod image;
+pub(crate) use image::KEY_SPELLED_MAX_BYTES;
 mod metadata_constants;
 #[cfg(feature = "native-frontend-host")]
 pub(super) mod native_definitions;

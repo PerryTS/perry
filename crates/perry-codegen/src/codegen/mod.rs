@@ -228,7 +228,9 @@ pub(crate) fn string_pool_image_pointer(entry: &crate::strings::StringEntry) -> 
 }
 #[cfg(test)]
 pub(crate) use string_pool::class_keys_cell_in;
-pub(crate) use string_pool::{emit_image_record, image_record_symbol, image_record_symbol_of};
+pub(crate) use string_pool::{
+    KEY_SPELLED_MAX_BYTES, emit_image_record, image_record_symbol, image_record_symbol_of,
+};
 pub(crate) mod numeric_remainder;
 #[cfg(test)]
 mod testing_feature_gate_tests;

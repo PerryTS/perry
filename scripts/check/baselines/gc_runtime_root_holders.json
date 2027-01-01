@@ -1678,7 +1678,7 @@
       "verdict": "weak_heap_change_cache",
       "why": "HeapChange invalidates the weak string cache before collection or string realloc and publish_intern_entry refuses new entries while the change is open. PrefixPages growth rehashes existing live entries by the new width. Both ordinary intern and concat lookups use intern_slot. SATB transitions clear weak names, and atom hits pass through the same publication guard. While the sweep after a marking cycle judges the atom table, an atom look-up passes over the names of dead cells, so none is published here.",
       "sources": {
-        "crates/perry-runtime/src/string/intern.rs": "c776dc77e5bbc41e94d65af8ebda565d5e5eeda20d7265857e9f1df0c9fa2c2b",
+        "crates/perry-runtime/src/string/intern.rs": "abac33a14b896cf5339e2558582de5ccb525d1aaa676b2abd76548642265a19c",
         "crates/perry-runtime/src/gc/heap_generation.rs": "2bd196f702290bba0db7400650d53ec09594c8c26c3ecbe925757b42172a6534",
         "crates/perry-runtime/src/string/concat.rs": "a573f27c598431e2f4207c85402aa57b057203cbc300f0094c6d054c096c80a7",
         "crates/perry-runtime/src/gc/malloc.rs": "4b06fa7c27a411193d3d00dabd08d64d61409b296d2e4e3f1c76d3117a1a76c6"

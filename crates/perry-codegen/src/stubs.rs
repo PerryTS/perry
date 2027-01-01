@@ -1988,7 +1988,8 @@ pub fn key_record_spelling(symbol: &str) -> Option<(bool, Vec<u8>)> {
         ("1_", hex) => (true, hex),
         _ => return None,
     };
-    if hex.is_empty() || hex.len() % 2 != 0 || hex.len() > 128 {
+    if hex.is_empty() || hex.len() % 2 != 0 || hex.len() > 2 * crate::codegen::KEY_SPELLED_MAX_BYTES
+    {
         return None;
     }
     let bytes = (0..hex.len())

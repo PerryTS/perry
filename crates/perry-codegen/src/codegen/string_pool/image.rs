@@ -105,7 +105,7 @@ pub(super) fn emit(llmod: &mut LlModule, entry: &StringEntry) -> String {
 /// The longest text whose key record's name is its spelling. The name of a
 /// longer one's gives its hash and its image string
 /// (`stubs::long_key_record`).
-const KEY_SPELLED_MAX_BYTES: usize = 64;
+pub(crate) const KEY_SPELLED_MAX_BYTES: usize = 64;
 
 /// An image string's flags name it THE atom of its spelling, so the agent's
 /// atom table holds it from birth, before a host that runs first can create

@@ -767,7 +767,8 @@ fn atom_lookup_here(bytes: &[u8], hash: u64) -> Option<*const StringHeader> {
 }
 
 /// The atom with `key`'s text, if one exists. `hash` is the FNV-1a hash of
-/// `key`'s bytes (`key_bytes_hash`). Allocation-free, GC-free.
+/// `key`'s bytes (`key_bytes_hash`). Allocation-free, GC-free. `None` for a text
+/// of more than [`INTERN_MAX_BYTE_LEN`] bytes, which can have an atom too.
 ///
 /// # Safety
 /// `key` is a live heap `StringHeader`.
@@ -807,6 +808,8 @@ pub(crate) unsafe fn atom_for_key(
 /// same spelling (JSON.parse, a computed key) meets the program's literal at
 /// one address. A tabled string that is not a property atom (legacy layout
 /// seeding) is replaced by it, as registration replaces one.
+///
+/// `_is_wtf8` is part of the emitted call only: the bytes say it themselves.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_pool_atom(
     bytes: *const u8,
