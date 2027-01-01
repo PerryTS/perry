@@ -445,7 +445,7 @@ mod tests {
                 r#"                             function p(a     ) { for (const b of a         ) { let c         ; } }"#,
             ),
             (
-                r#"class E { #a: number = 1; private static readonly b = 2; declare; readonly; static public = 3; accessor c: number = 1; private async *d() {} }"#,
+                r#"class E { #a: number = 1; private static readonly b = 2; declare; readonly; static public = 3; accessor c: number = 1; private async *d() {} private static *e() {} private get [1]() { return 1; } }"#,
                 r#"class E { #a         = 1;         static          b = 2; declare; readonly; static public = 3; accessor c         = 1; ;       async *d() {}         static *e() {} ;       get [1]() { return 1; } }"#,
             ),
             (
