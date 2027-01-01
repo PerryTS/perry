@@ -1,0 +1,1 @@
+A view of a `NativeArena` is read and written in place again when the key is a number that is not proven an integer, such as the result of a division. Each access called the runtime: ten million turns of a loop took more than a second and now take a few milliseconds, like the same loop on a plain typed array. A view of a disposed arena still throws.
