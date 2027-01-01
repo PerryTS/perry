@@ -123,6 +123,12 @@ def runtime_call_names(text: str) -> list[str]:
     return [name for name in call_names(text) if name.startswith(RUNTIME_CALL_PREFIXES)]
 
 
+# Codegen's name for the original loop behind the entry tests of an indexed-owner
+# region (`stmt/indexed_owner_loop_region.rs`). It has the name only where the
+# region's own copy of the loop runs.
+INDEXED_OWNER_ORIGINAL_LOOP = "for.indexed_owner_slow"
+
+
 def hot_loop_blocks(ir: str) -> list[tuple[str, str]]:
     return [
         (label, body)
@@ -131,6 +137,7 @@ def hot_loop_blocks(ir: str) -> list[tuple[str, str]]:
         and any(part in label for part in (".body", ".latch"))
         and "preheader" not in label
         and "exit" not in label
+        and not label.startswith(INDEXED_OWNER_ORIGINAL_LOOP)
     ]
 
 
@@ -1082,6 +1089,21 @@ def byte_view_fallback_blocks(ir: str) -> dict[str, set[str]]:
         excluded = _byte_view_fallback_blocks(_FunctionCfg(name, blocks), nodes)
         if excluded:
             found[name] = excluded
+    return found
+
+
+def original_copy_blocks(ir: str) -> dict[str, set[str]]:
+    """Function -> the blocks of its original loops that only a refused
+    admission reaches: a byte-view version's, and an indexed-owner region's."""
+    found = byte_view_fallback_blocks(ir)
+    for name, blocks in _ir_functions(ir):
+        if not any(label.startswith(INDEXED_OWNER_ORIGINAL_LOOP) for label, _ in blocks):
+            continue
+        cfg = _FunctionCfg(name, blocks)
+        for latch, headers in cfg.successors.items():
+            for header in headers:
+                if header.startswith(INDEXED_OWNER_ORIGINAL_LOOP):
+                    found.setdefault(name, set()).update(cfg.natural_loop(latch, header))
     return found
 
 

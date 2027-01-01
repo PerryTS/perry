@@ -587,47 +587,16 @@ def h1_equivalence_native_records():
         "helper_index": "for.body.18",
         "same_buffer": "for.body.2.i",
     }
-    records = []
-    proven = {"proven": {"proof": "loop_guard"}}
-    for name, region_id in region_ids.items():
-        alias_state = "may_alias" if name == "same_buffer" else "no_alias_proven"
-        records.extend(
-            [
-                native_record(
-                    block=blocks[name],
-                    rep="i32",
-                    region_id=region_id,
-                    bounds_state=proven,
-                ),
-                native_record(
-                    block=blocks[name],
-                    rep="buffer_view",
-                    region_id=region_id,
-                    bounds_state=proven,
-                    alias_state=alias_state,
-                    access_mode="unchecked_native",
-                ),
-                native_record(
-                    block=blocks[name],
-                    rep="u8",
-                    region_id=region_id,
-                    bounds_state=proven,
-                    alias_state=alias_state,
-                    access_mode="unchecked_native",
-                    consumer="u8_load_zext_i32",
-                ),
-                native_record(
-                    block=blocks[name],
-                    rep="u8",
-                    region_id=region_id,
-                    bounds_state=proven,
-                    alias_state=alias_state,
-                    access_mode="unchecked_native",
-                    consumer="u8_store_trunc_i32",
-                ),
-            ]
+    return [
+        native_record(
+            block=blocks[name],
+            rep="js_value",
+            region_id=region_id,
+            consumer="IndexedOwnerLoop.hoisted_numeric_region",
+            notes=["index_windows=2"],
         )
-    return records
+        for name, region_id in region_ids.items()
+    ]
 
 
 class CompilerOutputRegressionTests(unittest.TestCase):
@@ -3288,31 +3257,8 @@ merge:
             )
         )
 
-    def test_native_region_materialization_fails_gate(self):
-        direct_region = (
-            "h1_native_rep_equivalence_ts.module_init.direct_bounded"
-        )
-        records = [
-            native_record(rep="i32", region_id=direct_region),
-            native_record(
-                rep="buffer_view",
-                region_id=direct_region,
-                bounds_state={"proven": {"proof": "min_length"}},
-            ),
-            native_record(
-                rep="u8",
-                region_id=direct_region,
-                consumer="u8_load_zext_i32",
-                bounds_state={"proven": {"proof": "min_length"}},
-            ),
-            native_record(
-                rep="js_value",
-                region_id=direct_region,
-                consumer="materialize_js_value",
-                materialization_reason="function_abi",
-            ),
-        ]
-        report = HARNESS.verify_artifacts(
+    def _h1_equivalence_report(self, records):
+        return HARNESS.verify_artifacts(
             workload="h1_native_rep_equivalence",
             ir_before=H1_MIN_IR,
             ir_after=H1_MIN_IR,
@@ -3321,46 +3267,79 @@ merge:
             vectorization={"vectorized_count": 0, "missed_count": 0, "analysis_count": 0},
             native_reps=[{"records": records}],
         )
-        self.assertEqual(report["status"], "fail")
-        self.assertTrue(
-            any("native_reps_direct_bounded_no_materialization" in error for error in report["errors"])
-        )
 
-    def test_h1_native_rep_equivalence_consumed_facts_pass_gate(self):
-        report = HARNESS.verify_artifacts(
-            workload="h1_native_rep_equivalence",
-            ir_before=H1_MIN_IR,
-            ir_after=H1_MIN_IR,
-            assembly=GOOD_ASM,
-            benchmark=None,
-            vectorization={"vectorized_count": 0, "missed_count": 0, "analysis_count": 0},
-            native_reps=[{"records": h1_equivalence_native_records()}],
-        )
+    def test_h1_native_rep_equivalence_fast_copies_pass_gate(self):
+        report = self._h1_equivalence_report(h1_equivalence_native_records())
         self.assertEqual(report["status"], "pass", report["errors"])
 
-    def test_h1_native_rep_equivalence_requires_consumed_facts(self):
+    def test_h1_native_rep_equivalence_ignores_what_the_original_loop_records(self):
         records = h1_equivalence_native_records()
-        direct_region = "h1_native_rep_equivalence_ts.module_init.direct_bounded"
-        for record in records:
-            if record.get("region_id") == direct_region:
-                record["consumed_facts"] = []
-        report = HARNESS.verify_artifacts(
-            workload="h1_native_rep_equivalence",
-            ir_before=H1_MIN_IR,
-            ir_after=H1_MIN_IR,
-            assembly=GOOD_ASM,
-            benchmark=None,
-            vectorization={"vectorized_count": 0, "missed_count": 0, "analysis_count": 0},
-            native_reps=[{"records": records}],
+        records.append(
+            native_record(
+                rep="js_value",
+                region_id=records[0]["region_id"],
+                consumer="materialize_js_value",
+                materialization_reason="function_abi",
+            )
         )
-        self.assertEqual(report["status"], "fail")
-        self.assertTrue(
-            any(
-                "native_reps_direct_bounded_consumes_representation_facts" in error
-                for error in report["errors"]
-            ),
-            report["errors"],
-        )
+        report = self._h1_equivalence_report(records)
+        self.assertEqual(report["status"], "pass", report["errors"])
+
+    def test_h1_native_rep_equivalence_requires_every_fast_copy(self):
+        for index, region in enumerate(
+            ("direct_bounded", "local_cast", "helper_index", "same_buffer")
+        ):
+            with self.subTest(region=region):
+                records = h1_equivalence_native_records()
+                records[index]["consumer"] = "TypedArraySet.declared_kind_inline"
+                report = self._h1_equivalence_report(records)
+                self.assertTrue(
+                    any(f"native_reps_{region}_has_fast_copy" in e for e in report["errors"]),
+                    report["errors"],
+                )
+                records = h1_equivalence_native_records()
+                records[index]["notes"] = ["index_windows=1"]
+                report = self._h1_equivalence_report(records)
+                self.assertTrue(
+                    any(
+                        f"native_reps_{region}_tests_both_indices_at_entry" in e
+                        for e in report["errors"]
+                    ),
+                    report["errors"],
+                )
+
+    INDEXED_OWNER_IR = """
+define double @main() {
+entry:
+  br i1 %admitted, label %indexed.owner.fast.1, label %for.indexed_owner_slow.cond.2
+indexed.owner.fast.1:
+  %b = load i8, ptr %p
+  br i1 %more, label %indexed.owner.fast.1, label %done
+for.indexed_owner_slow.cond.2:
+  br i1 %more, label %for.indexed_owner_slow.body.3, label %done
+for.indexed_owner_slow.body.3:
+  %i = fptosi double %x to i32
+  br i1 %in, label %for.indexed_owner_slow.cond.2, label %tael.set.slow.4
+tael.set.slow.4:
+  %r = call double @js_dyn_index_set_strict(double %a, double %x, double 1.0, i32 1)
+  br label %for.indexed_owner_slow.cond.2
+done:
+  ret double 0.0
+}
+"""
+
+    def test_the_original_loop_of_an_indexed_owner_region_is_not_the_hot_one(self):
+        ir = self.INDEXED_OWNER_IR
+        self.assertEqual(HARNESS.hot_loop_blocks(ir), [])
+        check = self._dynamic_property_check(ir, {"dyn_scope": {}}, None)
+        self.assertEqual(check["status"], "pass", check["detail"])
+        # The same helper in the copy that runs, or after the loop, still fails.
+        call = "  %z = call double @js_dyn_index_set_strict(double 0.0)\n"
+        for line in ("  %b = load i8, ptr %p\n", "  ret double 0.0\n"):
+            check = self._dynamic_property_check(
+                ir.replace(line, call + line), {"dyn_scope": {}}, None
+            )
+            self.assertEqual(check["status"], "fail", check["detail"])
 
     def test_benchmark_summary_reports_p95_and_stddev(self):
         summary = HARNESS.benchmark_summary(

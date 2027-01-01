@@ -841,7 +841,12 @@ pub(in super::super) fn lower(
         condition,
         update,
         ordinary,
-        "for.indexed_owner_slow",
+        // The compiler-output harness takes no loop of this name for a hot one.
+        if safe {
+            "for.indexed_owner_slow"
+        } else {
+            "for"
+        },
     )?;
     if label.is_some() {
         ctx.region_only_label = label;

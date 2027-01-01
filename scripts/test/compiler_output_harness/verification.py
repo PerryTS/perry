@@ -6,10 +6,12 @@ from pathlib import Path
 from typing import Any
 
 from .analyzers import (
+    _ir_functions,
     hot_loop_blocks,
     loop_header_length_loads,
     named_hot_regions,
     native_loop_regions,
+    original_copy_blocks,
     runtime_call_names,
 )
 from .common import (
@@ -339,37 +341,6 @@ def _declared_fallback_functions(
     return functions
 
 
-_DEFINE_RE = re.compile(r"^define\b.*@(?:\"([^\"]+)\"|([A-Za-z0-9_.$-]+))\(")
-
-
-def _llvm_function_bodies(ir: str) -> list[tuple[str, str]]:
-    """(name, body) for every `define` in the module, including its ENTRY block.
-
-    Deliberately not `extract_blocks_with_functions`: that one keys on label
-    lines, so an unlabelled entry block -- the usual shape in optimized IR --
-    is dropped entirely. A sweep built on it cannot see a call in the entry
-    block, which is exactly where an injected regression would land.
-    """
-    bodies: list[tuple[str, str]] = []
-    name: str | None = None
-    lines: list[str] = []
-    for line in ir.splitlines():
-        if name is None:
-            match = _DEFINE_RE.match(line)
-            if match:
-                name = match.group(1) or match.group(2)
-                lines = []
-            continue
-        if line.startswith("}"):
-            bodies.append((name, "\n".join(lines)))
-            name = None
-            continue
-        lines.append(line)
-    if name is not None:
-        bodies.append((name, "\n".join(lines)))
-    return bodies
-
-
 def _dynamic_property_offender_functions(
     ir_after: str, native_records: list[dict[str, Any]], workload_info: dict[str, Any]
 ) -> list[str]:
@@ -390,12 +361,18 @@ def _dynamic_property_offender_functions(
     Scoping to function bodies and exempting functions with a declared,
     allowed fallback keeps the check live where it matters: `nativeOwnedPositive`
     records no fallback, so a dynamic helper appearing there is still an error.
+
+    The original copy of a versioned loop is the generic element access itself:
+    its helpers run only where the admission of the fast copy was refused.
     """
+    original = original_copy_blocks(ir_after)
     exempt = _declared_fallback_functions(native_records, workload_info)
     offenders: list[str] = []
-    for function, body in _llvm_function_bodies(ir_after):
+    for function, blocks in _ir_functions(ir_after):
         if function in exempt or function in offenders:
             continue
+        skipped = original.get(function, set())
+        body = "\n".join(line for label, lines in blocks if label not in skipped for line in lines)
         if any(helper in body for helper in DYNAMIC_PROPERTY_HELPERS):
             offenders.append(function)
     return offenders
@@ -842,67 +819,27 @@ def native_rep_contract_results(
         )
 
     if workload == "h1_native_rep_equivalence":
-        for region in ("direct_bounded", "local_cast", "helper_index"):
-            region_records = records_for_native_region(region)
-            rep_names = {r.get("native_rep_name") for r in region_records}
-            consumers = " ".join(str(r.get("consumer", "")) for r in region_records)
-            materializations = [r for r in region_records if r.get("materialization_reason")]
-            add(
-                f"native_reps_{region}_has_i32_index",
-                "i32" in rep_names,
-                f"{region} reps={sorted(rep_names)}",
-            )
-            add(
-                f"native_reps_{region}_has_buffer_view",
-                "buffer_view" in rep_names,
-                f"{region} reps={sorted(rep_names)}",
-            )
-            add(
-                f"native_reps_{region}_has_u8_conversion",
-                "u8_load_zext_i32" in consumers and "u8_store_trunc_i32" in consumers,
-                f"{region} consumers={consumers}",
-            )
-            add(
-                f"native_reps_{region}_no_materialization",
-                not materializations,
-                f"{region} materializations={json.dumps(materializations[:5], sort_keys=True)}",
-            )
-            bounded = [
+        # Each loop runs as the copy of an indexed-owner region. Its original
+        # loop, behind the entry tests, makes the other records of the region
+        # id; they say nothing about the copy that runs. What that copy loads,
+        # stores and calls is checked in the optimized IR (`named_regions`).
+        for region in ("direct_bounded", "local_cast", "helper_index", "same_buffer"):
+            fast_copies = [
                 r
-                for r in region_records
-                if r.get("native_rep_name") in {"buffer_view", "u8"}
-                and _bounds_allows_inbounds(r.get("bounds_state"))
+                for r in records_for_native_region(region)
+                if r.get("consumer") == "IndexedOwnerLoop.hoisted_numeric_region"
             ]
             add(
-                f"native_reps_{region}_bounds_proven_or_guarded",
-                bool(bounded),
-                f"{region} bounded_records={len(bounded)}",
+                f"native_reps_{region}_has_fast_copy",
+                bool(fast_copies),
+                f"{region} fast_copies={len(fast_copies)}",
             )
-            consumed_rep_names = {
-                r.get("native_rep_name")
-                for r in region_records
-                if r.get("native_rep_name") in {"i32", "buffer_view", "u8"}
-                and _record_has_fact(
-                    r, "consumed_facts", kind="representation", state="consumed"
-                )
-            }
+            # The load and the store.
+            notes = [r.get("notes") or [] for r in fast_copies]
             add(
-                f"native_reps_{region}_consumes_representation_facts",
-                {"i32", "buffer_view", "u8"}.issubset(consumed_rep_names),
-                f"{region} consumed_rep_names={sorted(consumed_rep_names)}",
-            )
-            consumed_bounds = [
-                r
-                for r in region_records
-                if r.get("native_rep_name") in {"buffer_view", "u8"}
-                and _record_has_fact(
-                    r, "consumed_facts", kind="bounds", state="consumed"
-                )
-            ]
-            add(
-                f"native_reps_{region}_consumes_bounds_facts",
-                bool(consumed_bounds),
-                f"{region} consumed_bounds_records={len(consumed_bounds)}",
+                f"native_reps_{region}_tests_both_indices_at_entry",
+                bool(notes) and all("index_windows=2" in n for n in notes),
+                f"{region} notes={json.dumps(notes)}",
             )
 
         same_region_records = records_for_native_region("same_buffer")
@@ -913,48 +850,11 @@ def native_rep_contract_results(
                 if "incInPlace" in str(r.get("function", ""))
                 and r.get("block_label") == "for.body.2"
             ]
-        same_records = [
-            r
-            for r in same_region_records
-            if r.get("native_rep_name") in {"buffer_view", "u8"}
-            and _state_name(r.get("alias_state")) in {"unknown", "may_alias", ""}
-            and not r.get("emitted_noalias")
-        ]
-        same_reps = {r.get("native_rep_name") for r in same_records}
         same_noalias = [r for r in same_region_records if r.get("emitted_noalias")]
-        same_consumed_reps = {
-            r.get("native_rep_name")
-            for r in same_region_records
-            if r.get("native_rep_name") in {"buffer_view", "u8"}
-            and _record_has_fact(
-                r, "consumed_facts", kind="representation", state="consumed"
-            )
-        }
-        same_consumed_bounds = [
-            r
-            for r in same_region_records
-            if r.get("native_rep_name") in {"buffer_view", "u8"}
-            and _record_has_fact(r, "consumed_facts", kind="bounds", state="consumed")
-        ]
-        add(
-            "native_reps_same_buffer_has_raw_buffer_view",
-            "buffer_view" in same_reps and "u8" in same_reps,
-            f"same_buffer reps={sorted(same_reps)}",
-        )
         add(
             "native_reps_same_buffer_denies_noalias",
             not same_noalias,
             json.dumps(same_noalias[:5], sort_keys=True),
-        )
-        add(
-            "native_reps_same_buffer_consumes_representation_facts",
-            {"buffer_view", "u8"}.issubset(same_consumed_reps),
-            f"same_buffer consumed_rep_names={sorted(same_consumed_reps)}",
-        )
-        add(
-            "native_reps_same_buffer_consumes_bounds_facts",
-            bool(same_consumed_bounds),
-            f"same_buffer consumed_bounds_records={len(same_consumed_bounds)}",
         )
 
     if workload == "h1_buffer_alias_negative":
