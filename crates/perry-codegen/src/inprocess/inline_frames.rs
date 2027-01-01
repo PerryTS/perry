@@ -357,7 +357,9 @@ fn own_scopes(module: &Module<'_>) -> Scopes {
 
 /// Before `always-inline`, with the scopes [`inline_forwarders`] read. `None`
 /// when no body can be inlined at all.
-pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepared> {
+///
+/// `emits`: this process can write the section ([`HOST_EMITS`]).
+pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes, emits: bool) -> Option<Prepared> {
     let always = enum_kind("alwaysinline");
     let all = functions(module);
     let inlinable: HashSet<usize> = all
@@ -552,11 +554,10 @@ pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepare
     // triple is emitted for the host.
     let triple = module.get_triple();
     let triple = triple.as_str().to_string_lossy();
-    let chains = if triple.is_empty() {
-        cfg!(not(windows))
-    } else {
-        section_applies(&triple) && crate::codegen::target_os_of(&triple) != Some("windows")
-    };
+    let chains = emits
+        && (triple.is_empty()
+            || (section_target(&triple)
+                && crate::codegen::target_os_of(&triple) != Some("windows")));
     let mut not_paying = 0usize;
     for (f, calls) in &sites {
         let stack_maps = chains && carries_chain(*f);
@@ -1059,10 +1060,18 @@ fn carry(
 /// runtime captures no native frames, nor OpenHarmony, where no program has
 /// read the section: a recording body stays out of line there.
 pub(super) fn section_applies(effective_target: &str) -> bool {
-    cfg!(not(windows))
-        && ["linux", "apple", "windows"]
-            .iter()
-            .any(|os| effective_target.contains(os))
+    HOST_EMITS && section_target(effective_target)
+}
+
+/// Whether this host links LLVM's C++ API: LLVM-C.dll has no way to add to
+/// an emission.
+pub(super) const HOST_EMITS: bool = cfg!(not(windows));
+
+/// [`section_applies`] from the target alone.
+fn section_target(effective_target: &str) -> bool {
+    ["linux", "apple", "windows"]
+        .iter()
+        .any(|os| effective_target.contains(os))
         && !matches!(
             crate::codegen::target_os_of(effective_target),
             Some("android" | "ohos")
