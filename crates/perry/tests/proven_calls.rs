@@ -65,12 +65,16 @@ fn compile_and_run(dir: &Path, source: &str, whole: bool) -> (String, String) {
     (ll, String::from_utf8_lossy(&ran.stdout).into_owned())
 }
 
-/// The body of the function `perry_fn_main_ts__<name>`.
+/// The body of the function `perry_fn_main_ts__<name>`: its signature entry
+/// (`$sig`) where it has one, since the public symbol only calls that.
 fn body<'a>(ir: &'a str, name: &str) -> &'a str {
-    let head = format!("@perry_fn_main_ts__{name}(");
-    let at = ir
-        .find(&head)
-        .and_then(|i| ir[..i].rfind("define "))
+    let defined = |head: String| {
+        ir.match_indices("define ")
+            .map(|(at, _)| at)
+            .find(|&at| ir[at..].lines().next().is_some_and(|l| l.contains(&head)))
+    };
+    let at = defined(format!("@perry_fn_main_ts__{name}$sig("))
+        .or_else(|| defined(format!("@perry_fn_main_ts__{name}(")))
         .unwrap_or_else(|| panic!("no function {name}"));
     let end = ir[at..].find("\n}\n").map_or(ir.len(), |e| at + e);
     &ir[at..end]
@@ -183,7 +187,7 @@ fn virtual_dispatch_over_proven_classes_is_a_class_id_switch() {
             .find(|l| l.contains("switch i32"))
             .unwrap_or_else(|| panic!("a switch:\n{call}"));
         // The last class is the default arm: no generic arm is reached.
-        assert!(switch.contains("label %idispatch.case"), "{switch}");
+        assert!(!switch.contains("label %idispatch.generic"), "{switch}");
         for gone in [
             "perry_probe",
             "js_method_call_slow",
@@ -193,7 +197,7 @@ fn virtual_dispatch_over_proven_classes_is_a_class_id_switch() {
             assert!(!call.contains(gone), "{gone} in\n{call}");
         }
         let call_n = body(&ll, "callN");
-        assert!(call_n.contains("proven_recv.class_id"), "{call_n}");
+        assert!(call_n.contains("switch i32"), "{call_n}");
         assert!(call_n.contains("idispatch.generic"), "{call_n}");
     }
 }

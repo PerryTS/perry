@@ -114,7 +114,9 @@ fn dynamic_stores(ir: &str) -> usize {
 }
 
 fn typed_stores(ir: &str) -> usize {
-    ir.lines().filter(|line| line.contains("tav.set")).count()
+    ir.lines()
+        .filter(|line| line.starts_with("tael.set."))
+        .count()
 }
 
 /// Calls of a specialized entry that takes a Float32Array pointer (`ta6`).

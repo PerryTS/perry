@@ -1325,15 +1325,20 @@ mod tests {
 
     #[test]
     fn young_survivors_do_not_raise_the_trace_trigger() {
-        use crate::handle_lifecycle::{MIN_TRIGGER, trace_trigger_for_tests};
+        use crate::handle_lifecycle::{MIN_TRIGGER, finished_full_traces, trace_trigger_for_tests};
         let _serial = recycle_serial();
         collect_unobserved();
-        // All are registered before the first is dropped: a registration runs
-        // the trace that `MIN_TRIGGER` parked ids ask for, which ages them.
+        // A registration answers a request for a trace with a real one. All ids exist
+        // before the first is parked, so no trace runs between the parks and every id is
+        // young in the next one.
+        let traces = finished_full_traces();
         let ids: Vec<Handle> = (0..3 * MIN_TRIGGER)
             .map(|i| register_handle(i as u32))
             .collect();
-        assert!(ids.iter().all(|&h| drop_handle(h)));
+        for &h in &ids {
+            assert!(drop_handle(h));
+        }
+        assert_eq!(finished_full_traces(), traces, "premise: no trace yet");
         // One trace keeps every id as young: they say nothing about what the
         // program holds, so the trigger must not grow on them.
         trace_observing(&[]);
@@ -1347,6 +1352,29 @@ mod tests {
         assert!(ids[MIN_TRIGGER..].iter().all(|&h| reissuable(h)));
         collect_unobserved();
         assert_eq!(trace_trigger_for_tests(), (MIN_TRIGGER, 0));
+    }
+
+    /// The counter-check of that premise: where registrations and parks alternate, a real
+    /// trace runs between them, so one more decides the ids parked before it.
+    #[cfg(feature = "runtime-link")]
+    #[test]
+    fn a_registration_serves_the_trace_that_parking_asked_for() {
+        use crate::handle_lifecycle::{MIN_TRIGGER, finished_full_traces};
+        let _serial = recycle_serial();
+        collect_unobserved();
+        let traces = finished_full_traces();
+        let ids: Vec<Handle> = (0..3 * MIN_TRIGGER)
+            .map(|i| {
+                let h = register_handle(i as u32);
+                assert!(drop_handle(h));
+                h
+            })
+            .collect();
+        assert!(finished_full_traces() > traces, "a real trace ran");
+        trace_observing(&[]);
+        assert!(reissuable(ids[0]), "parked before it: its second trace");
+        assert!(!reissuable(ids[ids.len() - 1]), "parked after it: young");
+        collect_unobserved();
     }
 
     #[test]

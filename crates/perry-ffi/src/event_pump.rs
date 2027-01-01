@@ -141,229 +141,272 @@ mod tests {
         0
     }
 
-    /// An id as a word the collector does not take for one. It scans the stack
-    /// conservatively, so a plain id in a frame of the test keeps the id taken.
-    #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-    struct Hidden(i64);
-
-    impl Hidden {
-        const MASK: i64 = 0x5A5A_0000_0000_0000;
-
-        #[inline(never)]
-        fn of(mint: impl FnOnce() -> crate::Handle) -> Self {
-            Self(mint() ^ Self::MASK)
-        }
-
-        fn id(self) -> crate::Handle {
-            self.0 ^ Self::MASK
-        }
-    }
-
-    /// The first ids are small numbers, which any frame holds as a count or an
-    /// index. The ids under test start where a stack word is no accident.
-    fn skip_small_ids(reserve: impl Fn() -> Hidden) {
-        while reserve().id() < 0x1_2345 {}
-    }
-
-    /// Retires `id` while an operation lease holds it. The lease names the id,
-    /// so it is boxed: native heap memory is not scanned.
-    #[inline(never)]
-    fn retire_under_lease(
-        id: Hidden,
-        retire: impl FnOnce(crate::Handle),
-    ) -> Box<crate::NativeRegistrationLease> {
-        let identity = crate::handle_registration(id.id()).unwrap();
-        let lease = crate::acquire_handle_registration(identity, crate::NativeLeaseKind::Operation);
-        retire(id.id());
-        Box::new(lease.unwrap())
-    }
-
-    /// Zeroes what returned calls left below the caller's frame, where the
-    /// frames of the collector may leave it unwritten.
-    #[inline(never)]
-    fn scrub_dead_stack() {
-        std::hint::black_box(&mut [0_u64; 8192]);
-    }
-
-    #[test]
-    fn private_domain_reservation_installs_outer_tick_recycling_hook() {
-        const CHILD: &str = "PERRY_TEST_PRIVATE_DOMAIN_TICK_HOOK_CHILD";
-        if std::env::var_os(CHILD).as_deref() != Some(std::ffi::OsStr::new("1")) {
-            // Hook registration is process-wide. Start a child which runs only
-            // this test so an ordinary payload registration cannot conceal a
-            // missing hook on the private-domain entrypoint.
-            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "event_pump::tests::private_domain_reservation_installs_outer_tick_recycling_hook",
-                ])
-                .env(CHILD, "1")
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .unwrap();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-            let mut timed_out = false;
-            while child.try_wait().unwrap().is_none() {
-                if std::time::Instant::now() >= deadline {
-                    timed_out = true;
-                    let _ = child.kill();
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            let output = child.wait_with_output().unwrap();
-            assert!(
-                !timed_out && output.status.success(),
-                "private-domain lifecycle child timed_out={timed_out}, status={}\n{}\n{}",
-                output.status,
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
-            );
-            return;
-        }
-
-        // This thread is the mutator whose full traces decide its retired ids.
-        perry_runtime::gc::gc_init();
-        let domain = crate::NativeRegistryDomain::new().unwrap();
-        let reserve = || Hidden::of(|| crate::reserve_handle_id_in_domain(domain));
-        skip_small_ids(reserve);
-        let retired = reserve();
-        assert_ne!(retired, Hidden::of(|| 0));
-        // An operation lease outlives the proof, so the release lands in the
-        // tick quarantine: only the outer-tick hook can finish it.
-        let lease = retire_under_lease(retired, crate::free_handle_id);
-        let held = reserve();
-        assert_ne!(held, retired, "a retired id waits for the collector");
-
-        // Exercise the real runtime tick. The test must not call the drain
-        // helper directly because the registration edge is the behavior under
-        // test.
-        unsafe { js_run_stdlib_pump() };
-        let after_tick = reserve();
-        assert_ne!(
-            after_tick, retired,
-            "an outer tick never reissues a retired id"
-        );
-        collect_unobserved();
-        let while_leased = reserve();
-        assert_ne!(
-            while_leased, retired,
-            "a proven id still waits for its lease and the next tick"
-        );
-        drop(lease);
-        unsafe { js_run_stdlib_pump() };
-        let reused = reserve();
-        assert_eq!(
-            reused, retired,
-            "private-domain reservation installs the tick hook"
-        );
-
-        for id in [held, after_tick, while_leased, reused] {
-            crate::free_handle_id(id.id());
-        }
-        unsafe { js_run_stdlib_pump() };
-    }
-
-    #[test]
-    fn outer_ticks_recycle_handles_before_callbacks_without_http() {
+    /// Runs the test `name` again in a process of its own, which has no id, hook or pump of
+    /// another test. True: this is that process.
+    fn alone(name: &str) -> bool {
         const CHILD: &str = "PERRY_TEST_OUTER_TICK_LIFECYCLE_CHILD";
-        if std::env::var_os(CHILD).as_deref() != Some(std::ffi::OsStr::new("1")) {
-            // Other handle tests share the process-wide freelist. A fresh
-            // test process makes the exact reuse observations deterministic
-            // and starts with no HTTP pump or auxiliary registry entries.
-            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "event_pump::tests::outer_ticks_recycle_handles_before_callbacks_without_http",
-                ])
-                .env(CHILD, "1")
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .unwrap();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-            let mut timed_out = false;
-            while child.try_wait().unwrap().is_none() {
-                if std::time::Instant::now() >= deadline {
-                    timed_out = true;
-                    let _ = child.kill();
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
+        if std::env::var_os(CHILD).as_deref() == Some(std::ffi::OsStr::new("1")) {
+            return true;
+        }
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("event_pump::tests::{name}")])
+            .env(CHILD, "1")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let mut timed_out = false;
+        while child.try_wait().unwrap().is_none() {
+            if std::time::Instant::now() >= deadline {
+                timed_out = true;
+                let _ = child.kill();
+                break;
             }
-            let output = child.wait_with_output().unwrap();
-            assert!(
-                !timed_out && output.status.success(),
-                "pump lifecycle child timed_out={timed_out}, status={}\n{}\n{}",
-                output.status,
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
-            );
-            return;
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            !timed_out && output.status.success(),
+            "{name}: timed_out={timed_out}, status={}\n{}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        false
+    }
 
-        // Allocation must install the lifecycle hook even when no extension
-        // event pump has been initialized. Never drain the quarantine directly.
-        perry_runtime::gc::gc_init();
-        let register = |value: u64| Hidden::of(|| crate::register_handle(value));
-        skip_small_ids(|| register(0));
-        let prior_tick = register(10);
-        let lease = retire_under_lease(prior_tick, |id| assert!(crate::drop_handle(id)));
-        let held = register(20);
-        assert_ne!(held, prior_tick, "a retired id waits for the collector");
-        unsafe { js_run_stdlib_pump() };
-        let after_tick = register(15);
-        assert_ne!(
-            after_tick, prior_tick,
-            "an outer tick never reissues a retired id"
+    /// The premise of these tests: no traced word names a retired id. The collector reads
+    /// every word of the stack, and a small number there is an id. So a test keeps its ids
+    /// in a box, handles them in frames that have ended ([`apart`]) before a collection, and
+    /// gets ids that are no small numbers. They are taken from the pool itself: taking them
+    /// through an entry under test would install the hook the test is about.
+    fn skip_small_ids() {
+        use crate::{NativeRegistrationKind::Reserved, NativeRegistryDomain};
+        let (pool, domain) = (
+            crate::handle::shared_handle_id_pool(),
+            NativeRegistryDomain::new().unwrap(),
         );
-        collect_unobserved();
-        drop(lease);
-        unsafe { js_run_stdlib_pump() };
-        let allocation_only = register(16);
-        assert_eq!(
-            allocation_only, prior_tick,
-            "allocation installs the tick hook"
-        );
-
-        // Now exercise the public extension registration seam and actual
-        // callback dispatch, including re-entry within an outer tick.
-        register_aux_event_pump(lifecycle_probe, lifecycle_idle);
-        unsafe { js_run_stdlib_pump() };
-        assert_eq!(LIFECYCLE_PHASE.load(Ordering::SeqCst), 2);
-        let callback = Hidden::of(|| CALLBACK_HANDLE.load(Ordering::SeqCst));
-        assert!(CALLBACK_DROPPED.load(Ordering::SeqCst));
-        let nested = Hidden::of(|| NESTED_HANDLE.load(Ordering::SeqCst));
-        assert_ne!(
-            nested, callback,
-            "nested pumps must not promote this tick's ids"
-        );
-        assert_eq!(*crate::get_handle::<u64>(nested.id()).unwrap(), 40);
-
-        unsafe { js_run_stdlib_pump() };
-        assert_eq!(LIFECYCLE_PHASE.load(Ordering::SeqCst), 3);
-        let next_tick = register(50);
-        assert_ne!(next_tick, callback, "a later outer tick reissues nothing");
-        collect_unobserved();
-        let proven = register(60);
-        assert_eq!(
-            proven, callback,
-            "two full traces that name nothing reissue the callback's id"
-        );
-        for handle in [held, after_tick, allocation_only, nested, next_tick, proven] {
-            assert!(crate::drop_handle(handle.id()));
+        for _ in 0..1 << 16 {
+            assert!(pool.publish(pool.begin_registration_in_domain(domain, Reserved).unwrap()));
         }
-        unsafe { js_run_stdlib_pump() };
+    }
+
+    /// The state stays behind a pointer the optimizer knows nothing of. Without that it
+    /// passes a boxed id by value, and the caller keeps it in a register of its own.
+    #[inline(never)]
+    fn apart<T>(state: &mut T, step: impl FnOnce(&mut T)) {
+        step(std::hint::black_box(state));
     }
 
     /// Two real full collections on this mutator: the first ages every parked
     /// id past its young epoch, the second releases what no traced word names.
     fn collect_unobserved() {
         for _ in 0..2 {
-            scrub_dead_stack();
+            scrub();
             perry_runtime::gc::js_gc_collect();
         }
+    }
+
+    /// Overwrites what the frames that have ended left on the stack.
+    #[inline(never)]
+    fn scrub() {
+        std::hint::black_box(&mut [0u64; 8192]);
+    }
+
+    /// The counter-check of the premise: a live frame names a retired id, and no number of
+    /// collections releases it until the frame forgets it.
+    #[test]
+    fn an_id_a_live_frame_names_is_not_released() {
+        if !alone("an_id_a_live_frame_names_is_not_released") {
+            return;
+        }
+        perry_runtime::gc::gc_init();
+        skip_small_ids();
+        let mut id = Box::new(0);
+        apart(&mut *id, |id| {
+            *id = crate::reserve_handle_id();
+            crate::free_handle_id(*id);
+        });
+        let parked = |id: &mut i64, expected: bool| {
+            apart(id, |id| {
+                assert_eq!(crate::handle_lifecycle::is_parked(*id), expected);
+            });
+        };
+        // The frame that names the id ends with the closure. A slot cleared in a frame
+        // that lives on would not do: the compiler may keep a second copy of the id.
+        apart(&mut *id, |id| {
+            let mut frame = [0_i64];
+            apart(&mut frame, |frame| frame[0] = *id);
+            for _ in 0..3 {
+                collect_unobserved();
+                parked(id, true);
+            }
+            std::hint::black_box(&mut frame);
+        });
+        collect_unobserved();
+        parked(&mut id, false);
+    }
+
+    #[derive(Default)]
+    struct Reserved {
+        retired: i64,
+        lease: Option<crate::NativeRegistrationLease>,
+        others: Vec<i64>,
+    }
+
+    #[test]
+    fn private_domain_reservation_installs_outer_tick_recycling_hook() {
+        // Hook registration is process-wide: an ordinary payload registration
+        // must not conceal a missing hook on the private-domain entrypoint.
+        if !alone("private_domain_reservation_installs_outer_tick_recycling_hook") {
+            return;
+        }
+
+        // This thread is the mutator whose full traces decide its retired ids.
+        perry_runtime::gc::gc_init();
+        skip_small_ids();
+        let domain = crate::NativeRegistryDomain::new().unwrap();
+        let mut ids = Box::new(Reserved::default());
+        apart(&mut *ids, |ids| {
+            ids.retired = crate::reserve_handle_id_in_domain(domain);
+            assert_ne!(ids.retired, 0);
+            let identity = crate::handle_registration(ids.retired).unwrap();
+            // An operation lease outlives the proof, so the release lands in the
+            // tick quarantine: only the outer-tick hook can finish it.
+            ids.lease = Some(
+                crate::acquire_handle_registration(identity, crate::NativeLeaseKind::Operation)
+                    .unwrap(),
+            );
+            crate::free_handle_id(ids.retired);
+            let held = crate::reserve_handle_id_in_domain(domain);
+            assert_ne!(held, ids.retired, "a retired id waits for the collector");
+            ids.others.push(held);
+        });
+
+        // Exercise the real runtime tick. The test must not call the drain
+        // helper directly because the registration edge is the behavior under
+        // test.
+        unsafe { js_run_stdlib_pump() };
+        apart(&mut *ids, |ids| {
+            let after_tick = crate::reserve_handle_id_in_domain(domain);
+            assert_ne!(
+                after_tick, ids.retired,
+                "an outer tick never reissues a retired id"
+            );
+            ids.others.push(after_tick);
+        });
+        collect_unobserved();
+        apart(&mut *ids, |ids| {
+            let while_leased = crate::reserve_handle_id_in_domain(domain);
+            assert_ne!(
+                while_leased, ids.retired,
+                "a proven id still waits for its lease and the next tick"
+            );
+            ids.others.push(while_leased);
+            drop(ids.lease.take());
+        });
+        unsafe { js_run_stdlib_pump() };
+        let reused = crate::reserve_handle_id_in_domain(domain);
+        assert_eq!(
+            reused, ids.retired,
+            "private-domain reservation installs the tick hook"
+        );
+
+        ids.others.push(reused);
+        for &id in &ids.others {
+            crate::free_handle_id(id);
+        }
+        unsafe { js_run_stdlib_pump() };
+    }
+
+    #[test]
+    fn outer_ticks_recycle_handles_before_callbacks_without_http() {
+        // Other handle tests share the process-wide freelist. A fresh
+        // test process makes the exact reuse observations deterministic
+        // and starts with no HTTP pump or auxiliary registry entries.
+        if !alone("outer_ticks_recycle_handles_before_callbacks_without_http") {
+            return;
+        }
+
+        // Allocation must install the lifecycle hook even when no extension
+        // event pump has been initialized. Never drain the quarantine directly.
+        perry_runtime::gc::gc_init();
+        skip_small_ids();
+        let mut ids = Box::new(Reserved::default());
+        apart(&mut *ids, |ids| {
+            ids.retired = crate::register_handle(10_u64);
+            let identity = crate::handle_registration(ids.retired).unwrap();
+            ids.lease = Some(
+                crate::acquire_handle_registration(identity, crate::NativeLeaseKind::Operation)
+                    .unwrap(),
+            );
+            assert!(crate::drop_handle(ids.retired));
+            let held = crate::register_handle(20_u64);
+            assert_ne!(held, ids.retired, "a retired id waits for the collector");
+            ids.others.push(held);
+        });
+        unsafe { js_run_stdlib_pump() };
+        apart(&mut *ids, |ids| {
+            let after_tick = crate::register_handle(15_u64);
+            assert_ne!(
+                after_tick, ids.retired,
+                "an outer tick never reissues a retired id"
+            );
+            ids.others.push(after_tick);
+        });
+        collect_unobserved();
+        apart(&mut *ids, |ids| drop(ids.lease.take()));
+        unsafe { js_run_stdlib_pump() };
+        apart(&mut *ids, |ids| {
+            let allocation_only = crate::register_handle(16_u64);
+            assert_eq!(
+                allocation_only, ids.retired,
+                "allocation installs the tick hook"
+            );
+            ids.others.push(allocation_only);
+        });
+
+        // Now exercise the public extension registration seam and actual
+        // callback dispatch, including re-entry within an outer tick.
+        register_aux_event_pump(lifecycle_probe, lifecycle_idle);
+        unsafe { js_run_stdlib_pump() };
+        assert_eq!(LIFECYCLE_PHASE.load(Ordering::SeqCst), 2);
+        assert!(CALLBACK_DROPPED.load(Ordering::SeqCst));
+        apart(&mut *ids, |ids| {
+            let nested = NESTED_HANDLE.load(Ordering::SeqCst);
+            assert_ne!(
+                nested,
+                CALLBACK_HANDLE.load(Ordering::SeqCst),
+                "nested pumps must not promote this tick's ids"
+            );
+            assert_eq!(*crate::get_handle::<u64>(nested).unwrap(), 40);
+            ids.others.push(nested);
+        });
+
+        unsafe { js_run_stdlib_pump() };
+        assert_eq!(LIFECYCLE_PHASE.load(Ordering::SeqCst), 3);
+        apart(&mut *ids, |ids| {
+            let next_tick = crate::register_handle(50_u64);
+            assert_ne!(
+                next_tick,
+                CALLBACK_HANDLE.load(Ordering::SeqCst),
+                "a later outer tick reissues nothing"
+            );
+            ids.others.push(next_tick);
+        });
+        collect_unobserved();
+        let proven = crate::register_handle(60_u64);
+        assert_eq!(
+            proven,
+            CALLBACK_HANDLE.load(Ordering::SeqCst),
+            "two full traces that name nothing reissue the callback's id"
+        );
+        ids.others.push(proven);
+        for &handle in &ids.others {
+            assert!(crate::drop_handle(handle));
+        }
+        unsafe { js_run_stdlib_pump() };
     }
 
     #[test]

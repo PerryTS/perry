@@ -334,7 +334,8 @@ impl Scan {
         }
     }
 
-    /// The spelling of a callee: `net.connect`, its root as a binding.
+    /// The spelling of a callee: `net.connect`, its root as a binding. Unlike
+    /// [`Self::binding`], a class of an inner block is a root of its own.
     fn callee_path(&self, callee: &ast::Expr) -> Option<String> {
         match callee {
             ast::Expr::Ident(ident) => {
@@ -623,8 +624,18 @@ impl Visit for Scan {
     }
 
     fn visit_call_expr(&mut self, call: &ast::CallExpr) {
-        if super::dynamic_eval::evaluates_unknown_text(call) {
+        let text = super::dynamic_eval::constant_eval_text(call);
+        // An eval or an escape in the text can name a variable it does not spell.
+        let spells_all = |text: &String| !text.contains("eval") && !text.contains('\\');
+        if super::dynamic_eval::evaluates_unknown_text(call)
+            || text.as_ref().is_some_and(|text| !spells_all(text))
+        {
             self.record_unknown_eval();
+        } else if let Some(text) = text {
+            // The text can store into every variable it names.
+            for name in text.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$') {
+                self.values.entry(self.binding(name)).or_default().mixed = true;
+            }
         }
         call.visit_children_with(self);
     }
@@ -869,6 +880,9 @@ mod tests {
             "try {} catch (s) { s = new A(); }",
             "let s = new A(); { class A {} s = new A(); }",
             "let s = new A(); eval(text);",
+            "let s = new A(); eval('s = other');",
+            "let s = new A(); eval('eval(text)');",
+            r"let s = new A(); eval('\\u0073 = other');",
         ] {
             assert_eq!(mixed_lines(src), [1], "{src}");
         }
@@ -880,6 +894,7 @@ mod tests {
             "{ const s = new A(); } for (const s of xs) {}",
             "const s = new A(); function f(s) {}",
             "let s = new A(); { let s = new B(); }",
+            "let s = new A(); eval('t = other');",
         ] {
             assert_eq!(mixed_lines(src), [0usize; 0], "{src}");
         }

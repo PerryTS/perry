@@ -47,6 +47,8 @@ fn runtime_closure(root: &Path) -> BTreeSet<String> {
         String::from_utf8_lossy(&output.stderr)
     );
     let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    // Cargo's own spelling of the root: the canonical one has a verbatim prefix on Windows.
+    let workspace = metadata["workspace_root"].as_str().unwrap();
     let packages: HashMap<&str, &serde_json::Value> = metadata["packages"]
         .as_array()
         .unwrap()
@@ -58,7 +60,7 @@ fn runtime_closure(root: &Path) -> BTreeSet<String> {
     while let Some(name) = pending.pop() {
         let package = packages[name];
         let manifest = PathBuf::from(package["manifest_path"].as_str().unwrap());
-        let dir = manifest.parent().unwrap().strip_prefix(root).unwrap();
+        let dir = manifest.parent().unwrap().strip_prefix(workspace).unwrap();
         if !closure.insert(dir.to_string_lossy().replace('\\', "/")) {
             continue;
         }
