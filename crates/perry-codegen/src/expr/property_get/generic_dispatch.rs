@@ -609,8 +609,13 @@ pub(crate) fn lower_property_site_tail(
     // The outlined site (#5391 path 3: oversized modules; generator
     // continuations): one probe call that tests the receiver itself, then the
     // complete read entry on a decline.
+    //
+    // `size` of code that runs once keeps the arm that reads a native Map or
+    // Set in place: the complete read needs the prototype, which a program that
+    // only gets the collection from the runtime need not define.
     if (ctx.fixed_generator_state || crate::codegen::full_outline_ic_enabled())
         && global_reference.is_none()
+        && !(property == "size" && crate::verify_facts::outlined_by_run_once())
     {
         let key_handle = emit_key_handle(ctx, &key_handle_global);
         let entry_args = [
@@ -618,6 +623,13 @@ pub(crate) fn lower_property_site_tail(
             (I64, key_handle.as_str()),
             (I64, feedback_site_id.as_str()),
         ];
+        if property == "length" && crate::verify_facts::in_cold_body() {
+            return Ok(ctx.block().call(
+                DOUBLE,
+                "js_value_length_property_f64",
+                &[(DOUBLE, &obj_box)],
+            ));
+        }
         if property == "length" {
             // A plain Array's `length` from its header, a flat string's from
             // its header; every other receiver takes the complete read.
@@ -694,7 +706,7 @@ pub(crate) fn lower_property_site_tail(
         }
         // An array-index name may be an element key no layout lists. A body
         // that never runs has no use for the probe.
-        if crate::verify_facts::in_cold_body()
+        if (crate::verify_facts::in_cold_body() && !crate::verify_facts::in_run_once_code())
             || (!property.is_empty() && property.bytes().all(|b| b.is_ascii_digit()))
         {
             return Ok(ctx

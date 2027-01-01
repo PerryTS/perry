@@ -1751,6 +1751,7 @@ pub(super) fn compile_module_entry(
                 );
             }
             crate::expr::agent_ptr::begin_activation(&mut ctx);
+            let _once = crate::verify_facts::run_once(ctx.func);
             stmt::lower_top_level_stmts(&mut ctx, main_init)
                 .with_context(|| format!("lowering init statements of module '{}'", hir.name))?;
             debug_assert_eq!(
