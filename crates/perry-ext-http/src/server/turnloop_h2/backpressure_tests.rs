@@ -50,6 +50,7 @@ fn connection(id: i64) -> H2Conn {
         goaway_opaque: Vec::new(),
         peer_settings: None,
         pending_controls: Vec::new(),
+        traffic: [0; 2],
         budget: Default::default(),
         acks: Default::default(),
         window: Default::default(),
@@ -660,6 +661,32 @@ fn one_update_gives_back_half_a_window() {
     assert!(updates(&mut conn).is_empty());
     tell(&mut conn, 1);
     assert_eq!(updates(&mut conn), [(1, 4)]);
+}
+
+/// A larger window of the connection is told at once, and a smaller one is what
+/// the peer does not get back.
+#[test]
+fn the_window_of_a_connection_follows_its_program() {
+    use super::super::window::{give_back, resize, state};
+    let mut conn = connection(0);
+    let told = |conn: &H2Conn| {
+        let state = state(conn);
+        (state.size, state.received, state.left)
+    };
+    resize(&mut conn, 100_000);
+    assert_eq!(updates(&mut conn), [(0, 34_465)]);
+    give_back(&mut conn, 0, 40_000);
+    resize(&mut conn, 70_000);
+    assert_eq!(told(&conn), (70_000, 10_000, 60_000), "due pays for it");
+    resize(&mut conn, 10_000);
+    assert_eq!(told(&conn), (10_000, 0, 60_000));
+    give_back(&mut conn, 0, 50_001);
+    assert_eq!(told(&conn), (10_000, 1, 9_999));
+    resize(&mut conn, 1);
+    give_back(&mut conn, 0, 9_998);
+    assert!(updates(&mut conn).is_empty());
+    resize(&mut conn, 21);
+    assert_eq!(updates(&mut conn), [(0, 20)]);
 }
 
 /// Bodies that nobody reads keep most of the window: half of the rest is

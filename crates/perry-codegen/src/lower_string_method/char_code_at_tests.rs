@@ -159,19 +159,19 @@ fn a_rebound_parameter_has_no_cursor() {
     let ir = scanner_ir_with(Type::String, vec![rebind]);
     assert!(!ir.contains("cca.cursor"), "{ir}");
     assert!(ir.contains("cca.slow"));
-    // The integer copy of the loop has a cursor of its own. It writes no
-    // string, and starts the cursor over each time the loop is entered.
-    let entries = ir.split("\nfor.int_lane.preheader").skip(1);
+    // The integer copy of the loop keeps a place of its own. It writes no
+    // string, and finds its start again each time the loop is entered.
     let mut seen = 0;
-    for entry in entries {
+    for entry in ir.split("\nfor.int_lane.start.done").skip(1) {
         let entry = entry.split("\n\n").next().unwrap();
-        assert!(entry.contains("store [3 x i32] zeroinitializer"), "{entry}");
+        assert!(entry.contains("store i64 "), "{entry}");
         seen += 1;
     }
-    let reads = ir
-        .matches("call i32 @js_string_utf16_unit_at_cursor")
-        .count();
-    assert_eq!(reads, seen, "a decoder outside the integer copy\n{ir}");
+    assert!(seen > 0, "premise: the integer copy\n{ir}");
+    assert!(
+        !ir.contains("call i32 @js_string_utf16_unit_at_cursor"),
+        "{ir}"
+    );
 }
 
 /// `for (let i = 0; i < 20; i++) { const t = s + ""; [t = "x";] t.charCodeAt(i); }`:

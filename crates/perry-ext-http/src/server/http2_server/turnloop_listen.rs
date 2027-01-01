@@ -9,7 +9,9 @@ use perry_ffi::{get_handle, get_handle_mut};
 use perry_ext_net::listen_args::ListenTarget;
 use perry_ffi::turnloop_net::BindOptions;
 
-use crate::server::turnloop_h2::budget::{InvalidFrames, PeerBudget, ResetBudget, SessionMemory};
+use crate::server::turnloop_h2::budget::{
+    InvalidFrames, PeerBudget, ResetBudget, SessionMemory, SettingsEntries,
+};
 
 use super::{Http2SecureServer, Http2SettingsState};
 
@@ -193,6 +195,9 @@ pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, PeerBudget
             budget.resets = ResetBudget::new(burst, rate);
         }
         let number = |name| parsed.get(name).and_then(|value| value.as_f64());
+        if let Some(most) = number("maxSettings") {
+            budget.entries = SettingsEntries::new(most);
+        }
         let megabytes = number("maxSessionMemory").map_or(10.0, |mb| mb.max(1.0));
         let refusals = number("maxSessionRejectedStreams").map_or(100, |n| n as u32);
         budget.memory = SessionMemory::new(megabytes, refusals);

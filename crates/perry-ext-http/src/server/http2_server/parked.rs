@@ -48,7 +48,6 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for H2Payloads {
                     .listeners
                     .values()
                     .flatten()
-                    .chain(&session.close_callbacks)
                     .chain(pings)
                     .chain(settings)
                     .chain([&session.identity_callback]),
@@ -58,6 +57,7 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for H2Payloads {
                 session.socket_value,
                 session.destroy_error,
                 session.block_list,
+                session.settings_error,
             ];
             out.extend(held.map(f64::to_bits));
         });
@@ -99,10 +99,8 @@ pub(crate) fn scan(visitor: &mut GcRootVisitor<'_>) {
             visitor.visit_nanbox_f64_slot(&mut session.socket_value);
             visitor.visit_nanbox_f64_slot(&mut session.destroy_error);
             visitor.visit_nanbox_f64_slot(&mut session.block_list);
+            visitor.visit_nanbox_f64_slot(&mut session.settings_error);
             listeners(&mut session.listeners, visitor);
-            for callback in session.close_callbacks.iter_mut() {
-                visitor.visit_i64_slot(callback);
-            }
             for (_, callback) in session.ping_sent.iter_mut() {
                 visitor.visit_i64_slot(callback);
             }
@@ -149,7 +147,7 @@ mod tests {
             Default::default(),
         );
         let record = perry_ffi::get_handle_mut::<Http2SessionHandle>(session).unwrap();
-        record.close_callbacks.push(0x1000);
+        record.listeners.insert("close".into(), vec![0x1000]);
         record
             .ping_sent
             .push_back((std::time::Instant::now(), 0x2000));
