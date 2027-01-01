@@ -107,8 +107,13 @@ Fastify:
   16 KiB where `maxHeaderSize` is smaller. An `http2` server with `allowHTTP1` always uses the default.
 - `tls` and `http2` servers do not take `ipv6Only`, and cannot listen on a file descriptor or on the
   handle of another server.
-- `http2`: an `'error'` of a session that nobody listens to does not end the program, and
-  `setMaxListeners()` keeps the limit, but more listeners than that give no warning.
+- `http2`: an `'error'` of a session that nobody listens to does not end the program. The request and
+  response of the compatibility API keep the limit of `setMaxListeners()`, but more listeners than
+  that give no warning.
+- A stream of `http2` is a `Duplex` without `_readableState` and `_writableState`. An `emit` that the
+  program puts on a server, a session or a stream is not called for the events of Perry itself.
+- `http2.connect` does not call the `createConnection` of its options, and the constructors of
+  servers, sessions and streams, which `node:http2` does not export, cannot be extended.
 - A connection of an `http2` server holds at most 10,000 streams at once, also with a larger
   `maxConcurrentStreams`; the next one is refused. `maxSessionMemory` bounds them, and the responses
   that wait for a client, as in Node.js. Request bodies that nobody reads stop the whole connection
@@ -121,8 +126,8 @@ Fastify:
 - `maxSettings` of an `http2` server or client, 32 by default, is the most entries that a SETTINGS frame
   of the peer may have, as in Node.js. `http2.connect(url, { settings })` names the settings of the
   client in its first frame. `session.setLocalWindowSize()` resizes the window of the connection.
-- `session.socket` of an `http2` client is a description of the socket at that moment: read it again
-  for the current `bytesRead` and `bytesWritten`.
+- `session.socket` of an `http2` client has the addresses, the state and the byte counts of the
+  connection, and what the program writes to it, but no methods of a socket such as `on`.
 - `emit('connection', socket)` of an `http2` server serves a `net.Socket` that the program accepted
   itself, also after `unshift()` put its first bytes back. A TLS socket, another `Duplex` and a server
   of `createSecureServer` are not served: the call returns `false` when no listener of the program

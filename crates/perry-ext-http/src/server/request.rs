@@ -1059,6 +1059,21 @@ pub(crate) fn remove_from(
     at.map(|at| listeners.remove(at)).is_some()
 }
 
+/// The listeners of a stream are in its object. Its message has one entry, 0,
+/// for all of an event, which [`emit_event`] replaces with them.
+pub(crate) fn follow_stream(handle: i64, event: &str, added: bool, listens: bool) {
+    if added {
+        if let Some(im) = message_mut(handle) {
+            remove_from(&mut im.listeners, event, 0);
+        }
+        let name = perry_ffi::alloc_string(event);
+        // SAFETY: a live name; 0 calls nothing.
+        unsafe { js_node_http_im_on(handle, name.as_raw(), 0) };
+    } else if !listens {
+        remove_listener(handle, event, 0);
+    }
+}
+
 /// `req.prependOnceListener(event, cb)`, after `once` appended it.
 pub(crate) fn move_last_listener_first(handle: i64, event: &str) {
     let listeners = message_mut(handle).and_then(|im| im.listeners.get_mut(event));
@@ -1729,13 +1744,29 @@ pub(crate) fn emit_event<const N: usize>(
     let Some(im) = message_mut(handle) else {
         return false;
     };
-    let listeners = im.listeners.get(event).cloned().unwrap_or_default();
-    let emitter = match im.h2_stream {
-        0 => handle,
-        stream => stream,
+    use crate::server::http2_server::{emit, object};
+    let stored = im.listeners.get(event).map_or(&[][..], Vec::as_slice);
+    let stream = im.h2_stream;
+    let listeners = match stored.iter().position(|listener| *listener == 0) {
+        Some(at) if stream != 0 => {
+            let mut listeners = object::listeners(stream, event);
+            if stored.len() > 1 {
+                listeners.splice(0..0, stored[..at].iter().copied());
+                listeners.extend_from_slice(&stored[at + 1..]);
+            }
+            listeners
+        }
+        _ => stored.to_vec(),
     };
-    crate::server::http2_server::emit(handle_to_pointer_f64(emitter), &listeners, args);
-    !listeners.is_empty()
+    if listeners.is_empty() {
+        return false;
+    }
+    let emitter = match stream {
+        0 => handle_to_pointer_f64(handle),
+        stream => object::value(stream),
+    };
+    emit(emitter, &listeners, args);
+    true
 }
 
 /// Mark the request as closed, abort `req.signal`, and fire `'close'` once.

@@ -47,12 +47,6 @@ fn wrapper_not_linked(symbol: &str) -> ! {
 }
 
 wrapper_symbols! {
-    fn js_ext_http2_session_dispatch_method(handle: i64, method_ptr: *const u8, method_len: usize, args_ptr: *const f64, args_len: usize) -> f64;
-    fn js_ext_http2_session_dispatch_property(handle: i64, property_ptr: *const u8, property_len: usize) -> f64;
-    fn js_ext_http2_session_is_handle(handle: i64) -> i32;
-    fn js_ext_http2_stream_dispatch_method(handle: i64, method_ptr: *const u8, method_len: usize, args_ptr: *const f64, args_len: usize) -> f64;
-    fn js_ext_http2_stream_dispatch_property(handle: i64, property_ptr: *const u8, property_len: usize) -> f64;
-    fn js_ext_http2_stream_is_handle(handle: i64) -> i32;
     fn js_ext_http_agent_dispatch_method(handle: i64, method_ptr: *const u8, method_len: usize, args_ptr: *const f64, args_len: usize) -> f64;
     fn js_ext_http_agent_dispatch_property(handle: i64, property_ptr: *const u8, property_len: usize) -> f64;
     fn js_ext_http_agent_dispatch_property_set(handle: i64, property_ptr: *const u8, property_len: usize, value: f64) -> i32;

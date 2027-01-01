@@ -982,8 +982,9 @@ pub(crate) const fn layout_key_declares_descriptor(attrs: u8) -> bool {
 /// function-constructed instance with a native ancestor
 /// (`instance_birth::derived_layout`). Its shape is `d`'s key list with that
 /// identity, from the shape tree; `recorded` (the prototype's recorded birth
-/// shape) answers when it is exactly that shape. `None` when `d` is not
-/// registered. Can collect; `proto` stays rooted by the caller.
+/// shape) answers when it is exactly that shape. `room` is for the keys that the
+/// runtime adds to it. `None` when `d` is not registered. Can collect; `proto`
+/// stays rooted by the caller.
 ///
 /// # Safety
 /// `d` is a runtime instance layout; `proto_id` is the identity of the
@@ -993,9 +994,11 @@ pub(crate) unsafe fn alloc_derived_layout_object(
     proto_id: u64,
     proto: &crate::gc::RuntimeHandle<'_>,
     recorded: LayoutWord,
+    room: usize,
 ) -> Option<*mut ObjectHeader> {
     let id = layout_word_for_birth(d)?;
-    let size = super::header::meta_form_alloc_bytes(d.slot_count as usize);
+    let slots = d.slot_count as usize + room;
+    let size = super::header::meta_form_alloc_bytes(slots);
     let obj =
         crate::arena::arena_alloc_gc(size, 8, crate::gc::GC_TYPE_OBJECT).cast::<ObjectHeader>();
     // No collection from here until the newborn carries its shape.
@@ -1043,7 +1046,7 @@ pub(crate) unsafe fn alloc_derived_layout_object(
         },
     );
     let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj));
-    for i in 0..d.slot_count as usize {
+    for i in 0..slots {
         // GC_STORE_AUDIT(POINTER_FREE): All three stores write the immediate TAG_HOLE to physical object slots. They introduce no pointer/child edge; allocation or rooted object custody surrounds the fill and shape publication follows.
         *fields.add(i) = crate::value::TAG_HOLE;
     }

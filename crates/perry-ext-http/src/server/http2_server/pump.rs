@@ -55,7 +55,7 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
     }
     // #4903 — Node invokes `'request'` listeners (and the `createServer`
     // handler, which is one) with `this` bound to the server.
-    let server_this = handle_to_pointer_f64(pending.server_handle);
+    let server_this = object::value(pending.server_handle);
     // The pair of an HTTP/1.1 request are heap objects, which a callback can
     // move: `pending` names them only until the first one. HTTP/2 has ids.
     let is_h2 = !crate::server::request_payload::is_request(pending.request_handle());
@@ -82,14 +82,8 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
     };
     let mut request_listeners = Vec::new();
     if let Some(server) = get_handle_mut::<Http2SecureServer>(pending.server_handle) {
-        // The `createServer` handler is the first `'request'` listener.
-        if server.handler != 0 && event == "request" {
-            request_listeners.push(server.handler);
-        }
-        request_listeners.extend(crate::server::http_server::take_server_event_listeners(
-            &mut server.base,
-            event,
-        ));
+        request_listeners =
+            crate::server::http_server::take_server_event_listeners(&mut server.base, event);
     }
     // A `once` listener has left its list: the exchange holds it.
     let request_listeners = exchange_roots.root_addrs(&request_listeners);
@@ -186,16 +180,16 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
                 .is_some_and(|im| im.bodyless);
             // END_HEADERS, and END_STREAM.
             let flags = f64::from(4 | u32::from(ended));
-            let stream = handle_to_pointer_f64(pending.h2_stream_handle);
+            let stream = exchange_roots.root_nanbox(object::value(pending.h2_stream_handle));
             let stream_listeners: Vec<i64> = stream_listeners.iter().map(|it| it.get()).collect();
             emit(server_this, &stream_listeners, || {
-                [stream, headers.get(), flags, raw.get()]
+                [stream.get(), headers.get(), flags, raw.get()]
             });
             let of_session: Vec<i64> = of_session.iter().map(|it| it.get()).collect();
             let session = get_handle::<Http2StreamHandle>(pending.h2_stream_handle)
                 .map_or(0, |stream| stream.session_handle);
-            emit(handle_to_pointer_f64(session), &of_session, || {
-                [stream, headers.get(), flags, raw.get()]
+            emit(object::value(session), &of_session, || {
+                [stream.get(), headers.get(), flags, raw.get()]
             });
         }
     }
@@ -255,12 +249,7 @@ fn own_stream_listeners(response: i64) -> Vec<i64> {
     let Some((H2Session(session), _)) = route else {
         return Vec::new();
     };
-    let listens = get_handle::<Http2SessionHandle>(session)
-        .is_some_and(|session| session.listeners.contains_key("stream"));
-    if !listens {
-        return Vec::new();
-    }
-    super::emitter::listeners_of(session, "stream")
+    object::listeners(session, "stream")
 }
 
 /// A session's `'close'`, from its transport's close: a server session's
@@ -292,9 +281,9 @@ pub(super) fn emit_close_listeners(session_handle: i64) {
     };
     let uncaught = error.to_bits() != TAG_UNDEFINED && emit_destroy_error(session_handle, error);
     // Read after `'error'`, whose listener can add one.
-    let listeners = super::emitter::listeners_of(session_handle, "close");
+    let listeners = object::listeners(session_handle, "close");
     if !uncaught {
-        emit(handle_to_pointer_f64(session_handle), &listeners, || []);
+        emit(object::value(session_handle), &listeners, || []);
     }
     parked::park(session_handle);
 }
@@ -305,7 +294,7 @@ pub(super) fn emit_close_listeners(session_handle: i64) {
 fn emit_destroy_error(session_handle: i64, error: f64) -> bool {
     let scope = perry_ffi::TransientRootScope::enter();
     let error = scope.root_nanbox(error);
-    let session = handle_to_pointer_f64(session_handle);
+    let session = object::value(session_handle);
     let Some(record) = get_handle::<Http2SessionHandle>(session_handle) else {
         return false;
     };
@@ -315,15 +304,11 @@ fn emit_destroy_error(session_handle: i64, error: f64) -> bool {
         crate::server::http_server::take_server_event_listeners(&mut server.base, "sessionError")
     });
     let of_server = of_server.unwrap_or_default();
-    let mut thrown = emit_catching(
-        handle_to_pointer_f64(server.unwrap_or(0)),
-        &of_server,
-        || [error.get(), session],
-    );
+    let mut thrown = emit_catching(object::value(server.unwrap_or(0)), &of_server, || {
+        [error.get(), session]
+    });
     if thrown.is_none() {
-        let listeners = get_handle::<Http2SessionHandle>(session_handle)
-            .and_then(|session| session.listeners.get("error").cloned())
-            .unwrap_or_default();
+        let listeners = object::listeners(session_handle, "error");
         thrown = match listeners.is_empty() {
             true => server.is_none().then(|| error.get()),
             false => emit_catching(session, &listeners, || [error.get()]),
@@ -457,12 +442,8 @@ fn fail_session(session_handle: i64, error: impl FnOnce() -> f64) {
     let error = scope.root_nanbox(error());
     super::session::destroy_streams(session_handle, Some(error.get()), None, true);
     unsafe { js_promise_run_microtasks_await_loop() };
-    let listeners = get_handle::<Http2SessionHandle>(session_handle)
-        .and_then(|session| session.listeners.get("error").cloned())
-        .unwrap_or_default();
-    emit(handle_to_pointer_f64(session_handle), &listeners, || {
-        [error.get()]
-    });
+    let listeners = object::listeners(session_handle, "error");
+    emit(object::value(session_handle), &listeners, || [error.get()]);
 }
 
 /// Ask the program about the server of a session. As in Node any truthy answer
@@ -509,14 +490,22 @@ fn judge_identity(session_handle: i64, peer: &perry_ext_net::turnloop_tls::PeerT
     conn::destroy_connection(id);
 }
 
+fn emit_connect(session_handle: i64) {
+    let listeners = object::listeners(session_handle, "connect");
+    if listeners.is_empty() {
+        return;
+    }
+    let session = object::value(session_handle);
+    let socket = match socket_of_session(session_handle) {
+        none if none.to_bits() == TAG_UNDEFINED => socket_proxy::of_session(session_handle),
+        socket => socket,
+    };
+    emit(session, &listeners, || [session, socket]);
+}
+
 /// Run one queued event and the microtasks its listeners left. The timer, poll
 /// and check phases wait for the loop: they can deliver the session's close.
 fn dispatch_h2_event(event: Http2PendingEvent) {
-    let session_listeners = |session_handle: i64, event: &str| {
-        get_handle::<Http2SessionHandle>(session_handle)
-            .and_then(|s| s.listeners.get(event).cloned())
-            .unwrap_or_default()
-    };
     match event {
         Http2PendingEvent::Session {
             server_handle,
@@ -540,8 +529,8 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
                 session.session_event_emitted = true;
             }
-            emit(handle_to_pointer_f64(server_handle), &listeners, || {
-                [handle_to_pointer_f64(session_handle)]
+            emit(object::value(server_handle), &listeners, || {
+                [object::value(session_handle)]
             });
             // In Node the session is made by the first listener of it.
             let secure = get_handle::<Http2SessionHandle>(session_handle)
@@ -553,6 +542,11 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
                     "secureConnection",
                     &[socket],
                 );
+            }
+            // Node's `setupHandle`, two ticks later.
+            if !object::listeners(session_handle, "connect").is_empty() {
+                unsafe { js_promise_run_microtasks_await_loop() };
+                emit_connect(session_handle);
             }
         }
         Http2PendingEvent::ClientConnect { session_handle } => {
@@ -566,11 +560,7 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
                 push_h2_event(Http2PendingEvent::ClientConnect { session_handle });
                 return;
             }
-            let listeners = super::emitter::listeners_of(session_handle, "connect");
-            let session = handle_to_pointer_f64(session_handle);
-            emit(session, &listeners, || {
-                [session, dispatch::session_socket(session_handle)]
-            });
+            emit_connect(session_handle);
             if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
                 session.connect_event_emitted = true;
             }
@@ -626,8 +616,8 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             event,
             settings,
         } => {
-            let listeners = session_listeners(session_handle, event);
-            emit(handle_to_pointer_f64(session_handle), &listeners, || {
+            let listeners = object::listeners(session_handle, event);
+            emit(object::value(session_handle), &listeners, || {
                 [settings_value(&settings)]
             });
         }
@@ -640,7 +630,7 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
                 session.pending_settings_ack = !session.settings_sent.is_empty();
             }
-            let session = handle_to_pointer_f64(session_handle);
+            let session = object::value(session_handle);
             let thrown = emit_catching(session, &[callback], || {
                 [null_value(), settings_value(&settings), duration]
             });
@@ -648,7 +638,7 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             match thrown {
                 Some(error) => perry_ext_net::native_transport::uncaught(error),
                 None => {
-                    let listeners = session_listeners(session_handle, "localSettings");
+                    let listeners = object::listeners(session_handle, "localSettings");
                     emit(session, &listeners, || [settings_value(&settings)]);
                 }
             }
@@ -657,8 +647,8 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             session_handle,
             payload,
         } => {
-            let listeners = session_listeners(session_handle, "ping");
-            emit(handle_to_pointer_f64(session_handle), &listeners, || {
+            let listeners = object::listeners(session_handle, "ping");
+            emit(object::value(session_handle), &listeners, || {
                 [buffer_value_from_bytes(&payload)]
             });
         }
@@ -668,7 +658,7 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             payload,
             duration,
         } => {
-            emit(handle_to_pointer_f64(session_handle), &[callback], || {
+            emit(object::value(session_handle), &[callback], || {
                 [null_value(), duration, buffer_value_from_bytes(&payload)]
             });
         }
@@ -682,8 +672,11 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             last_stream_id,
             opaque_data,
         } => {
-            let listeners = session_listeners(session_handle, "goaway");
-            emit(handle_to_pointer_f64(session_handle), &listeners, || {
+            if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
+                session.goaway = [code, last_stream_id];
+            }
+            let listeners = object::listeners(session_handle, "goaway");
+            emit(object::value(session_handle), &listeners, || {
                 let data = match opaque_data.is_empty() {
                     true => f64::from_bits(TAG_UNDEFINED),
                     false => buffer_value_from_bytes(&opaque_data),
@@ -765,7 +758,6 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     fn test_session(
         server_handle: i64,
@@ -795,8 +787,7 @@ mod tests {
             authority: String::new(),
             local_settings: Http2SettingsState::default(),
             remote_settings: Http2SettingsState::default(),
-            listeners: HashMap::new(),
-            max_listeners: 10.0,
+            object: f64::from_bits(TAG_UNDEFINED),
             close_emitted: false,
             ping_sent: Default::default(),
             settings_sent: Default::default(),
@@ -808,6 +799,8 @@ mod tests {
             block_list: f64::from_bits(TAG_UNDEFINED),
             settings_error: f64::from_bits(TAG_UNDEFINED),
             origins: Default::default(),
+            goaway: [0.0; 2],
+            socket_proxy: f64::from_bits(TAG_UNDEFINED),
         }
     }
 

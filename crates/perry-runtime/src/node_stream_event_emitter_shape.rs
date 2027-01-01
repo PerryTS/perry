@@ -410,6 +410,15 @@ fn emitter_state(
             };
             return Some((emitter_slot::EVENTS, Some(count), true));
         }
+        let present = |slot| slot_bits(obj, slot) != crate::value::TAG_HOLE;
+        if flags & crate::gc::OBJ_FLAG_HAS_DESCRIPTORS == 0
+            && leads_with_events(obj)
+            && present(emitter_slot::EVENTS)
+            && present(emitter_slot::EVENTS_COUNT)
+        {
+            let count = Count::Slot(emitter_slot::EVENTS_COUNT);
+            return Some((emitter_slot::EVENTS, Some(count), false));
+        }
     }
     let events = state_slot_in(obj, flags, EVENTS_KEY)?;
     Some((
@@ -965,6 +974,23 @@ fn preset_listener_slot(word: u32, event: &[u8]) -> Option<u32> {
     })
 }
 
+/// Is `_events` the first key of `obj`, in its first slot? That is how the
+/// objects are born that take more keys than an emitter layout has.
+///
+/// # Safety
+/// `obj` is a live ordinary object without accessors.
+unsafe fn leads_with_events(obj: *const crate::object::ObjectHeader) -> bool {
+    use crate::object::runtime_layouts::{EVENT_EMITTER, NP_ATOM_U_EVENTS};
+    if crate::object::overflow::shadowed(obj) || (*obj).class_id != 0 {
+        return false;
+    }
+    let keys = crate::object::object_keys(obj);
+    keys.count() as usize > EVENT_EMITTER::SLOT_COUNT
+        && keys.storage_slot(0) == 0
+        && keys.get(0).is_string()
+        && keys.get(0).as_string_ptr().cast::<u8>() == NP_ATOM_U_EVENTS.string.cast()
+}
+
 /// `this._events[type]` for an emitter whose shapes answer it: the stored
 /// listener (a function or an array of them), `Some(undefined)` when none.
 pub(super) fn listeners_of_fast(target: f64, event: f64) -> Option<f64> {
@@ -981,6 +1007,7 @@ pub(super) fn listeners_of_fast(target: f64, event: f64) -> Option<f64> {
                 crate::object::shapes::runtime_base_of_word(word),
                 INCOMING_MESSAGE::WORD | SERVER_RESPONSE::WORD
             )
+            || flags & crate::gc::OBJ_FLAG_HAS_DESCRIPTORS == 0 && leads_with_events(obj)
             || crate::object::native_instance_layout::instance_layout(obj).is_some()
         {
             slot_bits(obj, emitter_slot::EVENTS)

@@ -44,16 +44,12 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for H2Payloads {
                 .iter()
                 .map(|(_, _, callback)| callback);
             closures(
-                session
-                    .listeners
-                    .values()
-                    .flatten()
-                    .chain(pings)
-                    .chain(settings)
-                    .chain([&session.identity_callback]),
+                pings.chain(settings).chain([&session.identity_callback]),
                 out,
             );
             let held = [
+                session.object,
+                session.socket_proxy,
                 session.socket_value,
                 session.destroy_error,
                 session.block_list,
@@ -66,9 +62,9 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for H2Payloads {
             if stream.owner_agent != agent {
                 return;
             }
-            closures(stream.listeners.values().flatten(), out);
             out.extend(
                 [
+                    stream.object,
                     stream.sent_headers,
                     stream.sent_trailers,
                     stream.sent_info_headers,
@@ -81,13 +77,8 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for H2Payloads {
 }
 
 /// Visit what this agent's sessions and streams hold. Every agent visits its
-/// own, and their listener lists.
+/// own.
 pub(crate) fn scan(visitor: &mut GcRootVisitor<'_>) {
-    fn listeners(lists: &mut HashMap<String, Vec<i64>>, visitor: &mut GcRootVisitor<'_>) {
-        for callback in lists.values_mut().flatten() {
-            visitor.visit_i64_slot(callback);
-        }
-    }
     let agent = perry_ffi::agent_post::current_agent();
     // Only these two kinds of scan ask for the ids a record names.
     let names_ids = visitor.is_full_mark() || visitor.is_cycle_start();
@@ -96,11 +87,12 @@ pub(crate) fn scan(visitor: &mut GcRootVisitor<'_>) {
             return;
         }
         visitor.payload(id, |visitor| {
+            visitor.visit_nanbox_f64_slot(&mut session.object);
+            visitor.visit_nanbox_f64_slot(&mut session.socket_proxy);
             visitor.visit_nanbox_f64_slot(&mut session.socket_value);
             visitor.visit_nanbox_f64_slot(&mut session.destroy_error);
             visitor.visit_nanbox_f64_slot(&mut session.block_list);
             visitor.visit_nanbox_f64_slot(&mut session.settings_error);
-            listeners(&mut session.listeners, visitor);
             for (_, callback) in session.ping_sent.iter_mut() {
                 visitor.visit_i64_slot(callback);
             }
@@ -115,7 +107,7 @@ pub(crate) fn scan(visitor: &mut GcRootVisitor<'_>) {
             return;
         }
         visitor.payload(id, |visitor| {
-            listeners(&mut stream.listeners, visitor);
+            visitor.visit_nanbox_f64_slot(&mut stream.object);
             visitor.visit_nanbox_f64_slot(&mut stream.sent_headers);
             visitor.visit_nanbox_f64_slot(&mut stream.sent_trailers);
             visitor.visit_nanbox_f64_slot(&mut stream.sent_info_headers);
@@ -147,7 +139,7 @@ mod tests {
             Default::default(),
         );
         let record = perry_ffi::get_handle_mut::<Http2SessionHandle>(session).unwrap();
-        record.listeners.insert("close".into(), vec![0x1000]);
+        record.object = handle_to_pointer_f64(0x1000);
         record
             .ping_sent
             .push_back((std::time::Instant::now(), 0x2000));

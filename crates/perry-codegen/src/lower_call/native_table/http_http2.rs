@@ -9,7 +9,7 @@ pub(super) const HTTP_HTTP2_ROWS: &[NativeModSig] = &[
         class_filter: None,
         runtime: "js_node_http2_create_server",
         args: &[NA_F64, NA_F64],
-        ret: NR_HANDLE_ID,
+        ret: NR_F64,
     },
     NativeModSig {
         module: "http2",
@@ -18,7 +18,7 @@ pub(super) const HTTP_HTTP2_ROWS: &[NativeModSig] = &[
         class_filter: None,
         runtime: "js_node_http2_create_secure_server",
         args: &[NA_F64, NA_PTR],
-        ret: NR_HANDLE_ID,
+        ret: NR_F64,
     },
     NativeModSig {
         module: "http2",
@@ -27,45 +27,7 @@ pub(super) const HTTP_HTTP2_ROWS: &[NativeModSig] = &[
         class_filter: None,
         runtime: "js_node_http2_connect",
         args: &[NA_F64, NA_F64, NA_PTR],
-        ret: NR_HANDLE_ID,
-    },
-    NativeModSig {
-        module: "http2",
-        has_receiver: true,
-        method: "listen",
-        class_filter: Some("Http2SecureServer"),
-        runtime: "js_node_http2_server_listen",
-        // Variadic listen() overloads — see the http `listen` row. Issue #2041.
-        // Returns the server handle for chainability (#2129).
-        args: &[NA_VARARGS],
-        ret: NR_HANDLE_ID,
-    },
-    NativeModSig {
-        module: "http2",
-        has_receiver: true,
-        method: "close",
-        class_filter: Some("Http2SecureServer"),
-        runtime: "js_node_http2_server_close",
-        args: &[NA_PTR],
-        ret: NR_VOID,
-    },
-    NativeModSig {
-        module: "http2",
-        has_receiver: true,
-        method: "on",
-        class_filter: Some("Http2SecureServer"),
-        runtime: "js_node_http2_server_on",
-        args: &[NA_STR, NA_PTR],
         ret: NR_F64,
-    },
-    NativeModSig {
-        module: "http2",
-        has_receiver: true,
-        method: "address",
-        class_filter: Some("Http2SecureServer"),
-        runtime: "js_node_http2_server_address_json",
-        args: &[],
-        ret: NR_OBJ_FROM_JSON_STR,
     },
     // ========== node:http2 settings helpers (issue #3168) ==========
     // Pure pack/unpack functions implemented in perry-ext-http (so

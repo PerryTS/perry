@@ -658,7 +658,10 @@ impl EndCallbacks {
         let null = f64::from_bits(JsValue::NULL.bits());
         self.callbacks.iter().all(|(of, callback)| match of {
             EndOf::Stream => call_program(self.of_stream.get(), callback.get(), || [null]),
-            EndOf::Response => call_program(handle_to_pointer_f64(stream), callback.get(), || []),
+            EndOf::Response => {
+                let stream = crate::server::http2_server::object::value(stream);
+                call_program(stream, callback.get(), || [])
+            }
             EndOf::Again => call_program(f64::from_bits(TAG_UNDEFINED), callback.get(), || []),
         })
     }

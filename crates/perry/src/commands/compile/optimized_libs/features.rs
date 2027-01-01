@@ -675,9 +675,11 @@ pub(crate) fn auto_optimized_cross_features(
     {
         cross_features.push("perry-runtime/async-hooks".to_string());
     }
-    // `mock.property` of `node:test` returns a Proxy that the runtime makes.
+    // `mock.property` of `node:test` and `session.socket` of `node:http2` are
+    // Proxies that the runtime makes.
     if ctx.uses_proxy
         || needs_node_test(ctx)
+        || needs_http2_constants(ctx)
         || super::resolves_builtins_at_run_time(ctx)
         || addon_world
     {

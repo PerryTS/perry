@@ -262,13 +262,9 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
     module.declare_function("js_node_https_create_server", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_node_https_server_new", DOUBLE, &[DOUBLE, DOUBLE]);
     // node:http2 secure server (HTTP/2 with ALPN):
-    module.declare_function("js_node_http2_create_server", I64, &[DOUBLE, DOUBLE]);
-    module.declare_function("js_node_http2_create_secure_server", I64, &[DOUBLE, I64]);
-    module.declare_function("js_node_http2_connect", I64, &[DOUBLE, DOUBLE, I64]);
-    module.declare_function("js_node_http2_server_listen", I64, &[I64, I64]);
-    module.declare_function("js_node_http2_server_close", VOID, &[I64, I64]);
-    module.declare_function("js_node_http2_server_address_json", I64, &[I64]);
-    module.declare_function("js_node_http2_server_on", DOUBLE, &[I64, I64, I64]);
+    module.declare_function("js_node_http2_create_server", DOUBLE, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_node_http2_create_secure_server", DOUBLE, &[DOUBLE, I64]);
+    module.declare_function("js_node_http2_connect", DOUBLE, &[DOUBLE, DOUBLE, I64]);
     // node:http2 settings helpers (#3168) — getDefaultSettings()/
     // getUnpackedSettings() return a JSON StringHeader (reparsed via
     // NR_OBJ_FROM_JSON_STR); getPackedSettings() returns a Buffer pointer.

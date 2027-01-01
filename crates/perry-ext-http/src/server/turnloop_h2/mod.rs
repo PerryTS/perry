@@ -27,7 +27,7 @@ pub(crate) mod window;
 mod tests;
 
 pub(crate) use conn::{ClientOptions, ClientTls, connect_client};
-pub(crate) use native_server::{hand_over, listen, serves, set_idle_timeout};
+pub(crate) use native_server::{hand_over, listen, set_idle_timeout};
 pub(crate) use stream::{
     destroy_stream, forget_request, h2_begin_stream, h2_finish_body, h2_hold_body, h2_send_body,
     h2_send_response, has_stream,

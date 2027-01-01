@@ -530,10 +530,11 @@ runtime_symbol_atom!(NP_SYMBOL_TOKEN_TABLE, "[[TokenTable]]", 38);
 runtime_symbol_atom!(NP_SYMBOL_HTTP_RESPONSE_STATE, "[[HttpResponseState]]", 39);
 
 runtime_symbol_atom!(NP_SYMBOL_FLAGS_INTERNAL, "internal properties", 40);
+runtime_symbol_atom!(NP_SYMBOL_HTTP2_HANDLE, "[[Http2Handle]]", 41);
 
 /// The runtime symbol atoms by number, and whether each is a registry symbol
 /// (`Symbol.for(description)`) rather than a symbol of its own.
-static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 41] = [
+static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 42] = [
     (&NP_SYMBOL_K_CAPTURE, false),
     (&NP_SYMBOL_NODEJS_REJECTION, true),
     (&NP_SYMBOL_TO_ASYNC_STREAMABLE, true),
@@ -575,9 +576,10 @@ static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 41] = [
     (&NP_SYMBOL_TOKEN_TABLE, false),
     (&NP_SYMBOL_HTTP_RESPONSE_STATE, false),
     (&NP_SYMBOL_FLAGS_INTERNAL, false),
+    (&NP_SYMBOL_HTTP2_HANDLE, false),
 ];
-static RUNTIME_SYMBOLS: [std::sync::atomic::AtomicUsize; 41] =
-    [const { std::sync::atomic::AtomicUsize::new(0) }; 41];
+static RUNTIME_SYMBOLS: [std::sync::atomic::AtomicUsize; 42] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 42];
 
 /// The symbol runtime symbol atom `atom` names: created once per process, the
 /// same symbol in every agent (registration binds every layout key to it),

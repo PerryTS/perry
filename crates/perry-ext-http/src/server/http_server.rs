@@ -67,6 +67,8 @@ pub struct HttpServer {
     /// Server-level event listeners (`'request'`, `'connection'`,
     /// `'close'`, `'listening'`, `'error'`, `'upgrade'`).
     pub listeners: HashMap<String, Vec<Listener>>,
+    /// The object of a `node:http2` server, which has the listeners instead.
+    pub(crate) object: f64,
     /// Bound port — populated after `.listen()` resolves.
     pub bound_port: u16,
     /// Bound host (e.g. `"0.0.0.0"`).
@@ -220,6 +222,7 @@ impl HttpServer {
             transport_listener: f64::from_bits(TAG_UNDEFINED),
             handler,
             listeners: HashMap::new(),
+            object: f64::from_bits(TAG_UNDEFINED),
             bound_port: 0,
             bound_host: String::new(),
             on_path: false,
@@ -301,16 +304,16 @@ impl HttpServer {
 
     /// The callbacks of `event`, in the order in which they run.
     pub(crate) fn callbacks(&self, event: &str) -> Vec<i64> {
+        if self.object.to_bits() != TAG_UNDEFINED {
+            return crate::server::http2_server::object::listeners_of(self.object, event);
+        }
         let listeners = self.listeners.get(event).into_iter().flatten();
         listeners.map(|it| it.callback).collect()
     }
 }
 
 pub(crate) fn server_has_event_listener(server: &HttpServer, event: &str) -> bool {
-    server
-        .listeners
-        .get(event)
-        .is_some_and(|listeners| !listeners.is_empty())
+    !server.callbacks(event).is_empty()
 }
 
 /// Snapshot persistent listeners and detach one-shot listeners before JS runs.
