@@ -51,7 +51,8 @@
 //! `undefined` throws the TypeError (7.3.2 GetV, 7.1.18 ToObject) before the
 //! arguments are evaluated (13.3.6.1 EvaluateCall). When an argument may run
 //! code or throw ([`inert_operand`] fails), the receiver is tested right after
-//! it is evaluated: `null`/`undefined` takes a cold block that calls the
+//! it is evaluated. A receiver not proven gets the lookup of the member
+//! ([`read_first`]); at a proven one `null`/`undefined` takes a cold block that calls the
 //! runtime entry with `undefined` operands, whose fallback performs that
 //! member read and throws node's message, then `unreachable`. When every
 //! argument is inert, evaluating them first is not observable and the entry
