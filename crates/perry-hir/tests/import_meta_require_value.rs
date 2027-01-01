@@ -3,6 +3,11 @@ use perry_parser::parse_typescript;
 
 #[test]
 fn import_meta_require_values_share_one_module_scoped_loader() {
+    // An absolute path of the host: Windows would add a drive to `/tmp`.
+    let (path, file_url) = match cfg!(windows) {
+        true => (r"C:\owner\loader.js", "file:///C:/owner/loader.js"),
+        false => ("/tmp/owner/loader.js", "file:///tmp/owner/loader.js"),
+    };
     let parsed = parse_typescript(
         r#"
         const load = import.meta.require;
@@ -11,10 +16,10 @@ fn import_meta_require_values_share_one_module_scoped_loader() {
         function getLoader() { return import.meta.require; }
         export { load, computed, destructured, getLoader };
     "#,
-        "/tmp/owner/loader.js",
+        path,
     )
     .unwrap();
-    let hir = lower_module(&parsed, "loader", "/tmp/owner/loader.js").unwrap();
+    let hir = lower_module(&parsed, "loader", path).unwrap();
     let loaders: Vec<_> = hir
         .init
         .iter()
@@ -35,7 +40,7 @@ fn import_meta_require_values_share_one_module_scoped_loader() {
         .collect();
     assert_eq!(loaders.len(), 1);
     let (loader, args) = loaders[0];
-    assert!(matches!(&args[0], Expr::String(url) if url == "file:///tmp/owner/loader.js"));
+    assert!(matches!(&args[0], Expr::String(url) if url == file_url));
     for name in ["load", "computed"] {
         assert!(hir.init.iter().any(|stmt| matches!(stmt,
             Stmt::Let { name: n, init: Some(Expr::LocalGet(id)), .. } if n == name && *id == loader)));
