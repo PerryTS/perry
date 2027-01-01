@@ -6,7 +6,7 @@
 
 use turnloop_http::http2;
 
-use super::conn::{H2Conn, RST_STREAM_LEN, stage, take_back};
+use super::conn::{H2Conn, RST_STREAM_LEN, flush, stage, take_back};
 use super::stream;
 
 /// The window of a connection, which no SETTINGS changes.
@@ -23,12 +23,24 @@ pub(crate) struct Window {
     due: u32,
     /// The stream window of the last SETTINGS that named one. A threshold above
     /// the window of the peer would stop it for good.
-    pub(super) told: Option<u32>,
+    told: Option<u32>,
     /// The stream of a [`refuse_update`], which the core no longer names.
     pub(super) wronged: Option<u32>,
 }
 
+/// A SETTINGS frame named `window` for every stream. What a stream read under a
+/// larger one may be more than half of it.
+pub(super) fn tell(conn: &mut H2Conn, window: u32) {
+    conn.window.told = Some(window);
+    let due = conn.streams.iter().filter(|s| s.due > 0 && !s.remote_end);
+    for h2_id in due.map(|s| s.h2_id).collect::<Vec<_>>() {
+        give_back(conn, h2_id, 0);
+    }
+    flush(conn);
+}
+
 /// `n` more bytes of the window of `h2_id`, zero for the connection, are due.
+/// What makes that window smaller asks again with no bytes.
 pub(super) fn give_back(conn: &mut H2Conn, h2_id: u32, n: u32) {
     let window = match h2_id {
         0 => CONNECTION_WINDOW.saturating_sub(kept(conn)),
@@ -87,11 +99,10 @@ pub(super) fn release_connection(conn: &mut H2Conn, h2_id: u32, n: u32) {
 /// for DATA of a stream that is over.
 pub(super) fn take_updates(conn: &mut H2Conn, mut frames: Vec<u8>) -> Vec<u8> {
     let (mut at, mut kept) = (0, 0);
-    while let Some(head) = frames.get(at..at + 9) {
-        let end = at + 9 + u32::from_be_bytes([0, head[0], head[1], head[2]]) as usize;
-        let h2_id = u32::from_be_bytes([head[5], head[6], head[7], head[8]]);
-        if let (8, Some(&[a, b, c, d])) = (head[3], frames.get(at + 9..end)) {
-            give_back(conn, h2_id, u32::from_be_bytes([a, b, c, d]));
+    while let Ok(Some(frame)) = http2::decode_frame(&frames[at..], usize::MAX) {
+        let end = at + 9 + frame.payload.len();
+        if let (8, Ok(increment)) = (frame.kind, frame.payload.try_into()) {
+            give_back(conn, frame.stream, u32::from_be_bytes(increment));
         } else {
             if kept < at {
                 frames.copy_within(at..end, kept);

@@ -142,7 +142,7 @@ fn write_settings(c: &mut H2Conn, effective: &Http2SettingsState) -> bool {
         .initial_window_size
         .max(effective.initial_window_size);
     if effective.names(4) {
-        c.window.told = Some(effective.initial_window_size);
+        super::window::tell(c, effective.initial_window_size);
     }
     // The peer's acknowledgement is intercepted by `conn::prescan`, which is
     // what turns it into `'localSettings'` and the user's callback.

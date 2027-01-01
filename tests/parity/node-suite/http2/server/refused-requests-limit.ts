@@ -2,9 +2,9 @@ import http2 from "node:http2";
 import net from "node:net";
 
 // Requests above `maxConcurrentStreams` are refused one by one as long as the
-// client has not acknowledged the limit, and `maxSessionInvalidFrames` of them
-// are the most that a session takes. Raw frames, because node's own client
-// keeps to the limit.
+// client has not acknowledged the limit. The second one above
+// `maxSessionInvalidFrames` ends the session. Raw frames, because node's own
+// client keeps to the limit.
 const frame = (type: number, flags: number, stream: number, payload = Buffer.alloc(0)) => {
   const head = Buffer.alloc(9);
   head.writeUIntBE(payload.length, 0, 3);
@@ -91,6 +91,14 @@ async function run(name: string, options: any, requests: number, reads = true) {
   await new Promise<void>((done) => server.close(() => done()));
 }
 
+for (const value of [-1, 1.5, NaN, 2 ** 32, "5", null, undefined, 0, 2 ** 32 - 1]) {
+  try {
+    http2.createServer({ maxSessionInvalidFrames: value as any });
+    console.log("option", value, "taken");
+  } catch (error: any) {
+    console.log("option", value, error.name, error.code, error.message);
+  }
+}
 await run("1001 refused", {}, 1003);
 await run("1002 refused", {}, 1004);
 await run("own limit", { maxSessionInvalidFrames: 8 }, 11);

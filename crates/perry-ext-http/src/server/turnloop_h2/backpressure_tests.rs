@@ -634,7 +634,7 @@ fn updates(conn: &mut H2Conn) -> Vec<(u32, u32)> {
 
 #[test]
 fn one_update_gives_back_half_a_window() {
-    use super::super::window::give_back;
+    use super::super::window::{give_back, tell};
     let mut conn = connection(0);
     conn.streams.push(H2Stream::new(1));
     for id in [0, 1] {
@@ -646,10 +646,19 @@ fn one_update_gives_back_half_a_window() {
         assert_eq!(updates(&mut conn), [(id, 32_767)]);
     }
     // The window that the last SETTINGS named, and not the largest so far.
-    conn.window.told = Some(10);
     give_back(&mut conn, 1, 5);
+    tell(&mut conn, 11);
+    assert_eq!(
+        updates(&mut conn),
+        [(1, 5)],
+        "due before the smaller window"
+    );
+    give_back(&mut conn, 1, 4);
     give_back(&mut conn, 3, 5);
-    assert_eq!(updates(&mut conn), [(1, 5)]);
+    tell(&mut conn, 10);
+    assert!(updates(&mut conn).is_empty());
+    tell(&mut conn, 1);
+    assert_eq!(updates(&mut conn), [(1, 4)]);
 }
 
 /// Bodies that nobody reads keep most of the window: half of the rest is
@@ -668,6 +677,11 @@ fn a_full_connection_gives_back_what_is_left_of_its_window() {
     assert!(updates(&mut conn).is_empty());
     give_back(&mut conn, 0, 1);
     assert_eq!(updates(&mut conn), [(0, 50)]);
+    // What is due already becomes half when another body takes the rest.
+    give_back(&mut conn, 0, 40);
+    assert!(updates(&mut conn).is_empty());
+    super::super::stream::on_data(&mut conn, 1, vec![0; 20], false);
+    assert_eq!(updates(&mut conn), [(0, 40)]);
 }
 
 #[test]

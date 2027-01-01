@@ -321,7 +321,7 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
             this
         }
         "close" => {
-            let code = close_code(args.first().copied().unwrap_or(undefined));
+            let code = uint32("code", args.first().copied().unwrap_or(undefined)).unwrap_or(0);
             let callback = args.get(1).copied().filter(|cb| !is_undefined(*cb));
             let callback = callback.map_or(0, |cb| function_arg("callback", Some(cb)));
             let open = state_of(handle).is_some_and(|state| state.life() == Life::Open);
@@ -427,25 +427,25 @@ pub(crate) fn assert_object(name: &str, value: f64) {
     }
 }
 
-/// The code of `close()`, a 32-bit unsigned integer.
-fn close_code(value: f64) -> u32 {
+/// Node's `validateUint32`; `None` for `undefined`.
+pub(super) fn uint32(name: &str, value: f64) -> Option<u32> {
     if is_undefined(value) {
-        return 0;
+        return None;
     }
     let Some(code) = numeric_value(value) else {
-        throw_invalid_type("code", "of type number", value)
+        throw_invalid_type(name, "of type number", value)
     };
     let expected = if code.fract() != 0.0 {
         "an integer"
     } else if !(0.0..=f64::from(u32::MAX)).contains(&code) {
         ">= 0 && <= 4294967295"
     } else {
-        return code as u32;
+        return Some(code as u32);
     };
     let received = crate::agent::format_received_number(code);
     throw_with_code(
         &format!(
-            "The value of \"code\" is out of range. It must be {expected}. Received {received}"
+            "The value of \"{name}\" is out of range. It must be {expected}. Received {received}"
         ),
         "ERR_OUT_OF_RANGE",
         ErrorKind::RangeError,

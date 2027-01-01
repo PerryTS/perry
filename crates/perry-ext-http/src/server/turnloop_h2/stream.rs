@@ -337,6 +337,8 @@ pub(crate) fn on_data(conn: &mut H2Conn, h2_id: u32, bytes: Vec<u8>, end_stream:
     }
     if is_server && !conn.budget.memory.takes_data(window) {
         conn.streams[i].kept += len;
+        // Less of the window is left, so what is due may be half of it now.
+        super::window::give_back(conn, 0, 0);
     } else {
         super::window::release_connection(conn, h2_id, len);
     }
