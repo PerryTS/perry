@@ -922,6 +922,10 @@ fn live_array(arr: *const crate::array::ArrayHeader) -> *const crate::array::Arr
 fn opaque_name(value: f64) -> Option<&'static str> {
     use crate::object as types;
     use crate::weakref::WeakWrapperKind;
+    // A test below reads `next`, which would run a Proxy's trap.
+    if crate::proxy::js_proxy_is_proxy(value) != 0 {
+        return None;
+    }
     let is = |test: extern "C" fn(f64) -> f64| test(value).to_bits() == TAG_TRUE_F64.to_bits();
     let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
     let is_object = crate::value::addr_class::pointer_value_header(value.to_bits())
@@ -989,10 +993,10 @@ fn serialize(value: f64, refuse_keys: bool) -> Vec<u8> {
 
 /// V8's error for a value that no clone can hold.
 fn refuse_clone(value: f64) -> ! {
-    let description = if let Some(name) = opaque_name(value) {
-        name.to_string()
-    } else if crate::proxy::js_proxy_is_revoked(value) != 0 {
+    let description = if crate::proxy::js_proxy_is_revoked(value) != 0 {
         "null".to_string()
+    } else if let Some(name) = opaque_name(value) {
+        name.to_string()
     } else if crate::proxy::js_proxy_is_proxy(value) != 0
         && crate::array::js_array_is_array(value).to_bits() == TAG_TRUE_F64.to_bits()
     {

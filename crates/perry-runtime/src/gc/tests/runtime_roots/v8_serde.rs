@@ -143,3 +143,26 @@ fn an_instance_state_lives_exactly_as_long_as_its_object() {
     assert_eq!(rest.to_bits(), crate::value::TAG_FALSE);
     assert!(v8_class_serializer_new() > dropped);
 }
+
+#[test]
+fn a_revoked_proxy_is_refused_without_a_read() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    register_runtime_handle_root_scanner_for_tests();
+    let scope = RuntimeHandleScope::new();
+    let object = || js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64);
+    let target = scope.root_nanbox_f64(object());
+    let handler = scope.root_nanbox_f64(object());
+    let proxy = crate::proxy::js_proxy_new(target.get_nanbox_f64(), handler.get_nanbox_f64());
+    let proxy = scope.root_nanbox_f64(proxy);
+    crate::proxy::js_proxy_revoke(proxy.get_nanbox_f64());
+    let refused = crate::exception::catch_js_throw(|| {
+        crate::node_v8::js_v8_serialize(proxy.get_nanbox_f64());
+    });
+    let error = crate::value::js_nanbox_get_pointer(refused.expect_err("it is refused"));
+    let message = crate::error::js_error_get_message(error as *mut crate::error::ErrorHeader);
+    let message = crate::value::js_nanbox_string(message as i64);
+    assert_eq!(
+        crate::builtins::format_jsvalue(message, 0),
+        "null could not be cloned."
+    );
+}
