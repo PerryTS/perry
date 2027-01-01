@@ -84,7 +84,9 @@ pub(super) fn send_origin(handle: i64, args: &[f64]) {
 }
 
 fn send_payload(handle: i64, payload: &[u8]) {
-    if let Some(conn) = turnloop_conn_of_session(handle).filter(|_| !payload.is_empty()) {
+    if !payload.is_empty()
+        && let Some(conn) = turnloop_conn_of_session(handle)
+    {
         send_extension(conn, ORIGIN, 0, payload);
     }
 }

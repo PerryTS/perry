@@ -36,6 +36,7 @@ fn connection(id: i64) -> H2Conn {
         last_peer: 0,
         last_own: 0,
         said_goodbye: false,
+        said_farewell: false,
         leaving: Default::default(),
         idle: Default::default(),
         goaway_last: u32::MAX,

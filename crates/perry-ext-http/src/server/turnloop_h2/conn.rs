@@ -256,6 +256,8 @@ pub(crate) struct H2Conn {
     pub(crate) last_own: u32,
     /// The GOAWAY of a `session.close()` is sent.
     pub(crate) said_goodbye: bool,
+    /// The last GOAWAY, which Node sends when it destroys the session, is sent.
+    pub(crate) said_farewell: bool,
     pub(crate) leaving: Leaving,
     pub(crate) idle: perry_ext_net::native_transport::Inactivity,
     /// The last stream that a GOAWAY of the program named: a later one names
@@ -666,6 +668,7 @@ pub(crate) fn connect_client(
         last_peer: 0,
         last_own: 0,
         said_goodbye: false,
+        said_farewell: false,
         leaving: Default::default(),
         idle: Default::default(),
         goaway_last: u32::MAX,
@@ -1091,7 +1094,12 @@ fn pump(id: impl Into<Target>) {
         stream::open_pending(conn);
         match fatal {
             Some((code, _)) => Outcome::Fatal(code),
-            None => Outcome::Ok,
+            None => {
+                if is_drained(conn) {
+                    say_farewell(conn);
+                }
+                Outcome::Ok
+            }
         }
     });
     match outcome {
@@ -1429,6 +1437,15 @@ fn end_client_streams(id: Target) {
     });
 }
 
+/// The last GOAWAY of a session that closes now. Queued with the frames before
+/// it, it leaves in the same write.
+pub(super) fn say_farewell(conn: &mut H2Conn) {
+    if !conn.said_farewell && !conn.closing && transport_ready(conn) {
+        conn.said_farewell = true;
+        super::control::write_goaway(conn, 0, 0, &[]);
+    }
+}
+
 /// Every stream of a closed session has finished: like Node, which destroys the
 /// session then, send the last GOAWAY and end the write side.
 pub(crate) fn graceful_close(id: impl Into<Target>) {
@@ -1438,9 +1455,7 @@ pub(crate) fn graceful_close(id: impl Into<Target>) {
         return;
     }
     with_owned(id, |conn| {
-        if transport_ready(conn) {
-            super::control::write_goaway(conn, 0, 0, &[]);
-        }
+        say_farewell(conn);
         crate::server::http2_server::mark_turnloop_session_closed(conn.session_handle);
         if conn.role == Role::Server {
             conn.leaving = Leaving::Sending;
@@ -1809,6 +1824,7 @@ mod prescan_tests {
             last_peer: 0,
             last_own: 0,
             said_goodbye: false,
+            said_farewell: false,
             leaving: Default::default(),
             idle: Default::default(),
             goaway_last: u32::MAX,

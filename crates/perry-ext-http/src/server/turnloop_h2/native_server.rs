@@ -315,6 +315,7 @@ unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64
                 last_peer: 0,
                 last_own: 0,
                 said_goodbye: false,
+                said_farewell: false,
                 leaving: Default::default(),
                 idle: Default::default(),
                 goaway_last: u32::MAX,
@@ -549,7 +550,12 @@ extern "C" fn sink(event: *const tl::NetCompletion) {
         return;
     };
     let socket = RootedSocket::new(owner);
-    let session = with_codec(&socket, |codec| codec.session_handle);
+    let session = with_codec(&socket, |codec| {
+        if matches!(event.kind, tl::NET_DATA | tl::NET_WROTE) {
+            codec.idle.touch();
+        }
+        codec.session_handle
+    });
     match event.kind {
         tl::NET_DATA => {
             let bytes = unsafe { event.bytes() };
@@ -557,7 +563,6 @@ extern "C" fn sink(event: *const tl::NetCompletion) {
                 net::receive_tls(socket.value(), bytes);
             } else if let Some(session) = session {
                 net::received(socket.value(), bytes.len());
-                with_codec(&socket, |codec| codec.idle.touch());
                 conn::feed(Target::Session(session), bytes);
             }
         }
@@ -582,7 +587,6 @@ extern "C" fn sink(event: *const tl::NetCompletion) {
         tl::NET_WROTE => {
             unsafe { net::dispatch_common(event) };
             if let Some(session) = session.filter(|_| socket.is_current()) {
-                with_codec(&socket, |codec| codec.idle.touch());
                 read_files(Target::Session(session));
             }
         }

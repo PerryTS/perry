@@ -787,7 +787,7 @@ pub(crate) fn body_forbidden(status: u16, head_request: bool) -> bool {
 /// `res.end(body)` on a fully buffered response.
 pub(crate) fn h2_send_response(conn_id: impl Into<Target>, h2_id: u32, shape: ResponseShape) {
     let conn_id = conn_id.into();
-    super::conn::with_owned(conn_id, |conn| {
+    with_ending(conn_id, |conn| {
         let Some(i) = index_of(conn, h2_id) else {
             return;
         };
@@ -817,7 +817,6 @@ pub(crate) fn h2_send_response(conn_id: impl Into<Target>, h2_id: u32, shape: Re
         pump_stream(conn, i);
         flush(conn);
     });
-    maybe_drain(conn_id);
 }
 
 /// A 1xx head, which no head may precede; whether it was sent.
@@ -862,7 +861,7 @@ pub(crate) fn h2_begin_stream(
     defer_head: bool,
 ) -> bool {
     let conn_id = conn_id.into();
-    let sent = super::conn::with_owned(conn_id, |conn| {
+    with_ending(conn_id, |conn| {
         let Some(i) = index_of(conn, h2_id) else {
             return false;
         };
@@ -883,9 +882,8 @@ pub(crate) fn h2_begin_stream(
             flush(conn);
         }
         true
-    });
-    maybe_drain(conn_id);
-    sent.unwrap_or(false)
+    })
+    .unwrap_or(false)
 }
 
 /// A streaming `res.write(chunk)`. `None` means the stream is gone;
@@ -931,7 +929,7 @@ pub(crate) fn h2_finish_body(
     trailers: &[(String, String)],
 ) {
     let conn_id = conn_id.into();
-    super::conn::with_owned(conn_id, |conn| {
+    with_ending(conn_id, |conn| {
         let Some(i) = index_of(conn, h2_id) else {
             return;
         };
@@ -944,7 +942,6 @@ pub(crate) fn h2_finish_body(
         open_pending(conn);
         flush(conn);
     });
-    maybe_drain(conn_id);
 }
 
 fn trailer_fields(trailers: &[(String, String)]) -> Vec<Header> {
@@ -975,7 +972,7 @@ pub(crate) fn set_trailers(target: Target, h2_id: u32, trailers: Vec<Header>) {
 /// End the body of `h2_id` with its trailers. As in Node, a block without
 /// fields is an empty DATA frame.
 pub(crate) fn release_trailers(target: Target, h2_id: u32) {
-    super::conn::with_owned(target, |conn| {
+    with_ending(target, |conn| {
         let Some(i) = index_of(conn, h2_id) else {
             return;
         };
@@ -984,13 +981,12 @@ pub(crate) fn release_trailers(target: Target, h2_id: u32) {
         open_pending(conn);
         flush(conn);
     });
-    maybe_drain(target);
 }
 
 /// `res.destroy()` / `stream.close(code)` — one stream, not the connection.
 pub(crate) fn destroy_stream(conn_id: impl Into<Target>, h2_id: u32, code: u32) {
     let conn_id = conn_id.into();
-    super::conn::with_owned(conn_id, |conn| {
+    with_ending(conn_id, |conn| {
         if index_of(conn, h2_id).is_none() {
             return;
         }
@@ -1002,7 +998,6 @@ pub(crate) fn destroy_stream(conn_id: impl Into<Target>, h2_id: u32, code: u32) 
         open_pending(conn);
         flush(conn);
     });
-    maybe_drain(conn_id);
 }
 
 fn send_head(conn: &mut H2Conn, i: usize, headers: &[Header], end_stream: bool) -> bool {
@@ -1189,6 +1184,24 @@ pub(crate) fn writable_below_watermark(conn: &H2Conn, h2_id: u32) -> bool {
         tl::queued_bytes(conn.id)
     };
     stalled + queued <= HIGH_WATER_MARK
+}
+
+/// `with_owned` for an `f` that can end a stream: a connection that was asked to
+/// close may then be drained. It looks the connection up once, which each
+/// response pays.
+fn with_ending<R>(conn_id: Target, f: impl FnOnce(&mut H2Conn) -> R) -> Option<R> {
+    let (result, drained) = super::conn::with_owned(conn_id, |conn| {
+        let result = f(conn);
+        let drained = super::conn::is_drained(conn);
+        if drained {
+            super::conn::say_farewell(conn);
+        }
+        (result, drained)
+    })?;
+    if drained {
+        super::conn::graceful_close(conn_id);
+    }
+    Some(result)
 }
 
 /// After a stream ends, a connection that was asked to close may now be drained.
