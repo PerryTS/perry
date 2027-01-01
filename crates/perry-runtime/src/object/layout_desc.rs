@@ -906,7 +906,7 @@ unsafe fn finish_layout_object(
     // The unpublished header already carries this declared layout. Birth
     // creates carrier duty, not a structural mutation: it must not enter
     // the mutation publisher (which can inspect lazily materialized keys).
-    if !crate::arena::pointer_in_nursery(obj as usize) {
+    if !crate::arena::cell_in_nursery(obj) {
         super::shapes::note_carrier_born_old(LayoutWord(id.0));
     }
     super::shapes::store_kind::check_store_facts(obj);
@@ -1052,7 +1052,7 @@ pub(crate) unsafe fn alloc_derived_layout_object(
     }
     debug_assert_word_admits(obj, 0, shape);
     mark_layout_object_facts(obj, d);
-    if !crate::arena::pointer_in_nursery(obj as usize) {
+    if !crate::arena::cell_in_nursery(obj) {
         super::shapes::note_carrier_born_old(shape);
     }
     // The prototype edge lives outside the heap, as for every created birth.

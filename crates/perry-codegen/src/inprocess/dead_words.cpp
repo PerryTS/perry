@@ -353,6 +353,8 @@ public:
         if (next->isEHPad())
           live |= liveIn[next->getNumber()];
     };
+    // `Backward` below sums up this rule for a whole block: a change here is a
+    // change there, or the words live at a mark and at the block's start disagree.
     auto stepBack = [&](const MachineInstr &instr, const BitVector &pads, BitVector &live) {
       slotsOf(instr, [&](unsigned word, bool whole, bool) {
         if (whole)
@@ -369,14 +371,42 @@ public:
         live |= liveIn[next->getNumber()];
       return live;
     };
+    // A round over the blocks asks no instruction: what a block does to the
+    // words is taken from its instructions once. Of the pads' words its first
+    // call adds the ones that no store in front of it empties (`padKept`).
+    struct Backward {
+      BitVector read, kept, padKept;
+    };
+    std::vector<Backward> backward(MF.getNumBlockIDs());
+    for (const MachineBasicBlock &block : MF) {
+      const BitVector none(words);
+      Backward &sum = backward[block.getNumber()] = {none, BitVector(words, true), none};
+      for (const MachineInstr &instr : reverse(block)) {
+        if (instr.isDebugInstr())
+          continue;
+        slotsOf(instr, [&](unsigned word, bool whole, bool) {
+          if (whole) {
+            sum.read.reset(word);
+            sum.kept.reset(word);
+            sum.padKept.reset(word);
+          } else {
+            sum.read.set(word);
+          }
+        });
+        if (instr.isCall())
+          sum.padKept.set();
+      }
+    }
     for (bool changed = true; changed;) {
       changed = false;
       for (MachineBasicBlock &block : reverse(MF)) {
+        const Backward &sum = backward[block.getNumber()];
         BitVector live = liveOut(block), pads(words);
         padsOf(block, pads);
-        for (MachineInstr &instr : reverse(block))
-          if (!instr.isDebugInstr())
-            stepBack(instr, pads, live);
+        live &= sum.kept;
+        pads &= sum.padKept;
+        live |= pads;
+        live |= sum.read;
         if (live != liveIn[block.getNumber()]) {
           liveIn[block.getNumber()] = live;
           changed = true;
@@ -412,21 +442,44 @@ public:
       live.flip();
       dead[mark] = live;
     }
-    std::vector<BitVector> dirtyOut(MF.getNumBlockIDs(), BitVector(words));
-    auto stepOn = [&](const MachineInstr &instr, BitVector &dirty) {
-      if (isMark.contains(&instr)) {
-        dirtyAt[&instr] = dirty;
-        dirty.reset(dead[&instr]);
-        return;
-      }
-      for (unsigned at = 0; at < regs.size(); ++at)
-        if (instr.modifiesRegister(regs[at], &TRI) && !instr.isCall())
-          dirty.set(at);
-      slotsOf(instr, [&](unsigned word, bool, bool stores) {
-        if (stores)
-          dirty.set(word);
-      });
+    // The instructions of a block up to a mark (none: up to its end), taken
+    // together: the words they may write, the slots they fill whole, the
+    // objects they name.
+    struct Stretch {
+      BitVector written, whole, named;
+      const MachineInstr *mark = nullptr;
     };
+    std::vector<SmallVector<Stretch, 1>> stretches(MF.getNumBlockIDs());
+    for (const MachineBasicBlock &block : MF) {
+      auto &list = stretches[block.getNumber()];
+      const Stretch none{BitVector(words), BitVector(words), BitVector(objects.size())};
+      list.push_back(none);
+      for (const MachineInstr &instr : block) {
+        if (isMark.contains(&instr)) {
+          list.back().mark = &instr;
+          list.push_back(none);
+          continue;
+        }
+        if (instr.isDebugInstr())
+          continue;
+        Stretch &here = list.back();
+        if (!instr.isCall())
+          for (unsigned at = 0; at < regs.size(); ++at)
+            if (!here.written.test(at) && instr.modifiesRegister(regs[at], &TRI))
+              here.written.set(at);
+        slotsOf(instr, [&](unsigned word, bool whole, bool stores) {
+          if (stores)
+            here.written.set(word);
+          if (whole)
+            here.whole.set(word);
+        });
+        for (const MachineOperand &operand : instr.operands())
+          if (operand.isFI())
+            if (auto at = objectAt.find(operand.getIndex()); at != objectAt.end())
+              here.named.set(at->second);
+      }
+    }
+    std::vector<BitVector> dirtyOut(MF.getNumBlockIDs(), BitVector(words));
     for (bool changed = true; changed;) {
       changed = false;
       for (MachineBasicBlock &block : MF) {
@@ -437,11 +490,15 @@ public:
         // they emptied later still count: a needless store at worst.
         if (block.isEHPad())
           for (const MachineBasicBlock *from : block.predecessors())
-            for (const MachineInstr &instr : *from)
-              if (!isMark.contains(&instr))
-                stepOn(instr, dirty);
-        for (const MachineInstr &instr : block)
-          stepOn(instr, dirty);
+            for (const Stretch &part : stretches[from->getNumber()])
+              dirty |= part.written;
+        for (const Stretch &part : stretches[block.getNumber()]) {
+          dirty |= part.written;
+          if (!part.mark)
+            continue;
+          dirtyAt[part.mark] = dirty;
+          dirty.reset(dead[part.mark]);
+        }
         if (dirty != dirtyOut[block.getNumber()]) {
           dirtyOut[block.getNumber()] = dirty;
           changed = true;
@@ -484,26 +541,17 @@ public:
         if (block.isEHPad())
           for (const MachineBasicBlock *from : block.predecessors())
             fresh |= freshIn(*from);
-        for (const MachineInstr &instr : block) {
-          if (isMark.contains(&instr)) {
-            freshAt[&instr] = fresh;
-            fresh.reset(dead[&instr]);
-            BitVector &empty = emptyAt[&instr] = stale;
-            empty.reset(touched);
-            if (!once.repeats(block))
-              stale.reset(empty);
+        for (const Stretch &part : stretches[block.getNumber()]) {
+          fresh.reset(part.whole);
+          touched |= part.named;
+          if (!part.mark)
             continue;
-          }
-          if (instr.isDebugInstr())
-            continue;
-          slotsOf(instr, [&](unsigned word, bool whole, bool) {
-            if (whole)
-              fresh.reset(word);
-          });
-          for (const MachineOperand &operand : instr.operands())
-            if (operand.isFI())
-              if (auto at = objectAt.find(operand.getIndex()); at != objectAt.end())
-                touched.set(at->second);
+          freshAt[part.mark] = fresh;
+          fresh.reset(dead[part.mark]);
+          BitVector &empty = emptyAt[part.mark] = stale;
+          empty.reset(touched);
+          if (!once.repeats(block))
+            stale.reset(empty);
         }
         if (fresh != freshOut[block.getNumber()] || touched != touchedOut[block.getNumber()] ||
             stale != staleOut[block.getNumber()]) {

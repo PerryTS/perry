@@ -283,7 +283,7 @@ unsafe fn unpublished_state(count: u32) -> *mut ObjectHeader {
 
 /// Stamp a fresh, unobserved object with `id`.
 pub(super) unsafe fn stamp(obj: *mut ObjectHeader, id: LayoutWord) {
-    if crate::arena::pointer_in_nursery(obj as usize) {
+    if crate::arena::cell_in_nursery(obj) {
         // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
         crate::object::layout_desc::debug_assert_word_admits(obj, 0, id);
         (*obj).parent_class_id = id.0;

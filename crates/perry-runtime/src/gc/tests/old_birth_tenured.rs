@@ -39,6 +39,19 @@ fn every_old_generation_birth_and_promotion_is_tenured() {
         );
         unsafe { assert_born_tenured(cell, path) };
     }
+    for cell in [
+        crate::arena::arena_alloc_gc(64, 8, GC_TYPE_STRING),
+        crate::arena::arena_alloc_gc(40_000, 8, GC_TYPE_STRING),
+        crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_STRING),
+        crate::arena::arena_alloc_gc_old(40_000, 8, GC_TYPE_STRING),
+        gc_malloc(64, GC_TYPE_STRING),
+    ] {
+        assert_eq!(
+            unsafe { crate::arena::cell_in_nursery(cell) },
+            crate::arena::pointer_in_nursery(cell as usize),
+            "the header and the page name one generation"
+        );
+    }
     let leaf = young_leaf();
     js_shadow_slot_set(0, ptr_bits(leaf));
     let _ = gc_collect_minor();
