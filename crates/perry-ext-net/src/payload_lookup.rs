@@ -719,7 +719,6 @@ pub(crate) fn attempted(owner: f64, event: &tl::NetCompletion) {
         if let Ok(parsed) = ip.parse()
             && attempt_refused(owner.get(), parsed, port)
         {
-            // Last: the events above can have started another connect.
             tl::refuse_attempt();
             return;
         }

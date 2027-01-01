@@ -302,6 +302,9 @@ pub(crate) fn connect_impl(socket: f64, args: &[f64]) -> f64 {
         .and_then(string_to_rust)
         .unwrap_or_else(|| default_loopback_address(socket));
     let mut address = normalize_address(&address, socket);
+    if let Ok(false) = ensure_bound(socket) {
+        return undefined_value();
+    }
     if get_hidden_value(socket, KEY_SEND_BLOCK_LIST).is_some() {
         // The list knows addresses, and the sends go to the one it let pass.
         let failure = match super::net::resolve_send_addr(&address, port, is_udp6(socket)) {
@@ -322,7 +325,6 @@ pub(crate) fn connect_impl(socket: f64, args: &[f64]) -> f64 {
             return undefined_value();
         }
     }
-    ensure_bound(socket);
     set_hidden_value(socket, KEY_REMOTE_ADDRESS, str_value(&address));
     set_hidden_value(
         socket,
@@ -400,7 +402,9 @@ pub(crate) fn send_impl(socket: f64, args: &[f64]) -> f64 {
         let target = send_target(socket, args, port);
         return real_send_bytes(socket, args, bytes, port, address, target);
     }
-    ensure_bound(socket);
+    if let Ok(false) = ensure_bound(socket) {
+        return undefined_value();
+    }
     if blocked(socket, KEY_SEND_BLOCK_LIST, &address) {
         return finish_send(socket, args, Err(blocked_error(&address)));
     }

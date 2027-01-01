@@ -115,6 +115,8 @@ pub(crate) fn new_socket(options: f64, receiver: Option<f64>) -> f64 {
         u64::MAX,
         receiver.map(|it| it.get()),
     ));
-    install(owner.get(), option(options.get()));
+    // Last, as in Node, and the value that was checked is the one it keeps.
+    let list = option(options.get());
+    install(owner.get(), list);
     owner.get()
 }

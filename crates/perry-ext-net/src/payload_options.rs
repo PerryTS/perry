@@ -150,7 +150,6 @@ pub(crate) fn socket(options: f64) -> SocketOptions {
         true => 0,
         false => int32("options.typeOfService", tos, 0, 255) as u8,
     };
-    super::block_list::option(options.get());
     SocketOptions {
         type_of_service,
         write_high_water,

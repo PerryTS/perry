@@ -926,8 +926,7 @@ pub fn issue_submitted() {
 }
 
 /// Skip the address of the [`NET_ATTEMPT_START`] being delivered: it is never
-/// dialed, and the connect goes on with its next address. The last call of the
-/// sink, because JS that it runs can start other attempts.
+/// dialed, and the connect goes on with its next address.
 pub fn refuse_attempt() {
     runtime_call!(
         {

@@ -404,7 +404,7 @@ struct NetState {
     timers: HashMap<i64, TimerEntry>,
     /// Keyed like `entries`; see [`Backlog`] for why it is not a field there.
     backlogs: HashMap<i64, Backlog>,
-    /// The sink refused the address it was asked about.
+    /// The sink refused the address that the innermost attempt asks about.
     refused: bool,
 }
 

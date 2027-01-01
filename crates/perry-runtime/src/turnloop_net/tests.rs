@@ -569,6 +569,23 @@ fn a_refused_address_is_never_connected() {
     assert_eq!(super::live_handles(), 0);
 }
 
+extern "C" fn nesting_sink(_: *const NetCompletion) {
+    super::sink::refuse_attempt();
+    let other = "127.0.0.1:1".parse().unwrap();
+    assert!(super::sink::attempt_allowed(SUBSYSTEM, 8, other, false));
+}
+
+/// An attempt that starts while a sink answers does not change that answer.
+#[test]
+fn a_nested_attempt_keeps_the_refusal_of_the_outer_one() {
+    const NESTS: u8 = 6;
+    let _fixture = Fixture::start();
+    assert!(super::register_sink(NESTS, nesting_sink, test_alloc_id));
+    let address = "127.0.0.1:1".parse().unwrap();
+    assert!(!super::sink::attempt_allowed(NESTS, 7, address, false));
+    assert!(super::sink::attempt_allowed(SUBSYSTEM, 7, address, false));
+}
+
 /// A close while the name resolves abandons the connect: the answer that
 /// arrives later must neither open a connection nor reach the binding.
 #[test]

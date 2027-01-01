@@ -409,9 +409,9 @@ pub(super) fn emit(subsystem: u8, completion: NetCompletion) {
     f(&completion as *const NetCompletion);
 }
 
-/// Called by a sink as the last thing it does with a [`NET_ATTEMPT_START`]: the
-/// address is not dialed, and the next one of the connect is its turn. WASI
-/// dials without asking.
+/// Called by a sink while it is given a [`NET_ATTEMPT_START`]: the address is
+/// not dialed, and the next one of the connect is its turn. WASI dials without
+/// asking.
 pub fn refuse_attempt() {
     #[cfg(not(target_arch = "wasm32"))]
     super::NET.with(|net| net.borrow_mut().refused = true);
@@ -422,9 +422,12 @@ pub fn refuse_attempt() {
 pub(super) fn attempt_allowed(subsystem: u8, id: i64, addr: SocketAddr, link: bool) -> bool {
     let ip = addr.ip().to_string();
     let start = NetCompletion::attempt(id, NET_ATTEMPT_START, &ip, addr.port(), None);
-    super::NET.with(|net| net.borrow_mut().refused = false);
+    let answer =
+        |value| super::NET.with(|net| std::mem::replace(&mut net.borrow_mut().refused, value));
+    // JS that the sink runs can start another connect, whose answer is its own.
+    let outer = answer(false);
     emit(subsystem, if link { start.linked() } else { start });
-    !super::NET.with(|net| std::mem::take(&mut net.borrow_mut().refused))
+    !answer(outer)
 }
 
 pub(super) fn allocate_id(subsystem: u8) -> Option<i64> {

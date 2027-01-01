@@ -36,9 +36,14 @@ console.log("connect", await new Promise((done) => (sender as any).connect(port,
 const failed = once(sender, "error");
 sender.connect(port, "127.0.0.1");
 await failed;
+const unbound = dgram.createSocket({ type: "udp4", sendBlockList: loopback });
+let listening = false;
+unbound.on("listening", () => (listening = true));
+const refused = await new Promise((done) => (unbound as any).connect(port, "127.0.0.1", (error: any) => done(show(error))));
+console.log("unbound connect", refused, "listening", listening, unbound.address().port > 0);
 const allowed = await open({ sendBlockList: new net.BlockList() });
 const arrived = once(target, "message");
 console.log("allowed", await send(allowed, "four", port, "127.0.0.1"));
 await arrived;
 console.log(messages.join());
-for (const socket of [receiver, plain, target, sender, allowed]) socket.close();
+for (const socket of [receiver, plain, target, sender, unbound, allowed]) socket.close();

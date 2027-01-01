@@ -29,6 +29,7 @@ for (const [name, make] of Object.entries(makers)) {
   }
 }
 for (const connect of [
+  () => tls.connect({ port: 1, host: "127.0.0.1", blockList: {} } as any),
   () => net.connect({ port: 1, host: "127.0.0.1", blockList: {} } as any),
   () => http.get({ port: 1, host: "127.0.0.1", blockList: {} } as any),
   () => http2.connect("http://127.0.0.1:1", { blockList: {} } as any),

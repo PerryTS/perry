@@ -143,6 +143,14 @@ fn family_name(ip: &IpAddr) -> &'static str {
     if ip.is_ipv4() { "IPv4" } else { "IPv6" }
 }
 
+/// As in Node, the zone of an IPv6 address (`%lo0`) is no part of it.
+fn parse_address(text: &str) -> Option<IpAddr> {
+    match text.split_once('%') {
+        Some((ip, _)) => ip.parse().ok().map(IpAddr::V6),
+        None => text.parse().ok(),
+    }
+}
+
 fn family_matches(ip: &IpAddr, family: Option<&str>) -> bool {
     match family {
         Some("ipv4") => ip.is_ipv4(),
@@ -157,7 +165,7 @@ fn parse_ip(ptr: i64, family_ptr: i64) -> IpAddr {
         unsafe { js_net_throw_invalid_address() }
     };
     let family = optional_string(family_ptr).map(|s| s.to_ascii_lowercase());
-    let Ok(ip) = s.parse::<IpAddr>() else {
+    let Some(ip) = parse_address(&s) else {
         unsafe { js_net_throw_invalid_address() }
     };
     if !family_matches(&ip, family.as_deref()) {
@@ -518,13 +526,9 @@ pub(crate) unsafe extern "C" fn js_net_block_list_check(
 }
 
 /// The address `check` is asked about. As in Node, every family but `ipv4`
-/// counts as IPv6, and a zone is no part of the address.
+/// counts as IPv6.
 fn checked_ip(address: &str, family: &str) -> Option<IpAddr> {
-    if family.eq_ignore_ascii_case("ipv4") {
-        return address.parse().ok().map(IpAddr::V4);
-    }
-    let address = address.split_once('%').map_or(address, |(ip, _)| ip);
-    address.parse().ok().map(IpAddr::V6)
+    parse_address(address).filter(|ip| ip.is_ipv4() == family.eq_ignore_ascii_case("ipv4"))
 }
 
 unsafe fn block_list_check_ip(handle: i64, ip: IpAddr) -> f64 {
@@ -713,7 +717,7 @@ pub(crate) unsafe extern "C" fn js_net_socket_address_new(options: f64) -> i64 {
         };
         js_net_validate_listen_port(port);
         let flowlabel = js_net_validate_socket_address_flowlabel(flowlabel.get());
-        let Ok(ip) = address_text.parse::<IpAddr>() else {
+        let Some(ip) = parse_address(&address_text) else {
             js_net_throw_invalid_address()
         };
         if ip.is_ipv6() != ipv6 {

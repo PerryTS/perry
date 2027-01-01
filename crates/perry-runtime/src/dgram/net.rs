@@ -87,15 +87,19 @@ pub(crate) fn bind_socket(socket: f64, port: u16, address: String) -> u16 {
     actual_port
 }
 
-pub(crate) fn ensure_bound(socket: f64) {
+/// Bind a socket that its first `send` or `connect` finds unbound, which emits
+/// `'listening'` as `bind` does. False when a listener closed the socket.
+pub(crate) fn ensure_bound(socket: f64) -> Result<bool, f64> {
     if is_truthy_hidden(socket, KEY_BOUND) {
-        return;
+        return Ok(true);
     }
     if deterministic() {
         bind_socket(socket, 0, default_loopback_address(socket));
     } else {
-        let _ = real_bind(socket, 0, &default_bind_address(socket));
+        real_bind(socket, 0, &default_bind_address(socket))?;
     }
+    emit_event_then(socket, "listening", None, |_, _| {});
+    Ok(!is_truthy_hidden(socket, KEY_CLOSED))
 }
 
 pub(crate) fn lookup_bound_socket(address: &str, port: u16, socket: f64) -> Option<f64> {
@@ -592,8 +596,10 @@ pub(crate) fn real_send_bytes(
             undefined_value()
         }
     };
-    if let Some(err) = ensure_bound_real(socket) {
-        return early(err, true);
+    match ensure_bound(socket) {
+        Ok(true) => {}
+        Ok(false) => return undefined_value(),
+        Err(err) => return early(err, true),
     }
     let dest = match resolve_send_addr(&address, port, is_udp6(socket)) {
         Ok(dest) => dest,
@@ -798,15 +804,6 @@ pub(crate) fn emit_error_deferred(socket: f64, error: f64, bind: bool) {
     crate::closure::js_closure_set_capture_f64(closure, 1, error.get_nanbox_f64());
     crate::closure::js_closure_set_capture_f64(closure, 2, f64::from(bind as u8));
     crate::builtins::js_queue_microtask(closure as i64);
-}
-
-/// Implicit bind on first `send`/`connect` (real mode). Returns an error value
-/// if the bind failed.
-pub(crate) fn ensure_bound_real(socket: f64) -> Option<f64> {
-    if is_truthy_hidden(socket, KEY_BOUND) {
-        return None;
-    }
-    real_bind(socket, 0, &default_bind_address(socket)).err()
 }
 
 /// Borrow the live `UdpSocket` and run `f`; no-op when the socket is not bound

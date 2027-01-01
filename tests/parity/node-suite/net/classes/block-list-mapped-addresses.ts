@@ -17,6 +17,10 @@ check("range", (it) => it.addRange("1.2.3.4", "1.2.3.9"), "::ffff:1.2.3.5", "::f
 check("IPv6 range", (it) => it.addRange("::1", "2001:db8::", "ipv6"), "1.2.3.4", "::ffff:1.2.3.4");
 check("half mapped range", (it) => it.addRange("::ffff:1.2.3.4", "2001::", "ipv6"), "1.2.3.4");
 check("zone", (it) => it.addAddress("fe80::1", "ipv6"), "fe80::1%1", "fe80::2%1");
+check("zone of a rule", (it) => it.addAddress("fe80::1%1", "ipv6"), "fe80::1", "fe80::1%2");
+check("zone of a range", (it) => it.addRange("fe80::1%1", "fe80::4", "ipv6"), "fe80::3");
+check("zone of a subnet", (it) => it.addSubnet("fe80::%1", 64, "ipv6"), "fe80::3", "fe81::3");
+console.log(new net.SocketAddress({ address: "fe80::1%1", family: "ipv6" }).address);
 
 const list: any = new net.BlockList();
 list.addAddress("1.2.3.4");
@@ -35,6 +39,7 @@ for (const wrong of [
   () => list.addAddress("::1"),
   () => list.addSubnet("::1", 8),
   () => list.addAddress("1.2.3.4", "ipv6"),
+  () => list.addAddress("1.2.3.4%1"),
 ]) {
   try {
     wrong();
