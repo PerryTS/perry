@@ -111,6 +111,9 @@ fn order_of_non_number(r: f64) -> f64 {
 fn sort_key_string(value: f64) -> String {
     use crate::string::StringHeader;
     use crate::value::js_jsvalue_to_string;
+    if unsafe { crate::symbol::js_is_symbol(value) } != 0 {
+        crate::collection_iter::throw_type_error("Cannot convert a Symbol value to a string");
+    }
     let str_ptr = js_jsvalue_to_string(value);
     if str_ptr.is_null() {
         return String::new();
