@@ -1643,6 +1643,8 @@ pub(crate) unsafe fn finalize_hook_body(obj_type: u8, user_ptr: *mut u8) {
             crate::async_hook_slots::resource_state::finalize(user_ptr.cast(), true);
         }
         GcFinalizeHookKind::PromiseCleanup => {
+            // `promise::owes_finalize` must say yes for every promise that this
+            // arm has work for: the page heap skips the hook of the others.
             let promise = user_ptr as *mut crate::promise::Promise;
             crate::async_hook_slots::enqueue_gc_destroy((*promise).async_id);
             crate::promise::clear_promise_context_for_gc(promise);

@@ -503,7 +503,7 @@ fn queue_microtask_with_type(callback: i64, type_name: &str, args: Vec<f64>) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback_handle =
         scope.root_raw_const_ptr(callback as *const crate::closure::ClosureHeader);
-    let arg_handles = scope.root_nanbox_f64_slice(&args);
+    let arg_handles = crate::node_stream::RootedArgs::new(&scope, &args);
     let mut context = crate::async_context::capture_context();
     let context_roots = crate::async_context::root_snapshot(&scope, &context);
     let resource = f64::from_bits(crate::value::TAG_HOLE);
@@ -524,7 +524,7 @@ fn queue_microtask_with_type(callback: i64, type_name: &str, args: Vec<f64>) {
             async_id: ids.async_id,
             trigger_async_id: ids.trigger_async_id,
             resource,
-            args: crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arg_handles),
+            args: arg_handles.with_live(<[f64]>::to_vec),
         });
     });
 }
@@ -602,7 +602,7 @@ pub(crate) fn drain_queued_microtasks_count() -> i32 {
                 let resource_handle = scope.root_nanbox_f64(resource);
                 let callback_handle =
                     scope.root_raw_const_ptr(cb as *const crate::closure::ClosureHeader);
-                let arg_handles = scope.root_nanbox_f64_slice(&args);
+                let arg_handles = crate::node_stream::RootedArgs::new(&scope, &args);
                 #[cfg(perry_gc_instruments)]
                 crate::snap_census::job_enter(context.snap_init);
                 let previous = crate::async_context::enter_context(&context);
@@ -614,9 +614,8 @@ pub(crate) fn drain_queued_microtasks_count() -> i32 {
                     trigger_async_id,
                     resource_handle.get_nanbox_f64(),
                 );
-                let a = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arg_handles);
                 let cb_ptr = callback_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>();
-                match a.len() {
+                arg_handles.with_live(|a| match a.len() {
                     0 => {
                         js_closure_call0(cb_ptr, crate::closure::plain_call_receiver());
                     }
@@ -704,7 +703,7 @@ pub(crate) fn drain_queued_microtasks_count() -> i32 {
                             n as i64,
                         );
                     },
-                }
+                });
                 crate::async_hook_slots::after(async_id);
                 crate::async_hook_slots::destroy_scheduled(async_id);
                 QUEUED_MICROTASK_PREV_CONTEXTS.with(|stack| {

@@ -333,6 +333,29 @@ fn a_raw_pointer_handle_held_only_by_a_rooted_slice_survives_young_and_full_coll
     assert!(!alive(held[0]), "the slice was the only name");
 }
 
+/// A list of no values makes no entry of the handle stack. It still roots what
+/// is pushed onto it later.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_empty_rooted_slice_has_no_entry_until_a_value_is_pushed() {
+    let scope = RuntimeHandleScope::new();
+    let before = RuntimeHandleScope::active_len_for_tests();
+    let words = scope.root_nanbox_f64_slice(&[]);
+    let mut list: crate::gc::RootedSlice<'_> = std::iter::empty().collect();
+    assert!(words.is_empty() && list.is_empty());
+    assert_eq!(RuntimeHandleScope::active_len_for_tests(), before);
+
+    let (held, dropped) = born_into(&scope, &mut list);
+    assert_eq!(RuntimeHandleScope::active_len_for_tests(), before + 1);
+    crate::pheap::scan::test_blind_scan();
+    crate::gc::gc_collect_minor();
+    crate::gc::js_gc_collect();
+    assert!(held.iter().all(|&at| alive(at)));
+    assert!(!alive(dropped), "an object no handle holds is collected");
+    drop((words, list));
+    assert_eq!(RuntimeHandleScope::active_len_for_tests(), before);
+}
+
 /// A buffer of values on the Rust heap roots them while it is held, a value
 /// stored into it later included, and no longer.
 #[cfg(not(target_arch = "wasm32"))]

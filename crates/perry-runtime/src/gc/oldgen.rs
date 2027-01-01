@@ -285,11 +285,20 @@ pub(super) fn sweep_with_age_bump(do_age_bump: bool) -> SweepTraceStats {
     sweep_with_age_bump_and_old_reclaim_targets(do_age_bump, false, None, true)
 }
 
+#[inline]
 pub(crate) unsafe fn finalize_dead_arena_payload(
     header: *mut GcHeader,
     user_ptr: *mut u8,
     full_dead_owners_pruned: bool,
 ) {
+    // Every `await` leaves dead promises, and nearly none owes anything. The
+    // layout facts below are those of arrays.
+    if (*header).obj_type == GC_TYPE_PROMISE {
+        if crate::promise::owes_finalize(user_ptr.cast()) {
+            gc_type_finalize_unmarked_payload(GC_TYPE_PROMISE, user_ptr);
+        }
+        return;
+    }
     if full_dead_owners_pruned {
         super::layout::layout_clear_after_full_prune(user_ptr as usize);
     } else {
