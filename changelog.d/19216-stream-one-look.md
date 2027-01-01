@@ -1,0 +1,1 @@
+Streams: `push()`, `write()` without a callback, the completion of a write and the flow of a Readable look at the state of the stream once per step, not once per value. Chunks that are objects or Buffers cost fewer instructions; the order of events is the same.

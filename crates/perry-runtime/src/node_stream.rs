@@ -768,6 +768,9 @@ fn push_chunk(stream: f64, chunk: f64) -> f64 {
 
 /// `push(chunk, encoding)`: `encoding` is the tag of what a string chunk holds.
 fn push_chunk_as(stream: f64, chunk: f64, encoding: i32) -> f64 {
+    if let Some(room) = steps::push(stream, chunk) {
+        return room;
+    }
     if stream_destroyed(stream) {
         return f64::from_bits(TAG_FALSE);
     }
@@ -1430,12 +1433,16 @@ fn invoke_writable_write(stream: f64, chunk: f64, enc: f64, len: f64, callback: 
     if !is_callable_value(write.get_nanbox_f64()) {
         throw_missing_stream_method("The _write() method is not implemented");
     }
-    set_hidden_value(stream.get_nanbox_f64(), StateData::WritableWriteLen, len);
-    set_hidden_value(
-        stream.get_nanbox_f64(),
-        Slot::WritableWriteCallback,
-        callback.get_nanbox_f64(),
-    );
+    if callback.get_nanbox_u64() != TAG_UNDEFINED
+        || !steps::note_write(stream.get_nanbox_f64(), len)
+    {
+        set_hidden_value(stream.get_nanbox_f64(), StateData::WritableWriteLen, len);
+        set_hidden_value(
+            stream.get_nanbox_f64(),
+            Slot::WritableWriteCallback,
+            callback.get_nanbox_f64(),
+        );
+    }
     let state = scope.root_nanbox_f64(
         crate::runtime_state_key!(b"_writableState").read_value(stream.get_nanbox_f64()),
     );
@@ -2220,6 +2227,7 @@ mod readwrite;
 pub use readwrite::*;
 
 mod chunk_lists;
+mod steps;
 use chunk_lists::*;
 mod compose;
 pub(crate) mod eos;
@@ -2293,6 +2301,8 @@ pub(crate) use write_state::{
 mod read_consume_tests;
 #[cfg(test)]
 mod readable_eof_tests;
+#[cfg(test)]
+mod steps_tests;
 
 #[cfg(test)]
 #[path = "node_stream_tests.rs"]

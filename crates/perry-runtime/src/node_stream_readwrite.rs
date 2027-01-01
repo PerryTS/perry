@@ -539,7 +539,23 @@ pub(super) fn flow_buffered(stream: f64, mut replaced: bool) {
     };
     let mut first = !replaced;
     let mut took_last = false;
-    while goes_on(replaced) {
+    loop {
+        let mut has_read = false;
+        if !replaced {
+            match super::steps::flow(s, &chunk, first, &mut has_hook) {
+                super::steps::Turn::General => {}
+                super::steps::Turn::Read => has_read = true,
+                super::steps::Turn::Done => {
+                    first = false;
+                    took_last = false;
+                    replaced |= super::follow_replaced_state(s.get_nanbox_f64());
+                    continue;
+                }
+            }
+        }
+        if !goes_on(replaced) {
+            break;
+        }
         let [reading, ended, waiting] = read_slots(
             s.get_nanbox_f64(),
             [
@@ -551,7 +567,8 @@ pub(super) fn flow_buffered(stream: f64, mut replaced: bool) {
         let mut ended = ended.to_bits() == TAG_TRUE;
         // node's `read()` never calls `_read` after EOF: an ended stream does
         // not even look its hook up.
-        let reads_ahead = reading.to_bits() != TAG_TRUE && !ended && has_hook(s.get_nanbox_f64());
+        let reads_ahead =
+            !has_read && reading.to_bits() != TAG_TRUE && !ended && has_hook(s.get_nanbox_f64());
         if pending_length(waiting) == 0 {
             if !reads_ahead {
                 break;
@@ -1821,7 +1838,7 @@ pub(super) fn has_read_hook(stream: f64) -> bool {
     resolve_read_callback(stream).is_some()
 }
 
-fn resolve_read_callback(stream: f64) -> Option<f64> {
+pub(super) fn resolve_read_callback(stream: f64) -> Option<f64> {
     let own = crate::object::js_object_get_own_field_or_undef(stream, b"_read".as_ptr(), 5);
     if is_callable_value(own) {
         return Some(own);
@@ -1874,28 +1891,7 @@ fn invoke_read_once_inner(stream: f64, emit_default_error: bool) {
         Slot::ReadableSync,
         f64::from_bits(TAG_TRUE),
     );
-    let args = [size];
-    let result = crate::exception::catch_js_throw(|| unsafe {
-        crate::closure::native_call_value_this(
-            read.get_nanbox_f64(),
-            crate::closure::JsThis::from_f64(s.get_nanbox_f64()),
-            args.as_ptr(),
-            1,
-        )
-    });
-    if let Err(error) = result {
-        // A falsy value is no error: with `autoDestroy: false` nothing happens.
-        if stream_auto_destroy_enabled(s.get_nanbox_f64()) || crate::value::js_is_truthy(error) != 0
-        {
-            super::read_more::mark_read_failed(s.get_nanbox_f64());
-        }
-        super::proto_methods::error_or_destroy(s.get_nanbox_f64(), error);
-    }
-    set_hidden_value(
-        s.get_nanbox_f64(),
-        Slot::ReadableSync,
-        f64::from_bits(TAG_FALSE),
-    );
+    super::steps::call_read(s, read.get_nanbox_f64(), size);
 }
 
 pub(super) fn maybe_emit_default_read_error(stream: f64) {

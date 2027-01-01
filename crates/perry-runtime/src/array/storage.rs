@@ -130,6 +130,21 @@ unsafe fn reclaim_front(arr: *mut ArrayHeader) {
     super::header_gc_slots::finish_array_dense_move_layout(arr, from, to, length, to, 0);
 }
 
+/// Whether [`shift_dense`] does what `Array.prototype.shift` does for `arr`:
+/// no indexed accessor or descriptor, no indexed property on the prototype
+/// chain, neither frozen nor sealed. Otherwise a shift can run user code.
+///
+/// # Safety
+/// `arr` is a live, forwarding-resolved plain array. Cannot collect.
+#[inline]
+pub(crate) unsafe fn shift_is_dense(arr: *const ArrayHeader) -> bool {
+    let fixed = crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_SEALED;
+    !crate::array::array_iteration_is_exotic(arr)
+        && !(crate::object::prototype_chain::array_static_proto_recorded()
+            && crate::array::array_custom_prototype(arr).is_some())
+        && super::header::array_object_flags_resolved(arr) & fixed == 0
+}
+
 /// Remove one ordinary dense slot without relocating any surviving element.
 /// Receiver/property checks happen before entry and nothing here can collect.
 pub(crate) unsafe fn shift_dense(arr: *mut ArrayHeader) -> f64 {
