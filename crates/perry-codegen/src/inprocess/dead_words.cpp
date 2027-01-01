@@ -241,6 +241,11 @@ public:
       if (frame.isDeadObjectIndex(index) || frame.isVariableSizedObjectIndex(index) ||
           frame.getStackID(index) != TargetStackID::Default || foreign.contains(index))
         continue;
+      // LLVM gave these objects shared base registers (AArch64, large frames),
+      // set in the entry block. An access through one may name another object
+      // or none, so nothing shows that an object is untouched.
+      if (frame.getUseLocalStackAllocationBlock() && frame.isObjectPreAllocated(index))
+        continue;
       const int64_t size = frame.getObjectSize(index);
       const Align align = frame.getObjectAlign(index);
       if (size % pointer || align < pointer) {

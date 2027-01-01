@@ -293,3 +293,59 @@ fn a_gap_of_a_large_frame_needs_no_new_register() {
     }
     assert!(emptied > 0);
 }
+
+/// In a large frame AArch64 reaches several objects through one register, and
+/// the stores to them no longer name them. Each object holds a value across the
+/// loop here, so none is emptied in front of it.
+#[test]
+fn objects_behind_a_shared_base_register_are_left_alone() {
+    let objects = ["above", "record", "second", "third", "below"];
+    let each = |line: &dyn Fn(&str) -> String| -> String { objects.map(line).concat() };
+    let allocas = each(&|o| {
+        let words = if ["above", "below"].contains(&o) {
+            64
+        } else {
+            6
+        };
+        format!("  %{o} = alloca [{words} x i64], align 8\n")
+    });
+    // Sixteen bytes at an odd word: a store with a short reach.
+    let stores = each(&|o| {
+        format!(
+            "  %{o}1 = getelementptr i64, ptr %{o}, i64 1\n  \
+             store volatile <2 x i64> %pair, ptr %{o}1, align 8\n"
+        )
+    });
+    let uses = each(&|o| format!("  call void @fill(ptr %{o})\n"));
+    let ir = format!(
+        r#"
+declare void @later()
+declare void @fill(ptr)
+define void @walk(i64 %n, <2 x i64> %pair) "frame-pointer"="non-leaf" {{
+entry:
+{allocas}{stores}  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %loop ]
+  MARK
+  call void @later()
+{uses}  %next = add i64 %i, 1
+  %more = icmp ult i64 %next, %n
+  br i1 %more, label %loop, label %exit
+exit:
+  ret void
+}}
+"#
+    );
+    for triple in ["aarch64-unknown-linux-gnu", "arm64-apple-macosx11.0.0"] {
+        let asm = assembly(&ir, triple, "~{cc}");
+        let stored: Vec<_> = instructions(&asm)
+            .into_iter()
+            .filter(|l| l.starts_with("st") && (l.contains(" q") || l.contains(" d")))
+            .collect();
+        // The stores above, and at most one for the words that align the frame.
+        assert!(
+            stored.len() <= objects.len() + 1,
+            "{triple}: {stored:?}\n{asm}"
+        );
+    }
+}
