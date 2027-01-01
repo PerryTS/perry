@@ -130,7 +130,11 @@ fn a_write_keeps_its_stream_while_the_sink_collects() {
     for writes in 1..=3 {
         let chunk = scope.root_nanbox_f64(buffer_value_from_bytes(b"abcdefgh"));
         let answer = steps::write(&stream, &chunk).map(f64::to_bits);
-        assert_eq!(WRITES.with(Cell::get), writes, "the sink must have collected");
+        assert_eq!(
+            WRITES.with(Cell::get),
+            writes,
+            "the sink must have collected"
+        );
         assert_eq!(answer, Some(TAG_TRUE));
         assert_eq!(writable(stream.get_nanbox_f64()), (0.0, false, false));
     }
