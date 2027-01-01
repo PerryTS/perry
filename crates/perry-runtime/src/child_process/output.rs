@@ -344,27 +344,28 @@ pub(crate) fn cp_output_array(
     extra: &[Option<Vec<u8>>],
     mode: &CpOutput,
 ) -> Result<f64, StringTooLong> {
-    // The outputs and the array allocate and may collect: every output is
-    // rooted across them and pushed from its root (the slots fit, so the
-    // pushes do not grow).
+    // Each output allocates and may collect; the array holds those before it
+    // (the slots fit, so the pushes do not grow it).
     let scope = crate::gc::RuntimeHandleScope::new();
-    let mut slots = vec![
-        scope.root_nanbox_f64(TAG_NULL_F64),
-        scope.root_nanbox_f64(stdout),
-        scope.root_nanbox_f64(stderr),
-    ];
+    let stdout = scope.root_nanbox_f64(stdout);
+    let stderr = scope.root_nanbox_f64(stderr);
+    let array = crate::array::js_array_alloc(3 + extra.len() as u32);
+    let array = scope.root_nanbox_f64(cp_box_ptr(array as *const u8));
+    let push = |value: f64| {
+        let slots = cp_array_ptr(array.get_nanbox_f64()).expect("the output array");
+        let grown = crate::array::js_array_push_f64(slots, value);
+        array.set_nanbox_f64(cp_box_ptr(grown as *const u8));
+    };
+    push(TAG_NULL_F64);
+    push(stdout.get_nanbox_f64());
+    push(stderr.get_nanbox_f64());
     for bytes in extra {
-        let value = match bytes {
+        push(match bytes {
             Some(bytes) => cp_try_box_output(bytes, mode)?,
             None => TAG_NULL_F64,
-        };
-        slots.push(scope.root_nanbox_f64(value));
+        });
     }
-    let mut arr = crate::array::js_array_alloc(slots.len() as u32);
-    for slot in &slots {
-        arr = crate::array::js_array_push_f64(arr, slot.get_nanbox_f64());
-    }
-    Ok(cp_box_ptr(arr as *const u8))
+    Ok(array.get_nanbox_f64())
 }
 
 /// The callback error of an exec/execFile child that ran and failed, with
