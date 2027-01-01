@@ -170,9 +170,8 @@ fn seed(table: *mut WeakStorage, first: u32, end: u32) {
     });
 }
 
-/// A full collection reads every pair of every table it met, in rounds to the fixpoint. A
-/// young one reads each pair it owes once and comes back only to those whose key had no
-/// mark: an id, an old key and a marked key cannot change their answer.
+/// A full collection reads every pair of every table it met, in rounds to the fixpoint; a
+/// young one works on [`YoungPairs`] alone.
 #[derive(Default)]
 pub(super) struct Ephemerons {
     pub(super) tables: Vec<*mut WeakStorage>,
@@ -184,11 +183,22 @@ pub(super) struct Ephemerons {
     ready_changed: bool,
     clear_table: usize,
     clear_entry: u32,
-    /// Young collection: pairs not read yet.
+    young: YoungPairs,
+}
+
+/// The work of a young collection. It reads each pair it owes once and comes back only to
+/// those whose key had no mark: an id, an old key and a marked key cannot change their
+/// answer.
+#[derive(Default)]
+struct YoungPairs {
+    /// Pairs not read yet.
     owed: Vec<PairRange>,
-    /// Young collection: pairs whose key has no mark yet. `ready_entry` is the cursor.
+    /// Pairs whose key has no mark yet, and how many of them this round has read.
     waiting: Vec<(*mut WeakStorage, u32)>,
-    /// Young collection: kept pairs whose key names the stub of an array that grew.
+    round: usize,
+    /// Something was marked since the round began.
+    changed: bool,
+    /// Kept pairs whose key names the stub of an array that grew.
     stubs: Vec<(*mut WeakStorage, u32)>,
 }
 
@@ -213,14 +223,16 @@ impl Ephemerons {
         self.ready_table = 0;
         self.ready_entry = 0;
         self.ready_changed = false;
+        self.young.restart();
     }
 
     pub(super) fn note_strong_progress(&mut self) {
         // Finish the current bounded round before rescanning. Resetting its
         // cursor for each newly shaded value would make a one-unit walk O(n²).
-        if !self.tables.is_empty() || !self.waiting.is_empty() {
+        if !self.tables.is_empty() {
             self.ready_changed = true;
         }
+        self.young.changed = true;
     }
 
     /// One entry or table boundary per work unit. New strong marks and newly
@@ -233,7 +245,7 @@ impl Ephemerons {
         budget: usize,
     ) -> (bool, usize) {
         if minor {
-            return self.shade_young_step(valid, budget);
+            return self.young.shade_step(valid, budget);
         }
         self.absorb();
         let mut used = 0;
@@ -272,8 +284,48 @@ impl Ephemerons {
         (done, used)
     }
 
-    /// [`Self::shade_ready_step`] of a young collection.
-    fn shade_young_step(&mut self, valid: &ValidPointerSet, budget: usize) -> (bool, usize) {
+    /// Non-moving clearing uses the table's delete path, so each slice leaves
+    /// a valid index and free chain. Moving passes rebuild atomically below.
+    pub(super) fn finish_step(
+        &mut self,
+        valid: &ValidPointerSet,
+        minor: bool,
+        mut sticky: Option<&mut StickyRememberedSet>,
+        budget: usize,
+    ) -> bool {
+        if minor {
+            return self.young.finish_step(valid, budget);
+        }
+        self.absorb();
+        let mut used = 0;
+        while self.clear_table < self.tables.len() && used < budget {
+            let table = self.tables[self.clear_table];
+            used += 1;
+            unsafe {
+                if self.clear_entry >= (*table).len {
+                    self.clear_table += 1;
+                    self.clear_entry = 0;
+                    continue;
+                }
+                let slot = self.clear_entry;
+                self.clear_entry += 1;
+                finish_pair(table, slot, valid, false, sticky.as_deref_mut());
+            }
+        }
+        self.clear_table == self.tables.len()
+    }
+}
+
+impl YoungPairs {
+    fn restart(&mut self) {
+        self.round = 0;
+        self.changed = false;
+    }
+
+    /// [`Ephemerons::shade_ready_step`] of a young collection.
+    fn shade_step(&mut self, valid: &ValidPointerSet, budget: usize) -> (bool, usize) {
+        // A pair with a malloc key is not owed, so no young collection may free one.
+        debug_assert!(!valid.sweeps_malloc());
         let seeds = EPHEMERON_SEEDS.with(|seeds| std::mem::take(&mut *seeds.borrow_mut()));
         self.owed.extend(seeds);
         let mut used = 0;
@@ -287,7 +339,7 @@ impl Ephemerons {
                 continue;
             }
             range.first += 1;
-            if !unsafe { self.settle_young(table, slot, valid) } {
+            if !unsafe { self.settle_pair(table, slot, valid) } {
                 self.waiting.push((table, slot));
             }
         }
@@ -295,26 +347,26 @@ impl Ephemerons {
             return (false, used);
         }
         while used < budget
-            && let Some(&(table, slot)) = self.waiting.get(self.ready_entry as usize)
+            && let Some(&(table, slot)) = self.waiting.get(self.round)
         {
             used += 1;
-            if unsafe { self.settle_young(table, slot, valid) } {
-                self.waiting.swap_remove(self.ready_entry as usize);
+            if unsafe { self.settle_pair(table, slot, valid) } {
+                self.waiting.swap_remove(self.round);
             } else {
-                self.ready_entry += 1;
+                self.round += 1;
             }
         }
-        if (self.ready_entry as usize) < self.waiting.len() {
+        if self.round < self.waiting.len() {
             return (false, used);
         }
-        let done = !self.ready_changed;
-        self.restart_ready_scan();
+        let done = !self.changed;
+        self.restart();
         (done, used)
     }
 
     /// Give the value of a pair whose key a young collection takes for live. False: the
     /// key has no mark, and the pair waits for one.
-    unsafe fn settle_young(
+    unsafe fn settle_pair(
         &mut self,
         table: *mut WeakStorage,
         slot: u32,
@@ -343,7 +395,7 @@ impl Ephemerons {
             )
             || young(value)
         {
-            self.ready_changed |= try_mark_value(value, valid);
+            self.changed |= try_mark_value(value, valid);
         }
         if young(key) {
             let header = header_from_user_ptr(barrier::decode_heap_addr(key) as *const u8);
@@ -354,42 +406,16 @@ impl Ephemerons {
         true
     }
 
-    /// Non-moving clearing uses the table's delete path, so each slice leaves
-    /// a valid index and free chain. Moving passes rebuild atomically below.
-    pub(super) fn finish_step(
-        &mut self,
-        valid: &ValidPointerSet,
-        minor: bool,
-        mut sticky: Option<&mut StickyRememberedSet>,
-        budget: usize,
-    ) -> bool {
-        if minor {
-            let mut left = budget;
-            while left > 0
-                && let Some((table, slot)) = self.waiting.pop().or_else(|| self.stubs.pop())
-            {
-                left -= 1;
-                unsafe { finish_pair(table, slot, valid, true, None) };
-            }
-            return self.waiting.is_empty() && self.stubs.is_empty();
+    /// [`Ephemerons::finish_step`] of a young collection.
+    fn finish_step(&mut self, valid: &ValidPointerSet, budget: usize) -> bool {
+        let mut left = budget;
+        while left > 0
+            && let Some((table, slot)) = self.waiting.pop().or_else(|| self.stubs.pop())
+        {
+            left -= 1;
+            unsafe { finish_pair(table, slot, valid, true, None) };
         }
-        self.absorb();
-        let mut used = 0;
-        while self.clear_table < self.tables.len() && used < budget {
-            let table = self.tables[self.clear_table];
-            used += 1;
-            unsafe {
-                if self.clear_entry >= (*table).len {
-                    self.clear_table += 1;
-                    self.clear_entry = 0;
-                    continue;
-                }
-                let slot = self.clear_entry;
-                self.clear_entry += 1;
-                finish_pair(table, slot, valid, false, sticky.as_deref_mut());
-            }
-        }
-        self.clear_table == self.tables.len()
+        self.waiting.is_empty() && self.stubs.is_empty()
     }
 }
 

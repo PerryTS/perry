@@ -40,9 +40,9 @@ other keys, `get` returns `undefined`, and `has` and `delete` return `false`.
   of another map alive, so the collector repeats this until nothing changes. Tracing values always
   would keep `map.set(key, { key })` alive for ever.
 - A young collection reads a pair once, and again only while its key has no mark. In an old table
-  that is a large cell it reads only the pairs whose key or value took a store of a young cell. The
-  key of every other pair is old, outside the page heap or a handle id, and no young collection
-  frees it. An id is given out again only after a full trace released it, and that trace removes
+  that is a large cell it reads only the pairs whose key or value took a store of a young cell, at
+  each young collection until that cell is old. The key of every other pair is old, outside the page
+  heap or a handle id, and no young collection frees it. An id is given out again only after a full trace released it, and that trace removes
   its pair. A full collection reads every pair.
 - A moving collection first repairs the keys and values and then rebuilds the buckets, because a
   bucket depends on the address of its key. It does both before the program continues.
