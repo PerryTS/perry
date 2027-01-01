@@ -79,6 +79,24 @@ hoisted();
 { let keys: any = Object.keys; console.log("static", keys({ a: 1 })); keys = (o: object) => ["own", o]; console.log("static", keys(1)); }
 { let isArray: any = Array.isArray; console.log("static", isArray([])); isArray = () => "own"; console.log("static", isArray([])); }
 
+// A direct eval of a constant text stores into the variables it names.
+function evaluated() {
+  let s: any = new FormData();
+  let t: any = new Headers({ a: "headers" });
+  const before = t.get("a");
+  eval("s = map; t = map");
+  console.log("eval", s.get("a"), s.size, before, t.get("a"), t.size);
+}
+evaluated();
+function evaluatedTwice() {
+  let s: any = new FormData();
+  eval("eval('s = ' + 'map')");
+  let t: any = new FormData();
+  eval("\\u0074 = map");
+  console.log("eval", s.get("a"), s.size, t.get("a"), t.size);
+}
+evaluatedTwice();
+
 // The same class again keeps its methods.
 { let s = new Headers({ a: "one" }); console.log("same", s.get("a")); s = new Headers({ a: "two" }); console.log("same", s.get("a")); }
 
