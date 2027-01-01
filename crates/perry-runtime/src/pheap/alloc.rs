@@ -45,11 +45,23 @@ pub fn bump_open_run(class: u8, finalize: bool) -> *mut u8 {
     let Some((st, h)) = super::state_and_heap(state_id(class, finalize)) else {
         return std::ptr::null_mut();
     };
-    // SAFETY: `st` is one of this thread's states, as in `alloc_small`.
+    if h.trigger_owed {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: `st` is the state of `class` on this thread.
+    unsafe { bump(st, class) }
+}
+
+/// The next cell of the open run of `st`, or null when the run has no room.
+///
+/// # Safety
+/// `st` is a state of `class` of the calling thread.
+#[inline(always)]
+unsafe fn bump(st: *mut ClassState, class: u8) -> *mut u8 {
     unsafe {
         let o = (*st).offset;
         let end = o + cell_bytes(class);
-        if h.trigger_owed || end > (*st).limit {
+        if end > (*st).limit {
             return std::ptr::null_mut();
         }
         (*st).offset = end;
@@ -83,18 +95,9 @@ impl OpenRuns {
     /// opens nothing and asks nothing: a run was handed out behind the trigger.
     #[inline(always)]
     pub fn bump(&mut self, class: u8) -> *mut u8 {
-        let bytes = cell_bytes(class);
         // SAFETY: a class is below `SMALL_CLASSES`, and the states are this
         // thread's for as long as it runs (the raw pointer keeps `self` here).
-        unsafe {
-            let st = self.0.add(class as usize);
-            let o = (*st).offset;
-            if o + bytes > (*st).limit {
-                return std::ptr::null_mut();
-            }
-            (*st).offset = o + bytes;
-            (*st).data.add(o)
-        }
+        unsafe { bump(self.0.add(class as usize), class) }
     }
 }
 
