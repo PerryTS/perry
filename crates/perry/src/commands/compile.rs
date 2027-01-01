@@ -174,8 +174,8 @@ use native_addon_sidecar::stage_native_addon_sidecar;
 pub use object_cache::ObjectCache;
 pub use object_cache::{cache_dir_override, resolve_cache_dir};
 use object_cache::{compute_object_cache_key, djb2_hash};
-pub(crate) use optimized_libs::gc_collector_diagnostics_requested;
 use optimized_libs::{OptimizedLibs, build_optimized_libs};
+pub(crate) use optimized_libs::{gc_collector_diagnostics_requested, unseen_code_names_builtins};
 pub use parse_cache::ParseCache;
 use parse_cache::parse_cached;
 use post_link::{

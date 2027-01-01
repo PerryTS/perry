@@ -245,6 +245,39 @@ fn l4_a_live_family_makes_what_it_requires_live() {
     assert!(!r.live("regex_engine"));
 }
 
+#[test]
+fn l4_a_linked_interpreter_makes_byte_cells_and_every_dispatch_group_live() {
+    let mut cfg = FactsConfig::default();
+    cfg.max_work.get_or_insert(50_000_000);
+    assert_eq!(live(&reach(PLAIN)), Vec::<&str>::new());
+    cfg.dynamic_code = Some("vm".into());
+    let r = facts_cfg(PLAIN, &cfg).family_reach.expect("computed");
+    assert!(reason(&r, "dyn_eval").starts_with("input:"));
+    for id in families::UNSEEN_CODE_FAMILIES {
+        assert_eq!(reason(&r, id), "L4:required by dyn_eval", "{id}");
+    }
+    assert!(!r.live("regex_engine"));
+}
+
+/// Each limit that stops the analysis, on its own: nothing is `never`. The
+/// flag is what the driver's watch on memory and on time sets.
+#[test]
+fn l0_a_stopped_analysis_makes_every_family_live() {
+    static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    let limits: [(&str, fn(&mut FactsConfig)); 3] = [
+        ("work", |cfg| cfg.max_work = Some(1)),
+        ("size", |cfg| cfg.max_pts = Some(1)),
+        ("memory or time", |cfg| cfg.stop = Some(&STOP)),
+    ];
+    for (what, limit) in limits {
+        let mut cfg = FactsConfig::default();
+        limit(&mut cfg);
+        let facts = facts_cfg(PLAIN, &cfg);
+        assert!(facts.stats.aborted, "{what}");
+        assert_eq!(facts.family_reach.map_or(0, |r| r.never()), 0, "{what}");
+    }
+}
+
 const PROTO_HELD: &str = "L2:EventTarget.prototype is held as a value";
 
 #[test]

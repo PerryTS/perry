@@ -394,13 +394,27 @@ pub fn family_link() -> FamilyLink {
 /// The families `family_reach` says may be created or observed: the link
 /// decision of the fact-linked runtime families. `None`: no fact (the facts
 /// are off, a per-unit run, the switch is off), the detector decides.
+///
+/// In a program with code the solve does not read that can name builtin
+/// members (`compile::unseen_code_names_builtins`), the groups such
+/// code can need (`UNSEEN_CODE_FAMILIES`) are live whatever the fact says.
 pub fn family_live(
     facts: Option<&perry_wpfacts::ProgramFacts>,
+    ctx: &crate::commands::compile::CompilationContext,
 ) -> Option<perry_runtime_manifest::families::FamilySet> {
+    use crate::commands::compile::unseen_code_names_builtins;
+    use perry_runtime_manifest::families::{UNSEEN_CODE_FAMILIES, all_families, family_bit};
+    let kept = if unseen_code_names_builtins(ctx) {
+        UNSEEN_CODE_FAMILIES
+            .iter()
+            .fold(0, |set, id| set | family_bit(id))
+    } else {
+        0
+    };
     facts
         .filter(|_| family_link() != FamilyLink::Off)
         .and_then(|pf| pf.family_reach.as_ref())
-        .map(|reach| perry_runtime_manifest::families::all_families() & !reach.never())
+        .map(|reach| (all_families() & !reach.never()) | kept)
 }
 
 /// The runtime install entry points of the generated installer, and the

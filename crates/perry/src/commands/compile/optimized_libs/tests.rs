@@ -917,6 +917,64 @@ fn addon_context(
     ctx
 }
 
+/// Code the whole-program solve does not read can name any member and create
+/// a byte cell: the fact removes none of these groups then, and without a
+/// fact there is nothing to remove by.
+#[test]
+fn unseen_code_keeps_byte_cells_and_every_dispatch_group() {
+    use crate::commands::stdlib_installs::family_live;
+    use perry_runtime_manifest::NodeApiReach;
+    use perry_runtime_manifest::families::{RUNTIME_FAMILIES, UNSEEN_CODE_FAMILIES, family_bit};
+    use perry_wpfacts::family_reach::{FamilyReach, FamilyVerdict};
+    if ran_in_isolated_child("unseen_code_keeps_byte_cells_and_every_dispatch_group") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let plain = || CompilationContext::new(dir.path().to_path_buf());
+    let mut never = perry_wpfacts::ProgramFacts::default();
+    never.family_reach = Some(FamilyReach {
+        families: RUNTIME_FAMILIES
+            .iter()
+            .map(|f| FamilyVerdict {
+                family: f.id,
+                live: false,
+                reason: String::new(),
+            })
+            .collect(),
+        ..Default::default()
+    });
+    let every = UNSEEN_CODE_FAMILIES
+        .iter()
+        .fold(0, |set, id| set | family_bit(id));
+    assert_ne!(every & family_bit("typedarray"), 0);
+    assert_ne!(every & family_bit("byte_dispatch"), 0);
+    assert_eq!(family_live(Some(&never), &plain()), Some(0));
+    let closed = addon_context(dir.path(), &[NodeApiReach::Date], &[]);
+    assert_eq!(family_live(Some(&never), &closed), Some(0));
+
+    let open = addon_context(dir.path(), &[NodeApiReach::World], &[]);
+    assert_eq!(family_live(Some(&never), &open), Some(every), "open addon");
+    let edits: [(&str, fn(&mut CompilationContext)); 4] = [
+        ("getBuiltinModule", |ctx| ctx.uses_get_builtin_module = true),
+        ("a loader as a value", |ctx| {
+            ctx.loads_builtins_by_value = true
+        }),
+        ("vm", |ctx| {
+            ctx.native_module_imports.insert("vm".to_string());
+        }),
+        ("a data: import", |ctx| {
+            ctx.uses_data_url_dynamic_import = true
+        }),
+    ];
+    for (what, edit) in edits {
+        let mut ctx = plain();
+        edit(&mut ctx);
+        assert_eq!(family_live(Some(&never), &ctx), Some(every), "{what}");
+        assert_eq!(family_live(None, &ctx), None, "{what}");
+    }
+    assert_eq!(family_live(None, &plain()), None);
+}
+
 /// The host links and exports the Node-API symbols its addons import, and
 /// its whole inventory for an open addon (which can look any export up).
 #[test]
