@@ -32,10 +32,9 @@ console.log("descriptor", total, described.length);
 
 const deleted: number[] = [1, 2, 3];
 delete deleted[1];
-Object.defineProperty(Array.prototype, "1", { configurable: true, get() { return 11; } });
+Object.setPrototypeOf(deleted, Object.create(Array.prototype, { 1: { get() { return 11; } } }));
 let inherited = 0;
 for (let i = 0; i < deleted.length; i++) inherited += deleted[i];
-delete (Array.prototype as any)[1];
 console.log("inherited", inherited);
 
 const lies: number[] = [1, "x", 3] as any;
@@ -63,12 +62,10 @@ for (let i = 0; i < bounds.length; i += 1) {
 // Even a syntactically private array escapes through an inherited getter's
 // receiver. One unproven indexed read must keep ALL its reads and length live.
 const inheritedReceiver: number[] = [1, 2];
-Object.defineProperty(Array.prototype, "9", {
-  configurable: true,
-  get() { this[0] = 99; this.length = 1; return 5; }
-});
+Object.setPrototypeOf(inheritedReceiver, Object.create(Array.prototype, {
+  9: { get() { this[0] = 99; this.length = 1; return 5; } }
+}));
 const inheritedResult = inheritedReceiver[9];
-delete (Array.prototype as any)[9];
 console.log("getter-receiver", inheritedResult, inheritedReceiver.length, inheritedReceiver[0]);
 console.log("string-origin", scan("x" as any, false), scan("x" as any, true));
 

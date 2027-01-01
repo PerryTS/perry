@@ -55,5 +55,5 @@ time function () { [native code] } time
 group function () { [native code] } group
 assert function () { [native code] } assert
 function trimStart() { [native code] } function values() { [native code] }
-redefined function renamed() { [native code] } renamed
+redefined function push() { [native code] } renamed
 deleted function () { [native code] } ""
