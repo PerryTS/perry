@@ -1,0 +1,1 @@
+A session of `node:http2`, of a server or a client, has the limit of Node.js for control frames that wait to be sent: one more than 1000 acknowledgements of PING and SETTINGS ends it with `ERR_HTTP2_ERROR` and `errno` -904. The error that ends a client session for a fault of its server has `errno` too.

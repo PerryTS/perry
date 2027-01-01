@@ -49,8 +49,8 @@ const server = http.createServer((req: any, res: any) => {
   server.close();
 }).listen(0, function () {
   const req = http.request({ port: server.address().port, method: 'PUT' });
-  const big = Buffer.alloc(32 * 1024, 'x');
-  // The first 32 KiB write stays below the 64 KiB high-water mark (true),
+  const big = Buffer.alloc(require('stream').getDefaultHighWaterMark(false) / 2, 'x');
+  // The first write stays below the high-water mark (true),
   // the second one reaches it (false) — the Node backpressure contract that
   // terminates `while (req.write(buf))` producer loops.
   console.log('w1', req.write(big, () => console.log('req-wcb1')));

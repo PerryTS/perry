@@ -94,6 +94,11 @@ Fastify:
   `maxConcurrentStreams`; the next one is refused. `maxSessionMemory` bounds them, and the responses
   that wait for a client, as in Node.js. Request bodies that nobody reads stop the whole connection
   at that size, or at 100 full stream windows where that is more.
+- A session of an `http2` server or client holds at most 1000 acknowledgements of PING and SETTINGS
+  that wait to be sent, as in Node.js: one more ends it with `ERR_HTTP2_ERROR`, `errno` -904.
+- `maxSessionInvalidFrames` of an `http2` server, 1000 by default, counts the requests above
+  `maxConcurrentStreams`. A request with an invalid header ends its session at once, where Node.js
+  counts it too.
 - `emit('connection', socket)` of an `http2` server serves a `net.Socket` that the program accepted
   itself, also after `unshift()` put its first bytes back. A TLS socket, another `Duplex` and a server
   of `createSecureServer` are not served: the call returns `false` when no listener of the program

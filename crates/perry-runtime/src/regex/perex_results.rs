@@ -113,6 +113,13 @@ pub(super) struct MatchSpans<'a> {
     pub(super) has_indices: bool,
 }
 
+/// `array` is live, was born tag-scanned and full of holes, and has room for
+/// `index`: the store owes no layout note and has no old word to log.
+unsafe fn fill_born_slot(array: *mut ArrayHeader, index: usize, value: u64) {
+    let slot = crate::array::array_elements_ptr(array).add(index);
+    crate::gc::runtime_store_newborn_jsvalue_slot(array as usize, slot as usize, value);
+}
+
 pub(super) fn materialize(
     input: &RuntimeHandle<'_>,
     subject: &BoundSubject<HeapSubject<'_>>,
@@ -152,7 +159,7 @@ pub(super) fn materialize(
         };
         // Re-read after `copy_span`, which allocates; the store itself does not.
         array.with_mut_ptr::<ArrayHeader, _>(|array| unsafe {
-            crate::array::fill_resolved_array_slot(array, index, value);
+            fill_born_slot(array, index, value);
         });
     }
     let indices = if has_indices {
@@ -178,7 +185,7 @@ pub(super) fn materialize(
             };
             // Re-read after the pair allocation above; the store does not allocate.
             array.with_mut_ptr::<ArrayHeader, _>(|array| unsafe {
-                crate::array::fill_resolved_array_slot(array, index, value);
+                fill_born_slot(array, index, value);
             });
         }
         Some(array)

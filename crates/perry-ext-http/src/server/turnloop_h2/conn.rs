@@ -74,9 +74,10 @@ use turnloop_http::http2::{self, Event, HeadersKind, Role};
 use crate::server::http2_server::{Http2PendingEvent, origin_frames, push_h2_event};
 use crate::server::http2_session_settings::Http2SettingsState;
 
-use super::budget::PeerBudget;
+use super::budget::{PeerBudget, WaitingAcks};
 use super::stream::{self, H2Stream};
 use super::target::Target;
+use super::window;
 
 /// Node's `settingsTimeout`: how long a peer has to acknowledge our SETTINGS.
 const SETTINGS_TIMEOUT_MS: u64 = 10_000;
@@ -298,6 +299,8 @@ pub(crate) struct H2Conn {
     pub(crate) pending_controls: Vec<PendingControl>,
     /// What the peer of a server may still take.
     pub(crate) budget: PeerBudget,
+    pub(crate) acks: WaitingAcks,
+    pub(super) window: window::Window,
     /// The peer broke a limit that the core does not enforce: the pump stops
     /// here, and the connection ends with this error.
     pub(crate) broken: Option<Broken>,
@@ -443,7 +446,10 @@ pub(crate) fn intercept(c: &tl::NetCompletion) -> bool {
         tl::NET_DATA => on_data(c.id, unsafe { c.bytes() }),
         tl::NET_EOF => on_eof(c.id),
         tl::NET_WROTE => {
-            with_owned(c.id, stream::announce_drains);
+            with_owned(c.id, |conn| {
+                conn.acks.sent();
+                stream::announce_drains(conn);
+            });
         }
         tl::NET_SHUTDOWN => on_shutdown(c.id),
         tl::NET_CLOSED => on_closed(c.id, c.flags & tl::NET_FLAG_TEARDOWN != 0),
@@ -685,6 +691,8 @@ pub(crate) fn connect_client(
         peer_settings: None,
         pending_controls: Vec::new(),
         budget: PeerBudget::default(),
+        acks: Default::default(),
+        window: Default::default(),
         broken: None,
         file_reads: Default::default(),
     });
@@ -947,7 +955,7 @@ enum Handshake {
 pub(super) fn feed(id: impl Into<Target>, bytes: &[u8]) {
     let id = id.into();
     let ready = with_owned(id, |conn| {
-        if conn.leaving != Leaving::No {
+        if conn.leaving != Leaving::No || conn.broken.is_some() {
             return false;
         }
         conn.input.extend_from_slice(bytes);
@@ -1016,10 +1024,7 @@ fn prescan(conn: &mut H2Conn) -> Prescan {
 
 fn pump(id: impl Into<Target>) {
     let id = id.into();
-    let in_socket = match id {
-        Target::Session(_) => id.queued_bytes(),
-        Target::Client(_) => 0,
-    };
+    let in_socket = id.queued_bytes();
     let outcome = with_owned(id, |conn| {
         let mut fatal = None;
         conn.budget.memory.in_socket = in_socket;
@@ -1070,13 +1075,27 @@ fn pump(id: impl Into<Target>) {
             }
             let progressed = consumed > 0 || event.is_some();
             if let Some(event) = event {
-                if matches!(kind, Some(1 | 9)) && exceeds_told_limit(conn, &event) {
+                if is_acknowledged(&event) && !conn.acks.add() {
+                    // As in Node, what waits is dropped, and the GOAWAY is all
+                    // that the peer still gets.
+                    if let Some(core) = conn.core.as_mut() {
+                        let _ = core.consume_output(core.output().len());
+                    }
+                    conn.broken = Some((stream::INTERNAL_ERROR, FLOODED, ""));
+                } else if let (Some(8), Owned::Reset { stream, code }) = (kind, &event) {
+                    window::refuse_update(conn, *stream, *code);
+                } else if matches!(kind, Some(1 | 9)) && exceeds_told_limit(conn, &event) {
                     take_back(conn, RST_STREAM_LEN);
                     conn.broken = Some((
                         1,
                         "PROTOCOL_ERROR",
                         "request HEADERS: max concurrent streams exceeded",
                     ));
+                } else if matches!(kind, Some(1 | 9))
+                    && matches!(event, Owned::Reset { .. })
+                    && !conn.budget.invalid.add()
+                {
+                    conn.broken = Some((stream::INTERNAL_ERROR, TOO_MANY_INVALID, ""));
                 } else {
                     apply(conn, event);
                 }
@@ -1092,6 +1111,10 @@ fn pump(id: impl Into<Target>) {
         }
         stream::pump_outbox(conn);
         stream::open_pending(conn);
+        if in_socket == 0 {
+            // No write is ahead of these acknowledgements.
+            conn.acks.sent();
+        }
         match fatal {
             Some((code, _)) => Outcome::Fatal(code),
             None => {
@@ -1106,6 +1129,10 @@ fn pump(id: impl Into<Target>) {
         Some(Outcome::Fatal(code)) => {
             flush_id(id);
             fail_connection(id, code);
+            if matches!(code, FLOODED | TOO_MANY_INVALID) && in_socket > 0 {
+                // The shutdown waits for a peer that reads; Node does not.
+                id.fail(false);
+            }
         }
         Some(Outcome::Ok) => {
             flush_id(id);
@@ -1116,7 +1143,18 @@ fn pump(id: impl Into<Target>) {
     }
 }
 
-const RST_STREAM_LEN: usize = 13;
+pub(super) const RST_STREAM_LEN: usize = 13;
+
+/// Node's name for a session with too many [`WaitingAcks`].
+pub(crate) const FLOODED: &str = "FLOODED";
+
+/// Node's name for a session with too many [`super::budget::InvalidFrames`].
+pub(crate) const TOO_MANY_INVALID: &str = "TOO_MANY_INVALID_FRAMES";
+
+/// Whether the core answered with an acknowledgement.
+fn is_acknowledged(event: &Owned) -> bool {
+    matches!(event, Owned::Settings | Owned::Ping { ack: false, .. })
+}
 
 /// Whether the core refused a stream above the limit that the program set and
 /// the peer acknowledged, which nghttp2 takes for an error of the connection.
@@ -1128,11 +1166,12 @@ fn exceeds_told_limit(conn: &H2Conn, event: &Owned) -> bool {
 }
 
 /// Drop the frame of `len` bytes that the core queued last.
-fn take_back(conn: &mut H2Conn, len: usize) {
+pub(super) fn take_back(conn: &mut H2Conn, len: usize) {
     stage(conn);
     if let Some(last) = conn.wire.last_mut() {
         last.truncate(last.len().saturating_sub(len));
     }
+    conn.wire.retain(|frames| !frames.is_empty());
 }
 
 /// What nghttp2 tells the peer of a frame of `kind` that failed the connection
@@ -1147,7 +1186,7 @@ fn fault_text(kind: Option<u8>, message: &str) -> &'static str {
         (Some(4), "SETTINGS on stream") => "SETTINGS: stream_id != 0",
         (Some(6), "PING on stream") => "PING: stream_id != 0",
         (Some(7), "GOAWAY on stream") => "GOAWAY: stream_id != 0",
-        (Some(8), "zero WINDOW_UPDATE") => "WINDOW_UPDATE: window_size_increment == 0",
+        (Some(8), "zero WINDOW_UPDATE") => window::ZERO,
         (Some(8), "unknown or idle stream") => "WINDOW_UPDATE to idle stream",
         (Some(9), "unexpected CONTINUATION") => "CONTINUATION: unexpected",
         _ => "",
@@ -1276,7 +1315,7 @@ fn client_tls_write(conn: &mut H2Conn, bytes: &[u8]) -> Result<usize, String> {
 }
 
 /// Take the frames the core produced, behind those already on their way.
-fn stage(conn: &mut H2Conn) {
+pub(super) fn stage(conn: &mut H2Conn) {
     let Some(core) = conn.core.as_mut() else {
         return;
     };
@@ -1285,9 +1324,13 @@ fn stage(conn: &mut H2Conn) {
     }
     let bytes = core.output().to_vec();
     if !bytes.is_empty() {
-        let n = bytes.len();
-        conn.wire.push(bytes);
-        let _ = core.consume_output(n);
+        let _ = core.consume_output(bytes.len());
+        // The core's own frame stays the last one: `take_back` and
+        // `explain_goaway` look for it there.
+        let bytes = window::take_updates(conn, bytes);
+        if !bytes.is_empty() {
+            conn.wire.push(bytes);
+        }
     }
 }
 
@@ -1314,38 +1357,6 @@ pub(crate) fn flush(conn: &mut H2Conn) {
     if !written {
         conn.destroyed = true;
         let _ = tl::close(conn.id);
-    }
-}
-
-/// The length of a WINDOW_UPDATE frame.
-const WINDOW_UPDATE_LEN: usize = 13;
-
-/// The connection's share of `n` bytes of DATA goes back to the peer, and the
-/// stream's does not: the core queues one WINDOW_UPDATE for each.
-pub(super) fn release_connection_window(conn: &mut H2Conn, h2_id: u32, n: u32) {
-    stage(conn);
-    let Some(core) = conn.core.as_mut() else {
-        return;
-    };
-    if n == 0 || core.release_capacity(h2_id, n).is_err() {
-        return;
-    }
-    let frames = core.output().to_vec();
-    let _ = core.consume_output(frames.len());
-    // Type 8 on stream 0.
-    let connection = frames
-        .as_chunks::<WINDOW_UPDATE_LEN>()
-        .0
-        .iter()
-        .find(|frame| frame[3] == 8 && frame[5..9] == [0; 4]);
-    conn.wire.extend(connection.map(|frame| frame.to_vec()));
-}
-
-/// The stream's share, once its reader has made room.
-pub(super) fn write_window_update(conn: &mut H2Conn, h2_id: u32, n: u32) {
-    let mut frame = Vec::with_capacity(WINDOW_UPDATE_LEN);
-    if http2::encode_frame(8, 0, h2_id, &n.to_be_bytes(), &mut frame).is_ok() {
-        write_raw(conn, &frame);
     }
 }
 
@@ -1379,7 +1390,7 @@ pub(crate) fn write_raw(conn: &mut H2Conn, frame: &[u8]) {
 /// connection closes.
 fn fail_connection(id: impl Into<Target>, code: &'static str) {
     let id = id.into();
-    use crate::server::http2_server::{fail_server_session, nghttp_error};
+    use crate::server::http2_server::{codec_error, fail_server_session, nghttp_error};
     match peek(id, |conn| {
         (conn.role, conn.session_handle, conn.preface_done)
     }) {
@@ -1391,17 +1402,14 @@ fn fail_connection(id: impl Into<Target>, code: &'static str) {
         }),
         // Limits of our own, which no error of Node names.
         Some((Role::Server, _, _)) if matches!(code, "INTERNAL_ERROR" | "SETTINGS_TIMEOUT") => {}
-        Some((Role::Server, session, _)) => fail_server_session(session, || match code {
-            "FLOW_CONTROL_ERROR" => nghttp_error("Flow control error", -524.0),
-            _ => nghttp_error("Protocol error", -505.0),
-        }),
+        Some((Role::Server, session, _)) => fail_server_session(session, || codec_error(code)),
         None => {}
     }
     let terminated = with_owned(id, |conn| {
         if let Some(core) = conn.core.as_mut() {
             core.eof();
         }
-        let mut ids = Vec::new();
+        let mut ids: Vec<u32> = conn.window.wronged.take().into_iter().collect();
         while let Some(stream_id) = conn
             .core
             .as_mut()
@@ -1838,6 +1846,8 @@ mod prescan_tests {
             peer_settings: None,
             pending_controls: Vec::new(),
             budget: PeerBudget::default(),
+            acks: Default::default(),
+            window: Default::default(),
             broken: None,
             file_reads: Default::default(),
         }
@@ -1965,6 +1975,31 @@ mod prescan_tests {
         assert_eq!(c.owed_settings_acks, 0);
         assert!(prescan(&mut c) == Prescan::Pass);
         assert_eq!(c.input.len(), 9, "the third ack is the core's");
+    }
+
+    /// Only a frame that the core answers with an acknowledgement counts for
+    /// [`WaitingAcks`], and one it refuses does not.
+    #[test]
+    fn what_the_core_acknowledges_counts() {
+        for (kind, len, counts) in [(6, 8, 1), (4, 0, 1), (6, 0, 0), (4, 5, 0), (8, 4, 0)] {
+            let mut c = conn(0, true);
+            assert!(start_core(&mut c));
+            let mut input = http2::PREFACE.to_vec();
+            input.extend(frame(4, 0, 0, &[]));
+            input.extend(frame(kind, 0, 0, &[1; 8][..len]));
+            let core = c.core.as_mut().expect("started");
+            let mut acknowledged = 0;
+            while let Ok(step) = core.receive(&input) {
+                let used = step.consumed;
+                let event = step.event.map(own_event);
+                acknowledged += usize::from(event.as_ref().is_some_and(is_acknowledged));
+                if used == 0 && event.is_none() {
+                    break;
+                }
+                input.drain(..used);
+            }
+            assert_eq!(acknowledged, 1 + counts, "type {kind}, {len} bytes");
+        }
     }
 
     /// A SETTINGS ack with a payload is a FRAME_SIZE_ERROR, and only the core

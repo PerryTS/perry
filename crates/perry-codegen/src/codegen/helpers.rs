@@ -1409,7 +1409,9 @@ pub(super) fn emit_namespace_populator(
             // each sub-emission can re-borrow ctx mutably for runtime calls
             // / declares; then root it in this scope's group.
             let val_str = match &entry.kind {
-                NamespaceEntryKind::LocalVar { .. } | NamespaceEntryKind::ForeignVar { .. } => {
+                NamespaceEntryKind::LocalVar { .. }
+                | NamespaceEntryKind::ForeignVar { .. }
+                | NamespaceEntryKind::LiveClass { .. } => {
                     let wrapper = namespace_live_getter_wrapper_symbol(module_prefix, i);
                     let blk = ctx.block();
                     let info = blk.fn_info_ref(&wrapper);

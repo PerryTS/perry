@@ -242,7 +242,9 @@ console.log(received, reply, bytesWritten);
 server.stop(true);
 "#,
     );
-    assert_eq!(output, "65536 131072 1\n131072 ok 131072\n");
+    // The first write takes what a stream holds.
+    let first = perry_abi::STREAM_HIGH_WATER_MARK;
+    assert_eq!(output, format!("{first} 131072 1\n131072 ok 131072\n"));
 }
 
 #[test]

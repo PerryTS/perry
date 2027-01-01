@@ -375,6 +375,7 @@ pub(super) fn verify_front_directory(blocks: &Blocks) -> Result<(), String> {
 
 #[test]
 fn front_contract_rejects_lookup_bypasses_wrong_slots_and_wrong_declines() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     for target in [
         "aarch64-apple-darwin",
         "x86_64-unknown-linux-gnu",

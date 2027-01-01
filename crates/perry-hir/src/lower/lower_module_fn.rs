@@ -1620,7 +1620,9 @@ pub fn lower_module_full_with_class_ids(
     }
 
     if let Some((id, require_offset)) = ctx.import_meta_require_local {
-        let (url, _, _) = super::expr_misc::import_meta_paths(&ctx);
+        // The path and not the URL: with a source root the path is `/src/main.ts`,
+        // and a file URL without a drive is an error on Windows.
+        let (_, _, filename) = super::expr_misc::import_meta_paths(&ctx);
         // Reuse createRequire's synchronous builtin/compiled-module resolver,
         // rooted in module storage and initialized before source statements.
         module.init.insert(
@@ -1638,7 +1640,7 @@ pub fn lower_module_full_with_class_ids(
                     class_name: None,
                     object: None,
                     method: "createRequire".to_string(),
-                    args: vec![Expr::String(url)],
+                    args: vec![Expr::String(filename)],
                 }),
             },
         );

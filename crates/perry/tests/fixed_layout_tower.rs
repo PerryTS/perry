@@ -22,11 +22,7 @@ fn target_runtime_dir() -> PathBuf {
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| workspace_root().join("target"));
-    if cfg!(windows) {
-        target.join("x86_64-pc-windows-msvc").join("release")
-    } else {
-        target.join("release")
-    }
+    target.join("release")
 }
 
 fn ensure_runtime_archive() {
@@ -42,9 +38,6 @@ fn ensure_runtime_archive() {
             "-p",
             "perry-stdlib-static",
         ]);
-        if cfg!(windows) {
-            command.arg("--target").arg("x86_64-pc-windows-msvc");
-        }
         let build = command.output().expect("build static runtime archives");
         assert!(build.status.success(), "static runtime build failed");
         assert!(
@@ -111,7 +104,7 @@ fn build_and_run(file: &str) -> Built {
         .output()
         .expect("run Node oracle");
     assert_success("Node oracle", &node);
-    let stem = file.trim_end_matches(".ts").replace('.', "_");
+    let stem = file.trim_end_matches(".ts").replace(['.', '-'], "_");
     let ir = std::fs::read_to_string(dir.path().join(format!(".perry-trace/llvm/{stem}_ts.ll")))
         .or_else(|_| {
             std::fs::read_to_string(dir.path().join(format!(".perry-trace/llvm/{stem}.ll")))
@@ -140,7 +133,7 @@ fn clone_calls(ir: &str) -> usize {
 
 #[test]
 fn a_fixed_layout_drops_the_recheck_of_a_proven_dispatch() {
-    let built = build_and_run("language/class/cls5-fixed-layout-tower.ts");
+    let built = build_and_run("cls5-fixed-layout-tower.ts");
     assert_eq!(built.perry_stdout, built.node_stdout);
     assert!(
         clone_calls(&built.ir) > 0,
@@ -155,7 +148,7 @@ fn a_fixed_layout_drops_the_recheck_of_a_proven_dispatch() {
 
 #[test]
 fn a_stable_but_unfixed_layout_keeps_the_recheck() {
-    let built = build_and_run("language/class/cls5-fixed-layout-conditional.ts");
+    let built = build_and_run("cls5-fixed-layout-conditional.ts");
     assert_eq!(built.perry_stdout, built.node_stdout);
     assert!(
         recheck_diamonds(&built.ir) > 0,
@@ -165,6 +158,6 @@ fn a_stable_but_unfixed_layout_keeps_the_recheck() {
 
 #[test]
 fn layouts_changed_after_construction_stay_correct() {
-    let built = build_and_run("language/class/cls5-fixed-layout-mutation.ts");
+    let built = build_and_run("cls5-fixed-layout-mutation.ts");
     assert_eq!(built.perry_stdout, built.node_stdout);
 }

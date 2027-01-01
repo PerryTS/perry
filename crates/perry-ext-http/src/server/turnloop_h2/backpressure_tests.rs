@@ -50,6 +50,8 @@ fn connection(id: i64) -> H2Conn {
         peer_settings: None,
         pending_controls: Vec::new(),
         budget: Default::default(),
+        acks: Default::default(),
+        window: Default::default(),
         broken: None,
         file_reads: Default::default(),
     }
@@ -616,4 +618,89 @@ fn an_outbox_moves_no_more_than_it_sent() {
     assert_eq!(&outbox[..], &(50..=100).collect::<Vec<u8>>()[..]);
     outbox.consume(51);
     assert!(outbox.is_empty());
+}
+
+/// The stream and the increment of each WINDOW_UPDATE on its way.
+fn updates(conn: &mut H2Conn) -> Vec<(u32, u32)> {
+    let frames = std::mem::take(&mut conn.wire).concat();
+    let (frames, rest) = frames.as_chunks::<13>();
+    assert!(rest.is_empty());
+    let number = |bytes: &[u8]| u32::from_be_bytes(bytes.try_into().unwrap());
+    frames
+        .iter()
+        .map(|frame| (number(&frame[5..9]), number(&frame[9..])))
+        .collect()
+}
+
+#[test]
+fn one_update_gives_back_half_a_window() {
+    use super::super::window::{give_back, tell};
+    let mut conn = connection(0);
+    conn.streams.push(H2Stream::new(1));
+    for id in [0, 1] {
+        for _ in 0..32_766 {
+            give_back(&mut conn, id, 1);
+        }
+        assert!(updates(&mut conn).is_empty());
+        give_back(&mut conn, id, 1);
+        assert_eq!(updates(&mut conn), [(id, 32_767)]);
+    }
+    // The window that the last SETTINGS named, and not the largest so far.
+    give_back(&mut conn, 1, 5);
+    tell(&mut conn, 11);
+    assert_eq!(
+        updates(&mut conn),
+        [(1, 5)],
+        "due before the smaller window"
+    );
+    give_back(&mut conn, 1, 4);
+    give_back(&mut conn, 3, 5);
+    tell(&mut conn, 10);
+    assert!(updates(&mut conn).is_empty());
+    tell(&mut conn, 1);
+    assert_eq!(updates(&mut conn), [(1, 4)]);
+}
+
+/// Bodies that nobody reads keep most of the window: half of the rest is
+/// enough, or the stream that is read would wait for them.
+#[test]
+fn a_full_connection_gives_back_what_is_left_of_its_window() {
+    use super::super::budget::SessionMemory;
+    use super::super::window::give_back;
+    let mut conn = connection(0);
+    conn.settings.initial_window_size = 10;
+    conn.budget.memory = SessionMemory::new(0.0, 0);
+    conn.budget.memory.hold(1001);
+    conn.streams.push(H2Stream::new(1));
+    conn.streams[0].kept = 65_435;
+    give_back(&mut conn, 0, 49);
+    assert!(updates(&mut conn).is_empty());
+    give_back(&mut conn, 0, 1);
+    assert_eq!(updates(&mut conn), [(0, 50)]);
+    // What is due already becomes half when another body takes the rest.
+    give_back(&mut conn, 0, 40);
+    assert!(updates(&mut conn).is_empty());
+    super::super::stream::on_data(&mut conn, 1, vec![0; 20], false);
+    assert_eq!(updates(&mut conn), [(0, 40)]);
+}
+
+#[test]
+fn the_updates_of_the_core_join_the_others() {
+    use super::super::window::{give_back, take_updates};
+    let frame = |kind, id, payload: &[u8]| {
+        let mut out = Vec::new();
+        http2::encode_frame(kind, 0, id, payload, &mut out).unwrap();
+        out
+    };
+    let mut conn = connection(0);
+    conn.streams.push(H2Stream::new(1));
+    let update = |id| frame(8, id, &32_766u32.to_be_bytes());
+    let ping = frame(6, 0, &[1; 8]);
+    let reset = frame(3, 5, &[0, 0, 0, 8]);
+    let queued = [update(0), ping.clone(), update(1), update(3), reset.clone()].concat();
+    assert_eq!(take_updates(&mut conn, queued), [ping, reset].concat());
+    assert!(updates(&mut conn).is_empty());
+    give_back(&mut conn, 0, 1);
+    give_back(&mut conn, 1, 1);
+    assert_eq!(updates(&mut conn), [(0, 32_767), (1, 32_767)]);
 }

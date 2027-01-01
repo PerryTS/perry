@@ -126,6 +126,7 @@ fn fixed_births_decline_ilp32_and_large_cells() {
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn layout_birth_initializes_exact_capacity_and_checks_registration() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     for slots in [2u32, 12] {
         let mut module = Module::new("fixed_layout_contract");
         let mut props = vec![("method".into(), literal(0))];

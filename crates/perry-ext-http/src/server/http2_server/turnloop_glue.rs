@@ -216,10 +216,32 @@ pub(crate) fn error_of_session(session_handle: i64) -> Option<f64> {
         .then_some(error)
 }
 
-/// Node's `NghttpError` for what a peer of a server did.
+/// Node's `NghttpError` for a session that failed with `code`.
+pub(crate) fn codec_error(code: &str) -> f64 {
+    use crate::server::turnloop_h2::conn::{FLOODED, TOO_MANY_INVALID};
+    match code {
+        "FLOW_CONTROL_ERROR" => nghttp_error("Flow control error", -524.0),
+        FLOODED => nghttp_error(
+            "Flooding was detected in this HTTP/2 session, and it must be closed",
+            -904.0,
+        ),
+        TOO_MANY_INVALID => error_with_errno(
+            "Too many invalid HTTP/2 frames",
+            "ERR_HTTP2_TOO_MANY_INVALID_FRAMES",
+            -902.0,
+        ),
+        _ => nghttp_error("Protocol error", -505.0),
+    }
+}
+
+/// Node's `NghttpError` for what a peer did.
 pub(crate) fn nghttp_error(message: &str, errno: f64) -> f64 {
+    error_with_errno(message, "ERR_HTTP2_ERROR", errno)
+}
+
+fn error_with_errno(message: &str, code: &str, errno: f64) -> f64 {
     let scope = perry_ffi::TransientRootScope::enter();
-    let error = scope.root_nanbox(server_stream::stream_error(message, "ERR_HTTP2_ERROR"));
+    let error = scope.root_nanbox(server_stream::stream_error(message, code));
     // SAFETY: the rooted error is a live object.
     unsafe { perry_ffi::runtime_set(error.get(), b"errno", errno) };
     error.get()
@@ -285,15 +307,10 @@ pub(crate) fn queue_turnloop_protocol_error(session_handle: i64, code: &str) {
         return;
     }
     mark_failed(session_handle);
-    let message = match code {
-        "FLOW_CONTROL_ERROR" => "Flow control error",
-        _ => "Protocol error",
-    };
-    push_h2_event(Http2PendingEvent::ClientError {
+    let reason = super::codec_error(code);
+    push_h2_event(Http2PendingEvent::ClientRefused {
         session_handle,
-        message: message.to_string(),
-        code: Some("ERR_HTTP2_ERROR".to_string()),
-        other_host: None,
+        reason,
     });
 }
 

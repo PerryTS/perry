@@ -5,8 +5,7 @@
 //! revocable-Proxy id (in the `[0xF0000, 0x100000)` band). The replacer/plain
 //! stringify walk classified that id as a heap pointer and dereferenced it as a
 //! GcHeader / ObjectHeader / ArrayHeader, crashing the bundle on `/posts/[id]`
-//! and `/fetcher`. The fix rejects the handle band (emitting `null`) before any
-//! deref, across every stringify deref primitive.
+//! and `/fetcher`. A Proxy serializes like its target, on every path.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -76,21 +75,12 @@ const c = JSON.stringify(obj, ["name", "child", "list"]);
 // 4. No replacer at all (plain stringify_value_depth path).
 const d = JSON.stringify(obj);
 
-// The handle is not a serializable object; each form must still produce a
-// well-formed string that round-trips through JSON.parse and keeps "root".
+// A Proxy is serialized through its traps, like its target.
 for (const s of [a, b, c, d]) {
   const parsed = JSON.parse(s);
-  if (parsed.name !== "root") throw new Error("lost name in: " + s);
-  // A handle-band (Proxy) value is not introspectable during stringify, so the
-  // contract is that each serializes to `null` — assert it directly (not just
-  // "no crash / name survives"): a regression that dropped or mangled the
-  // field would otherwise pass silently.
-  if (parsed.child !== null) throw new Error("child not null in: " + s);
-  if (!Array.isArray(parsed.list) || parsed.list.length !== 3) {
-    throw new Error("list shape changed in: " + s);
-  }
-  if (parsed.list[0] !== null || parsed.list[1] !== 2 || parsed.list[2] !== null) {
-    throw new Error("list contents changed in: " + s);
+  const target = s === c ? "{}" : '{"a":1,"b":"x"}';
+  if (JSON.stringify(parsed) !== `{"name":"root","child":${target},"list":[${target},2,${target}]}`) {
+    throw new Error("wrong text: " + s);
   }
 }
 console.log("ok");

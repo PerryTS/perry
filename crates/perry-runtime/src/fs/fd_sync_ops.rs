@@ -321,7 +321,7 @@ pub(crate) fn fstat_stats_value(fd: i32, bigint: bool) -> Result<f64, crate::err
         };
         let file = match file {
             FdEntry::Owned(file) => file,
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             FdEntry::Adopted(file) => file,
             FdEntry::Embedded(cursor) => {
                 return Ok(unsafe { embedded_file_stats(cursor.get_ref().len(), bigint) });
@@ -362,7 +362,13 @@ pub(crate) fn fstat_stats_value(fd: i32, bigint: bool) -> Result<f64, crate::err
                     )
                 })
             }
-            Err(_) => Err(crate::fs::validate::ebadf_error("fstat")),
+            Err(_) => {
+                #[cfg(windows)]
+                if super::fd_ops::is_null_device(file) {
+                    return Ok(crate::fs::stats::null_device_stats(bigint));
+                }
+                Err(crate::fs::validate::ebadf_error("fstat"))
+            }
         }
     })
 }
