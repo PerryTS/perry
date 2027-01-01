@@ -18,6 +18,8 @@ pub(crate) struct InitTables<'a> {
     pub(crate) func_synthetic_arguments: &'a std::collections::HashSet<u32>,
     pub(crate) module_prefix: &'a str,
     pub(crate) is_entry: bool,
+    /// `main` calls the entry body itself, once.
+    pub(crate) direct_body: bool,
     pub(crate) module_boxed_vars: &'a std::collections::HashSet<u32>,
     pub(crate) closure_rest_params: &'a HashMap<u32, usize>,
     pub(crate) cross_module: &'a CrossModuleCtx<'a>,
@@ -40,6 +42,7 @@ pub(super) fn compile_module_init(
         func_synthetic_arguments,
         module_prefix,
         is_entry,
+        direct_body,
         module_boxed_vars,
         closure_rest_params,
         cross_module,
@@ -290,6 +293,12 @@ pub(super) fn compile_module_init(
     // Keep the body symbol available to the legacy direct-body worker path.
     // Worker programs use the guarded wrapper, whose state is per thread.
     init_fn.linkage = "external".to_string();
+    if direct_body {
+        // Inlined into `main` the body would have no frame of its own, and it
+        // runs on the main thread only.
+        init_fn.no_inline = true;
+        init_fn.set_thread_guards(None);
+    }
     if is_dylib && !is_entry {
         init_fn.add_pre_return_void_call("js_typed_feedback_maybe_dump_trace");
     }
