@@ -113,8 +113,10 @@ fn detach_abort_signal(socket: f64) {
 /// `net.BlockList` throws.
 fn block_list_option(options: f64, name: &str) -> Option<f64> {
     let list = get_prop(options, name).filter(|&list| crate::value::js_is_truthy(list) != 0)?;
-    let is_list = crate::native_payload::attached_family_class_id(list)
-        == Some(crate::native_class_ids::NET_BLOCK_LIST);
+    let is_list = crate::native_payload::payload_cell_of_value(list).is_some_and(|cell| {
+        // SAFETY: the live payload cell of `list`, whose type names its family.
+        unsafe { (*cell).type_id as u32 == crate::native_class_ids::NET_BLOCK_LIST }
+    });
     if !is_list {
         let message = format!(
             "The \"options.{name}\" property must be an net.BlockList. Received {}",
