@@ -1984,13 +1984,15 @@ pub extern "C-unwind" fn js_throw_type_error_not_a_function(
 /// that catchable exception through the system unwinder. Plain `extern "C"`
 /// turns the throw into `panic_cannot_unwind` with the debug runtime.
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn js_throw_not_a_constructor() -> f64 {
-    let msg = b"is not a constructor";
-    let msg_str = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-    crate::exception::throw_core(crate::error::CoreError::type_error(msg_str))
+pub unsafe extern "C-unwind" fn js_throw_not_a_constructor(
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
+    crate::object::class_registry::throw_named_not_constructor(callee_text);
+    crate::object::class_registry::throw_named_not_constructor(c"(intermediate value)".as_ptr());
+    unreachable!()
 }
 
-const _: extern "C-unwind" fn() -> f64 = js_throw_not_a_constructor;
+const _: unsafe extern "C-unwind" fn(*const std::ffi::c_char) -> f64 = js_throw_not_a_constructor;
 
 /// Issue #615: writes to read-only / frozen / sealed / non-extensible
 /// objects must throw a TypeError under strict mode (per spec). TS files
@@ -2148,16 +2150,22 @@ fn throw_getter_only_of(holder: f64, key: f64) -> ! {
     let scope = crate::gc::RuntimeHandleScope::new();
     let holder = scope.root_nanbox_f64(holder);
     let name = unsafe { crate::object::object_ops::describe_value_for_type_error(key) };
-    let noun = accessor_holder_name(holder.get_nanbox_f64());
+    let noun = value_display_name(holder.get_nanbox_f64());
     crate::collection_iter::throw_type_error(&format!(
         "Cannot set property {name} of {noun} which has only a getter"
     ))
 }
 
-/// The holder of an accessor as V8 names it: a function by its source text, an
-/// Array as `[object Array]`, any other object by [`object_display_name`].
+/// A value as V8 names it in a message, with no code of the program run: a
+/// function by its source text, an ordinary object by [`object_display_name`],
+/// any other value by [`render_incompatible_receiver`].
+///
+/// [`render_incompatible_receiver`]: crate::object::render_incompatible_receiver
 #[cold]
-fn accessor_holder_name(holder: f64) -> String {
+pub(crate) fn value_display_name(holder: f64) -> String {
+    if !crate::JSValue::from_bits(holder.to_bits()).is_pointer() {
+        return crate::object::render_incompatible_receiver(holder.to_bits());
+    }
     if let Some(text) = crate::object::class_object_source_text(holder) {
         return shortened_source(text);
     }
@@ -2165,10 +2173,11 @@ fn accessor_holder_name(holder: f64) -> String {
     if crate::closure::is_closure_ptr(addr) {
         return shortened_source(crate::node_vm::function_source_for_closure(addr));
     }
-    if crate::value::js_is_truthy(crate::array::js_array_is_array(holder)) != 0 {
-        return "[object Array]".to_string();
-    }
-    object_display_name(holder).unwrap_or_else(|| "#<Object>".to_string())
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let holder = scope.root_nanbox_f64(holder);
+    object_display_name(holder.get_nanbox_f64()).unwrap_or_else(|| {
+        crate::object::render_incompatible_receiver(holder.get_nanbox_f64().to_bits())
+    })
 }
 
 /// V8 keeps the first 111 and the last 2 units of a text over 128.

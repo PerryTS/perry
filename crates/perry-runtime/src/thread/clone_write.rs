@@ -58,7 +58,7 @@ fn require_attached_transfer_buffer(buffer: usize) -> Result<(), String> {
         return Err("An ArrayBuffer with a detach key cannot be transferred.".to_string());
     }
     if crate::buffer::is_detached_buffer(buffer) {
-        return Err("An ArrayBuffer is detached and could not be cloned.".to_string());
+        return Err("Cannot transfer object of unsupported type.".to_string());
     }
     Ok(())
 }
@@ -366,6 +366,13 @@ impl Writer<'_> {
         self.unsupported(match self.mode {
             CloneMode::Thread => unsupported_transfer_type_name(gc::GC_TYPE_PROMISE),
             CloneMode::Message => "#<Promise>",
+        })
+    }
+
+    fn detached(&mut self) -> SerializedValue {
+        self.unsupported(match self.mode {
+            CloneMode::Thread => "detached ArrayBuffer",
+            CloneMode::Message => "An ArrayBuffer is detached and",
         })
     }
 
@@ -1516,7 +1523,7 @@ impl Writer<'_> {
     #[optimize(size)]
     unsafe fn view(&mut self, addr: usize, kind: u8) -> SerializedValue {
         if crate::buffer::is_detached_buffer(addr) {
-            return self.unsupported("detached ArrayBuffer");
+            return self.detached();
         }
         if let Err(seen) = self.begin(Some(addr)) {
             return seen;
@@ -1584,7 +1591,7 @@ impl Writer<'_> {
             return SerializedValue::SharedArrayBuffer { addr };
         }
         if crate::buffer::is_detached_buffer(backing) {
-            return self.unsupported("detached ArrayBuffer");
+            return self.detached();
         }
         if let Err(seen) = self.begin(Some(backing | 1)) {
             return seen;

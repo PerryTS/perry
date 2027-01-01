@@ -683,11 +683,11 @@ pub(crate) fn throw_bad_port(value: f64, allow_zero: bool) -> ! {
     crate::fs::validate::throw_range_error_named(&message, "ERR_SOCKET_BAD_PORT")
 }
 
-pub(crate) fn throw_bad_socket_type(value: f64) -> ! {
-    let received = crate::fs::validate::describe_received(value);
-    let message =
-        format!("Bad socket type specified. Valid types are: udp4, udp6. Received {received}");
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_SOCKET_BAD_TYPE")
+pub(crate) fn throw_bad_socket_type() -> ! {
+    crate::fs::validate::throw_type_error_with_code(
+        "Bad socket type specified. Valid types are: udp4, udp6",
+        "ERR_SOCKET_BAD_TYPE",
+    )
 }
 
 /// `send` names a wrong list; `sendto` takes no list and does not.

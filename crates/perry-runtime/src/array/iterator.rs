@@ -854,16 +854,8 @@ fn is_async_iterator_object(value: f64) -> bool {
 
 #[cold]
 fn throw_not_iterable(value: f64) -> ! {
-    let label = if value.to_bits() == crate::value::TAG_NULL {
-        "null"
-    } else if value.to_bits() == crate::value::TAG_UNDEFINED {
-        "undefined"
-    } else {
-        "value"
-    };
-    let msg = format!("{label} is not iterable");
-    let msg_str = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-    crate::exception::throw_core(crate::error::CoreError::type_error(msg_str));
+    // SAFETY: no text.
+    unsafe { crate::symbol::throw_named_not_iterable(value, std::ptr::null()) }
 }
 
 #[cold]
@@ -903,7 +895,16 @@ pub(crate) fn array_from_spread_value(value: f64) -> *mut ArrayHeader {
 /// GetIterator semantics for every use: an operand without `@@iterator`
 /// (nullish, a number, an array-like object) throws a TypeError.
 pub(crate) fn spread_values(value: f64) -> *mut ArrayHeader {
-    spread_values_into(value, None).0
+    spread_values_into(value, None, std::ptr::null()).0
+}
+
+/// [`spread_values`] of an operand the site names: `operand_text` is null or a
+/// static NUL-terminated string.
+pub(crate) fn named_spread_values(
+    value: f64,
+    operand_text: *const std::ffi::c_char,
+) -> *mut ArrayHeader {
+    spread_values_into(value, None, operand_text).0
 }
 
 /// [`spread_values`], and for an operand stepped through its `@@iterator`
@@ -913,6 +914,7 @@ pub(crate) fn spread_values(value: f64) -> *mut ArrayHeader {
 fn spread_values_into(
     value: f64,
     dest: Option<&crate::gc::RuntimeHandle<'_>>,
+    operand_text: *const std::ffi::c_char,
 ) -> (*mut ArrayHeader, bool) {
     use crate::value::{JSValue, POINTER_MASK, js_nanbox_get_pointer};
 
@@ -941,6 +943,10 @@ fn spread_values_into(
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_h = scope.root_nanbox_f64(value);
     let value = &value_h;
+    // SAFETY: the callers pass null or the constant of the site.
+    let refuse = || -> ! {
+        unsafe { crate::symbol::throw_named_not_iterable(value_h.get_nanbox_f64(), operand_text) }
+    };
     // A word whose top 16 bits are clear is a Number (a denormal, or +0),
     // not a raw object pointer: it has no address.
     let raw_ptr = || {
@@ -954,7 +960,7 @@ fn spread_values_into(
 
     let jsv = JSValue::from_bits((value.get_nanbox_f64()).to_bits());
     if jsv.is_null() || jsv.is_undefined() {
-        throw_not_iterable(value.get_nanbox_f64());
+        refuse();
     }
     if jsv.is_any_string() {
         // #9846: `[..."ab"]` is `GetIterator(str)` + drain per spec, and
@@ -985,11 +991,11 @@ fn spread_values_into(
             let iter = crate::symbol::js_get_iterator(value.get_nanbox_f64());
             return (js_iterator_to_array(iter), false);
         }
-        throw_not_iterable(value.get_nanbox_f64());
+        refuse();
     }
 
     if raw_ptr() == 0 {
-        throw_not_iterable(value.get_nanbox_f64());
+        refuse();
     }
 
     // An Array Proxy is a small registry id, not an `ArrayHeader`. Route it
@@ -1245,7 +1251,7 @@ fn spread_values_into(
             false,
         );
     }
-    throw_not_iterable(value.get_nanbox_f64());
+    refuse();
 }
 
 /// The rest of GetIterator once the operand's `@@iterator` is `method_h`
@@ -1309,7 +1315,7 @@ crate::cteval!(pure);
 #[cfg(panic = "abort")]
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_spread_append(dest: *mut ArrayHeader, source: f64) -> *mut ArrayHeader {
-    js_array_spread_append_impl(dest, source)
+    js_array_spread_append_impl(dest, source, std::ptr::null())
 }
 
 crate::cteval!(pure);
@@ -1319,10 +1325,28 @@ pub extern "C-unwind" fn js_array_spread_append(
     dest: *mut ArrayHeader,
     source: f64,
 ) -> *mut ArrayHeader {
-    js_array_spread_append_impl(dest, source)
+    js_array_spread_append_impl(dest, source, std::ptr::null())
 }
 
-fn js_array_spread_append_impl(dest: *mut ArrayHeader, source: f64) -> *mut ArrayHeader {
+crate::cteval!(pure);
+/// [`js_array_spread_append`] of an operand the site names.
+///
+/// # Safety
+/// `operand_text` is a static NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_array_spread_append_text(
+    dest: *mut ArrayHeader,
+    source: f64,
+    operand_text: *const std::ffi::c_char,
+) -> *mut ArrayHeader {
+    js_array_spread_append_impl(dest, source, operand_text)
+}
+
+fn js_array_spread_append_impl(
+    dest: *mut ArrayHeader,
+    source: f64,
+    operand_text: *const std::ffi::c_char,
+) -> *mut ArrayHeader {
     if let Some(source) = crate::array::dense_spread_source(source) {
         // SAFETY: `source` is a live head whose elements are its iteration.
         if let Some(head) = unsafe { super::dense_append::append_if_plain(dest, source) } {
@@ -1338,7 +1362,7 @@ fn js_array_spread_append_impl(dest: *mut ArrayHeader, source: f64) -> *mut Arra
     let ((arr, appended), dest) = dest_handle.across_mut::<ArrayHeader, _>(|| {
         match crate::array::dense_spread_source(source) {
             Some(arr) => (arr as *mut ArrayHeader, false),
-            None => spread_values_into(source, Some(&dest_handle)),
+            None => spread_values_into(source, Some(&dest_handle), operand_text),
         }
     });
     if appended {

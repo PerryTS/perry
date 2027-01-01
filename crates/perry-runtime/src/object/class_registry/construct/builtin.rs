@@ -529,7 +529,7 @@ pub(super) unsafe fn construct(
         // VALUE (`const P = Promise;` / a polyfill alias). Without this arm
         // the match fell through to the closure fallback, which CALLED
         // `promise_constructor_call_thunk` as a plain function — throwing
-        // "Constructor Promise requires 'new'". Route to the same executor
+        // "Promise constructor cannot be invoked without 'new'". Route to the same executor
         // construction as the static literal lowering.
         BuiltinConstructorIdentity::Promise => {
             return Some(crate::promise::api_hooks::construct(args));

@@ -18,18 +18,26 @@ pub(crate) fn normalize_eval_this_body(body: &str) -> Option<String> {
 }
 
 pub(crate) extern "C" fn typed_array_constructor_call_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     _arg: f64,
 ) -> f64 {
-    super::super::object_ops::throw_object_type_error(b"Constructor %TypedArray% requires 'new'")
+    throw_requires_new(closure, "%TypedArray%")
+}
+
+#[cold]
+fn throw_requires_new(closure: *const crate::closure::ClosureHeader, unnamed: &str) -> ! {
+    let constructor = crate::value::js_nanbox_pointer(closure as i64);
+    let identity = super::super::global_this_tables::constructor_identity(constructor);
+    let name = identity.map_or(unnamed, |identity| identity.name());
+    crate::collection_iter::throw_type_error(&format!("Constructor {name} requires 'new'"))
 }
 
 pub(crate) extern "C" fn construct_only_builtin_call_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    super::super::object_ops::throw_object_type_error(b"Constructor requires 'new'")
+    throw_requires_new(closure, "")
 }
 
 /// `RegExp(pattern, flags)` called WITHOUT `new` — unlike Map/Set below,
@@ -123,7 +131,9 @@ pub(crate) extern "C" fn promise_constructor_call_thunk(
     _this: crate::closure::JsThis,
     _arg: f64,
 ) -> f64 {
-    super::super::object_ops::throw_object_type_error(b"Constructor Promise requires 'new'")
+    super::super::object_ops::throw_object_type_error(
+        b"Promise constructor cannot be invoked without 'new'",
+    )
 }
 
 pub(crate) extern "C" fn global_this_url_pattern_call_thunk(

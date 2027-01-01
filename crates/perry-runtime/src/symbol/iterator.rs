@@ -176,9 +176,25 @@ fn not_iterable_label(value: f64) -> &'static str {
 }
 
 fn throw_value_not_iterable(value: f64) -> ! {
-    let msg = format!("{} is not iterable", not_iterable_label(value));
-    let msg_str = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-    crate::exception::throw_core(crate::error::CoreError::type_error(msg_str));
+    // SAFETY: no text.
+    unsafe { throw_named_not_iterable(value, std::ptr::null()) }
+}
+
+/// `operand_text` is the operand as written, `value` names itself without one.
+///
+/// # Safety
+/// `operand_text` is null or a static NUL-terminated string.
+#[cold]
+pub(crate) unsafe fn throw_named_not_iterable(
+    value: f64,
+    operand_text: *const std::ffi::c_char,
+) -> ! {
+    let subject = if operand_text.is_null() {
+        not_iterable_label(value).into()
+    } else {
+        std::ffi::CStr::from_ptr(operand_text).to_string_lossy()
+    };
+    crate::collection_iter::throw_type_error(&format!("{subject} is not iterable"))
 }
 
 /// #6454: does this value — already known to be a *registered class ref*
@@ -231,6 +247,21 @@ pub extern "C" fn js_iterator_result_validate(result: f64) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     get_iterator_or_throw(val_f64, throw_value_not_iterable)
+}
+
+/// [`js_get_iterator`] of an operand the site names.
+///
+/// # Safety
+/// `operand_text` is a static NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_get_iterator_text(
+    value: f64,
+    operand_text: *const std::ffi::c_char,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    find_iterator(&value)
+        .unwrap_or_else(|| throw_named_not_iterable(value.get_nanbox_f64(), operand_text))
 }
 
 /// Consumers differ in how they describe a missing method. Probing for it

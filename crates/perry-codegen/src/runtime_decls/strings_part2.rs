@@ -923,7 +923,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_has_exception", I32, &[]);
     module.declare_function("js_await_any_promise", DOUBLE, &[DOUBLE]);
     module.declare_function("js_promise_new", I64, &[]);
-    module.declare_function("js_promise_new_with_executor", I64, &[I64]);
+    module.declare_function("js_promise_new_with_executor", I64, &[DOUBLE]);
     // Timer tick functions — called from the Await busy-wait loop so
     // `setTimeout(resolve, N)` inside a Promise executor actually fires.
     module.declare_function("js_timer_tick", I32, &[]);

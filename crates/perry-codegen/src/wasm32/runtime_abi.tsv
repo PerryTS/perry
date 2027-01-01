@@ -107,6 +107,7 @@ js_array_callback_element	f64	i64,i32u
 js_array_clear_numeric_layout	void	ptr
 js_array_clone	ptr	ptr
 js_array_clone_for_spread	ptr	f64
+js_array_clone_for_spread_text	ptr	f64,ptr
 js_array_concat	ptr	ptr,ptr
 js_array_concat_variadic	ptr	ptr,ptr,i32s
 js_array_constructor_single	ptr	f64
@@ -298,6 +299,7 @@ js_array_splice_delete_count	i32s	f64
 js_array_splice_values	ptr	f64,f64,f64,ptr,i32u,ptr
 js_array_spread_append	ptr	ptr,f64
 js_array_spread_append_iterator	ptr	ptr,f64
+js_array_spread_append_text	ptr	ptr,f64,ptr
 js_array_spread_first	ptr	f64,i32u
 js_array_subclass_init	f64	f64,f64
 js_array_subclass_init_args	f64	f64,ptr,usize
@@ -1788,6 +1790,7 @@ js_get_global_core	f64
 js_get_global_this	f64	
 js_get_global_this_builtin_value	f64	ptr,usize
 js_get_iterator	f64	f64
+js_get_iterator_text	f64	f64,ptr
 js_get_property	f64	f64,i64,i64
 js_get_string_pointer_unified	i64	f64
 js_getenv	ptr	ptr
@@ -3353,7 +3356,7 @@ js_promise_finally_checked	f64	f64,f64
 js_promise_mark_internally_handled	void	ptr
 js_promise_new	ptr	
 js_promise_new_cross_thread	ptr	
-js_promise_new_with_executor	ptr	ptr
+js_promise_new_with_executor	ptr	f64
 js_promise_race	ptr	ptr
 js_promise_race_iterable	ptr	f64
 js_promise_race_spec	f64	f64,f64
@@ -4284,7 +4287,7 @@ js_throw_illegal_constructor_type_error	f64
 js_throw_json_constructor_type_error	f64	
 js_throw_local	void	f64
 js_throw_math_constructor_type_error	f64	
-js_throw_not_a_constructor	f64	
+js_throw_not_a_constructor	f64	ptr
 js_throw_program_value	void	f64
 js_throw_reference_error_super_called_twice	f64	
 js_throw_reference_error_super_delete	f64	

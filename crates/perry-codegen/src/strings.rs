@@ -74,6 +74,9 @@ pub struct StringPool {
     /// `lower_expr` clears it for every subexpression, so only the call's own
     /// dispatch reads it, never a dispatch inside its receiver or arguments.
     pending_callee_text: std::cell::RefCell<Option<Box<str>>>,
+    /// The expression that a temporary of the iteration lowering holds, by
+    /// local id, for the not-iterable TypeError.
+    iterated_texts: std::cell::RefCell<std::collections::HashMap<u32, Box<str>>>,
     /// Whether this module's literals are image-resident string objects
     /// (`output_type` not `dylib`/`staticlib`); see `string_pool.rs`.
     image_literals: bool,
@@ -179,6 +182,7 @@ impl StringPool {
             debug_source_line_offset: 0,
             pending_call_offset: std::cell::Cell::new(0),
             pending_callee_text: std::cell::RefCell::new(None),
+            iterated_texts: Default::default(),
             image_literals: false,
         }
     }
@@ -252,8 +256,21 @@ impl StringPool {
         let Some(text) = self.pending_callee_text() else {
             return "null".to_string();
         };
-        let idx = self.intern(&text);
+        self.text_operand(&text)
+    }
+
+    /// The address of `text`'s NUL-terminated pool constant.
+    pub(crate) fn text_operand(&mut self, text: &str) -> String {
+        let idx = self.intern(text);
         format!("@{}", self.entry(idx).bytes_global)
+    }
+
+    pub(crate) fn note_iterated_text(&self, temporary: u32, text: Box<str>) {
+        self.iterated_texts.borrow_mut().insert(temporary, text);
+    }
+
+    pub(crate) fn iterated_text(&self, temporary: u32) -> Option<Box<str>> {
+        self.iterated_texts.borrow().get(&temporary).cloned()
     }
 
     /// #5247: resolve a `Call`'s source byte offset to `(file_path, line)`,

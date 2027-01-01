@@ -297,7 +297,10 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     let _ = lower_expr(ctx, a)?;
                 }
                 crate::expr::calls::emit_call_location_at(ctx, new_byte_offset);
-                return Ok(ctx.block().call(DOUBLE, "js_throw_not_a_constructor", &[]));
+                let text = ctx.strings.pending_callee_text_operand();
+                return Ok(ctx
+                    .block()
+                    .call(DOUBLE, "js_throw_not_a_constructor", &[(PTR, &text)]));
             }
 
             // Case 1 + 2: callee is statically a class.

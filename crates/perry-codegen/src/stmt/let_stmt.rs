@@ -111,6 +111,7 @@ pub(crate) fn lower_let(
     // class-alias chain resolution below (and any other site
     // that needs id → name) can use it.
     ctx.local_id_to_name.insert(id, name.to_string());
+    crate::expr::iterated_text::note_temporary(ctx, id, name, init);
     if let Some(perry_hir::Expr::ClassMethodHome {
         class_name,
         is_static,

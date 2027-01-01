@@ -134,10 +134,10 @@ pub(crate) fn create_socket_impl(args: &[f64]) -> f64 {
     } else if let Some(kind_value) = get_prop(first, "type") {
         string_to_rust(kind_value).unwrap_or_default()
     } else {
-        throw_bad_socket_type(first);
+        throw_bad_socket_type();
     };
     if socket_type != "udp4" && socket_type != "udp6" {
-        throw_bad_socket_type(first);
+        throw_bad_socket_type();
     }
     let socket = socket_object(&socket_type);
     if let Some(options) = object_ptr_from_value(first) {

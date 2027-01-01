@@ -541,9 +541,13 @@ pub(super) fn process_scheduled_resolves() -> i32 {
 /// Arguments:
 /// - executor: A closure that takes 2 arguments (resolve_fn, reject_fn)
 #[unsafe(no_mangle)]
-pub extern "C" fn js_promise_new_with_executor(
-    executor: *const crate::closure::ClosureHeader,
-) -> *mut Promise {
+pub extern "C" fn js_promise_new_with_executor(executor: f64) -> *mut Promise {
+    // 27.2.3.1 step 2, before any promise exists.
+    let is_closure = crate::JSValue::from_bits(executor.to_bits()).is_pointer()
+        && crate::closure::is_closure_ptr(crate::value::js_nanbox_get_pointer(executor) as usize);
+    if !is_closure {
+        throw_bad_executor(executor);
+    }
     // #9587: the executor is ARBITRARY USER JS and it runs while this function
     // still owns the promise it is about to return. Claude Code's dialog helper
     // is the shape that exposed it:
@@ -571,33 +575,25 @@ pub extern "C" fn js_promise_new_with_executor(
     //
     // Root all three for the duration of the call and take every address back
     // out of a handle afterwards.
-    // `executor` arrives as a bare pointer and is first USED after two
-    // allocating steps (`js_promise_new`, `make_resolving_functions`), so it
-    // needs the same treatment — `js_promise_subclass_init` already roots its
-    // own executor for exactly this reason. Classify it BEFORE the first
-    // allocation and root it only when it really is a closure: a non-callable
-    // executor (`new Promise(42)`) is not a heap pointer at all, and handing
-    // that to the root set would have the collector trace an address that was
-    // never an object.
-    let executor_is_closure = crate::closure::is_closure_ptr(executor as usize);
+    // The executor is rooted for the same reason: two steps allocate before its
+    // first use.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let executor_h = if executor_is_closure {
-        Some(scope.root_nanbox_f64(crate::value::js_nanbox_pointer(executor as i64)))
-    } else {
-        None
-    };
-    let promise_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(js_promise_new() as i64));
-    // A non-callable executor keeps its exact word: its call throws the
-    // TypeError of step 2 without the word being treated as a heap pointer.
-    let executor = executor_h
-        .as_ref()
-        .map_or_else(|| f64::from_bits(executor as u64), |h| h.get_nanbox_f64());
+    let executor = scope.root_nanbox_f64(executor);
+    let promise = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(js_promise_new() as i64));
     execute_promise_executor(
-        promise_h.get_nanbox_f64(),
-        executor,
-        executor_is_closure,
+        promise.get_nanbox_f64(),
+        executor.get_nanbox_f64(),
+        true,
         false,
     )
+}
+
+#[cold]
+pub(super) fn throw_bad_executor(executor: f64) -> ! {
+    let executor = crate::error::value_display_name(executor);
+    crate::collection_iter::throw_type_error(&format!(
+        "Promise resolver {executor} is not a function"
+    ))
 }
 
 /// The Promise constructor's steps 8-11 on a promise that already exists:

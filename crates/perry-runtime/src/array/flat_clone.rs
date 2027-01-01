@@ -398,6 +398,22 @@ pub extern "C" fn js_array_clone_for_spread(boxed: f64) -> *mut ArrayHeader {
     }
 }
 
+crate::cteval!(pure);
+/// [`js_array_clone_for_spread`] of an operand the site names.
+///
+/// # Safety
+/// `operand_text` is a static NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_array_clone_for_spread_text(
+    boxed: f64,
+    operand_text: *const std::ffi::c_char,
+) -> *mut ArrayHeader {
+    match dense_spread_source(boxed) {
+        Some(source) => super::dense_append::dense_spread_birth(source, 0),
+        None => super::iterator::named_spread_values(boxed, operand_text),
+    }
+}
+
 /// Clone an array from a NaN-boxed f64 pointer value.
 /// Extracts the array pointer from the NaN-boxed value and creates a shallow copy.
 /// If the value is not a valid array pointer, returns an empty array.

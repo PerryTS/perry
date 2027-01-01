@@ -33,7 +33,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::rooting::{self, Arg, Repr};
-use crate::types::{DOUBLE, I32, I64};
+use crate::types::{DOUBLE, I32, I64, PTR};
 
 use super::{FnCtx, lower_array_literal, lower_expr, lower_object_literal, nanbox_pointer_inline};
 
@@ -82,9 +82,20 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             use perry_hir::ArrayElement;
             if let [ArrayElement::Spread(e)] = elements.as_slice() {
                 let src_box = lower_expr(ctx, e)?;
-                let cloned =
-                    ctx.block()
-                        .call(I64, "js_array_clone_for_spread", &[(DOUBLE, &src_box)]);
+                let cloned = match super::iterated_text::iterated_text(ctx, e) {
+                    Some(text) => {
+                        let text = ctx.strings.text_operand(&text);
+                        ctx.block().call(
+                            I64,
+                            "js_array_clone_for_spread_text",
+                            &[(DOUBLE, &src_box), (PTR, &text)],
+                        )
+                    }
+                    None => {
+                        ctx.block()
+                            .call(I64, "js_array_clone_for_spread", &[(DOUBLE, &src_box)])
+                    }
+                };
                 return Ok(nanbox_pointer_inline(ctx.block(), &cloned));
             }
             // #7280: unlike `lower_array_literal` — which lowers every element
@@ -164,11 +175,20 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             }
                             ArrayElement::Spread(e) => {
                                 let src_box = lower_expr(ctx, e)?;
-                                acc.advance(
-                                    ctx,
-                                    "js_array_spread_append",
-                                    &[Arg::Plain(DOUBLE, &src_box)],
-                                );
+                                let src_box = Arg::Plain(DOUBLE, &src_box);
+                                match super::iterated_text::iterated_text(ctx, e) {
+                                    Some(text) => {
+                                        let text = ctx.strings.text_operand(&text);
+                                        acc.advance(
+                                            ctx,
+                                            "js_array_spread_append_text",
+                                            &[src_box, Arg::Plain(PTR, &text)],
+                                        );
+                                    }
+                                    None => {
+                                        acc.advance(ctx, "js_array_spread_append", &[src_box]);
+                                    }
+                                }
                             }
                         }
                     }

@@ -75,7 +75,7 @@ pub(crate) use get::{
 // Iterator protocol, getOwnPropertySymbols, ToPrimitive.
 pub(crate) use iterator::{
     class_ref_resolves_iterator, get_iterator_from_method, get_iterator_or_throw,
-    iterator_from_method,
+    iterator_from_method, throw_named_not_iterable,
 };
 pub use iterator::{iterator_of, js_get_iterator, js_iterator_result_validate};
 pub(crate) use iterator::{js_object_get_own_property_symbols, js_to_primitive};

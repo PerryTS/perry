@@ -59,14 +59,6 @@ fn construct_installed(args: &[f64]) -> f64 {
         .first()
         .copied()
         .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
-    let bits = executor.to_bits();
-    let executor = if (bits & crate::value::TAG_MASK) == crate::value::POINTER_TAG {
-        (bits & crate::value::POINTER_MASK) as *const ClosureHeader
-    } else {
-        // `js_promise_new_with_executor` throws the TypeError for a
-        // non-callable executor.
-        std::ptr::null()
-    };
     let promise = super::js_promise_new_with_executor(executor);
     crate::value::js_nanbox_pointer(promise as i64)
 }

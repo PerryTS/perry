@@ -77,22 +77,6 @@ fn module_with(name: &str, value: Expr) -> Module {
 }
 
 #[test]
-fn promise_executor_is_decoded_by_its_tag() {
-    let m = module_with(
-        "callable_promise",
-        Expr::New {
-            class_name: "Promise".into(),
-            args: vec![Expr::LocalGet(0)],
-            type_args: vec![],
-            byte_offset: 0,
-            cap_args_appended: 0,
-            byte_end: 0,
-        },
-    );
-    assert_decoded_by_tag(&ir_of(&m), "js_promise_new_with_executor");
-}
-
-#[test]
 fn json_reviver_is_decoded_by_its_tag() {
     for (name, value) in [
         (

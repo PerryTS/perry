@@ -1886,7 +1886,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // `new <primitive-literal>` → `TypeError: … is not a constructor`. Emitted
     // for primitive-literal callees (most importantly `f64` number literals,
     // which the runtime construct path cannot tag-distinguish from pointers).
-    module.declare_function("js_throw_not_a_constructor", DOUBLE, &[]);
+    module.declare_function("js_throw_not_a_constructor", DOUBLE, &[PTR]);
     module.declare_function("js_new_target_value", DOUBLE, &[]);
     // Ordinary Get of a property on the function's current prototype.
     module.declare_function(

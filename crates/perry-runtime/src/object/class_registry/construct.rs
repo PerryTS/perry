@@ -91,7 +91,7 @@ pub unsafe extern "C-unwind" fn js_new_function_construct(
 /// Throw `<callee> is not a constructor` when the `new` site passed its
 /// callee text (null, or a static NUL-terminated string); return otherwise,
 /// for the caller's unnamed throw.
-unsafe fn throw_named_not_constructor(callee_text: *const std::ffi::c_char) {
+pub(crate) unsafe fn throw_named_not_constructor(callee_text: *const std::ffi::c_char) {
     if callee_text.is_null() {
         return;
     }
@@ -447,10 +447,8 @@ pub(super) unsafe fn construct_function_impl(
         return value;
     }
     if is_arrow_function_value(func_value) {
-        crate::fs::validate::throw_type_error_with_code(
-            "Arrow function is not a constructor",
-            "ERR_INVALID_ARG_TYPE",
-        );
+        throw_named_not_constructor(callee_text);
+        throw_named_not_constructor(c"(intermediate value)".as_ptr());
     }
     // All class/builtin/proxy constructors returned above. The remaining
     // path constructs callable function values; ordinary instances have no

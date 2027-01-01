@@ -419,12 +419,7 @@ pub extern "C" fn js_structured_clone_with_options(value: f64, options: f64) -> 
     };
     match outcome {
         Ok(Ok(value)) => value,
-        Ok(Err(error)) => throw_data_clone_error(match error.as_str() {
-            "An ArrayBuffer is detached and could not be cloned." => {
-                "ArrayBuffer is already detached"
-            }
-            _ => &error,
-        }),
+        Ok(Err(error)) => throw_data_clone_error(&error),
         Err(error) => crate::exception::rethrow_caught(error),
     }
 }
