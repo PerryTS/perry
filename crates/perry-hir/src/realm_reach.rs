@@ -381,7 +381,8 @@ fn synthesizes_arguments(module: &crate::Module) -> bool {
 
 /// The module loaders a program can name. A loader is a function that loads
 /// the module its first argument names: the free `require`, a const alias of
-/// one, a `createRequire(...)` result and `getBuiltinModule` (node:process).
+/// one, a `createRequire(...)` result, `getBuiltinModule` (node:process) and
+/// `import.meta.require`. An `import.meta` used as a value carries that loader.
 /// A maker is node:module's `createRequire`, whose result is a loader.
 ///
 /// Both are matched by binding, never by the spelling of a local: a renamed
@@ -415,6 +416,11 @@ fn member_view(expr: &ast::Expr) -> Option<&ast::MemberExpr> {
         },
         _ => None,
     }
+}
+
+fn import_meta(expr: &ast::Expr) -> bool {
+    matches!(crate::patched_builtins::peel(expr), ast::Expr::MetaProp(meta)
+        if meta.kind == ast::MetaPropKind::ImportMeta)
 }
 
 /// `{ key: binding }`, `{ key = d }`, `{ key: binding = d }`: the static key
@@ -459,6 +465,11 @@ impl Loaders<'_> {
         }
     }
 
+    /// The module's own loader: `import.meta.require`.
+    fn meta_require(&self, member: &ast::MemberExpr) -> bool {
+        import_meta(&member.obj) && self.key(&member.prop).as_deref() == Some("require")
+    }
+
     fn loader_ident(&self, ident: &ast::Ident) -> bool {
         (self.free(ident) && ident.sym == "require") || self.names.contains(&ident.to_id())
     }
@@ -472,7 +483,9 @@ impl Loaders<'_> {
         if let ast::Expr::Ident(i) = crate::patched_builtins::peel(expr) {
             return self.loader_ident(i);
         }
-        member_view(expr).is_some_and(|m| self.key(&m.prop).as_deref() == Some("getBuiltinModule"))
+        member_view(expr).is_some_and(|m| {
+            self.meta_require(m) || self.key(&m.prop).as_deref() == Some("getBuiltinModule")
+        })
     }
 
     fn maker(&self, expr: &ast::Expr) -> bool {
@@ -541,6 +554,19 @@ impl Visit for Loaders<'_> {
     }
 
     fn visit_var_decl(&mut self, declaration: &ast::VarDecl) {
+        for binding in &declaration.decls {
+            if let (ast::Pat::Object(pattern), Some(init)) = (&binding.name, &binding.init)
+                && import_meta(init)
+            {
+                for prop in &pattern.props {
+                    if let Some((key, local)) = pattern_binding(prop, self.constants)
+                        && key == "require"
+                    {
+                        self.names.insert(local.to_id());
+                    }
+                }
+            }
+        }
         if declaration.kind == ast::VarDeclKind::Const {
             for binding in &declaration.decls {
                 if let (ast::Pat::Ident(target), Some(init)) = (&binding.name, &binding.init) {
@@ -803,6 +829,9 @@ impl Scan<'_> {
             // escape.
             self.primitive_prototypes();
             self.loader_parts(&member.obj);
+        } else if import_meta(&member.obj) && self.loaders.key(&member.prop).is_some() {
+            // `import.meta.url`: the object that carries the loader stays here.
+            self.primitive_prototypes();
         } else if self.bun_global(&member.obj) {
             // `Bun.file`, `Bun.hash`, ...: utilities that birth nothing of
             // node:http. `Bun.serve`, or a key not known here, may serve.
@@ -847,7 +876,7 @@ impl Visit for Scan<'_> {
     fn visit_expr(&mut self, expr: &ast::Expr) {
         // Every position that does not let a loader escape visits it through
         // `loader_parts`; reaching it here means it is used as a value.
-        if self.loader_or_maker(expr) {
+        if self.loader_or_maker(expr) || import_meta(expr) {
             self.out.top.insert(RealmTop::DynamicModule);
         }
         if let ast::Expr::Ident(i) = expr
@@ -908,7 +937,9 @@ impl Visit for Scan<'_> {
     }
 
     fn visit_unary_expr(&mut self, expression: &ast::UnaryExpr) {
-        if expression.op == ast::UnaryOp::TypeOf && self.loader_or_maker(&expression.arg) {
+        if expression.op == ast::UnaryOp::TypeOf
+            && (self.loader_or_maker(&expression.arg) || import_meta(&expression.arg))
+        {
             self.loader_parts(&expression.arg);
             return;
         }
@@ -1001,11 +1032,23 @@ impl Visit for Scan<'_> {
         // `export const req = createRequire(...)`: called in another module.
         if let ast::Decl::Var(declaration) = &export.decl
             && declaration.decls.iter().any(|d| {
-                matches!(&d.name, ast::Pat::Ident(i)
-                    if self.loaders.names.contains(&i.id.to_id()) || self.loaders.makers.contains(&i.id.to_id()))
-            }) {
-                self.out.top.insert(RealmTop::DynamicModule);
-            }
+                let loads = |i: &ast::Ident| {
+                    self.loaders.names.contains(&i.to_id())
+                        || self.loaders.makers.contains(&i.to_id())
+                };
+                match &d.name {
+                    ast::Pat::Ident(i) => loads(&i.id),
+                    ast::Pat::Object(pattern) => pattern
+                        .props
+                        .iter()
+                        .filter_map(|prop| pattern_binding(prop, self.constants))
+                        .any(|(_, i)| loads(i)),
+                    _ => false,
+                }
+            })
+        {
+            self.out.top.insert(RealmTop::DynamicModule);
+        }
         export.visit_children_with(self);
     }
 
@@ -1104,6 +1147,17 @@ impl Visit for Scan<'_> {
                 self.loader_parts(init);
                 return;
             }
+        }
+        // `const { url, require } = import.meta`: each property has a binding.
+        if let (ast::Pat::Object(pattern), Some(init)) = (&decl.name, &decl.init)
+            && import_meta(init)
+            && pattern
+                .props
+                .iter()
+                .all(|prop| pattern_binding(prop, self.constants).is_some())
+        {
+            decl.name.visit_with(self);
+            return;
         }
         if matches!(decl.name, ast::Pat::Array(_))
             && let Some(init) = &decl.init

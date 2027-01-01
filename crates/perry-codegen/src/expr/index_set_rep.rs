@@ -230,7 +230,6 @@ pub(super) fn emit(
     let old_tested = boxed && !r.noptr;
     if is_test_free(read, plain_value) {
         // No test is left: the store is the address and the raw store.
-        super::store_census::bump(ctx, super::store_census::ELEM_STORE_INBOUNDS);
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(arr_box);
         let handle = blk.and(I64, &bits, POINTER_MASK_I64);
@@ -399,7 +398,6 @@ pub(super) fn emit(
         let special = blk.icmp_eq(I64, &tag, SPECIAL_TAG16_I64);
         step(ctx, &special, "arep.set.special");
     }
-    super::store_census::bump(ctx, super::store_census::ELEM_STORE_INBOUNDS);
     {
         let blk = ctx.block();
         let stored = val_double.to_string();
@@ -414,7 +412,6 @@ pub(super) fn emit(
     }
     let fast_end = ctx.current_block_label();
     ctx.current_block = cold_idx;
-    super::store_census::bump(ctx, super::store_census::ELEM_STORE_FALLBACK);
     let kept = fallback(ctx)?;
     let slow_end = ctx.current_block_label();
     ctx.block().br(&merge_label);
@@ -511,7 +508,6 @@ fn emit_add(
         let at_length = ctx.block().icmp_eq(I32, idx_i32, &length);
         ctx.block().cond_br(&at_length, &append_l, &fill_l);
         ctx.current_block = append;
-        super::store_census::bump(ctx, super::store_census::ELEM_STORE_APPEND);
         let blk = ctx.block();
         let next = blk.add(I32, idx_i32, "1");
         let ptr = blk.inttoptr(I64, handle);
@@ -522,7 +518,6 @@ fn emit_add(
         ctx.block().br(&fill_l);
     }
     ctx.current_block = fill;
-    super::store_census::bump(ctx, super::store_census::ELEM_STORE_INBOUNDS);
     let bits = {
         let blk = ctx.block();
         // GC_STORE_AUDIT(POINTER_FREE): a plain double (or, the Boxed arm,

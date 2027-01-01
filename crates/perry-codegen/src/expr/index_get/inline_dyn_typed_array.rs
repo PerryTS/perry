@@ -379,7 +379,6 @@ pub(in crate::expr) fn lower_inline_dyn_typed_array_get_with_byte_view_param(
     ctx.block().br(&merge_label);
 
     ctx.current_block = prefix_hit_idx;
-    crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_READ_PREFIX);
     let prefix_value = {
         let blk = ctx.block();
         let base = blk.array_elements_addr(&object_raw);

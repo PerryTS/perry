@@ -336,7 +336,6 @@ pub(crate) fn lower_index_set_fast(
     }
     if let Some(cold_idx) = cold_guard_idx {
         ctx.current_block = cold_idx;
-        crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_STORE_GUARD_MISS);
         // Repsel 4a.2 (#6904): self-heal a stale growth-forwarded binding —
         // follow the chain and write the live head back to the local slot
         // (safe: this fast path is only taken for a plain stack local, and
@@ -376,7 +375,6 @@ pub(crate) fn lower_index_set_fast(
         .cond_br(&guard_ok, &guarded_label, &guard_fallback_label);
 
     ctx.current_block = guard_fallback_idx;
-    crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_STORE_FALLBACK);
     let fallback_store = |ctx: &mut FnCtx<'_>| {
         super::helpers::store_keeping_value(ctx, val_double, write_barrier_needed, |ctx| {
             let strict_flag = if assignment_strict { "1" } else { "0" };
@@ -532,7 +530,6 @@ pub(crate) fn lower_index_set_fast(
 
     // FASTEST: in-bounds path. Store directly, jump to merge.
     ctx.current_block = inbounds_idx;
-    crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_STORE_INBOUNDS);
     // The element kind is settled BEFORE the value is written (DESIGN
     // arrayread §3): an F64 array takes a Number as its canonical double and
     // clears its F64 bits first for anything else.
@@ -764,7 +761,6 @@ pub(crate) fn lower_index_set_fast(
         ),
         None => arr_handle,
     };
-    crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_STORE_APPEND);
     // The kind first, exactly as the in-bounds arm.
     let ext_value = if value_is_canonical_raw_f64 {
         val_double.to_string()
@@ -924,7 +920,6 @@ pub(crate) fn lower_index_set_fast(
     // SLOW: realloc needed. Call the runtime, write new ptr to local.
     let extend_end = ctx.current_block_label();
     ctx.current_block = realloc_idx;
-    crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_STORE_FALLBACK);
     let realloc_value;
     {
         let blk = ctx.block();
