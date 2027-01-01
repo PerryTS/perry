@@ -1,0 +1,1 @@
+`value instanceof Array`, `WeakMap`, `WeakSet` and `Object` follow the prototype chain of a value whose prototype was set: `Reflect.construct(Array, [], Other)` is no instance of `Array`, and an array, a `Map` or a `Date` whose prototype is `null` is no instance of `Object`.

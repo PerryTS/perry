@@ -914,8 +914,13 @@ fn native_instanceof(
             {
                 return false_val;
             }
-            // Covers every heap object, including a Date (now a NaN-boxed
-            // `DateCell` pointer — #2089) and an Invalid Date.
+            if let Some(matches) =
+                recorded_prototype_instanceof_builtin(rooted_value, binding, constructor)
+            {
+                return if matches { true_val } else { false_val };
+            }
+            // Covers every other heap object, including a Date (a NaN-boxed
+            // `DateCell` pointer) and an Invalid Date.
             return true_val;
         }
         // A word whose top 16 bits are clear is a Number (a denormal, or

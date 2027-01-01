@@ -35,3 +35,13 @@ Object.setPrototypeOf(weak, K.prototype);
 Object.setPrototypeOf(weakSet, WeakMap.prototype);
 console.log("weak, other prototype", weak instanceof WeakMap, weakSet instanceof WeakSet, (weakSet as any) instanceof WeakMap);
 console.log("plain", isArray([]), isArray(JSON.parse("[1,2]")), isArray(new Sub()), isArray("abc".split("")), isArray({ length: 0 }), isArray(Object.create(Array.prototype)), isArray(null));
+
+const isObject = (v: any) => v instanceof Object;
+const cells: [string, any][] = [["array", [1]], ["map", new Map()], ["set", new Set()], ["weak map", new WeakMap()], ["date", new Date(0)], ["function", function () {}], ["plain", { a: 1 }], ["regexp", /a/], ["bytes", new Uint8Array(1)], ["buffer", new ArrayBuffer(1)], ["promise", Promise.resolve()]];
+for (const [name, cell] of cells) {
+  const before = isObject(cell);
+  Object.setPrototypeOf(cell, null);
+  const ended = isObject(cell);
+  Object.setPrototypeOf(cell, K.prototype);
+  console.log("Object,", name, before, ended, isObject(cell));
+}
