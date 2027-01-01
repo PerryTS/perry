@@ -161,7 +161,9 @@ pub fn extract_closure_ptr(v: f64) -> *const ClosureHeader {
     if raw < 0x1000 {
         return std::ptr::null();
     }
-    let callable = crate::closure::is_closure_ptr(raw)
+    // Only a word without a header of its own needs the search.
+    let callable = bits & crate::value::TAG_MASK != crate::value::POINTER_TAG
+        && crate::closure::is_closure_ptr(raw)
         || crate::proxy_hooks::proxy_address(v).is_some()
             && crate::proxy_hooks::proxy_wraps_callable(v);
     if callable {
