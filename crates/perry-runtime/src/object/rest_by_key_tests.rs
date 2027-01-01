@@ -121,16 +121,16 @@ fn rest_of_a_string_holds_each_code_unit_as_an_element() {
 }
 
 #[test]
-fn rest_of_a_string_uses_elements_up_to_their_largest_index() {
+fn rest_of_a_string_has_elements_past_the_largest_added_index() {
     let _lock = crate::gc::global_side_table_test_lock();
     let _no_move = crate::gc::GcSuppressScope::new();
     let limit = crate::array::plain_elements::PLAIN_ELEMENTS_MAX_INDEX as usize;
-    let text = "x".repeat(limit);
+    let text = "x".repeat(limit + 1);
     let source = crate::value::js_nanbox_string(key(&text) as i64);
     let rest = js_object_rest(source, excluded(&["0"]));
     assert_eq!(element(rest, 0), None);
-    assert_eq!(element(rest, limit as u32 - 1), Some(vec![0x78]));
-    assert_eq!(element(rest, limit as u32), None);
+    assert_eq!(element(rest, limit as u32), Some(vec![0x78]));
+    assert_eq!(element(rest, limit as u32 + 1), None);
 }
 
 #[test]

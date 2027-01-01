@@ -278,10 +278,12 @@ pub(super) unsafe fn stringify_object_walk(
         // A null `keys_array` means no own enumerable properties — but a class
         // instance with no instance fields (only methods, e.g. a `class {
         // toJSON() {…} }`) still has a `toJSON` on its prototype/vtable that
-        // must be honoured before falling back to "{}". A plain empty object
-        // literal / `Object.fromEntries([])` carries `class_id == 0`, so the
-        // probe is skipped for them. (#321)
-        if (*obj).class_id != 0 && !to_json_resolved {
+        // must be honoured before falling back to "{}", and so does the
+        // prototype of an `Object.create(proto)`. (#321)
+        if !to_json_resolved
+            && ((*obj).class_id != 0
+                || !super::stringify_tojson_probe::to_json_definitely_absent(ptr))
+        {
             *global_proof = false;
             match object_get_to_json(ptr) {
                 ToJson::Called(to_json_val) => {

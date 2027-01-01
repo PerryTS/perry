@@ -877,7 +877,7 @@ extern "C" fn webassembly_module_custom_sections_thunk(
 // when the population was its only caller.
 #[inline(always)]
 pub(super) fn create_webassembly_namespace() -> f64 {
-    let ns_obj = crate::realm_decl! { birth js_object_alloc(0, 0); realm { WebAssembly, kind = namespace, members = { Module; Instance; Memory; Table; Global; CompileError; LinkError; RuntimeError; Exception; Tag; JSTag, attrs = configurable; compile, attrs = writable | enumerable | configurable; validate, attrs = writable | enumerable | configurable; instantiate, attrs = writable | enumerable | configurable; compileStreaming, attrs = writable | enumerable | configurable; instantiateStreaming, attrs = writable | enumerable | configurable; promising, attrs = writable | enumerable | configurable; }, births = [ArrayBuffer, Promise, Uint8Array]; } };
+    let ns_obj = crate::realm_decl! { birth js_object_alloc(0, 0); realm { WebAssembly, kind = namespace, members = { Module; Instance; Memory; Table; Global; CompileError; LinkError; RuntimeError; Exception; Tag; JSTag, attrs = configurable; compile, attrs = writable | enumerable | configurable; validate, attrs = writable | enumerable | configurable; instantiate, attrs = writable | enumerable | configurable; compileStreaming, attrs = writable | enumerable | configurable; instantiateStreaming, attrs = writable | enumerable | configurable; promising, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "WebAssembly"; }, births = [ArrayBuffer, Promise, Uint8Array]; } };
     if ns_obj.is_null() {
         return undefined();
     }
@@ -1053,6 +1053,7 @@ pub(super) fn create_webassembly_namespace() -> f64 {
         true,
     );
 
+    super::generator::set_intrinsic_to_string_tag(ns_obj, "WebAssembly");
     crate::value::js_nanbox_pointer(ns_obj as i64)
 }
 

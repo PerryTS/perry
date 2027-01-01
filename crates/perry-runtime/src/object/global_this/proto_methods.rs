@@ -95,7 +95,7 @@ unsafe fn install_fetch_prototype_getter(proto: *mut ObjectHeader, name: &str) {
 
 fn web_method_receiver(this: crate::closure::JsThis, name: &str) -> *mut ObjectHeader {
     let receiver = this.as_f64();
-    if crate::object::web_builtin_to_string_tag(receiver) == Some(name) {
+    if crate::object::host_builtin_to_string_tag(receiver) == Some(name) {
         return crate::value::js_nanbox_get_pointer(receiver) as *mut ObjectHeader;
     }
     let message = format!("Value of this must be of type {name}");
@@ -125,7 +125,7 @@ fn web_method_enumerable(proto_obj: *mut ObjectHeader, name: &str) {
 /// each own a single fixed tag, unlike the shared TypedArray prototype) on
 /// `proto_obj`. #10555: `Object.prototype.toString.call(x)` and
 /// `x[Symbol.toStringTag]` for these types are ALSO answered directly by
-/// `crate::object::web_builtin_to_string_tag` (`object/to_string_tag.rs`)
+/// `crate::object::host_builtin_to_string_tag` (`object/to_string_tag.rs`)
 /// for every instance shape that reaches it -- most of these types' own
 /// instances never link `[[Prototype]]` back to this very `proto_obj` (see
 /// that function's doc comment), so that synthesized answer is load-bearing

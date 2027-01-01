@@ -277,12 +277,16 @@ fn object_has_own_generic(obj_value: f64, key_value: f64) -> f64 {
             } else {
                 let scope = crate::gc::RuntimeHandleScope::new();
                 let obj_handle = scope.root_nanbox_u64(obj_value.to_bits());
-                let key_value = super::super::js_to_property_key(key_value);
+                let folded = super::super::js_to_property_key(key_value);
                 let obj_value = f64::from_bits(obj_handle.get_nanbox_u64());
+                // The elements and overflow answers above know only folded keys.
+                if crate::JSValue::from_bits(folded.to_bits()).is_any_string() {
+                    return js_object_has_own(obj_value, folded);
+                }
                 (
                     obj_value,
                     crate::JSValue::from_bits(obj_value.to_bits()),
-                    key_value,
+                    folded,
                 )
             };
 

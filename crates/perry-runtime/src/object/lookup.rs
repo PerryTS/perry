@@ -330,7 +330,8 @@ pub(super) unsafe fn accessor_slot_bits(
     } else {
         crate::object::spill::spill_get_present(obj as usize, slot as usize)?
     };
-    Some(bits)
+    // A hole is a pair that moved to the overflow table.
+    (bits != crate::value::TAG_HOLE).then_some(bits)
 }
 
 #[cfg(test)]

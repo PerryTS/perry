@@ -120,7 +120,7 @@ pub(crate) fn install() {
         ADD_PRIMITIVE.set(crate::value::dynamic_arith::object_to_primitive_for_add);
         TO_NUMERIC.set(crate::value::dynamic_arith::object_to_numeric);
         LENGTH_GET.set(crate::value::dynamic_object::object_length_property);
-        NUMBER_OBJECT_RADIX.set(crate::value::to_string_radix::number_object_to_radix);
+        NUMBER_OBJECT_RADIX.set(crate::value::to_string_radix::numeric_object_to_radix);
         TO_STRING_CALL.set(crate::value::to_string_radix::call_to_string);
         STRING_INDEX_GET.set(crate::string::char_ops::property_get::index_get_boxed);
         SYMBOL_CALL.set(crate::regex::hooked::object_symbol_call);

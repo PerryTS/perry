@@ -1019,14 +1019,12 @@ pub(crate) unsafe fn stringify_value_pretty(
         if crate::gc_type_is_object!(gc_obj_type(ptr))
             && super::stringify::object_has_no_own_keys(ptr)
         {
-            if (*(ptr as *const crate::ObjectHeader)).class_id != 0 {
-                // `Absent`: nothing below reads the object.
-                if let ToJson::Called(to_json_val) = object_get_to_json(ptr) {
-                    arm_to_json_result_guard(to_json_val);
-                    stringify_value_pretty(to_json_val, TYPE_UNKNOWN, buf, indent, depth);
-                    end_to_json_verdict();
-                    return;
-                }
+            // `Absent`: nothing below reads the object.
+            if let ToJson::Called(to_json_val) = object_get_to_json(ptr) {
+                arm_to_json_result_guard(to_json_val);
+                stringify_value_pretty(to_json_val, TYPE_UNKNOWN, buf, indent, depth);
+                end_to_json_verdict();
+                return;
             }
             buf.push_str("{}");
             return;
