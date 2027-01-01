@@ -138,13 +138,6 @@ impl TypedFeedbackContract {
         Self::new("array_string_key_set_guard", "js_array_set_string_key")
     }
 
-    pub(crate) const fn polymorphic_index_set() -> Self {
-        Self::new(
-            "polymorphic_index_set_guard",
-            "js_object_set_index_polymorphic",
-        )
-    }
-
     // #854: near-future typed-feedback contract seam, not yet emitted.
     #[allow(dead_code)]
     pub(crate) const fn helper_return() -> Self {
