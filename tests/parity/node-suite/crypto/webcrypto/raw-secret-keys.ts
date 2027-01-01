@@ -1,3 +1,4 @@
+// parity-node-argv: --no-warnings
 // Every secret algorithm imports and exports "raw-secret"; KMAC has a length.
 const subtle: any = crypto.subtle;
 const usages = (name: string) =>
