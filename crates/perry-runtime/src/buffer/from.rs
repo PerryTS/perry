@@ -160,6 +160,13 @@ fn buffer_byte_from_js_value(value: f64) -> u8 {
     super::dataview::wrap_to_u64(number, 8) as u8
 }
 
+/// Whether the properties of `value`, whose cell is at `ptr`, tell what it
+/// holds: an ordinary object, or a Proxy of anything.
+unsafe fn is_object_or_proxy(ptr: usize, value: f64) -> bool {
+    let gc_type = *((ptr - crate::gc::GC_HEADER_SIZE) as *const u8);
+    crate::gc_type_is_object!(gc_type) || crate::proxy::js_proxy_is_proxy(value) != 0
+}
+
 unsafe fn buffer_from_object_value_of(
     ptr: usize,
     original_value: f64,
@@ -168,19 +175,15 @@ unsafe fn buffer_from_object_value_of(
     if ptr < 0x1000 {
         return None;
     }
-    let gc_type = *((ptr - crate::gc::GC_HEADER_SIZE) as *const u8);
-    if crate::gc_type_is_not_object!(gc_type) {
+    if !is_object_or_proxy(ptr, original_value) {
         return None;
     }
 
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_nanbox_f64(original_value);
-    let value_of_key = js_string_from_bytes(b"valueOf".as_ptr(), 7);
-    let value_of = crate::object::js_object_get_field_by_name(
-        crate::value::js_nanbox_get_pointer(source.get_nanbox_f64())
-            as *const crate::object::ObjectHeader,
-        value_of_key,
-    );
+    let value_of =
+        crate::value::js_get_property(source.get_nanbox_f64(), b"valueOf".as_ptr() as i64, 7);
+    let value_of = crate::JSValue::from_bits(value_of.to_bits());
     if !value_of.is_pointer() {
         return None;
     }
@@ -221,13 +224,16 @@ unsafe fn buffer_from_array_like_object(value: f64) -> Option<*mut BufferHeader>
         let length = crate::typedarray_hook_slots::js_typed_array_length(ptr() as *const _);
         return Some(buffer_from_elements(value, f64::from(length)));
     }
-    let gc_type = *((ptr() - crate::gc::GC_HEADER_SIZE) as *const u8);
-    if crate::gc_type_is_not_object!(gc_type) {
+    if !is_object_or_proxy(ptr(), value) {
         return None;
     }
     let get = |name: &str| {
-        let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        crate::object::js_object_get_field_by_name(ptr() as *const crate::object::ObjectHeader, key)
+        let value = crate::value::js_get_property(
+            source.get_nanbox_f64(),
+            name.as_ptr() as i64,
+            name.len() as i64,
+        );
+        crate::JSValue::from_bits(value.to_bits())
     };
 
     let length = get("length");
