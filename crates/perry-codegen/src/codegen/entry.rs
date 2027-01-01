@@ -27,7 +27,7 @@ mod async_module;
 mod folded_owners;
 mod module_frame;
 mod module_init;
-mod ns_populate;
+pub(super) mod ns_populate;
 mod shims;
 use shims::{collect_entry_env_literals, emit_plugin_abi_shim};
 
