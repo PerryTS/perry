@@ -414,6 +414,16 @@ pub(super) fn small_collecting(class: u8, finalize: bool) -> *mut u8 {
 /// [`small_collecting`], the trigger asked by `trigger`.
 #[inline(always)]
 pub(super) fn small_collecting_with(class: u8, finalize: bool, trigger: impl FnOnce()) -> *mut u8 {
+    let raw = crate::pheap::bump_open_run(class, finalize);
+    if !raw.is_null() {
+        return raw;
+    }
+    small_collecting_new_run(class, finalize, trigger)
+}
+
+#[cold]
+#[inline(never)]
+fn small_collecting_new_run(class: u8, finalize: bool, trigger: impl FnOnce()) -> *mut u8 {
     if crate::pheap::needs_page(class, finalize) {
         #[cfg(test)]
         if super::sabotage::skipping(super::sabotage::PAGE_TRIGGER) {
@@ -431,6 +441,16 @@ pub(super) fn small_collecting_with(class: u8, finalize: bool, trigger: impl FnO
 /// (`new WeakMap()`, `new RegExp(s)`) would otherwise never collect.
 #[inline(always)]
 fn small_no_collect(class: u8, finalize: bool) -> *mut u8 {
+    let raw = crate::pheap::bump_open_run(class, finalize);
+    if !raw.is_null() {
+        return raw;
+    }
+    small_no_collect_new_run(class, finalize)
+}
+
+#[cold]
+#[inline(never)]
+fn small_no_collect_new_run(class: u8, finalize: bool) -> *mut u8 {
     if crate::pheap::needs_page(class, finalize) && no_collect_declines() {
         return std::ptr::null_mut();
     }

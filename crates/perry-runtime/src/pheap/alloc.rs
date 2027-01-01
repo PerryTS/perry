@@ -37,6 +37,26 @@ pub fn alloc_small(class: u8, finalize: bool) -> *mut u8 {
     }
 }
 
+/// A cell of `class` from its open run, or null when the run is full or a birth
+/// that could not collect left its trigger owed. It opens nothing and asks
+/// nothing. Null sends the caller to the arm that answers both questions.
+#[inline(always)]
+pub fn bump_open_run(class: u8, finalize: bool) -> *mut u8 {
+    let Some((st, h)) = super::state_and_heap(state_id(class, finalize)) else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: `st` is one of this thread's states, as in `alloc_small`.
+    unsafe {
+        let o = (*st).offset;
+        let end = o + cell_bytes(class);
+        if h.trigger_owed || end > (*st).limit {
+            return std::ptr::null_mut();
+        }
+        (*st).offset = end;
+        (*st).data.add(o)
+    }
+}
+
 /// As [`alloc_small`], but null when the state is empty and the nursery
 /// budget is spent (the caller must collect first).
 #[inline]

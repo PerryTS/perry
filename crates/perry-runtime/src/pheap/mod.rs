@@ -42,8 +42,8 @@ use std::cell::UnsafeCell;
 use crate::gc::{GC_FLAG_ARENA, GC_FLAG_HAS_SURVIVED, GC_FLAG_TENURED};
 
 pub use alloc::{
-    OpenRuns, alloc_old, alloc_small, next_run_of_page, refill, refill_quiet, retire_all, state_id,
-    state_of, try_alloc_small,
+    OpenRuns, alloc_old, alloc_small, bump_open_run, next_run_of_page, refill, refill_quiet,
+    retire_all, state_id, state_of, try_alloc_small,
 };
 pub use classes::{CLASS_WORDS, MAX_SMALL_BYTES, PAGE, SMALL_CLASSES, cell_bytes, class_of};
 pub use large::alloc_large;
@@ -791,6 +791,34 @@ fn state(id: usize) -> *mut ClassState {
     unsafe { ((*states).0.get() as *mut ClassState).add(id) }
 }
 
+/// [`state`] and [`heap`] in one look at this thread's cache: on Apple each
+/// look costs as much as the bump it serves. None until the cache is filled.
+#[inline(always)]
+fn state_and_heap(id: usize) -> Option<(*mut ClassState, &'static Heap)> {
+    #[cfg(all(
+        target_vendor = "apple",
+        target_arch = "aarch64",
+        target_pointer_width = "64"
+    ))]
+    {
+        let hot = crate::tls_hot::hot_if_published()?;
+        // SAFETY: the published cache holds the addresses of `state` and `heap`.
+        unsafe {
+            let states = hot.pheap_states as *mut ClassState;
+            Some((
+                states.add(id),
+                &*(*(hot.pheap_heap as *const HeapCell)).0.get(),
+            ))
+        }
+    }
+    #[cfg(not(all(
+        target_vendor = "apple",
+        target_arch = "aarch64",
+        target_pointer_width = "64"
+    )))]
+    Some((state(id), heap()))
+}
+
 /// The bump state generated code uses for `class`, for tests that place births
 /// the way it does.
 #[cfg(all(
@@ -1141,8 +1169,7 @@ pub fn slot_at(base: usize, addr: usize) -> Option<(bool, bool)> {
 /// `base`? Heap memory only, as `slot_at`.
 // The archive of web programs is built for size, where `inline` alone does not hold: this is
 // the test of every word that may be a tracked header.
-#[cfg_attr(target_arch = "wasm32", inline(always))]
-#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[inline(always)]
 pub fn is_cell_slot(base: usize, addr: usize) -> bool {
     if addr - base >= region::REGION {
         return addr >= base + PAGE + LARGE_HDR;

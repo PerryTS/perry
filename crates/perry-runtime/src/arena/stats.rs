@@ -98,6 +98,22 @@ pub fn pointer_in_nursery(addr: usize) -> bool {
     classify_heap_space(addr).is_nursery()
 }
 
+/// [`pointer_in_nursery`] of a known cell: its header answers in two
+/// instructions what an address needs the page maps for (`Old ⟺ TENURED`,
+/// `pheap::verify`; an image cell or a malloc cell has no `ARENA` flag).
+///
+/// # Safety
+/// `payload` is the payload address of a cell with a `GcHeader`.
+#[inline(always)]
+pub(crate) unsafe fn cell_in_nursery<T>(payload: *const T) -> bool {
+    #[cfg(feature = "external-gc")]
+    if crate::gc::host_active() {
+        return pointer_in_nursery(payload as usize);
+    }
+    let header = crate::gc::header_from_trusted_user_ptr(payload.cast());
+    !crate::gc::parent_flags_may_need_remembering((*header).gc_flags)
+}
+
 /// Gen-GC Phase C: is `addr` inside any old-gen arena block?
 /// Mirror of `pointer_in_nursery`, also backed by range side
 /// metadata.

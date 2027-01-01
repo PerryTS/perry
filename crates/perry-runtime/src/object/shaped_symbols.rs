@@ -819,7 +819,7 @@ pub(crate) unsafe fn born_on_layout(
     values: &[u64],
 ) -> *mut ObjectHeader {
     let obj = super::object_alloc_unpublished(class_id, values.len() as u32);
-    if crate::arena::pointer_in_nursery(obj as usize) {
+    if crate::arena::cell_in_nursery(obj) {
         // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
         super::layout_desc::debug_assert_word_admits(obj, 0, word);
         (*obj).parent_class_id = word.0;
