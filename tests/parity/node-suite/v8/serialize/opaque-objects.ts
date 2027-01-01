@@ -10,6 +10,8 @@ refusal("registry", new FinalizationRegistry(() => {}));
 refusal("map iterator", new Map([[1, 2]]).entries());
 refusal("set iterator", new Set([1]).values());
 refusal("array iterator", [1].values());
+refusal("buffer iterator", Buffer.from([1]).values());
+refusal("search params iterator", new URLSearchParams("a=1").entries());
 refusal("string iterator", "a"[Symbol.iterator]());
 refusal("match iterator", "a".matchAll(/a/g));
 refusal("iterator helper", [1].values().map((x) => x));

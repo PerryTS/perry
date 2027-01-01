@@ -943,7 +943,9 @@ fn opaque_name(value: f64) -> Option<&'static str> {
         match unsafe { (*(addr as *const ObjectHeader)).class_id } {
             crate::collection_iter_object::MAP_ITERATOR_CLASS_ID => Some("[object Map Iterator]"),
             crate::collection_iter_object::SET_ITERATOR_CLASS_ID => Some("[object Set Iterator]"),
-            crate::array::ARRAY_ITERATOR_CLASS_ID => Some("[object Array Iterator]"),
+            crate::array::ARRAY_ITERATOR_CLASS_ID | crate::buffer::BUFFER_ITERATOR_CLASS_ID => {
+                Some("[object Array Iterator]")
+            }
             crate::string::STRING_ITERATOR_CLASS_ID => Some("[object String Iterator]"),
             crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID => {
                 Some("[object RegExp String Iterator]")
