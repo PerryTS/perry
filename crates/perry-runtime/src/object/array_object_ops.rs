@@ -543,6 +543,8 @@ pub(crate) unsafe fn define_array_property(
         // Redefining an index that was previously an accessor back to a data
         // property: clear the accessor pair and publish its successor holder
         // shape, retiring every memo that still claims an accessor.
+        let was_accessor =
+            super::get_accessor_descriptor(current_arr() as usize, key_name).is_some();
         clear_accessor_descriptor(current_arr() as usize, key_name);
         // [[DefineOwnProperty]] writes the slot directly — clear any stale
         // attrs first so the extend helper's [[Set]]-side writability check
@@ -556,11 +558,11 @@ pub(crate) unsafe fn define_array_property(
                 index,
                 value_handle.get_nanbox_f64(),
             );
-        } else if !exists {
+        } else if !exists || was_accessor {
             // A NEW index defined with an attributes-only / generic descriptor
             // (`Object.defineProperty(arr, i, { enumerable: true })`, no `value`)
             // still becomes an own data property whose value defaults to
-            // `undefined`. Materialize the slot so the index counts as an own
+            // `undefined`, and so does one that was an accessor. Materialize the slot so the index counts as an own
             // property for reflection (`hasOwnProperty`, `verifyProperty`).
             crate::array::js_array_set_f64_extend(
                 current_arr(),
@@ -736,8 +738,8 @@ pub(crate) unsafe fn define_array_property(
         clear_accessor_descriptor(current_obj() as usize, key_name);
     }
 
-    // Write the value: an explicit `value` wins; a NEW property with no value
-    // defaults to `undefined`; a redefine that omits `value` keeps the current.
+    // Write the value: an explicit `value` wins; a NEW property or a former accessor
+    // with no value defaults to `undefined`; a redefine that omits `value` keeps the current.
     // Setting a new property can allocate its pairs array and relocate the
     // receiver. The descriptor-field reads below can collect again, so reload
     // the rooted receiver only after every probe has finished.
@@ -747,7 +749,7 @@ pub(crate) unsafe fn define_array_property(
             current_key(),
             value_handle.get_nanbox_f64(),
         );
-    } else if !exists {
+    } else if !exists || cur_accessor.is_some() {
         crate::array::array_named_property_set(
             current_arr(),
             current_key(),
