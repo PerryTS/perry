@@ -52,7 +52,8 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
             // Both only start the end: the session is destroyed, and emits
             // `'close'`, when its transport has closed.
             "close" => {
-                let callback = closure_arg(args.first().copied());
+                let scope = perry_ffi::TransientRootScope::enter();
+                let callback = scope.root_addr(closure_arg(args.first().copied()));
                 let turnloop = super::turnloop_conn_of_session(handle);
                 let Some(session) = get_handle_mut::<Http2SessionHandle>(handle) else {
                     return self_ref;
@@ -61,15 +62,8 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
                     return self_ref;
                 }
                 session.closed = true;
-                if callback != 0 {
-                    // A `'close'` listener, in registration order;
-                    // `close_callbacks` marks it one-shot.
-                    session.close_callbacks.push(callback);
-                    session
-                        .listeners
-                        .entry("close".into())
-                        .or_default()
-                        .push(callback);
+                if callback.get() != 0 {
+                    emitter::add(handle, "close", callback.get(), true, false);
                 }
                 // Node's graceful close: GOAWAY(NO_ERROR, last_remote), then the
                 // transport ends once every live stream has finished.
@@ -87,11 +81,7 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
             }
             "ref" | "unref" => undef,
             "setLocalWindowSize" => {
-                if let Some(window_size) = args.first().and_then(|v| numeric_value(*v))
-                    && let Some(session) = get_handle_mut::<Http2SessionHandle>(handle)
-                {
-                    session.local_window_size = window_size as i64;
-                }
+                super::controls::set_local_window_size(handle, args);
                 undef
             }
             "setTimeout" => {
@@ -188,9 +178,11 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_property(
                     .unwrap_or(false),
             ),
             "localSettings" => get_handle::<Http2SessionHandle>(handle)
+                .filter(|s| !s.connecting)
                 .map(|s| settings_value(&s.local_settings))
                 .unwrap_or_else(empty_object_value),
             "remoteSettings" => get_handle::<Http2SessionHandle>(handle)
+                .filter(|s| !s.connecting)
                 .map(|s| settings_value(&s.remote_settings))
                 .unwrap_or_else(empty_object_value),
             "state" => get_handle::<Http2SessionHandle>(handle)
@@ -232,6 +224,10 @@ fn client_socket(handle: i64) -> f64 {
         socket["servername"] = name.map_or(false.into(), Into::into);
     }
     let id = session.turnloop_conn;
+    let traffic = crate::server::turnloop_h2::conn::peek(id, |conn| conn.traffic);
+    let [read, written] = traffic.unwrap_or_default();
+    socket["bytesRead"] = read.into();
+    socket["bytesWritten"] = written.into();
     for (side, end) in [
         ("remote", perry_ffi::turnloop_net::peer_address(id)),
         ("local", perry_ffi::turnloop_net::local_address(id)),

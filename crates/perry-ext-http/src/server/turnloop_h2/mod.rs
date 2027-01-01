@@ -20,13 +20,13 @@ pub(crate) mod file_body;
 mod native_server;
 pub(crate) mod stream;
 pub(crate) mod target;
-mod window;
+pub(crate) mod window;
 
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
 
-pub(crate) use conn::{ClientTls, connect_client};
+pub(crate) use conn::{ClientOptions, ClientTls, connect_client};
 pub(crate) use native_server::{hand_over, listen, serves, set_idle_timeout};
 pub(crate) use stream::{
     destroy_stream, forget_request, h2_begin_stream, h2_finish_body, h2_hold_body, h2_send_body,

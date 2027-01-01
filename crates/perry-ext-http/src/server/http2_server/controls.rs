@@ -128,6 +128,8 @@ pub(crate) fn queue_session_settings(handle: i64, args: &[f64]) -> f64 {
             None => session.local_settings.clone(),
         })
         .unwrap_or_default();
+    // The frame has only what this call names.
+    settings.start_frame();
     settings.apply_value(settings_value_arg);
     if let Some(conn) = turnloop_of(handle) {
         // A real SETTINGS frame, clamped to what the core can honour; the
@@ -201,7 +203,7 @@ pub(crate) fn queue_session_settings(handle: i64, args: &[f64]) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
-pub(crate) fn queue_session_goaway(handle: i64, args: &[f64]) -> f64 {
+fn throw_if_destroyed(handle: i64) {
     if get_handle::<Http2SessionHandle>(handle).is_none_or(|session| session.destroyed) {
         perry_ffi::throw_with_code(
             "The session has been destroyed",
@@ -209,6 +211,38 @@ pub(crate) fn queue_session_goaway(handle: i64, args: &[f64]) -> f64 {
             perry_ffi::ErrorKind::Error,
         );
     }
+}
+
+/// `session.setLocalWindowSize(windowSize)`. Before the session is connected it
+/// has no window, and Node throws what the read of a missing object throws.
+pub(super) fn set_local_window_size(handle: i64, args: &[f64]) {
+    use crate::server::turnloop_h2::{conn, window};
+    unsafe extern "C-unwind" {
+        fn js_throw_type_error_property_access(null: u32, name: *const u8, len: usize) -> !;
+    }
+    throw_if_destroyed(handle);
+    let size = args.first().copied();
+    let size = size.unwrap_or(f64::from_bits(TAG_UNDEFINED));
+    let size = super::server_stream::integer("windowSize", size, i32::MAX as u32);
+    let Some(target) = turnloop_of(handle) else {
+        return;
+    };
+    let is_connected = conn::with_owned(target, |conn| {
+        let is_connected = conn::transport_ready(conn);
+        if is_connected {
+            window::resize(conn, size);
+        }
+        is_connected
+    });
+    if is_connected == Some(false) {
+        let name = b"setLocalWindowSize";
+        // SAFETY: the name is static, and no borrow is held.
+        unsafe { js_throw_type_error_property_access(0, name.as_ptr(), name.len()) };
+    }
+}
+
+pub(crate) fn queue_session_goaway(handle: i64, args: &[f64]) -> f64 {
+    throw_if_destroyed(handle);
     let given = |at: usize| {
         args.get(at)
             .copied()

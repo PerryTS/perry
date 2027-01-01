@@ -228,6 +228,8 @@ pub struct ResponseState {
     /// `Http2ServerResponse.prototype`, not `ServerResponse.prototype`
     /// (#13802).
     pub(crate) http2_compat: bool,
+    /// `setMaxListeners()` of an `http2` response.
+    pub(crate) max_listeners: f64,
     /// P5: the head has gone out and further writes stream straight to the
     /// socket.
     pub turnloop_streaming: bool,
@@ -398,6 +400,7 @@ impl ResponseState {
             timeout: 0.0,
             timer: 0,
             http2_compat: false,
+            max_listeners: 10.0,
             turnloop_streaming: false,
             corked: 0,
             chunked_buffer: Vec::new(),
