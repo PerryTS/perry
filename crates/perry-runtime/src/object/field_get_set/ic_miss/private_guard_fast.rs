@@ -459,11 +459,9 @@ unsafe fn private_field_site_word(
         return 0;
     }
     let storage = private_storage_key_by_id(class_id, evaluation_id, name);
-    let Some(slot) = crate::object::keys_find_private_slot_by_bytes(
-        keys,
-        keys.count(),
-        storage.as_bytes(),
-    ) else {
+    let Some(slot) =
+        crate::object::keys_find_private_slot_by_bytes(keys, keys.count(), storage.as_bytes())
+    else {
         return 0;
     };
     if crate::object::key_attrs::keys_entry(keys.arr(), slot)

@@ -5,9 +5,9 @@
 
 use super::*;
 
-/// No WebAssembly call, import callback or deferred table operation is active.
+/// No WebAssembly call or import callback is active.
 fn no_active_call() -> bool {
-    native_gc::quiescent() && ACTIVE_INSTANCE_TABLES.with(|s| s.borrow().is_empty())
+    native_gc::quiescent() && host_runtime::active().is_none()
 }
 
 /// Start a new store generation. Later modules and resources use a fresh

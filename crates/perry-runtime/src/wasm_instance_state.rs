@@ -18,10 +18,14 @@ const IMPORTS: u32 = 0;
 const MEMORIES: u32 = 1;
 /// The contexts this one can pass control or function references to.
 const LINKS: u32 = 2;
+/// A Map from the host's number of a wasm function to its one function object.
+/// The key is an `f64`. The upper word of a number is its store, so it is exact
+/// until a process has made 2^21 stores (a thread has one, or one per page reload).
+const FUNCTIONS: u32 = 3;
 pub(crate) fn new(imports: f64) -> f64 {
     let _no_move = crate::gc::GcSuppressScope::new();
     unsafe {
-        let bag = crate::array::js_array_alloc_with_length(3);
+        let bag = crate::array::js_array_alloc_with_length(4);
         crate::array::js_array_set_f64(bag, IMPORTS, imports);
         // The payload only marks the cell as a context.
         let cell = crate::native_handle::native_handle_new_rust_payload(
@@ -161,6 +165,48 @@ pub(crate) fn reachable(contexts: Vec<f64>) -> Vec<f64> {
         }
     }
     found
+}
+/// The function object of the wasm function `id`, when `context` or one it
+/// links to has made it. `context` keeps what a linked one had, so that only
+/// the first read of a function walks the links.
+pub(crate) fn function(context: f64, id: u64) -> Option<f64> {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    own_function(context, id).or_else(|| {
+        let function = reachable(vec![context])
+            .into_iter()
+            .find_map(|linked| own_function(linked, id))?;
+        set_function(context, id, function);
+        Some(function)
+    })
+}
+fn own_function(context: f64, id: u64) -> Option<f64> {
+    let functions = JSValue::from_bits(load(context, FUNCTIONS).to_bits());
+    if !functions.is_pointer() {
+        return None;
+    }
+    let function = crate::map::js_map_get(functions.as_pointer(), id as f64);
+    JSValue::from_bits(function.to_bits())
+        .is_pointer()
+        .then_some(function)
+}
+/// Record the function object of the wasm function `id`.
+pub(crate) fn set_function(context: f64, id: u64, function: f64) {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    if unsafe { cell(context).is_none() } {
+        return;
+    }
+    let functions = JSValue::from_bits(load(context, FUNCTIONS).to_bits());
+    let functions = if functions.is_pointer() {
+        functions.as_pointer::<crate::map::MapHeader>() as *mut _
+    } else {
+        crate::map::js_map_alloc(0)
+    };
+    let functions = crate::map::js_map_set(functions, id as f64, function);
+    store(
+        context,
+        FUNCTIONS,
+        crate::value::js_nanbox_pointer(functions as i64),
+    );
 }
 pub(crate) fn attach(owner: f64, context: f64) {
     let _no_move = crate::gc::GcSuppressScope::new();
