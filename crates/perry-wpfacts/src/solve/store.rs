@@ -536,16 +536,21 @@ impl Model {
         {
             return;
         }
-        // A class private field: what its class's code stores (`private_field`);
-        // on an object of this unit, its own field too.
+        // Rule R-PRIV-CELL: a class private field of an object of this unit
+        // is its own field node, which feeds `private_field` (`field_r`).
+        // PrivateSet (ECMA-262 7.3.32) on the unknown value writes some
+        // object unknown code holds (`private_unknown`); on any other
+        // receiver, what no node of its own holds.
         if let Key::Named(a) = key
             && self.is_private_atom(a)
+            && !self.owns_private(t)
         {
-            let p = self.private_field(a);
+            let p = match t == TOP {
+                true => self.private_unknown(a),
+                false => self.private_field(a),
+            };
             self.edge(src, p);
-            if !self.owns_private(t) {
-                return;
-            }
+            return;
         }
         // A String key set on a declared object whose prototype declares a
         // `strkey(this)` store (a Web Storage object): that store instead

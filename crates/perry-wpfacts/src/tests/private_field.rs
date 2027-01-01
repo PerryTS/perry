@@ -180,3 +180,116 @@ console.log(p.sum(), c.sum(), c.own(), n.sum());
     assert_eq!(slot("N", "b"), Some(1), "{dump}");
     assert_eq!(slot("P", "a"), Some(0), "{dump}");
 }
+
+/// Parameter `x` of the function `f` of `src`: may it hold the unknown value?
+fn x_of_f_is_open(src: &str, sabotage: Option<&str>) -> (bool, String) {
+    let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+    let hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");
+    let f = hir.functions.iter().find(|f| f.name == "f").expect("f");
+    let cfg = FactsConfig {
+        sabotage: sabotage.map(str::to_string),
+        ..FactsConfig::default()
+    };
+    let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
+    let x = &pf.bindings[0]
+        .locals
+        .iter()
+        .find(|(id, _)| *id == f.params[0].id)
+        .expect("x")
+        .1;
+    (x.top, pf.dump_text())
+}
+
+/// Rule R-PRIV-CELL (ECMA-262 7.3.30 PrivateGet): a method unknown code calls
+/// has an unknown receiver, and calls through a private field whatever the
+/// class's code stored there, on whatever path.
+#[test]
+fn a_private_field_called_on_an_unknown_receiver_calls_every_stored_function() {
+    let program = |class: &str, make: &str| {
+        format!(
+            "const g: any = globalThis; const k: any = process.argv[2];
+             function f(x: any) {{ return x.x; }} console.log(f({{ x: 1 }}));
+             {class}
+             g[k] = {make}; g[k][process.argv[3]](g[k]);"
+        )
+    };
+    for (class, make) in [
+        (
+            "class C { #p: any; constructor(p: any) { this.#p = p; } run(v: any) { return this.#p(v); } }",
+            "new C(f)",
+        ),
+        (
+            "class C { #p: any = f; run(v: any) { return this.#p(v); } }",
+            "new C()",
+        ),
+        (
+            "class C { static #p: any = f; static run(v: any) { return this.#p(v); } }",
+            "C",
+        ),
+        (
+            "class C { static #p: any; static { this.#p = f; } static run(v: any) { return this.#p(v); } }",
+            "C",
+        ),
+        (
+            "class C { #p: any; #set(p: any) { this.#p = p; } constructor(p: any) { this.#set(p); } run(v: any) { return this.#p(v); } }",
+            "new C(f)",
+        ),
+    ] {
+        let src = program(class, make);
+        let (open, dump) = x_of_f_is_open(&src, None);
+        assert!(open, "{class}\n{dump}");
+    }
+    // Negative control: the call of the unknown value alone. The field
+    // initializer stores, so the store rule has no part in this program.
+    let src = program(
+        "class C { #p: any = f; run(v: any) { return this.#p(v); } }",
+        "new C()",
+    );
+    assert!(!x_of_f_is_open(&src, Some("privcall")).0);
+}
+
+/// Control: a private field of an object no unknown code holds keeps its
+/// proof, beside an instance of the class that unknown code does hold.
+#[test]
+fn a_private_field_of_a_known_receiver_keeps_its_proof() {
+    let (open, dump) = x_of_f_is_open(
+        "function f(x: any) { return x.x; }
+         class C { #p: any; constructor(p: any) { this.#p = p; } run(v: any) { return this.#p(v); } }
+         console.log(new C(f).run({ x: 1 }), f({ x: 2 }));",
+        None,
+    );
+    assert!(!open, "{dump}");
+}
+
+/// Rule R-PRIV-CELL (7.3.32 PrivateSet): a store through an unknown receiver
+/// reaches the objects unknown code holds, and no other. `read` is a closure
+/// unknown code cannot call, so its receiver stays the known object.
+#[test]
+fn a_private_store_through_an_unknown_receiver_reaches_the_objects_unknown_code_holds() {
+    let mask = |held: bool, sabotage: Option<&str>| {
+        let src = format!(
+            "let read: any;
+             class C {{ #p: any = 1; static put(o: any, p: any) {{ o.#p = p; }}
+                        static {{ read = (o: any) => o.#p; }} }}
+             class Out {{ v: any; constructor(v: any) {{ this.v = v; }} }}
+             const g: any = globalThis; const k: any = process.argv[2];
+             const c = new C(); g[k]({}C.put);
+             console.log(new Out(read(c)).v);",
+            if held { "c, " } else { "" }
+        );
+        let cfg = FactsConfig {
+            sabotage: sabotage.map(str::to_string),
+            ..FactsConfig::default()
+        };
+        let ast = perry_parser::parse_typescript(&src, "t.ts").expect("parses");
+        let hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");
+        let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
+        (field(tmpl(&pf, "Out"), "v").kind.top, pf.dump_text())
+    };
+    let (top, dump) = mask(true, None);
+    assert!(top, "{dump}");
+    let (top, _) = mask(true, Some("privescape"));
+    assert!(!top);
+    let (top, dump) = mask(false, None);
+    assert!(!top, "{dump}");
+}

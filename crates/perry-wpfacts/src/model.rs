@@ -2323,6 +2323,15 @@ pub struct Model {
     /// `Model::private_field`: what a class private field holds on any
     /// object the class's code finds it on.
     pub private_fields: FxHashMap<Atom, NodeId>,
+    /// `Model::private_unknown`: what the class's code stored under a
+    /// private field through the unknown value.
+    pub private_unknown: FxHashMap<Atom, NodeId>,
+    /// Negative controls (`PERRY_FACTS_SABOTAGE=privcall`, `privescape`): a
+    /// private field called on the unknown value calls the unknown value
+    /// alone; a store through the unknown value misses the objects unknown
+    /// code holds.
+    pub private_call_off: bool,
+    pub private_escape_off: bool,
     /// `Model::num_fields`: the fields a number key may name.
     pub num_fields: FxHashMap<Tok, NodeId>,
     pub proto_node: FxHashMap<Tok, NodeId>,

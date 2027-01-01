@@ -561,6 +561,7 @@ impl Model {
         }
         if fresh {
             self.enum_escaped(t);
+            self.private_fields_escape(t);
         }
         if self.escape_writes(t, reason) {
             if self.stop_top.is_some() && self.is_intrinsic(t) {

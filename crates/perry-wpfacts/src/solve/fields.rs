@@ -371,8 +371,19 @@ impl Model {
         self.rel(|| format!("fieldnode {n} {t} {a}"));
         // A class private field (`Model::private_atom`) is reached by its
         // name only, by its class's code: no computed key writes or reads
-        // it, no spread copies it, no reflection lists it.
+        // it, no spread copies it, no reflection lists it. Rule
+        // R-PRIV-CELL: whatever path stored it, the class's code may find
+        // the object behind an unknown value, so the field feeds
+        // `private_field`; and once unknown code holds the object, it holds
+        // what a store on the unknown value wrote (`private_unknown`).
         if self.is_private_atom(a) {
+            if !self.nodes[n as usize].obs && self.owns_private(t) {
+                let p = self.private_field(a);
+                self.edge(n, p);
+                if self.is_escaped(t) {
+                    self.private_escaped(a, n);
+                }
+            }
             return n;
         }
         // An internal slot (`effects::internal_atom`, ECMA-262 6.1.7.2) is
@@ -1219,10 +1230,11 @@ impl Model {
     }
 
     /// What class private field `a` (`Model::private_atom`) holds on any
-    /// object: every store of the class's code under it lands here
-    /// (`store_into`). Only that code names it, all of it in this unit, and
-    /// an object holds it only once the class's own initializer ran on it
-    /// it (the brand). A read through TOP uses the same private field node.
+    /// object: every object's own field under it (`field_r`) and every store
+    /// on a receiver without one (`store_into`) land here. Only the class's
+    /// code names it, all of it in this unit, and an object holds it only
+    /// once the class's own initializer ran on it (the brand). A read or
+    /// call through TOP uses the same private field node.
     pub fn private_field(&mut self, a: Atom) -> NodeId {
         #[cfg(test)]
         if self.packet_scope.is_some() && self.packet_protocol_depth == 0 {
@@ -1241,6 +1253,57 @@ impl Model {
         }
         self.private_fields.insert(a, n);
         n
+    }
+
+    /// What the class's code stored under private field `a` through the
+    /// unknown value: some object unknown code holds has it now, and every
+    /// one of them may (`private_escaped`).
+    pub(crate) fn private_unknown(&mut self, a: Atom) -> NodeId {
+        #[cfg(test)]
+        if self.packet_scope.is_some() && self.packet_protocol_depth == 0 {
+            return self.packet_field_protocol(|m| m.private_unknown(a));
+        }
+        if let Some(&n) = self.private_unknown.get(&a) {
+            return n;
+        }
+        let n = self.node_named("private", || format!("private-unknown({a})"));
+        #[cfg(test)]
+        {
+            self.nodes[n as usize].field_origin = Some(crate::summary::packet::FieldOrigin {
+                object: Some(TOP),
+                key: crate::summary::packet::FieldPort::Private(self.atoms[a as usize].clone()),
+            });
+        }
+        self.private_unknown.insert(a, n);
+        let p = self.private_field(a);
+        self.edge(n, p);
+        n
+    }
+
+    /// `n` is private field `a` of an object unknown code holds: the class's
+    /// code writes it through the unknown value too (`private_unknown`).
+    fn private_escaped(&mut self, a: Atom, n: NodeId) {
+        if self.private_escape_off {
+            return;
+        }
+        let w = self.private_unknown(a);
+        self.edge(w, n);
+    }
+
+    /// `t` came into unknown code's hands (`mark_escaped`): so did its
+    /// private fields, for a store through the unknown value. Unknown code
+    /// itself names none of them (ECMA-262 6.2.12): they are no part of what
+    /// it reads or writes (`all_fields`, `any_key_node`).
+    pub(super) fn private_fields_escape(&mut self, t: Tok) {
+        if self.private_atoms.is_empty() || !self.owns_private(t) || self.obs_toks.contains(&t) {
+            return;
+        }
+        for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
+            if self.is_private_atom(a) {
+                let n = self.fields[&(t, a)];
+                self.private_escaped(a, n);
+            }
+        }
     }
 
     /// `t` is an object of this unit (⊤ or stand-in): its

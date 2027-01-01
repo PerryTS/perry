@@ -2184,6 +2184,20 @@ impl Model {
                 return;
             }
         }
+        // Rule R-PRIV-CELL: a private field called on a receiver without a
+        // field node of its own, the unknown value first of all, is
+        // PrivateGet (ECMA-262 7.3.30): what the class's code stored under
+        // the name (`private_field`), the answer of a plain read
+        // (`load_from`). No prototype is asked.
+        if let Key::Named(a) = key
+            && self.is_private_atom(a)
+            && !self.owns_private(t)
+            && !self.private_call_off
+        {
+            let p = self.private_field(a);
+            self.bind_via(p, call, t);
+            return;
+        }
         // DECISIONS 242(2): a call of a key the receiver may not own.
         if t != TOP {
             self.note_chain_miss(t, key);
