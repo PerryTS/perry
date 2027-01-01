@@ -50,3 +50,15 @@ fn folded_evaluation_bodies_keep_distinct_module_records() {
         }
     });
 }
+
+#[test]
+fn a_module_another_thread_starts_is_no_first_evaluation_here() {
+    let start_one = || {
+        let mut guard = 1_u64;
+        unsafe { module_init_record_number(std::ptr::addr_of_mut!(guard) as i64) };
+        MODULES_STARTED.with(std::cell::Cell::get)
+    };
+    let here = start_one();
+    assert_eq!(std::thread::spawn(start_one).join().unwrap(), 1);
+    assert_eq!(start_one(), here + 1);
+}
