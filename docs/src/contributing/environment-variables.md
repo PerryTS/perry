@@ -287,6 +287,7 @@ row: the test that reads one says what it does.
 | `PERRY_FACTS_OWNLESS` | `0` | Knows names that `RegExp` and `URL` objects do not have. |
 | `PERRY_FACTS_PAIR_PARTNERS` | `0` | Lets a number that may be `undefined` be an integer. |
 | `PERRY_FACTS_PARAM_ENTRY` | `0` | Narrows a parameter from the start of its function. |
+| `PERRY_FACTS_PROTO_EQ` | `0` | Uses a comparison of the prototype with `Object.prototype` to know that the value is a plain object. |
 | `PERRY_FACTS_PSYM` | `0` | Knows that built-in prototypes do not hold a symbol that the program made. |
 | `PERRY_FACTS_QUIET_SITES` | `0` | Knows operations that run no program code. |
 | `PERRY_FACTS_QUIET_STRINGS` | `0` | Knows the same for operations on strings. |

@@ -350,6 +350,7 @@ impl Model {
                     && !self.settle_argument_projections()
                     && !self.settle_bound_literals()
                     && !self.settle_not_error()
+                    && !self.settle_plain_proto()
                     && !self.settle_ta_len()
                     && !self.settle_ta_len_chain()
                     && !self.settle_has_prop()

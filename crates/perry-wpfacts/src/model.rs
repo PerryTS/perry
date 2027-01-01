@@ -3117,6 +3117,15 @@ pub struct Model {
     /// set keeps each one once.
     pub not_instance_held: Vec<(Tok, BuiltinNs, NodeId, NodeId)>,
     pub not_instance_seen: crate::pts::FxHashSet<(Tok, BuiltinNs, NodeId, NodeId)>,
+    /// Rule PROTO-EQ: (token, namespace, dst) of each `Cons::PlainProto`
+    /// that dropped the token (`plain_proto_drops`), looked at again in
+    /// `settle_plain_proto`; the set keeps each one once.
+    pub plain_proto_held: Vec<(Tok, BuiltinNs, NodeId)>,
+    pub plain_proto_seen: crate::pts::FxHashSet<(Tok, BuiltinNs, NodeId)>,
+    /// Negative control of rule PROTO-EQ: the condition of
+    /// `solve/plain_proto.rs` left out (`kept`, `stand-in`, `relink`,
+    /// `escape`, `member`, `late`).
+    pub(crate) plain_proto_sabotage: Option<String>,
     /// The ordinary dispatch behind a name-keyed fold
     /// (`Gen::name_fold_call`), with the builtin kind the fold's helper
     /// serves itself: `method_on` makes it on every other receiver.

@@ -200,6 +200,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
         | Cons::CallableValues { dst }
         | Cons::StackOverride { dst }
         | Cons::NotObjectProto { dst }
+        | Cons::PlainProto { dst, .. }
         | Cons::NotInstance { dst, .. }
         | Cons::MemberOf { dst, .. }
         | Cons::Meet { dst, .. }

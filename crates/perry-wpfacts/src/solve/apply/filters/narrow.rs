@@ -532,6 +532,27 @@ impl Model {
                     self.cur_range = saved;
                 }
             }
+            // Rule PROTO-EQ (`solve/plain_proto.rs`): every value but the
+            // ones whose [[Prototype]] is surely not `%Object.prototype%`;
+            // a dropped token is held for `settle_plain_proto`.
+            Cons::PlainProto { ns, dst } => {
+                let intrinsic = self.reads_own_prototype_of(ns);
+                for &t in toks {
+                    if intrinsic && self.plain_proto_drops(t) {
+                        if self.plain_proto_seen.insert((t, ns, dst)) {
+                            self.plain_proto_held.push((t, ns, dst));
+                        }
+                    } else {
+                        self.add_tok(dst, t);
+                    }
+                }
+                if prim != 0 {
+                    let strs = self.nodes[n as usize].strs;
+                    let saved = self.cur_range.replace(self.rg(n));
+                    self.add_sy(dst, &[], prim, strs, self.nodes[n as usize].syms);
+                    self.cur_range = saved;
+                }
+            }
             // Rules NOT-ERROR, NOT-INSTANCE (`solve/not_error.rs`): every
             // value but the ones whose chain surely reaches `%C.prototype%`;
             // a dropped token is held for `settle_not_error`.

@@ -173,6 +173,7 @@ impl Model {
             Cons::CallableValues { dst } => format!("CallableValues dst={dst:?}"),
             Cons::StackOverride { dst } => format!("StackOverride dst={dst:?}"),
             Cons::NotObjectProto { dst } => format!("NotObjectProto dst={:?}", dst),
+            Cons::PlainProto { ns, dst } => format!("PlainProto ns={ns:?} dst={dst:?}"),
             Cons::MemberOf {
                 src,
                 arr,
