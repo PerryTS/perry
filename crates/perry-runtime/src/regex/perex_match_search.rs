@@ -355,6 +355,8 @@ fn direct_matches(
     unicode: bool,
     Limits { budget, memory }: Limits<'_, '_>,
 ) -> Result<f64, EngineError> {
+    #[cfg(test)]
+    super::perex_replace_direct::note_direct_match();
     let mut found = None;
     let mut copies = super::perex_strings::SpanCopies::new(subject)?;
     let mut slots = None;
