@@ -212,7 +212,7 @@ fn perry_strict_config_names_every_place() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     let places: Vec<&str> = stderr
         .lines()
-        .filter_map(|line| line.split_once(": `")?.0.rsplit('/').next())
+        .filter_map(|line| line.split_once(": `")?.0.rsplit(['/', '\\']).next())
         .collect();
     assert_eq!(places, ["main.ts:4", "index.js:3"], "stderr:\n{stderr}");
     assert!(stderr.contains("PERRY_ALLOW_EVAL=1"), "stderr:\n{stderr}");
