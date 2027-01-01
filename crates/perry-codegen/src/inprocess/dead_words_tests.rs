@@ -293,3 +293,106 @@ fn a_gap_of_a_large_frame_needs_no_new_register() {
     }
     assert!(emptied > 0);
 }
+
+/// The frame words (from `sp`) the lines store an AArch64 vector register to:
+/// `str d0, [sp, #8]`, `stp d0, d0, [x29, #-120]`.
+fn stored_aarch64(lines: &[String], x29: i64) -> BTreeSet<i64> {
+    let mut words = BTreeSet::new();
+    for line in lines.iter().filter(|l| l.starts_with("st")) {
+        let (what, place) = line.split_once(" [").expect("an address");
+        let value = what.split_once(' ').unwrap().1;
+        let bytes = match value.as_bytes()[0] {
+            b'd' => 8,
+            b'q' => 16,
+            _ => continue,
+        };
+        let count = if what.starts_with("stp") { 2 } else { 1 };
+        let (base, at) = place
+            .trim_end_matches(']')
+            .split_once(", #")
+            .unwrap_or((place.trim_end_matches(']'), "0"));
+        let base = match base {
+            "sp" => 0,
+            "x29" => x29,
+            _ => panic!("another base register: {line}"),
+        };
+        let from = base + at.parse::<i64>().unwrap();
+        words.extend((0..bytes * count / 8).map(|word| from + 8 * word));
+    }
+    words
+}
+
+/// A record written in front of the walk and read behind it, and `%other`
+/// written only later, in a frame a short displacement does not span. LLVM's
+/// slot allocation writes both through one register made from the address of
+/// `%other`. The record is in use all the same, and the mark leaves it alone;
+/// the two objects nothing has written yet are emptied.
+#[test]
+fn a_mark_leaves_an_object_written_through_another_address_alone() {
+    let ir = WALK
+        .replace(
+            "entry:\n",
+            "entry:
+  %record = alloca [6 x i64], align 8
+  %other = alloca [3 x i64], align 8
+  %large = alloca [64 x i64], align 8
+  %first = getelementptr i8, ptr %record, i64 8
+  %second = getelementptr i8, ptr %record, i64 24
+  %late = getelementptr i8, ptr %other, i64 8
+  store volatile <2 x i64> <i64 1, i64 2>, ptr %first, align 8
+  store volatile <2 x i64> <i64 1, i64 2>, ptr %second, align 8\n",
+        )
+        .replace(
+            "declare void @later()",
+            "declare void @later()\ndeclare void @fill(ptr)",
+        )
+        .replace(
+            "  ret i64 %kept",
+            "  store volatile <2 x i64> <i64 1, i64 2>, ptr %late, align 8
+  call void @fill(ptr %record)
+  call void @fill(ptr %other)
+  call void @fill(ptr %large)
+  ret i64 %kept",
+        );
+    for triple in ["aarch64-unknown-linux-gnu", "aarch64-apple-macosx14.0.0"] {
+        leaves_the_record_alone(&assembly(&ir, triple, "~{cc}"));
+    }
+}
+
+fn leaves_the_record_alone(asm: &str) {
+    let lines = instructions(asm);
+    let number = |l: &str| l.parse::<i64>().unwrap();
+    // `x29` is set before the rest of the frame is taken off `sp`.
+    let x29: i64 = ["add x29, sp, #", "sub sp, sp, #"]
+        .iter()
+        .filter_map(|what| lines.iter().find_map(|l| l.strip_prefix(what)))
+        .map(number)
+        .sum();
+    // The arguments of the three calls, in order.
+    let objects: Vec<i64> = lines
+        .iter()
+        .filter_map(|l| {
+            if l == "mov x0, sp" {
+                return Some(0);
+            }
+            l.strip_prefix("add x0, sp, #")
+                .map(number)
+                .or_else(|| Some(x29 - number(l.strip_prefix("sub x0, x29, #")?)))
+        })
+        .collect();
+    let [record, other, large] = objects[..] else {
+        panic!("{objects:?}\n{asm}");
+    };
+    let words = |from: i64, count: i64| (0..count).map(move |word| from + 8 * word);
+    let emptied = stored_aarch64(&behind_the_mark(asm), x29);
+    assert!(
+        words(record, 6).all(|word| !emptied.contains(&word)),
+        "{asm}"
+    );
+    assert!(
+        words(other, 3)
+            .chain(words(large, 64))
+            .all(|word| emptied.contains(&word)),
+        "{asm}"
+    );
+}
