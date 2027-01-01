@@ -6046,6 +6046,7 @@ native	node:net.Socket.prototype	addListener	node:net.Socket.prototype.on
 native	node:net.Socket.prototype	connect	node:net.Socket.prototype.connect
 native	node:net.Socket.prototype	constructor	node:net.Socket
 native	node:net.Socket.prototype	destroy	node:net.Socket.prototype.destroy
+native	node:net.Socket.prototype	destroySoon	node:net.Socket.prototype.destroySoon
 native	node:net.Socket.prototype	end	node:net.Socket.prototype.end
 native	node:net.Socket.prototype	on	node:net.Socket.prototype.on
 native	node:net.Socket.prototype	once	node:net.Socket.prototype.once
@@ -6059,6 +6060,7 @@ native	node:net.Socket.prototype	resume	node:net.Socket.prototype.resume
 native	node:net.Socket.prototype	setTimeout	node:net.Socket.prototype.setTimeout
 native	node:net.Socket.prototype	uncork	node:net.Socket.prototype.uncork
 native	node:net.Socket.prototype	unpipe	node:net.Socket.prototype.unpipe
+native	node:net.Socket.prototype	unshift	node:net.Socket.prototype.unshift
 native	node:net.Socket.prototype	write	node:net.Socket.prototype.write
 native	node:net.default	BlockList	node:net.BlockList
 native	node:net.default	Server	node:net.Server
