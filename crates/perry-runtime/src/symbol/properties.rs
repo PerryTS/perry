@@ -584,6 +584,9 @@ unsafe fn store_symbol_property(obj_f64: f64, sym_f64: f64, value_f64: f64, stor
             return class_ref_symbol_write(class_id, obj_f64, sym_f64, sym_key, value_f64, store);
         }
     }
+    if crate::process::is_process_env_ptr(obj_f64.to_bits() as usize) {
+        crate::process::refuse_env_symbol();
+    }
     if let Some(owner) = crate::typedarray_props::typed_array_addr_from_value(obj_f64) {
         let scope = crate::gc::RuntimeHandleScope::new();
         let value = scope.root_nanbox_f64(value_f64);

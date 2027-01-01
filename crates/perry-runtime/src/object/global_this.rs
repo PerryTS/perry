@@ -189,6 +189,7 @@ pub(crate) use generator::append_async_function_root_snapshot;
 #[cfg(test)]
 pub(crate) use generator::ensure_generator_intrinsics;
 pub(crate) use generator::function_kind_prototype_unwritten;
+pub(crate) use generator::refuse_function_kind_constructor;
 pub(crate) use generator::{
     generator_function_constructor_of, generator_function_proto_of,
     generator_function_prototype_of, generator_original_prototype, set_intrinsic_data_prop,

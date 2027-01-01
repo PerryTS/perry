@@ -615,6 +615,12 @@ pub(super) fn complete_writable_write(stream: f64, len: f64, callback: f64, err:
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let s = scope.root_nanbox_f64(stream);
+    // No write is in flight: its callback was called before.
+    if !flag(stream, WRITABLE_WRITING_KEY) {
+        let err = super::multiple_callback_error();
+        error_or_destroy(s.get_nanbox_f64(), err, false);
+        return;
+    }
     let callback = scope.root_nanbox_f64(callback);
     let err = scope.root_nanbox_f64(err);
     let sync = writable_sync(s.get_nanbox_f64());

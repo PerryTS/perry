@@ -725,6 +725,12 @@ fn refuse_dynamic_function(args_len: usize, body: &str) -> ! {
         "[perry] dynamic Function refused (AOT, dyn-eval feature off) — {} arg(s); body[..160]={:?}",
         args_len, preview
     );
+    throw_no_dynamic_code()
+}
+
+/// The TypeError of a function constructor that has no interpreter for its
+/// kind of function.
+pub(crate) fn throw_no_dynamic_code() -> ! {
     super::super::object_ops::throw_object_type_error(
         b"Function: dynamic code generation from a runtime string is not supported \
           in an ahead-of-time compiled binary",

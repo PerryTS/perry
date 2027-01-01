@@ -208,6 +208,9 @@ fn cp_read_timing_and_buffer_options(opts_val: f64, options: &mut CpRunOptions) 
 pub(super) enum CpRunError {
     MaxBuffer,
     Timeout,
+    /// The child closed its stdin before it read all of `input`. Unlike the
+    /// others, it does not end the call.
+    Input,
 }
 
 impl CpRunError {
@@ -215,6 +218,9 @@ impl CpRunError {
         match self {
             Self::MaxBuffer => "ENOBUFS",
             Self::Timeout => "ETIMEDOUT",
+            // libuv's names for a closed pipe.
+            Self::Input if cfg!(windows) => "EOF",
+            Self::Input => "EPIPE",
         }
     }
 }
@@ -327,8 +333,11 @@ pub(super) fn cp_run_to_completion(mut command: Command, options: &CpRunOptions)
             // Before the pipes that can end the call: the child may fill one first.
             if let (Some(input), Some(mut stdin)) = (&options.input, stdin) {
                 let input = input.clone();
-                run.spawn_pipe_thread(move |_| {
-                    let _ = stdin.write_all(&input);
+                run.spawn_pipe_thread(move |run| {
+                    let closed = std::io::ErrorKind::BrokenPipe;
+                    if stdin.write_all(&input).is_err_and(|e| e.kind() == closed) {
+                        run.lock().input_refused = true;
+                    }
                 });
             }
             if let Some(stdout) = stdout {
@@ -349,7 +358,8 @@ pub(super) fn cp_run_to_completion(mut command: Command, options: &CpRunOptions)
                     let extra = (options.stdio[3..].iter().zip(outputs))
                         .map(|(kind, output)| (*kind == CpStdio::Pipe).then_some(output))
                         .collect();
-                    let run_error = ended.run_error;
+                    let refused = ended.input_refused.then_some(CpRunError::Input);
+                    let run_error = ended.run_error.or(refused);
                     let CpExit { code, signal } = cp_decode_status(&status);
                     // Windows has no signals: the child this process ended left
                     // with a plain exit code.
@@ -425,6 +435,8 @@ struct SyncState {
     /// Of all slots: Node compares the sum with `maxBuffer`.
     output_len: usize,
     open_pipes: usize,
+    /// See [`CpRunError::Input`].
+    input_refused: bool,
 }
 
 impl SyncState {
@@ -451,6 +463,7 @@ impl SyncRun {
                 outputs: vec![Vec::new(); options.stdio.len()],
                 output_len: 0,
                 open_pipes: 0,
+                input_refused: false,
             }),
             changed: Condvar::new(),
             max_buffer: options.max_buffer,

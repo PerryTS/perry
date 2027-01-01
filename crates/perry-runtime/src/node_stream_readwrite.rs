@@ -1843,6 +1843,11 @@ pub(super) fn resolve_read_callback(stream: f64) -> Option<f64> {
     if is_callable_value(own) {
         return Some(own);
     }
+    let addr = raw_ptr_from_value(stream) as usize;
+    if crate::object::get_accessor_descriptor(addr, "_read").is_some() {
+        return Some(crate::runtime_state_key!(b"_read").read_value(stream))
+            .filter(|read| is_callable_value(*read));
+    }
     if let Some(read) = get_hidden_value(stream, hidden_read_key()) {
         return Some(read);
     }

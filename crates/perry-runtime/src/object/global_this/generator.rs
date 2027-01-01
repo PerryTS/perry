@@ -190,6 +190,20 @@ pub(crate) fn generator_function_proto_of(closure_ptr: usize) -> Option<f64> {
     crate::object::ASYNC_FUNCTION_INTRINSIC_PROTO_PTR.store(proto as i64, Ordering::Release);
 }
 
+/// Throw when `callee` is `%AsyncFunction%`, `%GeneratorFunction%` or
+/// `%AsyncGeneratorFunction%`: neither the compiled program nor the interpreter
+/// makes such a function from a string.
+pub(crate) fn refuse_function_kind_constructor(callee: usize) {
+    let constructors = [
+        crate::object::ASYNC_FUNCTION_INTRINSIC_PTR.load(Ordering::Acquire),
+        crate::object::GENERATOR_FUNCTION_INTRINSIC_PTR.load(Ordering::Acquire),
+        crate::object::ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR.load(Ordering::Acquire),
+    ];
+    if callee != 0 && constructors.contains(&(callee as i64)) {
+        super::builtin_thunks::throw_no_dynamic_code();
+    }
+}
+
 /// Complete the async/generator intrinsic constructor and prototype parents
 /// after the global `Function` constructor has been populated.
 ///
