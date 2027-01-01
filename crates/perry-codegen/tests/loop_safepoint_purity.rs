@@ -6,7 +6,7 @@
 
 use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
-use perry_hir::{BinaryOp, CompareOp, Export, Expr, Module, ModuleInitKind, Stmt, UpdateOp};
+use perry_hir::{BinaryOp, CompareOp, Export, Expr, Module, Stmt, UpdateOp};
 
 fn entry_opts() -> CompileOptions {
     CompileOptions {

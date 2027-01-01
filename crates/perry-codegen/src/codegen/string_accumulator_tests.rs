@@ -14,7 +14,7 @@
 
 use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
-use perry_hir::{BinaryOp, Expr, Function, LogicalOp, Module, ModuleInitKind, Stmt};
+use perry_hir::{BinaryOp, Expr, Function, LogicalOp, Module, Stmt};
 
 const ACC: u32 = 10;
 

@@ -20,7 +20,7 @@
 
 use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::types::Type;
-use perry_hir::{Class, Expr, Function, Module, ModuleInitKind, Stmt};
+use perry_hir::{Class, Expr, Function, Module, Stmt};
 
 fn ir_opts() -> CompileOptions {
     CompileOptions {

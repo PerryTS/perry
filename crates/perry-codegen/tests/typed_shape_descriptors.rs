@@ -1,8 +1,7 @@
 use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::{ObjectType, PropertyInfo, Type};
 use perry_hir::{
-    ArrayElement, BinaryOp, CompareOp, Expr, Function, Interface, Module, ModuleInitKind, Stmt,
-    UpdateOp,
+    ArrayElement, BinaryOp, CompareOp, Expr, Function, Interface, Module, Stmt, UpdateOp,
 };
 
 fn empty_opts() -> CompileOptions {

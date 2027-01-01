@@ -2,8 +2,7 @@ use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 
 use perry_hir::types::{FunctionType, Type};
 use perry_hir::{
-    ArgumentsObjectMeta, BinaryOp, Class, ClassField, Expr, Function, Module, ModuleInitKind,
-    Param, Stmt,
+    ArgumentsObjectMeta, BinaryOp, Class, ClassField, Expr, Function, Module, Param, Stmt,
 };
 
 /// Serializes env-mutating tests so a concurrent test never observes a

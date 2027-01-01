@@ -6,7 +6,7 @@
 //! `undefined symbol: _perry_macos_bundle_chdir`.
 
 use perry_codegen::{AppMetadata, CompileOptions, compile_module};
-use perry_hir::{Module, ModuleInitKind};
+use perry_hir::Module;
 
 fn entry_opts(target: Option<&str>) -> CompileOptions {
     CompileOptions {

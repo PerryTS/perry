@@ -30,7 +30,7 @@ use crate::testing::temp_slots::{
     slot_traffic,
 };
 use crate::{AppMetadata, CompileOptions, compile_module};
-use perry_hir::{Expr, Module, ModuleInitKind, Stmt};
+use perry_hir::{Expr, Module, Stmt};
 
 mod builtin_ctor;
 mod call_callee;

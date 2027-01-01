@@ -15,7 +15,7 @@
 use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::crypto_chain::{CHAIN_DIGEST, CHAIN_INIT_HASH, CHAIN_INIT_HMAC, CHAIN_UPDATE};
 use perry_hir::types::Type;
-use perry_hir::{Expr, Module, ModuleInitKind, Stmt};
+use perry_hir::{Expr, Module, Stmt};
 
 fn entry_opts() -> CompileOptions {
     CompileOptions {

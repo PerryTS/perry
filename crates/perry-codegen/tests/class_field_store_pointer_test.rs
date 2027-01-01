@@ -19,7 +19,7 @@
 
 use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
-use perry_hir::{Class, ClassField, Expr, Function, Module, ModuleInitKind, Param, Stmt};
+use perry_hir::{Class, ClassField, Expr, Function, Module, Param, Stmt};
 
 fn empty_opts() -> CompileOptions {
     CompileOptions {

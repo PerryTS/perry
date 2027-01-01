@@ -18,7 +18,7 @@
 
 use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::types::Type;
-use perry_hir::{Class, ClassField, Expr, Function, Module, ModuleInitKind, Stmt};
+use perry_hir::{Class, ClassField, Expr, Function, Module, Stmt};
 
 /// `super()` into a built-in Error base is the generic class-value super
 /// construct (the Error family has no arm of its own any more: the base is

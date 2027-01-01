@@ -17,7 +17,7 @@
 
 use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
-use perry_hir::{Expr, Import, ImportSpecifier, Module, ModuleInitKind, ModuleKind, Stmt};
+use perry_hir::{Expr, Import, ImportSpecifier, Module, ModuleKind, Stmt};
 
 fn base_opts() -> CompileOptions {
     CompileOptions {

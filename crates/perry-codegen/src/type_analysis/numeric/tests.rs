@@ -7,9 +7,7 @@
 
 use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
-use perry_hir::{
-    BinaryOp, CompareOp, Expr, Function, Module, ModuleInitKind, Param, Stmt, UpdateOp,
-};
+use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp};
 
 #[path = "scalar_own_read_tests.rs"]
 mod scalar_own_read_tests;

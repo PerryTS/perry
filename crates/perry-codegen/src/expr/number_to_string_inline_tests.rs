@@ -5,7 +5,7 @@
 
 use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
-use perry_hir::{BinaryOp, Expr, Function, Module, ModuleInitKind, Param, Stmt};
+use perry_hir::{BinaryOp, Expr, Function, Module, Param, Stmt};
 
 const NUM_ID: u32 = 1;
 const STR_ID: u32 = 2;

@@ -53,7 +53,7 @@ use perry_codegen::testing::root_slots::{
 };
 use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
-use perry_hir::{Expr, Module, ModuleInitKind, Stmt};
+use perry_hir::{Expr, Module, Stmt};
 
 fn entry_opts() -> CompileOptions {
     CompileOptions {

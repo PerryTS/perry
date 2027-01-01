@@ -23,7 +23,7 @@
 
 use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
-use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, ModuleInitKind, Param, Stmt};
+use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt};
 
 fn ir_opts() -> CompileOptions {
     CompileOptions {

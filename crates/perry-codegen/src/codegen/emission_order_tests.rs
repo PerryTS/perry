@@ -60,7 +60,7 @@
 
 use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
-use perry_hir::{Class, Expr, Function, Module, ModuleInitKind, Param, Stmt};
+use perry_hir::{Class, Expr, Function, Module, Param, Stmt};
 
 /// Enough entries that an accidentally-sorted hash order is not a plausible
 /// explanation for a green run.

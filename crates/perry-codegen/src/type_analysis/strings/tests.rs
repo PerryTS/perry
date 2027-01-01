@@ -10,7 +10,7 @@
 
 use crate::{CompileOptions, compile_module};
 use perry_hir::types::{ObjectType, PropertyInfo, Type};
-use perry_hir::{BinaryOp, Expr, Function, Module, ModuleInitKind, Param};
+use perry_hir::{BinaryOp, Expr, Function, Module, Param};
 use std::collections::HashMap;
 
 fn rec_alias() -> crate::TypeAliases {

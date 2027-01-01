@@ -19,7 +19,7 @@
 
 use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::types::Type;
-use perry_hir::{Expr, Function, Module, ModuleInitKind, Stmt};
+use perry_hir::{Expr, Function, Module, Stmt};
 
 /// The emitted blocks that exist only when the guard was lowered.
 const THROW_BLOCK: &str = "collection_recv.throw";

@@ -54,7 +54,7 @@ use perry_codegen::testing::temp_slots::{
     temp_root_slots,
 };
 use perry_codegen::{AppMetadata, CompileOptions, compile_module};
-use perry_hir::{Class, Expr, Module, ModuleInitKind, Stmt};
+use perry_hir::{Class, Expr, Module, Stmt};
 
 fn entry_opts() -> CompileOptions {
     CompileOptions {
