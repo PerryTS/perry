@@ -404,6 +404,8 @@ struct NetState {
     timers: HashMap<i64, TimerEntry>,
     /// Keyed like `entries`; see [`Backlog`] for why it is not a field there.
     backlogs: HashMap<i64, Backlog>,
+    /// The sink refused the address it was asked about.
+    refused: bool,
 }
 
 crate::perry_thread_local! {

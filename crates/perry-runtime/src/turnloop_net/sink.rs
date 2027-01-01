@@ -409,14 +409,12 @@ pub(super) fn emit(subsystem: u8, completion: NetCompletion) {
     f(&completion as *const NetCompletion);
 }
 
-crate::perry_thread_local! {
-    static REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
 /// Called by a sink as the last thing it does with a [`NET_ATTEMPT_START`]: the
-/// address is not dialed, and the next one of the connect is its turn.
+/// address is not dialed, and the next one of the connect is its turn. WASI
+/// dials without asking.
 pub fn refuse_attempt() {
-    REFUSED.with(|refused| refused.set(true));
+    #[cfg(not(target_arch = "wasm32"))]
+    super::NET.with(|net| net.borrow_mut().refused = true);
 }
 
 /// Report that `addr` is about to be dialed; false when the sink refuses it.
@@ -424,9 +422,9 @@ pub fn refuse_attempt() {
 pub(super) fn attempt_allowed(subsystem: u8, id: i64, addr: SocketAddr, link: bool) -> bool {
     let ip = addr.ip().to_string();
     let start = NetCompletion::attempt(id, NET_ATTEMPT_START, &ip, addr.port(), None);
-    REFUSED.with(|refused| refused.set(false));
+    super::NET.with(|net| net.borrow_mut().refused = false);
     emit(subsystem, if link { start.linked() } else { start });
-    !REFUSED.with(|refused| refused.replace(false))
+    !super::NET.with(|net| std::mem::take(&mut net.borrow_mut().refused))
 }
 
 pub(super) fn allocate_id(subsystem: u8) -> Option<i64> {
