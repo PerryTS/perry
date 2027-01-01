@@ -62,8 +62,8 @@ unsafe fn arguments_slots(
 /// `header` is an allocated cell of this thread.
 #[inline(always)]
 pub(crate) unsafe fn cmark_young_row_due(header: usize, last: &mut u32) -> bool {
-    let cell = &*(header as *const crate::gc::GcHeader);
     let user = header + crate::gc::GC_HEADER_SIZE;
+    let cell = &*crate::gc::header_from_trusted_user_ptr(user as *const u8);
     let ty = cell.obj_type;
     if cell.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 {
         return false;
