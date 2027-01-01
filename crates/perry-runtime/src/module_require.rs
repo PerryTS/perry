@@ -1270,6 +1270,12 @@ pub unsafe extern "C" fn js_run_module_init_catching(init_addr: i64) {
 /// once per thread (a worker program) still names a distinct record.
 static MODULE_INIT_SEQUENCE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+crate::perry_thread_local! {
+    /// How many modules this thread has started. The sequence above also counts
+    /// those of other threads.
+    static MODULES_STARTED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// The evaluation record number kept beside a module's guard byte, assigned on
 /// the guard's first evaluation. It follows the program's evaluation order; the
 /// guard's address follows the link. The number indexes the heap's guarded
@@ -1286,6 +1292,7 @@ unsafe fn module_init_record_number(guard_addr: i64) -> u32 {
         return number;
     }
     let number = MODULE_INIT_SEQUENCE.fetch_add(1, Relaxed) + 1;
+    MODULES_STARTED.with(|started| started.set(started.get() + 1));
     slot.store(number, Relaxed);
     number
 }
@@ -1843,8 +1850,7 @@ extern "C" fn dynamic_import_job(
     crate::pheap::audit::held::entering();
     let target = js_closure_get_capture_ptr(job, 0);
     let init: extern "C" fn() = unsafe { std::mem::transmute(target as usize) };
-    // Each module gets its number when it first runs.
-    let started = || MODULE_INIT_SEQUENCE.load(std::sync::atomic::Ordering::Relaxed);
+    let started = || MODULES_STARTED.with(std::cell::Cell::get);
     let before = started();
     let outcome = crate::exception::catch_thrown(init)
         .map(|()| unsafe { *namespace })

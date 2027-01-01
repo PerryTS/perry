@@ -48,6 +48,12 @@
       "why": "The import() targets whose first import has not settled, compared by identity only: the address of a module's AsyncModule record (a global that codegen emits) or of its compiled initializer. Both are in the program image, never in the heap."
     },
     {
+      "file": "crates/perry-runtime/src/module_require.rs",
+      "name": "MODULES_STARTED",
+      "verdict": "not_a_gc_pointer",
+      "why": "A count of the modules this thread has started. No address."
+    },
+    {
       "file": "crates/perry-runtime/src/promise/host_rejections.rs",
       "name": "HOST",
       "verdict": "not_a_gc_pointer",
