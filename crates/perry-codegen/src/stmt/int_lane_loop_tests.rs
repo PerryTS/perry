@@ -222,10 +222,10 @@ fn the_clone_is_integer_code_without_a_call() {
             "the clone holds {unwanted:?}\n{clone}"
         );
     }
-    // A string that is not ASCII is read by the decoder, which allocates
-    // nothing, and by no other call.
+    // A string that is not ASCII is read inline. The one call, for an index
+    // out of order and a surrogate pair, allocates nothing.
     let unit = blocks(&ir, &["unit."]);
-    let decoder = "call i32 @js_string_utf16_unit_at_cursor(";
+    let decoder = "call i64 @js_string_utf16_unit_from_place(";
     assert!(unit.contains(decoder), "{unit}");
     // The empty `asm` is the reload of the string's address from its slot.
     let calls = unit.lines().filter(|line| line.contains(" call "));
@@ -343,4 +343,23 @@ fn a_nested_loop_gets_one_clone() {
         }
     }
     assert!(seen > 0, "premise: an outer loop in two copies\n{ir}");
+}
+
+/// Each read of a string that is not ASCII has its own place, set to the start
+/// of the string in front of the loop.
+#[test]
+fn each_read_starts_at_the_beginning_of_the_string() {
+    let twice = Expr::Binary {
+        byte_offset: 0,
+        op: BinaryOp::Add,
+        left: Box::new(char_code()),
+        right: Box::new(char_code()),
+    };
+    let body = vec![set(E, BinaryOp::BitAnd, twice, Expr::Integer(65535))];
+    let ir = loop_ir(Type::Any, Vec::new(), length_of_a(), body, 0);
+    let unit = blocks(&ir, &["unit."]);
+    let reads = unit.matches("@js_string_utf16_unit_from_place(").count();
+    assert!(reads >= 2 && reads % 2 == 0, "{reads}\n{ir}");
+    let front = blocks(&ir, &["units", "not_ascii", "preheader"]);
+    assert_eq!(front.matches("store i64 0, ptr").count(), 2 * reads, "{ir}");
 }

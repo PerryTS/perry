@@ -238,3 +238,29 @@ function steps(s: any, a: any) {
   return [c, d, t, p, q];
 }
 for (const s of dyn(long, page, "abcdef", "abcde\u00e9")) for (const a of dyn(0, 2 ** 31, 0.5, "x")) show("steps " + a, ...steps(s, a));
+
+// Reads out of order in strings with characters of one to four bytes and lone
+// halves. In the first group the tested counter itself steps back or jumps, so
+// the integer copy of the loop makes these reads; it ends when the counter is
+// past the string. The loops of the second group take the ordinary lowering,
+// but for the two that read each unit twice or not at every turn.
+function counters(s: any, last: any) {
+  let a = 0, b = 0, c = 0, n = 0;
+  for (let i = last; i < s.length; i = (i - 1) & 65535) a = (a * 31 + s.charCodeAt(i)) & 0xffffff;
+  for (let i = 0; i < s.length; ) { b = (b * 31 + s.charCodeAt(i)) & 0xffffff; i = (i * 7 + 3) & 1023; n = (n + 1) & 65535; if (n > 200) i = 65535; }
+  for (let i = 0; i < s.length; ) { c = (c * 31 + s.charCodeAt(i) * 3 + s.charCodeAt(i)) & 0xffffff; i = i ^ 1; if (i & 1) c = (c + 1) & 0xffffff; else i = i + 2; }
+  return [a, b, c, n];
+}
+function orders(s: any) {
+  const n = s.length;
+  let a = 0, b = 0, c = 0, d = 0, e = 0;
+  for (let i = 0; i < n; i++) a = (a * 31 + (s.charCodeAt(i) ^ (s.charCodeAt(i) >> 3))) & 0xffffff;
+  for (let i = 0; i < n; i++) if ((i & 3) === 1 || s.charCodeAt(i) > 127) b = (b * 31 + s.charCodeAt(i)) & 0xffffff;
+  for (let i = n - 1; i >= 0; i--) c = (c * 31 + s.charCodeAt(i)) & 0xffffff;
+  for (let i = 0; i < n; i++) d = (d * 31 + s.charCodeAt((i * 7) % n)) & 0xffffff;
+  for (let i = 0; i < n; i++) e = (e * 31 + s.charCodeAt(n - 1 - i) + s.charCodeAt(i ^ (i & 1))) & 0xffffff;
+  return [a, b, c, d, e];
+}
+const every = "z\u00e9\u07ff\u0800\uffff\u{1f600}\u{1f601}q\u{10ffff}";
+for (const s of dyn(page, every, every.repeat(9), "caf\u00e9 ".repeat(9), "\u6f22\u5b57".repeat(9), "\u{1f600}".repeat(9), long)) show("orders", ...counters(s, s.length - 1), ...orders(s));
+for (const s of ["\ud83d" + every, every + "\ud83d", every + "\ude00" + every, "\ude00\ud83dabcdef\ud83d"]) show("orders of halves", ...counters(s, s.length - 1), ...orders(s), ...int32s(s, 0, 7));
