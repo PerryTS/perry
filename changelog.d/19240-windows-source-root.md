@@ -1,1 +1,1 @@
-A program built with `--source-root` that uses the `require` of `import.meta` starts on Windows. It threw `ERR_INVALID_FILE_URL_PATH`, because a file URL without a drive names no path there.
+On Windows, a program built with `--source-root` finds its modules through `createRequire` and the `require` of `import.meta`, which threw `ERR_INVALID_FILE_URL_PATH` or `MODULE_NOT_FOUND`, and `Bun.build` reads a `.ts` entry as TypeScript and not as JavaScript.

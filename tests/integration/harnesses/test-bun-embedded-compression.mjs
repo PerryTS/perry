@@ -81,7 +81,7 @@ console.log('Evidence: ' + work);
 for (const mode of ['default', 'compact']) {
   const staging = path.join(work, mode);
   fs.mkdirSync(staging);
-  const settings = { ...env, TMPDIR: staging, PERRY_LL_OPT_LEVEL: 'z' };
+  const settings = { ...env, TMPDIR: staging, TEMP: staging, TMP: staging, PERRY_LL_OPT_LEVEL: 'z' };
   for (const key of ['PERRY_FULL_OUTLINE_IC']) delete settings[key];
   if (mode === 'compact') Object.assign(settings, { PERRY_FULL_OUTLINE_IC: '1' });
   const output = path.join(work, mode + '-app');
