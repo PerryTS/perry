@@ -139,9 +139,8 @@ unsafe fn reclaim_front(arr: *mut ArrayHeader) {
 /// `arr` is a live, forwarding-resolved plain array. Cannot collect.
 #[inline]
 pub(crate) unsafe fn shift_is_dense(arr: *const ArrayHeader) -> bool {
-    let fixed = crate::gc::OBJ_FLAG_FROZEN
-        | crate::gc::OBJ_FLAG_SEALED
-        | crate::gc::OBJ_FLAG_NO_EXTEND;
+    let fixed =
+        crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_SEALED | crate::gc::OBJ_FLAG_NO_EXTEND;
     !crate::array::array_iteration_is_exotic(arr)
         && !(crate::object::prototype_chain::array_static_proto_recorded()
             && crate::array::array_custom_prototype(arr).is_some())

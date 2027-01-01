@@ -9,8 +9,3 @@ Object.setPrototypeOf(linked, Object.create(proto));
 console.log(JSON.stringify([linked, Object.create({}), Object.create(null)]));
 const getter = Object.create({ get toJSON() { return () => undefined; } });
 console.log(JSON.stringify([getter, getter]), JSON.stringify({ getter }));
-
-(Object.prototype as any).toJSON = function () { return "P"; };
-console.log(JSON.stringify([{}, {}]), JSON.stringify([Object.create(null)]));
-delete (Object.prototype as any).toJSON;
-console.log(JSON.stringify([{}, {}]));

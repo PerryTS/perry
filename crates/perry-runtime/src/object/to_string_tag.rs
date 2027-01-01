@@ -137,8 +137,7 @@ pub(crate) fn web_builtin_to_string_tag(value: f64) -> Option<&'static str> {
         return Some("global");
     }
     if unsafe { (*obj).class_id } == crate::object::native_module::NATIVE_MODULE_CLASS_ID {
-        return match unsafe { crate::object::native_module::read_native_module_name(obj) }?
-            .as_str()
+        return match unsafe { crate::object::native_module::read_native_module_name(obj) }?.as_str()
         {
             "process" => Some("process"),
             "console" => Some("console"),

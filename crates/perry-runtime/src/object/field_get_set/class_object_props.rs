@@ -791,7 +791,11 @@ pub(super) unsafe fn instance_constructor_value(
     // #11868: an anonymous shape is not a constructor identity. Let the
     // ordinary lookup read Object.prototype's own property, including edits,
     // deletion and accessors. The writable global Object binding is unrelated.
-    if class_id != 0 && super::super::shapes::object_is_plain_record(obj) {
+    // Only a plain record takes an elements store, which changes its kind.
+    if class_id != 0
+        && (super::super::shapes::object_is_plain_record(obj)
+            || super::super::shapes::store_kind::receiver_has_plain_elements(obj))
+    {
         return None;
     }
     // #10478: an `Object.create(proto)` result is stamped with a synthetic

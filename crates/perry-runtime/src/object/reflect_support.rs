@@ -193,8 +193,16 @@ pub(crate) fn obj_value_has_own_key(value: f64, key: f64) -> bool {
         if super::string_wrapper::has_index_key(obj as usize, key_str) {
             return true;
         }
-        // Index keys that live in an elements store are in no key list.
-        if let Some(view) = crate::array::subclass_elements::own_elements(obj as usize)
+        // Index keys that live in an elements store are in no key list. The
+        // header is read first: most stores ask this of a prototype.
+        let header = gc_header_for(obj);
+        if crate::gc_type_is_object!((*header).obj_type)
+            && ((*header)._reserved & crate::gc::OBJ_FLAG_ARGUMENTS != 0 || {
+                // A1_UNPROVEN: record-first: probe receiver before its record.
+                let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj));
+                !meta.is_null() && (*meta).elements != 0
+            })
+            && let Some(view) = crate::array::subclass_elements::own_elements(obj as usize)
             && let Some(elements_key) = crate::array::subclass_elements::key_of_header(key_str)
                 .filter(|k| view.admits(*k) && !view.keyed(*k))
         {
