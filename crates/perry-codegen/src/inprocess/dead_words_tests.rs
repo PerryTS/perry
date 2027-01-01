@@ -257,3 +257,39 @@ fn a_mark_no_call_follows_is_no_work() {
     assert!(behind.iter().any(|l| l.starts_with("ret")), "{asm}");
     assert!(!behind.iter().any(|l| l.contains("xor")), "{asm}");
 }
+
+/// The first object of the frame is out of a store's reach from the frame
+/// pointer and, above a large one, from the stack pointer too; a gap above it
+/// is in reach. It is emptied without a new register for the address: every
+/// register is assigned by then, and one more crashed the compiler. The number
+/// of values decides whether the saved registers leave a gap.
+#[test]
+fn a_gap_of_a_large_frame_needs_no_new_register() {
+    let mut emptied = 0;
+    for values in 0..12 {
+        let kept: String = (0..values)
+            .map(|i| format!("  %k{i} = call i64 @make()\n"))
+            .collect();
+        let used: String = (0..values)
+            .map(|i| format!("  call void @step(i64 %k{i}, i64 1)\n"))
+            .collect();
+        let ir = late(
+            &format!("call void @fill(ptr %buffer)\n  call void @fill(ptr %large)\n{kept}"),
+            "",
+            &format!("{LATE}\n{used}"),
+        )
+        .replace(
+            "%buffer = alloca [3 x i64], align 8",
+            "%buffer = alloca [64 x i64], align 16\n  %large = alloca [5000 x i64], align 16",
+        );
+        assert!(ir.contains("%large = alloca"));
+        for triple in ["aarch64-unknown-linux-gnu", "arm64-apple-macosx11.0.0"] {
+            let asm = assembly(&ir, triple, "~{cc}");
+            emptied += behind_the_mark(&asm)
+                .iter()
+                .filter(|l| l.starts_with("st"))
+                .count();
+        }
+    }
+    assert!(emptied > 0);
+}
