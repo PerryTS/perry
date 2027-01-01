@@ -219,14 +219,19 @@ impl<K: PublicKeyParts> PssKey<K> {
         if options.padding.is_some_and(|padding| padding != 6) {
             return Err(ILLEGAL_PADDING);
         }
+        // With a padding and no length, node asks for the automatic one.
+        let asked = options
+            .salt_len
+            .or(options.rsa_pss.then_some(SALT_LEN_AUTO));
         let Some(params) = &self.params else {
-            return Ok(None);
+            let own = most.filter(|_| signs && asked.is_none());
+            return Ok(own.map(|most| most.min(alg.output_len())));
         };
         if params.mask != alg {
             // The `rsa` crate makes the mask with the digest of the message.
             return Err(UNSUPPORTED_OPERATION);
         }
-        match options.salt_len {
+        match asked {
             None => Ok(Some(params.salt)),
             Some(SALT_LEN_AUTO | SALT_LEN_AUTO_DIGEST_MAX) if signs => Err(INVALID_SALT_LEN),
             Some(SALT_LEN_DIGEST) if alg.output_len() < params.salt => Err(SALT_TOO_SMALL),

@@ -131,21 +131,8 @@ unsafe fn array_own_indices_in(arr: *const ArrayHeader, from: u32, to: u32) -> V
 /// walk read a slot it gave up.
 ///
 /// # Safety
-/// `arr` is a live, forwarding-resolved plain Array (`clean_arr_ptr`'s
-/// result) that does not move while the walk runs: a visit that can collect
-/// needs [`array_for_each_own_element_at`].
-pub(crate) unsafe fn array_for_each_own_element(
-    arr: *const ArrayHeader,
-    visit: impl FnMut(u32, f64) -> bool,
-) {
-    array_for_each_own_element_at(|| arr, visit)
-}
-
-/// [`array_for_each_own_element`] for a visit that can move the Array: `arr`
-/// answers its address each time it is read.
-///
-/// # Safety
-/// As above, for every answer of `arr`.
+/// `current` answers the Array's address each time it is read, as a visit can
+/// move it: a live, forwarding-resolved plain Array (`clean_arr_ptr`'s result).
 pub(crate) unsafe fn array_for_each_own_element_at(
     current: impl Fn() -> *const ArrayHeader,
     visit: impl FnMut(u32, f64) -> bool,

@@ -151,7 +151,7 @@ fn own_element_walk_stops_at_the_store_and_visits_the_far_element() {
     let arr = sparse();
     let mut seen = Vec::new();
     unsafe {
-        crate::array::array_for_each_own_element(arr, |index, value| {
+        crate::array::array_for_each_own_element_at(|| arr, |index, value| {
             seen.push((index, value));
             true
         });
@@ -160,7 +160,7 @@ fn own_element_walk_stops_at_the_store_and_visits_the_far_element() {
     // A visit that answers `false` stops the walk.
     let mut first = Vec::new();
     unsafe {
-        crate::array::array_for_each_own_element(arr, |index, _| {
+        crate::array::array_for_each_own_element_at(|| arr, |index, _| {
             first.push(index);
             false
         });

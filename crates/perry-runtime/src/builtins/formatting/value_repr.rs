@@ -180,7 +180,7 @@ impl EntryRuns {
 /// index order, rendered by `render`, with runs of absent indices collapsed.
 /// A sparse Array (`length > capacity`) keeps its far elements in its named
 /// layout: they are read from there, never as slots past the store
-/// (`array_for_each_own_element`), so `[]; a[3000000] = 1` is
+/// (`array_for_each_own_slot_at`), so `[]; a[3000000] = 1` is
 /// `[ <3000000 empty items>, 1 ]`. An element with an accessor prints its
 /// label (`[Getter]`), as any other property does; `depth` is the Array's.
 ///

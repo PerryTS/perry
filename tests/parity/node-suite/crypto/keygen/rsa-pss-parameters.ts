@@ -37,3 +37,20 @@ const pair = crypto.generateKeyPairSync("rsa-pss", { modulusLength: 1024 });
 console.log("publicEncrypt", tried(() => crypto.publicEncrypt(pair.publicKey, data)));
 console.log("jwk", tried(() => pair.publicKey.export({ format: "jwk" })));
 console.log("from the private key", crypto.createPublicKey(pair.privateKey).equals(pair.publicKey));
+// A padding without a length asks for the automatic one, which a key with
+// parameters verifies and does not sign.
+const PSS = crypto.constants.RSA_PKCS1_PSS_PADDING;
+const limited = crypto.generateKeyPairSync("rsa-pss", {
+  modulusLength: 1024, hashAlgorithm: "sha256", mgf1HashAlgorithm: "sha256", saltLength: 16,
+});
+for (const [name, keys] of [["limited", limited], ["free", pair]] as const) {
+  for (const options of [{}, { padding: PSS }, { padding: PSS, saltLength: 20 }]) {
+    console.log(name, text(options), "signs", tried(() => c.sign("sha256", data, { key: keys.privateKey, ...options }).length));
+  }
+  const signature = c.sign("sha256", data, { key: keys.privateKey, saltLength: 20 });
+  for (const options of [{}, { padding: PSS }, { padding: PSS, saltLength: 20 }, { saltLength: 16 }]) {
+    console.log(name, text(options), "verifies", tried(() => c.verify("sha256", data, { key: keys.publicKey, ...options }, signature)));
+  }
+}
+const own = c.sign("sha256", data, pair.privateKey);
+console.log("own length", [20, 32, 94].map((saltLength) => c.verify("sha256", data, { key: pair.publicKey, saltLength }, own)).join());
