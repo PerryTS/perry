@@ -137,6 +137,7 @@ fn concat_probe_ir(property: &str) -> String {
         class_source_text: HashMap::new(),
         async_generator_funcs: std::collections::HashSet::new(),
         local_source_spans: std::collections::HashMap::new(),
+        mixed_class_locals: std::collections::HashSet::new(),
         gen_param_prologue_len: HashMap::new(),
         class_family_syntax: None,
     };
