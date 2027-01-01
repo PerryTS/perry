@@ -323,6 +323,7 @@ fn of_whole<R>(module: &Module, read: impl FnOnce(&dyn Debug) -> R) -> R {
         class_source_text,
         async_generator_funcs,
         local_source_spans,
+        mixed_class_locals,
         gen_param_prologue_len,
         requested_modules,
         locally_redeclared_imports,
@@ -341,12 +342,13 @@ fn of_whole<R>(module: &Module, read: impl FnOnce(&dyn Debug) -> R) -> R {
         &map(local_source_spans),
         &map(gen_param_prologue_len),
     ];
-    let sets: [&dyn Debug; 5] = [
+    let sets: [&dyn Debug; 6] = [
         &set(classic_for_lexical_bindings),
         &set(module_lexical_ids),
         &set(async_step_closures),
         &set(non_constructor_funcs),
         &set(async_generator_funcs),
+        &set(mixed_class_locals),
     ];
     let ordered: [&dyn Debug; 39] = [
         native_mode,

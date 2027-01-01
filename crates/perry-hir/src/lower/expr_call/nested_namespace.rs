@@ -112,8 +112,7 @@ pub(super) fn try_web_crypto_subtle(
         && let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref()
     {
         let root_name = root_ident.sym.as_ref();
-        let is_crypto_root = root_name == "crypto"
-            || ctx.lookup_builtin_module_alias(root_name) == Some("crypto")
+        let is_crypto_root = ctx.is_builtin_module_namespace(root_name, "crypto")
             || ctx
                 .lookup_native_module(root_name)
                 .map(|(m, _)| m == "crypto")
@@ -316,8 +315,7 @@ pub(super) fn try_util_types_namespace(
         && let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref()
     {
         let root_name = root_ident.sym.as_ref();
-        let is_util_root = root_name == "util"
-            || ctx.lookup_builtin_module_alias(root_name) == Some("util")
+        let is_util_root = ctx.is_builtin_module_namespace(root_name, "util")
             || ctx
                 .lookup_native_module(root_name)
                 .map(|(m, _)| m == "util")
@@ -364,8 +362,7 @@ pub(super) fn try_dns_promises_namespace(
         && let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref()
     {
         let root_name = root_ident.sym.as_ref();
-        let is_dns_root = root_name == "dns"
-            || ctx.lookup_builtin_module_alias(root_name) == Some("dns")
+        let is_dns_root = ctx.is_builtin_module_namespace(root_name, "dns")
             || ctx
                 .lookup_native_module(root_name)
                 .map(|(m, _)| m == "dns")
@@ -408,8 +405,7 @@ pub(super) fn try_punycode_ucs2_namespace(
         && let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref()
     {
         let root_name = root_ident.sym.as_ref();
-        let is_punycode_root = root_name == "punycode"
-            || ctx.lookup_builtin_module_alias(root_name) == Some("punycode")
+        let is_punycode_root = ctx.is_builtin_module_namespace(root_name, "punycode")
             || ctx
                 .lookup_native_module(root_name)
                 .map(|(m, _)| m == "punycode")
@@ -451,8 +447,7 @@ pub(super) fn try_punycode_ucs2_namespace(
 ///   builtin-module alias, or via a namespace import (`import * as p from
 /// "node:path"`).
 fn is_path_root(ctx: &LoweringContext, root_name: &str) -> bool {
-    root_name == "path"
-        || ctx.lookup_builtin_module_alias(root_name) == Some("path")
+    ctx.is_builtin_module_namespace(root_name, "path")
         || ctx
             .lookup_native_module(root_name)
             .map(|(m, _)| m == "path")

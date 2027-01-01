@@ -939,6 +939,54 @@ fn test_native_instance_index_shadowing_and_truncation() {
     assert!(ctx.lookup_native_instance("e").is_none());
 }
 
+/// A tag is the binding's, not the name's: a homonym reads none, whether it is
+/// declared after the scope of the tagged one or inside it.
+#[test]
+fn test_native_instance_tag_belongs_to_its_binding() {
+    let mut ctx = make_ctx();
+    let block = ctx.push_block_scope();
+    let tags = ctx.native_instances.len();
+    ctx.register_native_instance("s".to_string(), "net".to_string(), "Socket".to_string());
+    let socket = ctx.define_local("s".to_string(), Type::Any);
+    ctx.bind_native_instance_tags(tags, "s", socket);
+    assert_eq!(ctx.lookup_native_instance("s"), Some(("net", "Socket")));
+
+    let head = ctx.push_block_scope();
+    ctx.define_local("s".to_string(), Type::Any);
+    assert_eq!(ctx.lookup_native_instance("s"), None);
+    ctx.pop_block_scope(head);
+    assert_eq!(ctx.lookup_native_instance("s"), Some(("net", "Socket")));
+
+    ctx.pop_block_scope(block);
+    ctx.define_local("s".to_string(), Type::Any);
+    assert_eq!(ctx.lookup_native_instance("s"), None);
+}
+
+/// The tag a pre-scan leaves for a callback's parameter is no tag of an outer
+/// binding of that name, which the other arguments of the call can read.
+#[test]
+fn test_prescan_tag_waits_for_its_parameter() {
+    let mut ctx = make_ctx();
+    ctx.define_local("res".to_string(), Type::Any);
+    ctx.register_native_instance(
+        "res".to_string(),
+        "http".to_string(),
+        "IncomingMessage".to_string(),
+    );
+    ctx.protect_native_param("res".to_string());
+    assert_eq!(ctx.lookup_native_instance("res"), None);
+
+    let scope = ctx.enter_scope();
+    ctx.define_local("res".to_string(), Type::Any);
+    ctx.shadow_native_instance_if_present("res");
+    assert_eq!(
+        ctx.lookup_native_instance("res"),
+        Some(("http", "IncomingMessage"))
+    );
+    ctx.exit_scope(scope);
+    assert_eq!(ctx.lookup_native_instance("res"), None);
+}
+
 /// #5271: module-level native instances (never truncated) keep last-match-wins
 /// via the overwrite index, matching the old reverse scan of the fallback arm.
 #[test]

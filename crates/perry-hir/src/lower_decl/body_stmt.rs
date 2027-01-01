@@ -2,10 +2,12 @@ use crate::types::{LocalId, Type};
 use anyhow::{Result, anyhow};
 use swc_common::Spanned;
 use swc_ecma_ast as ast;
+use swc_ecma_visit::{Visit, VisitWith};
 
 use crate::analysis::*;
 use crate::destructuring::*;
 use crate::ir::*;
+use crate::lower::module_assigned_bindings::{is_nullish, without_wrappers};
 use crate::lower::{
     LoweringContext, collect_for_of_pattern_leaves, dead_zone, emit_for_of_pattern_binding,
     labeled_body_targets_loop, lower_expr,
@@ -104,6 +106,13 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
     match stmt {
         ast::Stmt::Return(ret) => {
             let value = ret.arg.as_ref().map(|e| lower_expr(ctx, e)).transpose()?;
+            if let Some(class) = ret
+                .arg
+                .as_deref()
+                .and_then(|value| native_class_of_return(ctx, value))
+            {
+                ctx.returned_native_classes.insert(ret.span.lo.0, class);
+            }
             result.push(Stmt::Return(value, ret.span.lo.0));
         }
         ast::Stmt::If(if_stmt) => {
@@ -638,76 +647,52 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
     Ok(result)
 }
 
-/// Scan AST statements for `return <ident>` where the ident is a native instance.
-/// Registers the containing function in `func_return_native_instances` so callers
-/// can track `const db = initDb()` as returning a native handle.
-pub fn find_native_return_in_stmts(
-    stmts: &[ast::Stmt],
-    ctx: &mut LoweringContext,
-    func_name: &str,
-    ni_start: usize,
-) {
-    for stmt in stmts {
-        match stmt {
-            ast::Stmt::Return(ret_stmt) => {
-                if let Some(ref arg) = ret_stmt.arg {
-                    // `return createHook(...).enable()` (#11568): the same
-                    // native instance a bound `return h` would carry.
-                    if let Some((module, class)) =
-                        crate::lower::native_factory::native_class_of_expr(ctx, arg)
-                    {
-                        ctx.push_func_return_native_instance((
-                            func_name.to_string(),
-                            module.to_string(),
-                            class.to_string(),
-                        ));
-                        return;
-                    }
-                    if let ast::Expr::Ident(ident) = arg.as_ref() {
-                        let var = ident.sym.as_ref();
-                        for i in ni_start..ctx.native_instances.len() {
-                            if ctx.native_instances[i].0 == var {
-                                ctx.push_func_return_native_instance((
-                                    func_name.to_string(),
-                                    ctx.native_instances[i].1.clone(),
-                                    ctx.native_instances[i].2.clone(),
-                                ));
-                                return;
-                            }
-                        }
-                    }
-                }
+/// The native class the value of a `return` has: a variable of that class
+/// (`const d = new Database(...); return d;`), or the result of a factory
+/// (`return createHook(...).enable()`).
+fn native_class_of_return(ctx: &LoweringContext, value: &ast::Expr) -> Option<(String, String)> {
+    if let ast::Expr::Ident(ident) = value {
+        let tag = ctx.native_instance_tag_of(ctx.lookup_local(&ident.sym)?)?;
+        return Some((tag.module.clone(), tag.class.clone()));
+    }
+    if let Some(inner) = without_wrappers(value) {
+        return native_class_of_return(ctx, inner);
+    }
+    crate::lower::native_factory::native_class_of_expr(ctx, value)
+        .map(|(module, class)| (module.to_string(), class.to_string()))
+}
+
+/// The native instance a function with the lowered `body` returns: every
+/// `return` that gives a value gives one of that class.
+pub(crate) fn returned_native_instance(
+    ctx: &LoweringContext,
+    body: &ast::FunctionBody,
+) -> Option<(String, String)> {
+    struct Returns<'a> {
+        classes: &'a std::collections::HashMap<u32, (String, String)>,
+        seen: std::collections::HashSet<Option<&'a (String, String)>>,
+    }
+    impl Visit for Returns<'_> {
+        fn visit_function(&mut self, _: &ast::Function) {}
+        fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}
+        fn visit_class(&mut self, _: &ast::Class) {}
+        fn visit_getter_prop(&mut self, _: &ast::GetterProp) {}
+        fn visit_setter_prop(&mut self, _: &ast::SetterProp) {}
+        fn visit_return_stmt(&mut self, ret: &ast::ReturnStmt) {
+            if ret.arg.as_deref().is_some_and(|value| !is_nullish(value)) {
+                self.seen.insert(self.classes.get(&ret.span.lo.0));
             }
-            // Recurse into blocks that may contain returns
-            ast::Stmt::Block(block) => {
-                find_native_return_in_stmts(&block.stmts, ctx, func_name, ni_start);
-            }
-            ast::Stmt::If(if_stmt) => {
-                if let ast::Stmt::Block(ref block) = *if_stmt.cons {
-                    find_native_return_in_stmts(&block.stmts, ctx, func_name, ni_start);
-                }
-                if let Some(ref alt) = if_stmt.alt
-                    && let ast::Stmt::Block(ref block) = **alt
-                {
-                    find_native_return_in_stmts(&block.stmts, ctx, func_name, ni_start);
-                }
-            }
-            ast::Stmt::Try(try_stmt) => {
-                find_native_return_in_stmts(&try_stmt.block.stmts, ctx, func_name, ni_start);
-                if let Some(ref handler) = try_stmt.handler {
-                    find_native_return_in_stmts(&handler.body.stmts, ctx, func_name, ni_start);
-                }
-            }
-            _ => {}
-        }
-        // Stop once registered (early return in Return arm handles the direct case;
-        // check here for nested finds)
-        if ctx
-            .func_return_native_instances
-            .iter()
-            .any(|(n, _, _)| n == func_name)
-        {
-            return;
         }
     }
+    if ctx.returned_native_classes.is_empty() {
+        return None;
+    }
+    let mut returns = Returns {
+        classes: &ctx.returned_native_classes,
+        seen: Default::default(),
+    };
+    body.visit_with(&mut returns);
+    let mut seen = returns.seen.into_iter();
+    let class = seen.next()?.cloned();
+    if seen.next().is_some() { None } else { class }
 }

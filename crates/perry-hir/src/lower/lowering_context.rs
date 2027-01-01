@@ -77,6 +77,26 @@ impl InferredClassBindings {
     }
 }
 
+/// `name` was declared with an instance of the native `module`'s `class`. An
+/// empty `module` says that a later declarator of the same `var` dropped it.
+#[derive(Debug, Clone)]
+pub(crate) struct NativeInstanceTag {
+    pub(crate) name: String,
+    pub(crate) module: String,
+    pub(crate) class: String,
+    pub(crate) owner: TagOwner,
+}
+
+/// What a [`NativeInstanceTag`] is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TagOwner {
+    Local(LocalId),
+    /// A name that no declaration binds.
+    Global,
+    /// A callback parameter that a pre-scan tagged and that is not lowered yet.
+    PendingParam,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct WithEnvFrame {
     pub(crate) local_id: LocalId,
@@ -368,9 +388,14 @@ pub struct LoweringContext {
     /// param type `String` everywhere downstream, so the IndexGet/Member
     /// fast paths fire.
     pub(crate) type_param_constraints: Vec<HashMap<String, Type>>,
-    /// Native class instances: local_name -> (module_name, class_name)
-    /// Tracks variables that hold instances of native module classes (e.g., EventEmitter)
-    pub(crate) native_instances: Vec<(String, String, String)>,
+    /// Bindings that hold an instance of a native module class, innermost last.
+    pub(crate) native_instances: Vec<NativeInstanceTag>,
+    /// Locals that can hold values of more than one class
+    /// (`AssignedBindings::mixed_at`). No read of them goes by a tag.
+    pub(crate) mixed_class_locals: HashSet<LocalId>,
+    /// The native class each lowered `return` gives, by the span start of the
+    /// statement. Noted there, where the scope of its names is in force.
+    pub(crate) returned_native_classes: HashMap<u32, (String, String)>,
     /// True while lowering code governed by ECMAScript strict mode.
     pub(crate) current_strict: bool,
     /// #1483: type-only perry/ui widget import aliases — local_name ->
@@ -629,30 +654,13 @@ pub struct LoweringContext {
     /// The locals that bind a namespace object of their own (not a class,
     /// function or enum the namespace merges into).
     pub(crate) namespace_locals: HashSet<LocalId>,
-    /// Module-level native instances that survive scope exits.
-    /// Used for variables assigned from native calls inside functions (e.g., `mongoClient = await MongoClient.connect(uri)`).
-    ///
-    /// NAME-keyed and module-wide, so it is no longer authoritative for the
-    /// bare-assignment form: see `local_id_native_instances`, which supersedes
-    /// it whenever the assignment target resolves to a binding (#9847). This
-    /// stays the fallback for a target that resolves to no local at all.
+    /// Native instances held by names that resolve to no local, such as an
+    /// undeclared global a function assigns. A name that has a binding is in
+    /// `local_id_native_instances`.
     pub(crate) module_native_instances: Vec<(String, String, String)>,
-    /// #9847: the RESOLVED bindings that hold a native instance produced by a
-    /// bare assignment (`O = cp.spawn(...)`), so "this binding is a
-    /// `child_process` handle" stops meaning "something in this module spells
-    /// it this way".
-    ///
-    /// `module_native_instances` alone tagged the NAME for the whole module and
-    /// was never truncated, so one `O = cp.spawn(...)` in a bundled helper made
-    /// every other `O` in a 13 MB single-module bundle a
-    /// `child_process::Instance` — including a `for (let {segment: O} of …)`
-    /// binding holding a grapheme string, whose `O.codePointAt(0)` then lowered
-    /// as `NativeMethodCall{module:"child_process", class_name:Some("Instance")}`
-    /// and only worked because native-instance dispatch falls through to a
-    /// generic path on a string receiver. Same defect class as #7775's
-    /// `proxy_locals` → `proxy_local_ids`, and keyed the same way: a different
-    /// binding has a different `LocalId`, so a stale entry can never be reached
-    /// through a homonym, and no scope-exit truncation is needed.
+    /// Bindings that hold a native instance past the scope exits that drop a
+    /// scoped tag: a bare assignment (`O = cp.spawn(...)`) and the server
+    /// factories. A homonym has another `LocalId` (#9847).
     pub(crate) local_id_native_instances: HashMap<LocalId, (String, String)>,
     /// Whether this module uses fetch() — requires perry-stdlib
     pub(crate) uses_fetch: bool,
@@ -849,22 +857,10 @@ pub struct LoweringContext {
     /// truncated). The old lookup scanned FORWARD (first-match-wins), so the
     /// index keeps the FIRST pushed index per name (`entry().or_insert`).
     pub(crate) func_return_native_instances_index: HashMap<String, usize>,
-    /// Param names a pre-scan registered as native instances for the callback
-    /// it is ABOUT to lower (e.g. the `res` of a request handler tagged
-    /// `("http","ServerResponse")`). The callback's own param
-    /// binding then calls `shadow_native_instance_if_present(param)` to tombstone
-    /// stale leaked native tags — but here the tag is the FRESH, intended one,
-    /// so that shadow would wrongly erase it (the dead-channel bug). One-shot per name: `shadow_native_instance_if_present` consumes the
-    /// entry and skips the tombstone exactly once.
-    ///
-    /// Each entry is anchored to the CALLBACK's param `scope_depth` (one below
-    /// the caller scope the pre-scan runs in); the consume matches at exactly
-    /// that depth and `exit_scope` drops entries deeper than the surviving depth.
-    /// So a protection whose expected consumer never fires (an unusual callback
-    /// shape, or a binding path that doesn't route through
-    /// `shadow_native_instance_if_present`) is cleared when the callback scope
-    /// exits and cannot leak into the caller scope to wrongly skip a later,
-    /// unrelated same-named binding's tombstone.
+    /// Names a pre-scan tagged for the parameters of the callback the call is
+    /// about to lower, each with the scope depth of those parameters. The
+    /// parameter at that depth claims the tag; `exit_scope` drops a name whose
+    /// parameter never came.
     pub(crate) prescan_protected_native_params: std::collections::HashMap<String, usize>,
     /// Perf index for `native_modules` (push-only, never truncated). The old
     /// `lookup_native_module` scanned FORWARD (first-match-wins), so the index
@@ -880,19 +876,16 @@ pub struct LoweringContext {
     /// `has_static_method`/`has_static_field` scanned FORWARD (first-match-wins),
     /// so the index keeps the FIRST pushed index per class name.
     pub(crate) class_statics_index: HashMap<String, usize>,
-    /// Local names bound to a `path` sub-namespace (`const w = path.win32`).
-    /// Maps the local name -> (root identifier name, sub "win32"|"posix").
-    /// Resolution of the root identifier to the `path` module is deferred to
-    /// call-lowering time because imports aren't registered yet during the
-    /// pre-scan that populates this; see `try_path_subnamespace`. #1750.
-    pub(crate) subns_path_aliases: HashMap<String, (String, String)>,
-    /// Local names whose value is a `WeakRef` instance (so `x.deref()` routes to
-    /// `Expr::WeakRefDeref`). Pragmatic tracking — populated when lowering
-    /// `let/const x = new WeakRef(...)`. Cleared on scope exit.
-    pub(crate) weakref_locals: HashSet<String>,
-    /// Local names whose value is a `FinalizationRegistry` instance (so
-    /// `x.register(...)` / `x.unregister(...)` route to the dedicated HIR variants).
-    pub(crate) finreg_locals: HashSet<String>,
+    /// Declarators of a `path` sub-namespace (`const w = path.win32`), by the
+    /// source position of the declared name: (root identifier, sub-namespace).
+    /// See `lookup_subns_path_alias`.
+    pub(crate) subns_path_aliases: HashMap<u32, (String, String)>,
+    /// Declarators `x = new WeakRef(...)`, by the position of `x`. See
+    /// `is_weakref_local`.
+    pub(crate) weakref_locals: HashSet<u32>,
+    /// Declarators `x = new FinalizationRegistry(...)`, by the position of `x`.
+    /// See `is_finreg_local`.
+    pub(crate) finreg_locals: HashSet<u32>,
     /// Local names bound by a wildcard namespace import (`import * as X from
     /// "mod"`). These are module namespaces, NOT classes — so `X.member(args)`
     /// must resolve+call the namespace member, never lower to a

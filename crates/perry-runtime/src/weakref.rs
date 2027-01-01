@@ -657,14 +657,9 @@ pub extern "C" fn js_weakref_new(target: f64) -> *mut ObjectHeader {
 /// cleared by GC.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_weakref_deref(weakref: f64) -> f64 {
-    // #7948: the HIR fold that reaches here is keyed by BARE LOCAL NAME with no
-    // scope discrimination, so a module holding `const r = new WeakRef(x)`
-    // anywhere folds EVERY `r.deref()` onto this helper — including an `r` that
-    // is a user class instance, an object literal or a function parameter.
-    // Reading the internal slot by name off a foreign object answered
-    // `undefined`: a wrong answer with exit code 0. Brand-check first and hand
-    // a foreign receiver back to ordinary dynamic dispatch, which resolves the
-    // receiver's own `deref` (or throws `deref is not a function` like node).
+    // #7948: a constructor the program replaced can have given the folded
+    // binding another object. Reading the internal slot off it would answer
+    // `undefined`; ordinary dispatch calls the object's own `deref`.
     if !crate::object::is_weak_wrapper(weakref, CLASS_ID_WEAKREF) {
         return crate::object::dispatch_foreign_weak_receiver(weakref, "deref", &[]);
     }
@@ -801,8 +796,7 @@ fn js_finreg_record_new(target: f64, held: f64, token: f64) -> *mut ObjectHeader
 /// produce that token value anyway.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_finreg_register(registry: f64, target: f64, held: f64, token: f64) -> f64 {
-    // #7948: brand-check the receiver BEFORE the argument checks — the fold
-    // that reaches here is name-keyed (see `js_weakref_deref`), so `registry`
+    // #7948: brand-check the receiver BEFORE the argument checks: `registry`
     // may be an unrelated object whose own `register` the program meant.
     if !crate::object::is_weak_wrapper(registry, CLASS_ID_FINALIZATION_REGISTRY) {
         return crate::object::dispatch_foreign_weak_receiver(

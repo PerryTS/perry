@@ -509,7 +509,7 @@ fn node_namespace_by_name(ctx: &LoweringContext, name: &str) -> Option<(String, 
     }
     // `path.posix.<m>(…)` lowers natively for any root named `path`
     // (`nested_namespace::is_path_root`), so the check covers that name too.
-    if name == "path" {
+    if ctx.is_builtin_module_namespace(name, "path") {
         return Some(("path".to_string(), Vec::new()));
     }
     (name == "process" && !ctx.shadows_unqualified_global("process"))
