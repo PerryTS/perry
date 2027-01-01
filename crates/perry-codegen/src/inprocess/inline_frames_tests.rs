@@ -5,7 +5,8 @@ use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{CodeModel, RelocMode, Target, TargetTriple};
 
 /// `prepare`, `always-inline`, `stamp` over `ir`: the chain lines and the
-/// module's IR afterwards.
+/// module's IR afterwards, as on a host that can write the section. None of
+/// the three needs LLVM's C++ API, so these tests run on every host.
 fn chains_of(ir: &str, module_name: &str) -> Result<(String, String)> {
     chains_for(ir, module_name, "x86_64-unknown-linux-gnu")
 }
@@ -37,7 +38,7 @@ fn chains_for(ir: &str, module_name: &str, target_name: &str) -> Result<(String,
             .map_err(|e| anyhow!("{e}"))
     };
     let scopes = inline_forwarders(&module, &inline)?;
-    let prepared = prepare(&module, scopes).expect("an inlinable body");
+    let prepared = prepare(&module, scopes, true).expect("an inlinable body");
     inline()?;
     let lines = stamp(&module, &prepared, true)?;
     Ok((lines, module.print_to_string().to_string()))
@@ -199,7 +200,7 @@ define double @caller(double %x) "perry-inline-carrier" {
     super::super::global_init(&[]);
     let context = Context::create();
     let module = super::super::parse_ir_text(&context, ir, "strict_seam").unwrap();
-    let prepared = prepare(&module, own_scopes(&module)).unwrap();
+    let prepared = prepare(&module, own_scopes(&module), true).unwrap();
     // Undo the refusal (the caller has its scope through `kept_body`).
     let caller = module.get_function("caller").unwrap().as_value_ref();
     let noinline = enum_kind("noinline");
@@ -580,7 +581,7 @@ fn stamped<T>(
             .map_err(|e| anyhow!("{e}"))
     };
     let scopes = inline_forwarders(&module, &inline)?;
-    let prepared = prepare(&module, scopes).expect("an inlinable body");
+    let prepared = prepare(&module, scopes, true).expect("an inlinable body");
     inline()?;
     let lines = stamp(&module, &prepared, true)?;
     module.set_triple(&triple);
