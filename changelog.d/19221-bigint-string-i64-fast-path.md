@@ -1,0 +1,1 @@
+- perf: `BigInt("123456789012345")` parses a plain decimal in the `i64` range directly instead of through the general bignum parser; other spellings and larger values take the general path unchanged (#92).
