@@ -16,7 +16,6 @@ fs.cpSync(path.join(root, 'tests/integration/modules/bunfs_text_require'), sourc
 const manifestPath = path.join(source, 'unbun-manifest.json');
 const original = fs.readFileSync(manifestPath);
 const output = path.join(work, 'app');
-let passed = false;
 function compile(label, success = true) {
   // Give each signed executable a fresh inode while retaining identical CLI/cache inputs.
   if (fs.existsSync(output)) fs.unlinkSync(output);
@@ -56,8 +55,6 @@ try {
   fs.writeFileSync(manifestPath, JSON.stringify({ version: 99, runtime: 'bun', modules: [] }));
   compile('invalid-manifest', false);
   console.log('PASS: text bytes, resolution, GC, file-only rejection and metadata cache invalidation');
-  passed = true;
 } finally {
-  if (passed) fs.rmSync(work, { recursive: true });
-  else console.error('Retained regression diagnostics: ' + work);
+  fs.rmSync(work, { recursive: true, force: true });
 }

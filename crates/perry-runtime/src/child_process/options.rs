@@ -1087,14 +1087,12 @@ mod environment_tests {
     #[cfg(unix)]
     #[test]
     fn private_worker_default_path_resolves_its_own_executable() {
-        let directory =
-            std::env::temp_dir().join(format!("perry-child-private-path-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let executable = directory.join("perry-private-shell");
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory.path().join("perry-private-shell");
         std::os::unix::fs::symlink("/bin/sh", &executable).unwrap();
         let state = WorkerProcessState::capture(Some(&[(
             "PATH".into(),
-            directory.to_str().unwrap().into(),
+            directory.path().to_str().unwrap().into(),
         )]));
         std::thread::spawn(move || {
             state.install();

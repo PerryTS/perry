@@ -36,10 +36,8 @@ export function verifyFacts(fixture) {
     if (run.status !== 0 || run.stdout !== oracle.stdout || runLog.includes('PERRY_FALSE_PROOF')) {
       throw new Error('Native regression failed: ' + (run.error ?? run.status) + '\n' + runLog);
     }
-  } catch (error) {
-    console.error('Retained regression diagnostics: ' + work);
-    throw error;
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
   }
-  fs.rmSync(work, { recursive: true });
   console.log('PASS ' + fixture);
 }

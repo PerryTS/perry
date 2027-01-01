@@ -4880,6 +4880,7 @@ dependencies = [
  "socket2",
  "swc_ecma_visit",
  "taffy",
+ "tempfile",
  "temporal_rs",
  "timezone_provider",
  "tinystr",

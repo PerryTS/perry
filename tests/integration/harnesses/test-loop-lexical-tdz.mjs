@@ -9,7 +9,6 @@ import { spawnSync } from 'node:child_process';
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const compiler = process.env.PERRY_BIN ?? path.join(root, 'target/perry-dev/perry');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'perry-loop-tdz-'));
-let passed = false;
 try {
   for (const type of ['commonjs', 'module']) {
     const dir = path.join(work, type);
@@ -45,8 +44,6 @@ try {
       }
     }
   }
-  passed = true;
 } finally {
-  if (passed) fs.rmSync(work, { recursive: true });
-  else console.error(`Retained regression diagnostics: ${work}`);
+  fs.rmSync(work, { recursive: true, force: true });
 }

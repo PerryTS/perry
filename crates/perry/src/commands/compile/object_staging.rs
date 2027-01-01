@@ -35,7 +35,8 @@
 //! unobservable to a concurrent compile. That is a structural property of the
 //! name, not a timing argument.
 //!
-//! A killed compile runs no `Drop`: the next one removes the directories of processes
+//! `compile_line::exit` runs no `Drop` and calls [`remove_current`]. A killed compile
+//! runs neither: the next one removes the directories of processes
 //! that are gone (`strip_dedup::sweep_dead_temp_dirs`).
 //!
 //! # Failure policy
@@ -53,6 +54,7 @@
 //!   nobody has verified (CLAUDE.md's GC knob kill-policy, generalised).
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result};
@@ -61,6 +63,17 @@ use anyhow::{Context, Result};
 pub(super) const STAGING_PREFIX: &str = "perry-objs-";
 /// A name of its own, so that the sweep of dead compiles passes these by.
 const KEPT_PREFIX: &str = "perry-kept-objs-";
+
+/// The directory of the compile that runs, for an exit that runs no `Drop`.
+static CURRENT: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Removes the staging directory of this process before it ends with
+/// [`std::process::exit`].
+pub(crate) fn remove_current() {
+    if let Some(path) = CURRENT.lock().unwrap().take() {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
 
 /// A per-invocation object staging directory, removed when this value drops.
 ///
@@ -87,6 +100,8 @@ impl StagingDir {
         let staging = Self::create_in(&std::env::temp_dir(), prefix)?;
         if keep {
             staging.keep();
+        } else {
+            *CURRENT.lock().unwrap() = Some(staging.path.clone());
         }
         Ok(staging)
     }
@@ -233,6 +248,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn an_exit_without_drop_removes_the_directory() {
+        let staging = StagingDir::create(false).unwrap();
+        std::fs::write(staging.path().join("a.o"), b"object").unwrap();
+        remove_current();
+        assert!(!staging.path().exists());
     }
 
     /// The #7167 property, at the unit level: a staging directory that has been
