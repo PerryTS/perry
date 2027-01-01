@@ -3351,7 +3351,7 @@ unsafe fn stamp_object_shape_id_with_carrier_note_impl(
         crate::object::proto_validity::note_marked_object_shape_stamped(obj as usize);
     }
     log_stamped_shape_keys(id.0);
-    if !crate::arena::pointer_in_nursery(obj as usize) {
+    if !crate::arena::cell_in_nursery(obj) {
         // The header store above made `obj` the carrier of `id`.
         let record = shape_record_of_receiver((id).0);
         note_old_generation_carrier(record);
@@ -4093,7 +4093,7 @@ pub(crate) unsafe fn try_birth_stamp_preinstalled_shape(
     super::layout_desc::debug_assert_word_admits(obj, (*obj).parent_class_id, runtime_shape_id);
     (*obj).parent_class_id =
         super::layout_desc::carry_shadow((*obj).parent_class_id, runtime_shape_id).0;
-    if !crate::arena::pointer_in_nursery(obj as usize) {
+    if !crate::arena::cell_in_nursery(obj) {
         note_carrier_born_old(runtime_shape_id);
     }
     debug_assert_object_shape_parity(obj);

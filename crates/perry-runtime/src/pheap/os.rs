@@ -217,6 +217,37 @@ mod sys {
         unsafe { libc::sysconf(libc::_SC_PAGESIZE) as usize }
     }
 
+    /// The maximum protection is none as well: XNU cuts an anonymous mapping
+    /// that could ever be accessed into entries of 128 MB, 8192 of them and 7 M
+    /// instructions for 1 TB. [`commit`] and [`decommit`] map over the range,
+    /// so nothing raises the protection of the reservation itself.
+    #[cfg(target_vendor = "apple")]
+    pub unsafe fn reserve(len: usize, align: usize) -> usize {
+        use mach2::{vm_inherit::VM_INHERIT_COPY, vm_prot::VM_PROT_NONE};
+        let mut address = 0;
+        let result = unsafe {
+            mach2::vm::mach_vm_map(
+                mach2::traps::mach_task_self(),
+                &mut address,
+                len as u64,
+                align as u64 - 1,
+                mach2::vm_statistics::VM_FLAGS_ANYWHERE | ANON_FD,
+                0,
+                0,
+                0,
+                VM_PROT_NONE,
+                VM_PROT_NONE,
+                VM_INHERIT_COPY,
+            )
+        };
+        if result == mach2::kern_return::KERN_SUCCESS {
+            address as usize
+        } else {
+            0
+        }
+    }
+
+    #[cfg(not(target_vendor = "apple"))]
     pub unsafe fn reserve(len: usize, align: usize) -> usize {
         unsafe {
             let raw = libc::mmap(
@@ -652,6 +683,34 @@ mod tests {
             0
         );
         pages.iter().filter(|page| page[1] & 1 != 0).count() * 4096
+    }
+
+    /// The kernel cuts accessible address space into entries of 128 MB, each
+    /// made at every start; a reservation nothing can access is one entry.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_reservation_is_one_entry_of_the_kernel() {
+        use mach2::vm_region::{VM_REGION_BASIC_INFO_64, vm_region_basic_info_64};
+        let len = 1 << 30;
+        unsafe {
+            let a = reserve(len, REGION);
+            assert!(a != 0 && a % REGION == 0);
+            let (mut at, mut size, mut object) = (a as u64, 0, 0);
+            let mut info: vm_region_basic_info_64 = std::mem::zeroed();
+            let mut count = vm_region_basic_info_64::count();
+            let result = mach2::vm::mach_vm_region(
+                mach2::traps::mach_task_self(),
+                &mut at,
+                &mut size,
+                VM_REGION_BASIC_INFO_64,
+                std::ptr::from_mut(&mut info).cast(),
+                &mut count,
+                &mut object,
+            );
+            assert_eq!(result, mach2::kern_return::KERN_SUCCESS);
+            assert!(at <= a as u64 && at + size >= (a + len) as u64);
+            unreserve(a, len);
+        }
     }
 
     #[test]

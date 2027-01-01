@@ -140,7 +140,7 @@ pub(crate) fn object_alloc_created(
             });
         }
         if !no_collection {
-            if crate::arena::pointer_in_nursery(obj as usize) {
+            if crate::arena::cell_in_nursery(obj) {
                 // GC_STORE_AUDIT(POINTER_FREE): birth publication is a ShapeId.
                 shapes::debug_assert_keyless_stamp(shape);
                 crate::object::layout_desc::debug_assert_word_admits(obj, 0, LayoutWord(shape));
@@ -185,7 +185,7 @@ pub(crate) fn object_alloc_branded(class_id: u32) -> *mut ObjectHeader {
     let owner = scope.root_raw_mut_ptr(object);
     let object = owner.with_mut_ptr::<ObjectHeader, _>(|owner_ptr| owner_ptr);
     unsafe {
-        if crate::arena::pointer_in_nursery(object as usize) {
+        if crate::arena::cell_in_nursery(object) {
             // GC_STORE_AUDIT(POINTER_FREE): the sole birth publication is a ShapeId.
             // Keyless (asserted above): nothing to log.
             crate::object::layout_desc::debug_assert_word_admits(object, 0, LayoutWord(shape));
@@ -345,7 +345,7 @@ fn object_alloc_with_parent_impl<
                     crate::object::shapes::store_kind::receiver_ordinary_kind(ptr),
                 )
             {
-                if crate::arena::pointer_in_nursery(ptr as usize) {
+                if crate::arena::cell_in_nursery(ptr) {
                     // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
                     // Keyless (checked above): no keys array to log.
                     crate::object::shapes::debug_assert_keyless_stamp(id);
@@ -453,7 +453,7 @@ fn object_alloc_plain_born_slow(
         crate::object::shapes::store_kind::premark_plain_ordinary(object);
         let rep = shapes::plain_birth_rep_for_word(shape_id, field_count);
         if rep.is_some() {
-            if crate::arena::pointer_in_nursery(object as usize) {
+            if crate::arena::cell_in_nursery(object) {
                 // GC_STORE_AUDIT(POINTER_FREE): fresh nursery receiver's scalar ShapeId.
                 crate::object::layout_desc::debug_assert_word_admits(object, 0, shape_id);
                 (*object).parent_class_id = shape_id.0;
@@ -491,7 +491,7 @@ fn object_alloc_born_impl(
         if premark_plain {
             crate::object::shapes::store_kind::premark_plain_ordinary(ptr);
         }
-        if crate::arena::pointer_in_nursery(ptr as usize) {
+        if crate::arena::cell_in_nursery(ptr) {
             // A nursery newborn: no proof to retire, nobody inherits from it
             // and no old-generation carrier to note — the stamp is the store.
             // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.

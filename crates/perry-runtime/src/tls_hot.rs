@@ -532,7 +532,16 @@ pub(crate) fn thread_identity() -> usize {
 )))]
 #[inline(always)]
 pub(crate) fn thread_identity() -> usize {
-    HOT.with(|cell| cell.get() as usize)
+    // The published cache is `HOT` itself, so both arms give one address.
+    #[cold]
+    #[inline(never)]
+    fn unpublished() -> usize {
+        HOT.with(|cell| cell.get() as usize)
+    }
+    match hot_if_published() {
+        Some(slots) => std::ptr::from_ref(slots) as usize,
+        None => unpublished(),
+    }
 }
 
 /// Resolve, fill and publish this thread's cache. Cold: once per thread.

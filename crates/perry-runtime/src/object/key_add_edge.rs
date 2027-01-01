@@ -308,7 +308,7 @@ unsafe fn stamp(
     .0;
     // As the funnel's stamp.
     crate::object::shapes::log_stamped_shape_keys(target.0);
-    if !crate::arena::pointer_in_nursery(obj as usize) {
+    if !crate::arena::cell_in_nursery(obj) {
         note_old_carrier(target, (*t).keys);
         // As the funnel: a program image cell on this record is remembered.
         crate::gc::image_cells::note_program_cell_restamped(obj as usize);

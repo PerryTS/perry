@@ -117,6 +117,7 @@ pub(crate) use region::reservation::{
     PagedProbe, map_paged, paged_span, release_retired, unmap_paged,
 };
 pub(crate) use stats::arena_free_list_bytes;
+pub(crate) use stats::cell_in_nursery;
 
 // --- Public API (explicit named re-exports) ---
 

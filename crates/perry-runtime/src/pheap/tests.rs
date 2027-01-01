@@ -1285,6 +1285,23 @@ fn nursery_budget_stops_refills_not_allocation() {
 }
 
 #[test]
+fn the_open_run_serves_until_it_is_full_or_a_trigger_is_owed() {
+    let (class, id) = (class_of(64), state_of(64, false));
+    assert!(bump_open_run(class, false).is_null(), "no run is open");
+    let first = alloc_small(class, false) as usize;
+    assert_eq!(bump_open_run(class, false) as usize, first + 64);
+    owe_trigger();
+    assert!(bump_open_run(class, false).is_null(), "the trigger is owed");
+    trigger_asked();
+    assert_eq!(bump_open_run(class, false) as usize, first + 128);
+    while !bump_open_run(class, false).is_null() {}
+    let st = unsafe { &*state(id) };
+    assert_eq!(st.offset, st.limit, "a refused birth moves nothing");
+    assert!(super::needs_refill(class, false));
+    thread_exit();
+}
+
+#[test]
 fn old_births_during_a_collection_survive_it() {
     for kind in [Kind::Young, Kind::Full] {
         let keep = young(64, false);
