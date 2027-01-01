@@ -461,7 +461,7 @@ impl Builder {
                 then_branch,
                 else_branch: None,
             } = s
-                && super::super::narrow::always_exits(then_branch)
+                && !super::super::narrow::may_complete(then_branch)
                 && self.targets.iter().any(|t| t.cont.is_some())
                 && let Some((x, g)) = guard_pi(condition)
                 && self.tracked.contains(&x)
@@ -701,7 +701,7 @@ impl Builder {
                     }
                     self.goto(&preds);
                     self.stmts(&c.body);
-                    prev = Some(self.cur);
+                    prev = super::super::narrow::falls_through(c).then_some(self.cur);
                 }
                 if let Some(p) = prev {
                     self.add_pred(x, p);

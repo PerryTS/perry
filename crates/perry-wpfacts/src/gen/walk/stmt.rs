@@ -81,7 +81,9 @@ impl<'a> Gen<'a> {
                 else_branch,
             } = &ss[i]
             {
-                let else_exits = else_branch.as_deref().is_some_and(narrow::always_exits);
+                let else_exits = else_branch
+                    .as_deref()
+                    .is_some_and(|e| !narrow::may_complete(e));
                 // Rule ALIAS-GUARD: what the test implies of `v` it implies
                 // of `x` for a `let v = x` right before it, `v` a binding
                 // only this body's text writes (`narrow_scope_covers`).
@@ -110,14 +112,14 @@ impl<'a> Gen<'a> {
                 // of its writes (`exit_arm_begin`).
                 self.exit_arm_written = exit_written;
                 self.exit_arm_cells = exit_cells;
-                if narrow::always_exits(then_branch) && !else_exits {
+                if !narrow::may_complete(then_branch) && !else_exits {
                     pushed += self.narrow_guard(&cur, condition, false);
                     // Rule R-GUARD-BACKEDGE: the back edge carries the
                     // narrowed value (`webs::guard_pi`).
                     if else_branch.is_none() {
                         self.guard_pi(&cur, condition);
                     }
-                } else if else_exits && !narrow::always_exits(then_branch) {
+                } else if else_exits && narrow::may_complete(then_branch) {
                     pushed += self.narrow_guard(&cur, condition, true);
                 }
                 self.exit_arm_written.clear();
@@ -140,7 +142,7 @@ impl<'a> Gen<'a> {
                 // in another, and its reads keep the body's own nodes (a
                 // per-run gate on them merged keyed require runs and
                 // per-context births).
-                let then_exits = narrow::always_exits(then_branch);
+                let then_exits = !narrow::may_complete(then_branch);
                 if let Some((t, then_test, else_test, special)) = self.last_if_test.take()
                     && !special
                     && then_exits != else_exits
@@ -766,25 +768,12 @@ impl<'a> Gen<'a> {
                     && labels.iter().filter(|l| l.is_none()).count() <= 1
                     && let Some(j) = param
                 {
-                    let ends = |c: &perry_hir::SwitchCase| {
-                        matches!(
-                            c.body.last(),
-                            Some(
-                                Stmt::Break
-                                    | Stmt::Continue
-                                    | Stmt::LabeledBreak(_)
-                                    | Stmt::LabeledContinue(_)
-                                    | Stmt::Return(_, _)
-                                    | Stmt::Throw(_)
-                            )
-                        )
-                    };
                     for i in 0..cases.len() {
                         let mut m = 0u64;
                         let mut k = i;
                         loop {
                             m |= 1 << k;
-                            if k == 0 || ends(&cases[k - 1]) {
+                            if k == 0 || !narrow::falls_through(&cases[k - 1]) {
                                 break;
                             }
                             k -= 1;
@@ -795,7 +784,7 @@ impl<'a> Gen<'a> {
                 }
                 // A case is entered by the dispatch (the state after the
                 // discriminant) or by falling through from the one before
-                // it; one that ends in `break`, `return` or `throw` hands
+                // it; one that cannot complete normally hands
                 // its writes to the code after the `switch` only. Only when
                 // no case test can write (a literal or a local read).
                 let excl = cases.iter().all(|c| {
@@ -842,7 +831,7 @@ impl<'a> Gen<'a> {
                     self.narrow_pop(g3);
                     self.m.clause = clause;
                     let end = self.narrow_written_all();
-                    prev = (!narrow::always_exits(&c.body)).then(|| end.clone());
+                    prev = narrow::falls_through(c).then(|| end.clone());
                     ends.push(end);
                 }
                 if excl {

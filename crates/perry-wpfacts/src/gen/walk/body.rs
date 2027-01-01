@@ -364,7 +364,7 @@ impl<'a> Gen<'a> {
         ret: NodeId,
     ) {
         let total = std::mem::replace(&mut self.total_switch, outer);
-        if !total.is_some_and(|(_, by_rule)| by_rule) && narrow::may_complete(body) {
+        if !total.is_some_and(|(_, by_rule)| by_rule) && narrow::body_may_complete(body) {
             self.m.add_prim(ret, prim::UNDEF);
         }
     }

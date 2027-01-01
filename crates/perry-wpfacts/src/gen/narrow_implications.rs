@@ -1584,7 +1584,7 @@ impl<'a> Gen<'a> {
         while j > 0 && cases[j - 1].body.is_empty() {
             j -= 1;
         }
-        if j > 0 && !case_leaves(&cases[j - 1]) {
+        if j > 0 && falls_through(&cases[j - 1]) {
             return 0;
         }
         // Under CASE-TYPEOF every test of the run is the same String, one of

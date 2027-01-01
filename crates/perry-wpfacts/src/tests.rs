@@ -1880,6 +1880,7 @@ mod buffer_callee;
 mod builtin_ctor_number_key;
 mod builtin_results;
 mod callregion;
+mod case_ends;
 mod case_typeof;
 mod cjs_cache_exact;
 mod cjs_fresh_key;

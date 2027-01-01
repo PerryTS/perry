@@ -168,22 +168,6 @@ pub(super) fn typeof_local_mask<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Exp
     Some((o.as_ref(), presence))
 }
 
-/// A clause body that never completes normally into the next clause: its
-/// last statement leaves (the rule M1 test, `Stmt::Switch` in `walk`).
-pub(super) fn case_leaves(c: &perry_hir::SwitchCase) -> bool {
-    matches!(
-        c.body.last(),
-        Some(
-            Stmt::Break
-                | Stmt::Continue
-                | Stmt::LabeledBreak(_)
-                | Stmt::LabeledContinue(_)
-                | Stmt::Return(_, _)
-                | Stmt::Throw(_)
-        )
-    )
-}
-
 pub(super) fn host_of(e: &Expr, subst: &dyn Fn(u32) -> Option<Bound>, depth: u8) -> Option<u32> {
     match e {
         Expr::This if depth == 0 => Some(THIS_LOCAL),
@@ -294,7 +278,7 @@ pub(crate) fn asserts_of(f: &perry_hir::Function) -> Option<(&[perry_hir::Param]
                 condition,
                 then_branch,
                 else_branch: None,
-            } if always_exits(then_branch)
+            } if !may_complete(then_branch)
                 && throws_only(then_branch)
                 && !expr_has(condition, &mut |x| {
                     written_local(x).is_some() || matches!(x, Expr::Closure { .. })
@@ -422,7 +406,7 @@ pub(crate) fn guard_aliases(
                 condition,
                 then_branch,
                 else_branch: None,
-            } if always_exits(then_branch) && !writes(condition) => {}
+            } if !may_complete(then_branch) && !writes(condition) => {}
             _ if run_sabotage => run = false,
             _ => break,
         }
@@ -572,14 +556,11 @@ pub(super) fn da_half(s: &Stmt, x: u32, writes_reach: impl Fn(&[Stmt]) -> bool) 
     // always leaves (`x = e; continue;`) is rule DA's vacuous case, and its
     // writes do not reach the reads after the `if` ("Writes on a leaving
     // path"; the early-exit guard after the `if` narrows those reads).
-    // `may_complete` counts a `break` or `continue` as reaching the end (a
-    // function body's view); an arm that ends in one still leaves the `if`
-    // (`always_exits`).
     // Its writes must also reach those reads by the leaving-write rule
     // (`Gen::branch_writes_reach_after`, `writes_reach`): the collector
     // stands for the reads after the `if`, so it takes the arm's writes
     // only where that rule lets them reach those reads.
-    let reaches = |ss: &[Stmt]| may_complete(ss) && !always_exits(ss) && writes_reach(ss);
+    let reaches = |ss: &[Stmt]| may_complete(ss) && writes_reach(ss);
     match (a, b) {
         (Da::Assigns, Da::Through) if reaches(then_branch) => Some(false),
         (Da::Through, Da::Assigns) if else_branch.as_deref().is_some_and(reaches) => Some(true),
