@@ -1,5 +1,6 @@
 // Every kind of receiver keeps the method that was read before an argument put
 // another on it, and a method that was missing then throws.
+import { createHash } from "node:crypto";
 const replace = (o: any, m: string, v: any): any => { o[m] = () => "replaced"; return v; };
 const t = (n: string, f: () => any) => { try { const r = f(); console.log(n, typeof r === "object" ? Object.prototype.toString.call(r) : r); } catch (e: any) { console.log(n, e.name, e.message); } };
 const key = {};
@@ -42,7 +43,7 @@ t("bool box", () => { const o: any = new Number(5); return o.toFixed(replace(o, 
 t("str box", () => { const o: any = new String("abc"); return o.slice(replace(o, "slice", 1)); });
 t("abort", () => { const o: any = new AbortController(); return o.abort(replace(o, "abort", 1)); });
 t("event", () => { const o: any = new EventTarget(); return o.dispatchEvent(replace(o, "dispatchEvent", new Event("x"))); });
-t("hash", () => { const o: any = require("node:crypto").createHash("md5"); return typeof o.update(replace(o, "update", "a")); });
+t("hash", () => { const o: any = createHash("md5"); return typeof o.update(replace(o, "update", "a")); });
 t("missing arr", () => { const o: any = [1]; return o.foo(o.foo = () => "added"); });
 t("missing map", () => { const o: any = new Map(); return o.foo(o.foo = () => "added"); });
 t("missing blob", () => { const o: any = new Blob([]); return o.foo(o.foo = () => "added"); });
