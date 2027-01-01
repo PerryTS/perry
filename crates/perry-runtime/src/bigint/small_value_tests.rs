@@ -347,3 +347,39 @@ fn small_to_string_matches_the_wide_path() {
         }
     }
 }
+
+/// The i64 decimal shortcut of `js_bigint_from_string` yields the limbs of the
+/// general parser, and every other spelling still takes the general parser.
+#[test]
+fn from_string_shortcut_matches_general_parser() {
+    for text in [
+        "0",
+        "-0",
+        "+0",
+        "5",
+        "+5",
+        "-5",
+        "123456789012345",
+        "9223372036854775807",
+        "-9223372036854775808",
+        "9223372036854775808",
+        "-9223372036854775809",
+        "18446744073709551616",
+        " 12 ",
+        "0x1f",
+        "",
+        "007",
+    ] {
+        let expected = parse_bigint_string(text).expect("valid");
+        let got = js_bigint_from_string(text.as_ptr(), text.len() as u32);
+        assert_eq!(whole(got), expected_limbs(&expected), "{text:?}");
+    }
+    for text in ["-", "+", "1_0", "1 2", "--1", "1.5", "９"] {
+        assert!(parse_bigint_string(text).is_err(), "{text:?}");
+    }
+}
+
+fn expected_limbs(limbs: &[u64]) -> Vec<u64> {
+    let ptr = bigint_alloc_with_limbs(limbs);
+    whole(ptr)
+}
