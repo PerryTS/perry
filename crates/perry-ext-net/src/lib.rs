@@ -8,6 +8,7 @@
 //! An export that needs more states it in its own `# Safety` section.
 #![deny(unsafe_op_in_unsafe_fn)]
 use perry_ffi::{JsValue, StringHeader, TransientRootScope, alloc_string};
+pub mod block_list;
 mod bun_tcp;
 mod ip;
 mod native_dispatch;
@@ -88,7 +89,7 @@ pub unsafe extern "C" fn js_net_socket_connect(arg1_f64: f64, arg2_f64: f64, arg
     let a = scope.root_nanbox(arg1_f64);
     let b = scope.root_nanbox(arg2_f64);
     let c = scope.root_nanbox(arg3_f64);
-    let owner = scope.root_nanbox(payload_socket::new_socket(payload_io::ROUTE, a.get()));
+    let owner = scope.root_nanbox(block_list::new_socket(a.get(), None));
     payload_socket::connect(owner.get(), a.get(), b.get(), c.get());
     payload_transport::raw_owner(owner.get())
 }
@@ -103,7 +104,7 @@ pub(crate) unsafe extern "C" fn js_net_socket_alloc() -> i64 {
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn js_ext_net_socket_alloc(options: f64) -> i64 {
-    payload_transport::raw_owner(payload_socket::new_socket(payload_io::ROUTE, options))
+    payload_transport::raw_owner(block_list::new_socket(options, None))
 }
 
 #[unsafe(no_mangle)]

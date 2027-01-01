@@ -299,6 +299,14 @@ pub fn new_socket(route: u8, options: f64) -> f64 {
 pub fn new_server(options: f64, callback: f64) -> f64 {
     crate::payload_server::new_server(ROUTE, options, callback)
 }
+/// The listener accepts for `public`, the server the program has: the
+/// `blockList` of that one decides.
+pub fn accept_for(owner: f64, public: f64) {
+    let scope = TransientRootScope::enter();
+    let public = scope.root_nanbox(public);
+    let state = server_state(owner);
+    p::record_set(state, crate::payload_server::PUBLIC_SERVER, public.get());
+}
 /// Initialize net.Server on HTTP's actual constructor receiver. Node passes
 /// allowHalfOpen=true and pauseOnConnect=false to this constructor.
 pub fn init_http_server(owner: f64) -> bool {

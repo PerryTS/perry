@@ -245,10 +245,19 @@ pub(crate) fn make_buffer(data: &[u8]) -> f64 {
 /// GC-rooted across the `rinfo` allocation so a collection between the two
 /// can't reclaim it.
 pub(crate) fn dgram_emit_message(socket_bits: u64, data: &[u8], src: SocketAddr) {
-    let socket = f64::from_bits(socket_bits);
     let scope = crate::gc::RuntimeHandleScope::new();
-    let buffer = scope.root_nanbox_f64(make_buffer(data));
+    let socket = scope.root_nanbox_f64(f64::from_bits(socket_bits));
     let address = IpText::new(&src.ip());
+    if get_hidden_value(socket.get_nanbox_f64(), KEY_RECEIVE_BLOCK_LIST).is_some()
+        && blocked(
+            socket.get_nanbox_f64(),
+            KEY_RECEIVE_BLOCK_LIST,
+            &src.ip().to_string(),
+        )
+    {
+        return;
+    }
+    let buffer = scope.root_nanbox_f64(make_buffer(data));
     let rinfo = scope.root_nanbox_f64(build_rinfo(
         address.as_bytes(),
         src.is_ipv6(),
@@ -256,7 +265,7 @@ pub(crate) fn dgram_emit_message(socket_bits: u64, data: &[u8], src: SocketAddr)
         data.len(),
     ));
     emit_event(
-        socket,
+        socket.get_nanbox_f64(),
         "message",
         &[buffer.get_nanbox_f64(), rinfo.get_nanbox_f64()],
     );
@@ -318,23 +327,6 @@ pub(crate) fn io_error_code(err: &std::io::Error) -> &'static str {
     crate::io_error::io_error_code(err)
 }
 
-/// Build (not throw) a Node-style socket error value with `code`/`syscall`.
-pub(crate) fn socket_error_value(message: &str, code: &'static str, syscall: &'static str) -> f64 {
-    socket_core_error(message, code, syscall).value()
-}
-
-pub(crate) fn socket_core_error(
-    message: &str,
-    code: &'static str,
-    syscall: &'static str,
-) -> crate::error::CoreError {
-    let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    crate::node_submodules::register_error_code_pub(msg, code);
-    crate::node_submodules::register_error_syscall(msg, syscall);
-
-    crate::error::CoreError::error(msg)
-}
-
 /// A failure that is known by its name alone.
 fn named_error(code: &'static str, syscall: &'static str) -> NodeError {
     use crate::turnloop_net::errors::{libuv_errno, os_code_for_name};
@@ -379,7 +371,7 @@ pub(crate) fn resolve_send_addr(address: &str, port: u16, ipv6: bool) -> Result<
     }
 }
 
-fn is_udp6(socket: f64) -> bool {
+pub(crate) fn is_udp6(socket: f64) -> bool {
     get_hidden_value(socket, KEY_TYPE).is_some_and(|kind| string_eq(kind, b"udp6"))
 }
 
@@ -607,6 +599,13 @@ pub(crate) fn real_send_bytes(
         Ok(dest) => dest,
         Err(err) => return early(err, false),
     };
+    // A connected socket was asked about its peer when it connected.
+    if !is_truthy_hidden(socket, KEY_CONNECTED) {
+        let ip = dest.ip().to_string();
+        if blocked(socket, KEY_SEND_BLOCK_LIST, &ip) {
+            return finish_send(socket, args, Err(blocked_error(&ip)));
+        }
+    }
     // P2: on the turnloop path the datagram is queued on the loop and the
     // callback fires from its completion. That is not an optimisation — the
     // descriptor the driver adopted is non-blocking, and the retained

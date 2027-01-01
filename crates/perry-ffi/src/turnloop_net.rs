@@ -335,6 +335,7 @@ unsafe extern "C" {
     fn js_perry_net_is_live(id: i64) -> i32;
     fn js_perry_net_live_handles() -> usize;
     fn js_perry_net_issue_submitted();
+    fn js_perry_net_refuse_attempt();
     fn js_perry_net_local_address(
         id: i64,
         out: *mut u8,
@@ -919,6 +920,19 @@ pub fn issue_submitted() {
         {
             // SAFETY: takes no arguments and runs no JS.
             unsafe { js_perry_net_issue_submitted() }
+        },
+        ()
+    )
+}
+
+/// Skip the address of the [`NET_ATTEMPT_START`] being delivered: it is never
+/// dialed, and the connect goes on with its next address. The last call of the
+/// sink, because JS that it runs can start other attempts.
+pub fn refuse_attempt() {
+    runtime_call!(
+        {
+            // SAFETY: takes no arguments and runs no JS.
+            unsafe { js_perry_net_refuse_attempt() }
         },
         ()
     )

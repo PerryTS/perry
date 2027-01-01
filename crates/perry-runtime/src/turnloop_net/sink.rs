@@ -106,7 +106,9 @@ pub const NET_LOOKUP: i32 = 10;
 /// `user` is the `NET_ATTEMPT_*` kind, `data`/`len` borrow the address as
 /// text, `conn` is the port, and a failure carries Node's error triple.
 pub const NET_ATTEMPT: i32 = 11;
-/// `NET_ATTEMPT` kind: an attempt started.
+/// `NET_ATTEMPT` kind: an attempt starts. Its address is not dialed yet, and a
+/// sink that calls [`refuse_attempt`] skips it. An id route reports only this
+/// kind, for each address of a resolved name.
 pub const NET_ATTEMPT_START: u64 = 0;
 /// `NET_ATTEMPT` kind: an attempt failed.
 pub const NET_ATTEMPT_FAILED: u64 = 1;
@@ -405,6 +407,26 @@ pub(super) fn emit(subsystem: u8, completion: NetCompletion) {
     // SAFETY: the slot only ever holds a `SinkFn` stored by `register_sink`.
     let f: SinkFn = unsafe { std::mem::transmute(p) };
     f(&completion as *const NetCompletion);
+}
+
+crate::perry_thread_local! {
+    static REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Called by a sink as the last thing it does with a [`NET_ATTEMPT_START`]: the
+/// address is not dialed, and the next one of the connect is its turn.
+pub fn refuse_attempt() {
+    REFUSED.with(|refused| refused.set(true));
+}
+
+/// Report that `addr` is about to be dialed; false when the sink refuses it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn attempt_allowed(subsystem: u8, id: i64, addr: SocketAddr, link: bool) -> bool {
+    let ip = addr.ip().to_string();
+    let start = NetCompletion::attempt(id, NET_ATTEMPT_START, &ip, addr.port(), None);
+    REFUSED.with(|refused| refused.set(false));
+    emit(subsystem, if link { start.linked() } else { start });
+    !REFUSED.with(|refused| refused.replace(false))
 }
 
 pub(super) fn allocate_id(subsystem: u8) -> Option<i64> {

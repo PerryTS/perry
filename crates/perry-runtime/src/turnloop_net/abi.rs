@@ -582,6 +582,12 @@ pub extern "C" fn js_perry_net_issue_submitted() {
     crate::event_pump::issue_submitted();
 }
 
+/// Skip the address of the `NET_ATTEMPT_START` whose sink is running.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_perry_net_refuse_attempt() {
+    super::sink::refuse_attempt();
+}
+
 /// Write one endpoint into `out` as text, returning its port.
 ///
 /// Returns [`PERRY_NET_ERR`] when the handle has no such endpoint. `out_len`

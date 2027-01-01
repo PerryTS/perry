@@ -61,7 +61,7 @@ pub(crate) use net::{
     dgram_emit_message, emit_error_deferred, emit_socket_error, ensure_bound, finish_send,
     live_udp, lookup_bound_socket, make_buffer, message_bytes, parse_multicast_v4,
     parse_multicast_v6, reactor_id, real_bind, real_send_bytes, ref_impl, remove_bound_socket,
-    socket_error_value, with_udp,
+    with_udp,
 };
 
 // Socket operation implementations (used by thunks + FFI siblings).
@@ -102,6 +102,7 @@ pub(crate) const KEY_REUSE_ADDR: Slot = Slot::ReuseAddr;
 pub(crate) const KEY_IPV6_ONLY: Slot = Slot::Ipv6Only;
 pub(crate) const KEY_LOOKUP: Slot = Slot::Lookup;
 pub(crate) const KEY_SEND_BLOCK_LIST: Slot = Slot::SendBlockList;
+pub(crate) const KEY_RECEIVE_BLOCK_LIST: Slot = Slot::ReceiveBlockList;
 pub(crate) const KEY_BIND_ATTEMPTED: Slot = Slot::BindAttempted;
 pub(crate) const KEY_ABORT_SIGNAL: Slot = Slot::AbortSignal;
 pub(crate) const KEY_ABORT_LISTENER: Slot = Slot::AbortListener;

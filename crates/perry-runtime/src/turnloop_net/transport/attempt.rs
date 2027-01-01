@@ -195,9 +195,12 @@ pub(super) unsafe fn attempt_next_address(link: OwnerLink) {
         let reinitialize = multi && plan.attempt.is_some();
         plan.attempt = Some(addr);
         if multi {
-            emit_attempt(route, link, sink::NET_ATTEMPT_START, addr, None);
+            let allowed = sink::attempt_allowed(route, link.as_raw() as i64, addr, true);
             if !plan_is(link, plan_id) {
                 return;
+            }
+            if !allowed {
+                continue;
             }
         }
         let Some(c) = core_of(link) else {

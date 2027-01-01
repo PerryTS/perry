@@ -422,6 +422,7 @@ pub(crate) fn connect(owner: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
             let port = crate::get_object_number_field(arg1.get(), "port").unwrap_or(0.0);
             let host = crate::get_object_string_field(arg1.get(), "host")
                 .or_else(|| crate::get_object_string_field(arg1.get(), "hostname"))
+                .filter(|host| !host.is_empty())
                 .unwrap_or_else(|| "localhost".into());
             let lookup = crate::get_object_value_field(arg1.get(), "lookup");
             (
@@ -439,7 +440,8 @@ pub(crate) fn connect(owner: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
                 arg2.get()
             };
             (
-                host.unwrap_or_else(|| "localhost".into()),
+                host.filter(|host| !host.is_empty())
+                    .unwrap_or_else(|| "localhost".into()),
                 JsValue::from_bits(arg1.get().to_bits()).to_number(),
                 None,
                 callback,
@@ -549,7 +551,10 @@ pub(crate) fn connect(owner: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
         (*payload).ext.connect_async_id = provider::id(connect.get());
     }
     let path_connect = path.clone();
-    let result = match (path, custom_lookup) {
+    let family = crate::ip::classify_ip(&host);
+    // The list answers first: an address it may refuse is not dialed before.
+    let listed = path.is_none() && family != 0 && crate::block_list::is_set(owner.get());
+    let result = match (path, custom_lookup || listed) {
         (None, true) => {
             // SAFETY: The retained link belongs to this agent; projection checks family/open
             // lifecycle, and core access ends before `start` runs the lookup.
@@ -558,7 +563,7 @@ pub(crate) fn connect(owner: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
                     p::socket_core(socket).unwrap_or_else(super::payload_prototype::throw_miss);
                 tl::link_tcp_connect_pending(&mut *core, socket)
             };
-            if begun.is_ok() {
+            if begun.is_ok() && custom_lookup {
                 super::payload_lookup::start(
                     owner.get(),
                     arg1.get(),
@@ -598,9 +603,8 @@ pub(crate) fn connect(owner: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
         provider::notify(connect.get());
         return owner.get();
     }
-    let family = crate::ip::classify_ip(&host);
     if path_connect.is_none() && family != 0 {
-        super::payload_lookup::queue_attempt(owner.get(), &host, port, family);
+        super::payload_lookup::queue_attempt(owner.get(), &host, port, family, listed);
     }
     let snapshot = super::payload_io::snapshot(socket);
     if needs_tcp {

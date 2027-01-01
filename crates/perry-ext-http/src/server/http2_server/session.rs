@@ -258,6 +258,9 @@ pub unsafe extern "C" fn js_node_http2_connect(
             context: perry_ext_net::ClientContext::read(options.get()),
             custom_identity: judged,
         });
+        // Node's TLS client does not read it.
+        let list = (!secure).then(|| perry_ext_net::block_list::option(options.get()));
+        let list = list.flatten().map(|list| roots.root_nanbox(list));
         let local_server_handle = h2_listening_server_for_authority(&host_port).unwrap_or(0);
         let mut listeners = HashMap::new();
         if callback.get() != 0 {
@@ -299,6 +302,7 @@ pub unsafe extern "C" fn js_node_http2_connect(
             identity_callback: closure_arg(Some(identity.get())),
             turnloop_conn: 0,
             destroy_error: f64::from_bits(TAG_UNDEFINED),
+            block_list: list.map_or(undefined, |list| list.get()),
         });
 
         // Both schemes go on the loop, so concurrent `session.request()` calls are
@@ -478,6 +482,7 @@ pub(crate) mod tests {
             identity_callback: 0,
             turnloop_conn,
             destroy_error: f64::from_bits(TAG_UNDEFINED),
+            block_list: f64::from_bits(TAG_UNDEFINED),
         }
     }
 

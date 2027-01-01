@@ -81,10 +81,10 @@ pub(crate) use turnloop_glue::{
     mark_turnloop_client_connected, mark_turnloop_session_closed, mark_turnloop_session_ended,
     mark_turnloop_settings_acked, mark_turnloop_stream_closed, nghttp_error, queue_turnloop_goaway,
     queue_turnloop_identity, queue_turnloop_protocol_error, queue_turnloop_remote_settings,
-    queue_turnloop_session_error, queue_turnloop_session_tls_error, queue_turnloop_stream_error,
-    queue_turnloop_stream_reset, register_turnloop_server_session, register_turnloop_stream_handle,
-    release_turnloop_session_socket, server_has_stream_listener, socket_of_session,
-    turnloop_conn_of_session, turnloop_target_of_stream,
+    queue_turnloop_session_blocked, queue_turnloop_session_error, queue_turnloop_session_tls_error,
+    queue_turnloop_stream_error, queue_turnloop_stream_reset, register_turnloop_server_session,
+    register_turnloop_stream_handle, release_turnloop_session_socket, server_has_stream_listener,
+    socket_of_session, turnloop_conn_of_session, turnloop_target_of_stream,
 };
 
 /// Shared by every agent of the process, so each event names the agent that
@@ -225,6 +225,8 @@ pub struct Http2SessionHandle {
     pub turnloop_conn: i64,
     /// What `destroy()` was given, due with `'close'`, or `undefined`.
     pub(crate) destroy_error: f64,
+    /// `options.blockList` of a cleartext client, or `undefined`.
+    pub(crate) block_list: f64,
 }
 
 /// The compat pair a server stream reads its body from and answers through.
@@ -599,11 +601,13 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
                 perry_ffi::ErrorKind::TypeError,
             );
         }
+        let list =
+            perry_ext_net::block_list::option(opts.get()).map(|list| scope.root_nanbox(list));
         let opts_f64 = opts.get();
 
         let (settings, allow_http1, budget) = turnloop_listen::server_options(opts_f64);
         let handler = handler.get();
-        register_handle(Http2SecureServer {
+        let server = register_handle(Http2SecureServer {
             handler,
             tls_config: Some(tls_config),
             tls_callbacks: tls_callbacks.map(|it| it.get()),
@@ -612,7 +616,12 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
             settings,
             allow_http1,
             budget,
-        })
+        });
+        perry_ext_net::block_list::install(
+            handle_to_pointer_f64(server),
+            list.map(|list| list.get()),
+        );
+        server
     }
 }
 
@@ -638,9 +647,12 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
         };
         let scope = perry_ffi::TransientRootScope::enter();
         let handler = scope.root_addr(handler);
-        let (settings, allow_http1, budget) = turnloop_listen::server_options(options);
+        let options = scope.root_nanbox(options);
+        let list =
+            perry_ext_net::block_list::option(options.get()).map(|list| scope.root_nanbox(list));
+        let (settings, allow_http1, budget) = turnloop_listen::server_options(options.get());
         let handler = handler.get();
-        register_handle(Http2SecureServer {
+        let server = register_handle(Http2SecureServer {
             handler,
             tls_config: None,
             tls_callbacks: [f64::from_bits(TAG_UNDEFINED); 2],
@@ -649,7 +661,12 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
             settings,
             allow_http1,
             budget,
-        })
+        });
+        perry_ext_net::block_list::install(
+            handle_to_pointer_f64(server),
+            list.map(|list| list.get()),
+        );
+        server
     }
 }
 

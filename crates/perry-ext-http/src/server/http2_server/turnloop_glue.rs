@@ -56,6 +56,7 @@ pub(crate) fn register_turnloop_server_session(
         identity_callback: 0,
         turnloop_conn: 0,
         destroy_error: f64::from_bits(TAG_UNDEFINED),
+        block_list: f64::from_bits(TAG_UNDEFINED),
     });
     if !encrypted {
         announce_session(server_handle, session_handle);
@@ -242,6 +243,17 @@ pub(crate) fn queue_turnloop_session_error(
         syscall: syscall.to_string(),
         code: code.to_string(),
         target,
+    });
+}
+
+/// The `blockList` of the client session refused its connect.
+pub(crate) fn queue_turnloop_session_blocked(session_handle: i64, message: String) {
+    mark_failed(session_handle);
+    push_h2_event(Http2PendingEvent::ClientError {
+        session_handle,
+        message,
+        code: Some("ERR_IP_BLOCKED".to_string()),
+        other_host: None,
     });
 }
 
