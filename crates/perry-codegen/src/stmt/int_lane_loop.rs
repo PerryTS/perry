@@ -180,13 +180,15 @@ pub(super) fn lower(
     let pristine = ctx.block().xor(I1, &patched, "true");
     ok = ctx.block().and(I1, &ok, &pristine);
     // `c < bound` then puts every index inside every receiver.
+    let bound = match plan.bound {
+        Bound::Length(owner) => lane.strings[&owner].length.clone(),
+        Bound::Local(local) => lane.inputs[&local].clone(),
+        Bound::Literal(n) => n.to_string(),
+    };
     for id in &plan.indexed {
-        let bound = match plan.bound {
-            Bound::Length(owner) if owner == *id => continue,
-            Bound::Length(owner) => lane.strings[&owner].length.clone(),
-            Bound::Local(local) => lane.inputs[&local].clone(),
-            Bound::Literal(n) => n.to_string(),
-        };
+        if matches!(plan.bound, Bound::Length(owner) if owner == *id) {
+            continue;
+        }
         let length = lane.strings[id].length.clone();
         let inside = ctx.block().icmp_sle(I64, &bound, &length);
         ok = ctx.block().and(I1, &ok, &inside);
@@ -214,7 +216,7 @@ pub(super) fn lower(
     }
     let start = ctx.block().load(I64, &lane.slots[&plan.counter]);
     for id in &plan.indexed {
-        let place = unit_read::place_of_start(ctx, &lane.strings[id], &start);
+        let place = unit_read::place_of_start(ctx, &lane.strings[id], &start, &bound);
         lane.places.insert(*id, (place, RefCell::default()));
     }
     // Each read of a unit keeps its own place in the string. The reads are
@@ -226,10 +228,10 @@ pub(super) fn lower(
     ctx.current_block = loop_idx;
     lane.run(ctx, "for.int_lane.unit", parts, &exit_label);
     ctx.current_block = start_idx;
-    for ((unit, byte), slots) in lane.places.values() {
-        for (unit_slot, byte_slot) in slots.borrow().iter() {
-            ctx.block().store(I64, unit, unit_slot);
-            ctx.block().store(I64, byte, byte_slot);
+    for (start, reads) in lane.places.values() {
+        for slots in reads.borrow().iter() {
+            ctx.block().store(I64, &start.unit, &slots.unit);
+            ctx.block().store(I64, &start.byte, &slots.byte);
         }
     }
     ctx.block().br(&loop_label);

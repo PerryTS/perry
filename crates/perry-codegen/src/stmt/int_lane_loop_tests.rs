@@ -366,3 +366,21 @@ fn each_read_starts_where_the_loop_begins() {
     let front = blocks(&ir, &["start.done"]);
     assert_eq!(front.matches("store i64 ").count(), 2 * reads, "{ir}");
 }
+
+/// A loop that makes no turn walks nowhere: the start is compared with what ends
+/// the loop, which can be far below the length of the string.
+#[test]
+fn only_a_loop_that_runs_looks_for_its_start() {
+    let body = vec![set(E, BinaryOp::BitAnd, char_code(), Expr::Integer(65535))];
+    let ir = loop_ir(Type::Any, Vec::new(), Expr::Integer(5), body, 0);
+    let mut seen = 0;
+    for block in ir.split("\n\n") {
+        if block.contains("label %for.int_lane.start.walk") {
+            let guards = block.lines().filter(|l| l.contains("icmp slt i64 "));
+            assert!(guards.clone().count() == 1, "{block}");
+            assert!(guards.clone().all(|l| l.ends_with(", 5")), "{block}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 0, "premise: a loop with a start to find\n{ir}");
+}
