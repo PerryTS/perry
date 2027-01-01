@@ -79,16 +79,15 @@ impl Drop for StripTmpGuard {
 /// One sweep per process: [`sweep_dead_temp_dirs`].
 pub(crate) fn sweep_dead_temp_dirs_once() {
     static SWEEP: std::sync::Once = std::sync::Once::new();
-    SWEEP.call_once(sweep_dead_temp_dirs);
+    SWEEP.call_once(|| sweep_dead_temp_dirs(&std::env::temp_dir()));
 }
 
-/// Remove `perry_strip_<pid>` and `perry-objs-<pid>-<nanos>` directories whose
+/// Remove `perry_strip_<pid>` and `perry-objs-<pid>-<nanos>` directories in `tmp` whose
 /// PID is no longer live. Best-effort throughout; never removes this process's
 /// own directory.
-fn sweep_dead_temp_dirs() {
-    let tmp = std::env::temp_dir();
+fn sweep_dead_temp_dirs(tmp: &Path) {
     let me = std::process::id();
-    let Ok(entries) = std::fs::read_dir(&tmp) else {
+    let Ok(entries) = std::fs::read_dir(tmp) else {
         return;
     };
     for entry in entries.flatten() {
