@@ -41,6 +41,11 @@ pub(crate) fn note_foreign_code() {
     FOREIGN_CODE.store(true, Ordering::Release);
 }
 
+/// Was [`note_foreign_code`] called?
+pub(crate) fn foreign_code() -> bool {
+    FOREIGN_CODE.load(Ordering::Acquire)
+}
+
 /// [`note_foreign_code`] for the crates that load libraries themselves, such
 /// as SQLite extensions.
 #[unsafe(no_mangle)]

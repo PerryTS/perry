@@ -61,6 +61,12 @@ pub(crate) fn environment_generation() -> u64 {
     env_cache::generation()
 }
 
+/// Native code that can write to the environment itself is loaded: such a write
+/// moves no [`environment_generation`].
+pub(crate) fn environment_may_change_unseen() -> bool {
+    env_cache::foreign_code()
+}
+
 pub(crate) fn effective_environment_var(name: &str) -> Option<String> {
     environment::get(name)
 }
