@@ -77,6 +77,7 @@ use crate::server::http2_session_settings::Http2SettingsState;
 use super::budget::{PeerBudget, WaitingAcks};
 use super::stream::{self, H2Stream};
 use super::target::Target;
+use super::window;
 
 /// Node's `settingsTimeout`: how long a peer has to acknowledge our SETTINGS.
 const SETTINGS_TIMEOUT_MS: u64 = 10_000;
@@ -299,6 +300,7 @@ pub(crate) struct H2Conn {
     /// What the peer of a server may still take.
     pub(crate) budget: PeerBudget,
     pub(crate) acks: WaitingAcks,
+    pub(super) window: window::Window,
     /// The peer broke a limit that the core does not enforce: the pump stops
     /// here, and the connection ends with this error.
     pub(crate) broken: Option<Broken>,
@@ -690,6 +692,7 @@ pub(crate) fn connect_client(
         pending_controls: Vec::new(),
         budget: PeerBudget::default(),
         acks: Default::default(),
+        window: Default::default(),
         broken: None,
         file_reads: Default::default(),
     });
@@ -1079,6 +1082,8 @@ fn pump(id: impl Into<Target>) {
                         let _ = core.consume_output(core.output().len());
                     }
                     conn.broken = Some((stream::INTERNAL_ERROR, FLOODED, ""));
+                } else if let (Some(8), Owned::Reset { stream, code }) = (kind, &event) {
+                    window::refuse_update(conn, *stream, *code);
                 } else if matches!(kind, Some(1 | 9)) && exceeds_told_limit(conn, &event) {
                     take_back(conn, RST_STREAM_LEN);
                     conn.broken = Some((
@@ -1086,6 +1091,11 @@ fn pump(id: impl Into<Target>) {
                         "PROTOCOL_ERROR",
                         "request HEADERS: max concurrent streams exceeded",
                     ));
+                } else if matches!(kind, Some(1 | 9))
+                    && matches!(event, Owned::Reset { .. })
+                    && !conn.budget.invalid.add()
+                {
+                    conn.broken = Some((stream::INTERNAL_ERROR, TOO_MANY_INVALID, ""));
                 } else {
                     apply(conn, event);
                 }
@@ -1119,7 +1129,7 @@ fn pump(id: impl Into<Target>) {
         Some(Outcome::Fatal(code)) => {
             flush_id(id);
             fail_connection(id, code);
-            if code == FLOODED && in_socket > 0 {
+            if matches!(code, FLOODED | TOO_MANY_INVALID) && in_socket > 0 {
                 // The shutdown waits for a peer that reads; Node does not.
                 id.fail(false);
             }
@@ -1133,10 +1143,13 @@ fn pump(id: impl Into<Target>) {
     }
 }
 
-const RST_STREAM_LEN: usize = 13;
+pub(super) const RST_STREAM_LEN: usize = 13;
 
 /// Node's name for a session with too many [`WaitingAcks`].
 pub(crate) const FLOODED: &str = "FLOODED";
+
+/// Node's name for a session with too many [`super::budget::InvalidFrames`].
+pub(crate) const TOO_MANY_INVALID: &str = "TOO_MANY_INVALID_FRAMES";
 
 /// Whether the core answered with an acknowledgement.
 fn is_acknowledged(event: &Owned) -> bool {
@@ -1153,11 +1166,12 @@ fn exceeds_told_limit(conn: &H2Conn, event: &Owned) -> bool {
 }
 
 /// Drop the frame of `len` bytes that the core queued last.
-fn take_back(conn: &mut H2Conn, len: usize) {
+pub(super) fn take_back(conn: &mut H2Conn, len: usize) {
     stage(conn);
     if let Some(last) = conn.wire.last_mut() {
         last.truncate(last.len().saturating_sub(len));
     }
+    conn.wire.retain(|frames| !frames.is_empty());
 }
 
 /// What nghttp2 tells the peer of a frame of `kind` that failed the connection
@@ -1172,7 +1186,7 @@ fn fault_text(kind: Option<u8>, message: &str) -> &'static str {
         (Some(4), "SETTINGS on stream") => "SETTINGS: stream_id != 0",
         (Some(6), "PING on stream") => "PING: stream_id != 0",
         (Some(7), "GOAWAY on stream") => "GOAWAY: stream_id != 0",
-        (Some(8), "zero WINDOW_UPDATE") => "WINDOW_UPDATE: window_size_increment == 0",
+        (Some(8), "zero WINDOW_UPDATE") => window::ZERO,
         (Some(8), "unknown or idle stream") => "WINDOW_UPDATE to idle stream",
         (Some(9), "unexpected CONTINUATION") => "CONTINUATION: unexpected",
         _ => "",
@@ -1301,7 +1315,7 @@ fn client_tls_write(conn: &mut H2Conn, bytes: &[u8]) -> Result<usize, String> {
 }
 
 /// Take the frames the core produced, behind those already on their way.
-fn stage(conn: &mut H2Conn) {
+pub(super) fn stage(conn: &mut H2Conn) {
     let Some(core) = conn.core.as_mut() else {
         return;
     };
@@ -1310,9 +1324,13 @@ fn stage(conn: &mut H2Conn) {
     }
     let bytes = core.output().to_vec();
     if !bytes.is_empty() {
-        let n = bytes.len();
-        conn.wire.push(bytes);
-        let _ = core.consume_output(n);
+        let _ = core.consume_output(bytes.len());
+        // The core's own frame stays the last one: `take_back` and
+        // `explain_goaway` look for it there.
+        let bytes = window::take_updates(conn, bytes);
+        if !bytes.is_empty() {
+            conn.wire.push(bytes);
+        }
     }
 }
 
@@ -1339,38 +1357,6 @@ pub(crate) fn flush(conn: &mut H2Conn) {
     if !written {
         conn.destroyed = true;
         let _ = tl::close(conn.id);
-    }
-}
-
-/// The length of a WINDOW_UPDATE frame.
-const WINDOW_UPDATE_LEN: usize = 13;
-
-/// The connection's share of `n` bytes of DATA goes back to the peer, and the
-/// stream's does not: the core queues one WINDOW_UPDATE for each.
-pub(super) fn release_connection_window(conn: &mut H2Conn, h2_id: u32, n: u32) {
-    stage(conn);
-    let Some(core) = conn.core.as_mut() else {
-        return;
-    };
-    if n == 0 || core.release_capacity(h2_id, n).is_err() {
-        return;
-    }
-    let frames = core.output().to_vec();
-    let _ = core.consume_output(frames.len());
-    // Type 8 on stream 0.
-    let connection = frames
-        .as_chunks::<WINDOW_UPDATE_LEN>()
-        .0
-        .iter()
-        .find(|frame| frame[3] == 8 && frame[5..9] == [0; 4]);
-    conn.wire.extend(connection.map(|frame| frame.to_vec()));
-}
-
-/// The stream's share, once its reader has made room.
-pub(super) fn write_window_update(conn: &mut H2Conn, h2_id: u32, n: u32) {
-    let mut frame = Vec::with_capacity(WINDOW_UPDATE_LEN);
-    if http2::encode_frame(8, 0, h2_id, &n.to_be_bytes(), &mut frame).is_ok() {
-        write_raw(conn, &frame);
     }
 }
 
@@ -1423,7 +1409,7 @@ fn fail_connection(id: impl Into<Target>, code: &'static str) {
         if let Some(core) = conn.core.as_mut() {
             core.eof();
         }
-        let mut ids = Vec::new();
+        let mut ids: Vec<u32> = conn.window.wronged.take().into_iter().collect();
         while let Some(stream_id) = conn
             .core
             .as_mut()
@@ -1861,6 +1847,7 @@ mod prescan_tests {
             pending_controls: Vec::new(),
             budget: PeerBudget::default(),
             acks: Default::default(),
+            window: Default::default(),
             broken: None,
             file_reads: Default::default(),
         }
