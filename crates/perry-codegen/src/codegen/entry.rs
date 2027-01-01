@@ -1655,7 +1655,8 @@ pub(super) fn compile_module_entry(
                 let record =
                     ctx.block()
                         .call(I64, &format!("{}__async_record", module_prefix), &[]);
-                if esm || cross_module.app_metadata.may_take_uncaught {
+                // A library has no loop that runs the jobs of a report.
+                if (esm && !is_dylib) || cross_module.app_metadata.may_take_uncaught {
                     ctx.block().call_void(
                         "js_async_module_entry_reporting",
                         &[(I64, &record), (I32, esm_arg)],

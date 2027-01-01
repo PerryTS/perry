@@ -993,8 +993,6 @@ pub(super) fn compile_module_init(
     Ok(())
 }
 
-/// Work that precedes dependency evaluation in a module's evaluate step,
-/// shared by the guarded evaluate record and the browser V2 eval entry.
 /// Evaluates a module that has not started, as `evaluate_name` does it, and
 /// returns. The registry owns failed evaluation records. On a throw the runtime
 /// clears the guard before propagating it, so the next call of `<prefix>__init`
@@ -1017,6 +1015,8 @@ pub(super) fn emit_guarded_evaluation(
     blk.ret_void();
 }
 
+/// Work that precedes dependency evaluation in a module's evaluate step,
+/// shared by the guarded evaluate record and the browser V2 eval entry.
 fn emit_module_eval_prologue(blk: &mut crate::block::LlBlock, module_prefix: &str) {
     // Cyclic dependencies may call our hoisted functions before
     // our body. Prepare the module's literals, class records and roots

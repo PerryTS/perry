@@ -1236,6 +1236,20 @@ fn a_program_that_may_take_an_uncaught_error_evaluates_under_a_trap() {
         assert!(function(&ir, "main").contains(run), "{run}");
         assert!(!ir.contains("__entry_evaluate"), "{run}");
     }
+    // A library has no loop that would run the report, so its error leaves the
+    // initializer at once.
+    for (output, start, reports) in [
+        ("executable", "main", true),
+        ("dylib", "perry_module_init", false),
+    ] {
+        let ir = entry_ir(output, |opts| {
+            opts.app_metadata.entry_declared_esm = Some(true);
+            opts.program_has_tla = true;
+        });
+        let start = function(&ir, start);
+        let reporting = start.contains("call void @js_async_module_entry_reporting(");
+        assert_eq!(reporting, reports, "{start}");
+    }
     for output in ["executable", "dylib"] {
         let ir = entry_ir(output, |opts| {
             opts.app_metadata.may_take_uncaught = output == "dylib";

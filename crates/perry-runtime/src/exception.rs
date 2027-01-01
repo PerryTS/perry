@@ -268,8 +268,8 @@ pub(crate) fn with_uncaught_trap_and<F: FnOnce(), L: FnOnce()>(f: F, left: L) {
     }
 }
 
-/// Evaluate the program's modules, for a program that may take an uncaught
-/// error (codegen's `may_take_uncaught`). A throw out of them abandons the
+/// Evaluate the program's modules, for a program that reports their error and
+/// goes on (codegen's `evaluates_under_trap`). A throw out of them abandons the
 /// evaluation. When a listener takes it `main` goes on to the event loop, as
 /// Node does; otherwise the process ends. A CommonJS entry reports at once, an
 /// ES module entry through promise jobs (`async_module::report_entry_error`).
