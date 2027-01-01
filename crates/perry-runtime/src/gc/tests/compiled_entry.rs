@@ -178,3 +178,68 @@ fn a_manual_collection_does_not_scan_the_home_of_its_outcome() {
         "{own} words read, {with_home} with the home of {home} words"
     );
 }
+
+/// Compiled code at a `JSON.parse`, as [`birth_holding`].
+#[unsafe(naked)]
+unsafe extern "C" fn parse_holding(
+    disguised: usize,
+    mask: usize,
+    text: *const crate::StringHeader,
+    sp: *mut usize,
+) -> u64 {
+    core::arch::naked_asm!(
+        "push r12",
+        "xor rdi, rsi",
+        "mov r12, rdi",
+        "mov qword ptr [rcx], rsp",
+        "mov rdi, rdx",
+        "call {entry}",
+        "xor r12d, r12d",
+        "pop r12",
+        "ret",
+        entry = sym crate::json::js_json_parse,
+    )
+}
+
+/// [`birth`] for the collection at the start of a parse.
+fn parse(held: bool, sabotage: u16) -> (bool, u64) {
+    let run = move || {
+        gc_init();
+        scan::test_force_scan();
+        scan::set_sabotage(scan::sabotage() | sabotage);
+        let text = b"[1, 2, 3]";
+        let text = crate::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+        scan::test_every_birth_collects(true);
+        let d = string_cell();
+        let before = (scan::stats().collections, scan::stats().words_sum);
+        wipe();
+        let mut sp = 0;
+        let word = if held { d } else { MASK };
+        let parsed = unsafe { parse_holding(word, MASK, text, &mut sp) };
+        scan::test_every_birth_collects(false);
+        let stats = scan::stats();
+        assert_eq!(stats.collections, before.0 + 1, "premise: one collection");
+        let own = scan::test_words_from(sp) + REGS as u64;
+        let kept = collection_reached(d ^ MASK);
+        let array = crate::JSValue::from_bits(parsed).as_pointer::<crate::array::ArrayHeader>();
+        assert_eq!(unsafe { (*array).length }, 3, "the text outlived it");
+        (kept, stats.words_sum - before.1 - own)
+    };
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+#[test]
+fn a_parse_scans_none_of_its_own_frames() {
+    assert_eq!(parse(true, 0), (true, 0), "r12 of compiled code is a root");
+    assert_eq!(parse(false, 0), (false, 0), "nothing names the cell");
+    let (_, beyond) = parse(false, OWNFRAMES);
+    assert!(
+        beyond > 0,
+        "the sabotage word reads the frames of the parse"
+    );
+}
