@@ -12,7 +12,6 @@ const source = fs.readFileSync(path.join(root, 'crates/perry-ext-net/src/dispatc
 const adapter = source.match(/(?:#\[inline\(never\)\]\n)?extern "C" fn process_pending_aux\(\) -> i32 \{[\s\S]*?\n\}/)?.[0];
 assert(adapter, 'Cannot locate the actual network pump adapter');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'perry-net-pump-identity-'));
-let passed = false;
 try {
   function compile(callback, opt, tag) {
     const input = path.join(work, `${tag}.rs`);
@@ -59,8 +58,6 @@ pub extern "C" fn install_probe() {
   assert.equal(registeredSymbol(compile(unprotected, '3', 'unprotected')),
     'js_net_process_pending', 'Negative control did not reproduce the original aliasing bug');
   console.log('PASS: negative control reproduces the legacy-symbol substitution');
-  passed = true;
 } finally {
-  if (passed) fs.rmSync(work, { recursive: true });
-  else console.error(`Preserved failing optimizer artifacts: ${work}`);
+  fs.rmSync(work, { recursive: true, force: true });
 }

@@ -13,7 +13,6 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'perry-child-late-iterator-')
 const env = { ...process.env, PERRY_TEST_CHILD_EXECUTABLE: process.execPath,
   PERRY_TEST_MISSING_CHILD: path.join(work, 'definitely-absent-child') };
 if (env.PERRY_TEST_WASM === '1' && env.PERRY_RUNTIME_DIR) delete env.PERRY_WORKSPACE_ROOT;
-let passed = false;
 function run(name, executable, args, timeout, extraEnv = {}) {
   const result = spawnSync(executable, args, { cwd: work, env: { ...env, ...extraEnv },
     encoding: 'utf8', timeout, maxBuffer: 8 * 1024 * 1024 });
@@ -42,8 +41,6 @@ try {
       console.log(`PASS child-output-late-iterator ${label}`);
     }
   }
-  passed = true;
 } finally {
-  if (passed) fs.rmSync(work, { recursive: true });
-  else console.error(`Retained regression diagnostics: ${work}`);
+  fs.rmSync(work, { recursive: true, force: true });
 }

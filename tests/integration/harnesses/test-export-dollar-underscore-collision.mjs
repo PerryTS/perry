@@ -9,7 +9,6 @@ import { spawnSync } from 'node:child_process';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const compiler = process.env.PERRY_BIN ?? path.join(root, 'target/perry-dev/perry');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'perry-export-collision-'));
-let passed = false;
 try {
   for (const fixture of ['export_dollar_underscore_collision']) {
     const source = path.join(root, `tests/integration/modules/${fixture}/main.js`);
@@ -32,8 +31,6 @@ try {
       console.log(`PASS O${opt}: ${fixture}`);
     }
   }
-  passed = true;
 } finally {
-  if (passed) fs.rmSync(work, { recursive: true });
-  else console.error(`Retained regression diagnostics: ${work}`);
+  fs.rmSync(work, { recursive: true, force: true });
 }

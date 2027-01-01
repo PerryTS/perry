@@ -242,6 +242,9 @@ pub(crate) struct H2Conn {
     pub(crate) alpn: Option<Vec<u8>>,
     pub(crate) peer_address: String,
     pub(crate) peer_port: u16,
+    /// What the session's `blockList` said of the first address it was asked
+    /// about: `Err` has the address that it refused.
+    pub(crate) first_address: Option<Result<(), String>>,
     pub(crate) timer: Timer,
     pub(crate) draining: bool,
     pub(crate) closing: bool,
@@ -442,6 +445,13 @@ pub(crate) fn intercept(c: &tl::NetCompletion) -> bool {
     }
     match c.kind {
         tl::NET_CONNECT => on_connect(c.id),
+        tl::NET_ATTEMPT if c.user == tl::NET_ATTEMPT_START => {
+            // SAFETY: as for the data.
+            let address = String::from_utf8_lossy(unsafe { c.bytes() }).into_owned();
+            if address_refused(c.id, &address) {
+                tl::refuse_attempt();
+            }
+        }
         // SAFETY: valid for the duration of this sink call.
         tl::NET_DATA => on_data(c.id, unsafe { c.bytes() }),
         tl::NET_EOF => on_eof(c.id),
@@ -663,6 +673,7 @@ pub(crate) fn connect_client(
         // connect's error reports it.
         peer_address: host.to_string(),
         peer_port: port,
+        first_address: None,
         // Node's `maxSessionMemory` default, in bytes.
         timer: Timer::None,
         draining: false,
@@ -697,12 +708,81 @@ pub(crate) fn connect_client(
         file_reads: Default::default(),
     });
     // Node sets TCP_NODELAY on an HTTP/2 client socket.
-    if tl::tcp_connect(id, super::SUBSYSTEM, host, port, true).is_err() {
+    if block_list(session_handle).is_some() {
+        // A rule that the program adds right after the connect counts too.
+        let tick = perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(dial_tick, 0; with_flags(perry_ffi::FN_BUILTIN)),
+            1,
+        );
+        // SAFETY: the closure was made just now with room for one capture.
+        unsafe {
+            perry_ffi::set_closure_capture_f64(tick, 0, id as f64);
+            js_queue_next_tick(tick as i64);
+        }
+    } else if tl::tcp_connect(id, super::SUBSYSTEM, host, port, true).is_err() {
         forget(id);
         perry_ffi::free_handle_id(id);
         return None;
     }
     Some(id)
+}
+
+unsafe extern "C" {
+    fn js_queue_next_tick(callback: i64);
+}
+
+fn block_list(session: i64) -> Option<f64> {
+    use crate::server::http2_server::Http2SessionHandle;
+    perry_ffi::get_handle::<Http2SessionHandle>(session)
+        .map(|session| session.block_list)
+        .filter(|list| !perry_ffi::JsValue::from_bits(list.to_bits()).is_undefined())
+}
+
+/// Whether the client session's `blockList` refuses an address of its connect.
+fn address_refused(id: i64, address: &str) -> bool {
+    let Some(list) = peek(id, |conn| conn.session_handle).and_then(block_list) else {
+        return false;
+    };
+    let refused = perry_ext_net::block_list::refused_by(list, address);
+    with_owned(id, |conn| {
+        conn.first_address.get_or_insert(match refused {
+            true => Err(address.to_string()),
+            false => Ok(()),
+        });
+    });
+    refused
+}
+
+/// The dial of a session with a `blockList`: an IP host is asked about here,
+/// each address of a name when its attempt starts.
+unsafe extern "C" fn dial_tick(
+    closure: *const perry_ffi::RawClosureHeader,
+    _: perry_ffi::JsThis,
+) -> f64 {
+    // SAFETY: `connect_client` made the closure with this capture.
+    let id = unsafe { perry_ffi::closure_capture_f64(closure, 0) } as i64;
+    let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
+    let target = peek(id, |conn| {
+        (!conn.destroyed).then(|| (conn.peer_address.clone(), conn.peer_port))
+    });
+    let Some((host, port)) = target.flatten() else {
+        return undefined;
+    };
+    // The WASI transport resolves and dials in one step, with no attempt to refuse.
+    #[cfg(target_arch = "wasm32")]
+    let host = {
+        use std::net::ToSocketAddrs;
+        let found = (host.as_str(), port).to_socket_addrs();
+        found.map_or(host, |mut found| {
+            found.next().map_or(String::new(), |at| at.ip().to_string())
+        })
+    };
+    if host.parse::<std::net::IpAddr>().is_ok() && address_refused(id, &host) {
+        on_error(id, None, Some("connect"));
+    } else if let Err(error) = tl::tcp_connect(id, super::SUBSYSTEM, &host, port, true) {
+        on_error(id, Some(&error.code), Some(&error.syscall));
+    }
+    undefined
 }
 
 fn on_connect(id: i64) {
@@ -1755,6 +1835,14 @@ pub(super) fn on_error(id: impl Into<Target>, code: Option<&str>, syscall: Optio
             end_connection(id);
             return id.fail(true);
         }
+        if let Some(Some(Err(address))) = peek(id, |conn| conn.first_address.clone())
+            && syscall == "connect"
+        {
+            let message = perry_ext_net::block_list::error_message(&address);
+            cancel_requests(id, Some(&message));
+            crate::server::http2_server::queue_turnloop_session_blocked(session, message);
+            return destroy_connection(id);
+        }
         let target = match id {
             Target::Client(client) if syscall == "connect" => connect_target(client),
             _ => None,
@@ -1822,6 +1910,7 @@ mod prescan_tests {
             alpn: None,
             peer_address: String::new(),
             peer_port: 0,
+            first_address: None,
             timer: Timer::None,
             draining: false,
             closing: false,

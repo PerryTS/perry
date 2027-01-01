@@ -143,6 +143,9 @@ fn init(owner: f64, first: f64, second: f64, secure: bool) {
         second,
         |owner, mut state, listener, options| {
             let scope = TransientRootScope::enter();
+            // Node's http.Server does not read it.
+            let list = secure.then(|| perry_ext_net::block_list::option(options.value()));
+            let list = list.flatten().map(|list| scope.root_nanbox(list));
             let callbacks = secure.then(|| {
                 let (tls, callbacks) =
                     crate::server::https_server::configure(options.value(), |name, value| {
@@ -194,6 +197,7 @@ fn init(owner: f64, first: f64, second: f64, secure: bool) {
             if !net::init_http_server(owner.value()) {
                 unsafe { js_throw_type_error_immutable_write(1, b"_handle".as_ptr(), 7) };
             }
+            perry_ext_net::block_list::install(owner.value(), list.map(|list| list.get()));
             if unsafe { js_is_truthy(listener.get()) } != 0 {
                 owner.on("request", listener.get());
             }

@@ -26,6 +26,7 @@ fn connection(id: i64) -> H2Conn {
         alpn: None,
         peer_address: String::new(),
         peer_port: 0,
+        first_address: None,
         timer: Timer::None,
         draining: false,
         closing: false,

@@ -253,29 +253,36 @@ fn replace_file(
     Ok(Some(backup))
 }
 
-#[cfg(any(not(unix), test))]
+/// A file that no one else can open until this handle closes, which deletes it,
+/// also when the process is killed.
+#[cfg(windows)]
 fn open_lock_file(path: &Path) -> io::Result<fs::File> {
-    // Windows LockFileEx does not accept an append-only handle.
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
     fs::File::options()
-        .read(true)
         .write(true)
         .create(true)
         .truncate(false)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
         .open(path)
 }
 
 fn publication_lock(dir: &Path) -> Result<fs::File> {
-    #[cfg(unix)]
-    let file = fs::File::open(dir)?;
-    #[cfg(not(unix))]
+    let reserving = || format!("reserving {} for publication", dir.display());
+    #[cfg(windows)]
     let file = {
         let id = Sha256::digest(dir.canonicalize()?.as_os_str().as_encoded_bytes());
         let path =
             std::env::temp_dir().join(format!("perry-web-{}.lock", perry_codec::hex::encode(id)));
-        open_lock_file(&path)?
+        open_lock_file(&path).with_context(reserving)?
     };
-    file.try_lock()
-        .with_context(|| format!("reserving {} for publication", dir.display()))?;
+    #[cfg(not(windows))]
+    let file = {
+        let file = fs::File::open(dir)?;
+        file.try_lock().with_context(reserving)?;
+        file
+    };
     Ok(file)
 }
 
@@ -839,16 +846,15 @@ mod tests {
         assert!(format!("{error:#}").contains(&saved.display().to_string()));
     }
 
+    #[cfg(windows)]
     #[test]
-    fn lock_file_is_readable_without_truncating_it() {
+    fn a_lock_file_has_one_owner_and_goes_with_it() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("publisher.lock");
-        fs::write(&path, "marker").unwrap();
-        let mut file = open_lock_file(&path).unwrap();
-        file.try_lock().unwrap();
-        let mut data = String::new();
-        file.read_to_string(&mut data).unwrap();
-        assert_eq!(data, "marker");
+        let file = open_lock_file(&path).unwrap();
+        assert!(open_lock_file(&path).is_err());
+        drop(file);
+        assert!(!path.exists());
     }
 
     #[test]

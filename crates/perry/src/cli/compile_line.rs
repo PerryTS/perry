@@ -84,6 +84,7 @@ pub fn give_back() {
 
 /// [`std::process::exit`] during a compile.
 pub fn exit(code: i32) -> ! {
+    crate::commands::compile::remove_staged_objects();
     give_back();
     std::process::exit(code)
 }

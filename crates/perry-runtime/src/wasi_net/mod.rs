@@ -31,8 +31,9 @@ pub use sink::{
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
 pub(crate) use p1::drain_signals;
 pub use sink::{
-    NET_ACCEPT, NET_CLOSED, NET_CONNECT, NET_DATA, NET_EOF, NET_ERROR, NET_FLAG_HANDLE_PARTS,
-    NET_FLAG_LINK, NET_FLAG_PLAINTEXT, NET_FLAG_STALE, NET_SHUTDOWN, NET_TIMER, NET_WROTE,
+    NET_ACCEPT, NET_ATTEMPT, NET_CLOSED, NET_CONNECT, NET_DATA, NET_EOF, NET_ERROR,
+    NET_FLAG_HANDLE_PARTS, NET_FLAG_LINK, NET_FLAG_PLAINTEXT, NET_FLAG_STALE, NET_SHUTDOWN,
+    NET_TIMER, NET_WROTE,
 };
 pub use transport::{TRANSPORT_CORE_WORDS, TransportCore, TransportPayload};
 type NetResult<T> = Result<T, NodeError>;

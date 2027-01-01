@@ -66,15 +66,9 @@ fn dark_mode_ir(target: Option<&str>) -> String {
 fn system_predicate_calls_use_integer_abi_and_box_boolean_results() {
     for target in [None, Some("aarch64-linux-android")] {
         let ir = dark_mode_ir(target);
-        let path = std::env::temp_dir().join(format!(
-            "perry-system-boolean-{}-{}.ll",
-            std::process::id(),
-            target.unwrap_or("host")
-        ));
-        std::fs::write(&path, &ir).unwrap();
         assert!(
             ir.contains("call i64 @perry_system_is_dark_mode()"),
-            "wrong native ABI ({path:?}):\n{ir}"
+            "wrong native ABI:\n{ir}"
         );
         assert!(!ir.contains("call double @perry_system_is_dark_mode()"));
         assert!(

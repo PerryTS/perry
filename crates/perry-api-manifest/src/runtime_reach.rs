@@ -180,6 +180,7 @@ pub const RUNTIME_ENTRIES: &[(&str, RuntimeReach)] = &[
     ("js_perry_net_pipe_listen", Program),
     ("js_perry_net_queued_bytes", Program),
     ("js_perry_net_read_start", Program),
+    ("js_perry_net_refuse_attempt", Program),
     ("js_perry_net_register_link_sink", Program),
     ("js_perry_net_register_sink", Program),
     ("js_perry_net_set_ref", Program),

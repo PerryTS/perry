@@ -828,6 +828,10 @@ fn replace_socket(previous: &RootedSocket, outbound: Outbound) -> Result<(), Str
     }
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(new_socket());
+    let list = net::own_get(previous.value(), "blockList");
+    if !JsValue::from_bits(list.to_bits()).is_undefined() {
+        net::own_set(owner.get(), "blockList", list);
+    }
     let raw = JsValue::from_bits(owner.get().to_bits()).as_pointer::<u8>() as i64;
     if let Some(req) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request) {
         req.socket_handle = raw;

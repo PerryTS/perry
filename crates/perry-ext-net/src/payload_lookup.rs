@@ -528,6 +528,10 @@ fn connect(owner: f64, endpoints: &[SocketAddr], wanted: Wanted) {
         if !is_current(owner.get(), token.get()) {
             return;
         }
+        let ip = first.ip().to_string();
+        if refused(owner.get(), token.get(), &ip) {
+            return;
+        }
     } else {
         // SAFETY: Allocation runs on this agent; each array is installed before the next.
         let attempted = scope.root_addr(unsafe { perry_ffi::js_array_alloc(0) } as i64);
@@ -536,15 +540,61 @@ fn connect(owner: f64, endpoints: &[SocketAddr], wanted: Wanted) {
         let state = scope.root_nanbox(socket::state(owner.get()));
         p::record_set(state.get(), ERRORS, p::boxed_addr(errors.get()));
     }
-    let Ok(link) = socket::transport_link(owner.get()) else {
-        return;
+    #[cfg(target_arch = "wasm32")]
+    let allowed = if timeout == 0 {
+        endpoints.to_vec()
+    } else {
+        endpoints
+            .iter()
+            .copied()
+            .filter(|endpoint| !attempt_refused(owner.get(), endpoint.ip(), endpoint.port()))
+            .collect()
     };
-    let _account = p::AccountSocket(link);
+    #[cfg(target_arch = "wasm32")]
+    let endpoints = {
+        if !is_current(owner.get(), token.get()) {
+            return;
+        }
+        if allowed.is_empty() {
+            let error = connect_error(owner.get(), undefined(), None);
+            socket::destroy(owner.get(), error.unwrap_or_else(undefined));
+            return;
+        }
+        &allowed[..]
+    };
     let endpoints = if timeout == 0 {
         &endpoints[..1]
     } else {
         endpoints
     };
+    dial(owner.get(), endpoints, timeout);
+}
+
+/// Whether the socket's `blockList` refuses the single address of `token`'s
+/// connect. The refusal destroys the socket.
+fn refused(owner: f64, token: f64, ip: &str) -> bool {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let token = scope.root_nanbox(token);
+    let refused = crate::block_list::refuses(owner.get(), ip);
+    // The check runs JS, which can have ended this connect.
+    if !is_current(owner.get(), token.get()) {
+        return true;
+    }
+    if refused {
+        socket::destroy(owner.get(), crate::block_list::error(ip));
+    }
+    refused
+}
+
+/// Hand the transport the addresses it dials.
+fn dial(owner: f64, endpoints: &[SocketAddr], timeout: u32) {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let Ok(link) = socket::transport_link(owner.get()) else {
+        return;
+    };
+    let _account = p::AccountSocket(link);
     // SAFETY: The retained link belongs to this agent. The runtime may report an attempt, and so
     // run listeners that close the socket, before the call returns; only the raw core pointer
     // crosses it.
@@ -573,7 +623,13 @@ unsafe extern "C" fn attempt_tick(closure: *const RawClosureHeader, _: JsThis) -
                     perry_ffi::closure_capture_f64(closure, 4),
                 ],
             );
-            if is_current(owner.get(), token.get()) {
+            let ip = string(address.get()).unwrap_or_default();
+            if is_current(owner.get(), token.get()) && !refused(owner.get(), token.get(), &ip) {
+                let held = perry_ffi::closure_capture_f64(closure, 5) != 0.0;
+                let port = perry_ffi::closure_capture_f64(closure, 3) as u16;
+                if let Some(endpoint) = held.then(|| endpoint(address.get(), port)).flatten() {
+                    dial(owner.get(), &[endpoint], 0);
+                }
                 tl::issue_submitted();
             }
         }
@@ -584,16 +640,17 @@ unsafe extern "C" fn attempt_tick(closure: *const RawClosureHeader, _: JsThis) -
 /// An IP host's attempt, reported and issued on the next tick as Node's
 /// `internalConnect` runs there, and only while that connect is still pending:
 /// a socket destroyed in the tick that created it never reaches the peer.
-pub(crate) fn queue_attempt(owner: f64, address: &str, port: f64, family: i32) {
+/// `held` is for a connect the transport does not know the address of yet.
+pub(crate) fn queue_attempt(owner: f64, address: &str, port: f64, family: i32, held: bool) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let token = scope.root_nanbox(connection(owner.get()));
     let address = scope.root_nanbox(events::string(address));
     let job = scope.root_addr(perry_ffi::alloc_closure(
         perry_ffi::js_function_info!(attempt_tick, 0; with_flags(perry_ffi::FN_BUILTIN)),
-        5,
+        6,
     ) as i64);
-    // SAFETY: The rooted job was allocated above with five capture slots, which trace the
+    // SAFETY: The rooted job was allocated above with six capture slots, which trace the
     // owner, token and address until it runs.
     unsafe {
         let job_ptr = job.get() as *mut RawClosureHeader;
@@ -602,6 +659,7 @@ pub(crate) fn queue_attempt(owner: f64, address: &str, port: f64, family: i32) {
         perry_ffi::set_closure_capture_f64(job_ptr, 2, address.get());
         perry_ffi::set_closure_capture_f64(job_ptr, 3, port);
         perry_ffi::set_closure_capture_f64(job_ptr, 4, f64::from(family));
+        perry_ffi::set_closure_capture_f64(job_ptr, 5, f64::from(u8::from(held)));
         js_queue_next_tick(job.get());
     }
 }
@@ -658,6 +716,12 @@ pub(crate) fn attempted(owner: f64, event: &tl::NetCompletion) {
     let address = scope.root_nanbox(events::string(&ip));
     let port_value = f64::from(port);
     if event.user == tl::NET_ATTEMPT_START {
+        if let Ok(parsed) = ip.parse()
+            && attempt_refused(owner.get(), parsed, port)
+        {
+            tl::refuse_attempt();
+            return;
+        }
         let attempted = scope.root_nanbox(events::string(&format!("{ip}:{port}")));
         push(owner.get(), ATTEMPTED, false, attempted.get());
         events::emit(
@@ -704,6 +768,30 @@ pub(crate) fn attempted(owner: f64, event: &tl::NetCompletion) {
             &[address.get(), port_value, family, error.get()],
         );
     }
+}
+
+/// Whether the socket's `blockList` refuses an address of a racing connect,
+/// which then counts as a failed attempt that never started.
+fn attempt_refused(owner: f64, ip: IpAddr, port: u16) -> bool {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let token = scope.root_nanbox(connection(owner.get()));
+    let text = ip.to_string();
+    if !crate::block_list::refuses(owner.get(), &text) {
+        return false;
+    }
+    if is_current(owner.get(), token.get()) {
+        let error = scope.root_nanbox(crate::block_list::error(&text));
+        push(socket::state(owner.get()), ERRORS, true, error.get());
+        let address = scope.root_nanbox(events::string(&text));
+        let family = if ip.is_ipv4() { 4.0 } else { 6.0 };
+        events::emit(
+            owner.get(),
+            "connectionAttemptFailed",
+            &[address.get(), f64::from(port), family, error.get()],
+        );
+    }
+    true
 }
 
 /// A racing connect destroyed mid-attempt reports that attempt as failed

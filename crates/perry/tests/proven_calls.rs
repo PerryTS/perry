@@ -76,13 +76,6 @@ fn body<'a>(ir: &'a str, name: &str) -> &'a str {
     &ir[at..end]
 }
 
-fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("perry_proven_calls_{name}_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
-
 const FIELDS: &str = r#"
 function fa(x: number) { return x + 1; }
 function fb(x: number) { return x * 2; }
@@ -96,9 +89,9 @@ console.log("fields", s, run(p, 5), run(q, 5));
 
 #[test]
 fn a_member_call_through_a_proven_field_runs_its_bodies() {
-    let d = tmp("fields");
+    let d = tempfile::tempdir().unwrap();
     for whole in [true] {
-        let (ll, out) = compile_and_run(&d, FIELDS, whole);
+        let (ll, out) = compile_and_run(d.path(), FIELDS, whole);
         assert_eq!(out, "fields 70 6 10\n", "whole={whole}");
         if whole {
             let run = body(&ll, "run");
@@ -152,10 +145,10 @@ console.log("fields5", s);
 
 #[test]
 fn a_member_call_through_a_field_of_five_bodies_is_one_indirect_call() {
-    let d = tmp("fields5");
+    let d = tempfile::tempdir().unwrap();
     {
         let whole = true;
-        let (ll, out) = compile_and_run(&d, FIELDS5, whole);
+        let (ll, out) = compile_and_run(d.path(), FIELDS5, whole);
         assert_eq!(out, "fields5 106\n", "whole={whole}");
         if whole {
             let run = body(&ll, "run");
@@ -180,9 +173,9 @@ console.log("nullable", callN(a), callN(undefined), callN(b));
 
 #[test]
 fn virtual_dispatch_over_proven_classes_is_a_class_id_switch() {
-    let d = tmp("tower");
+    let d = tempfile::tempdir().unwrap();
     for whole in [true] {
-        let (ll, out) = compile_and_run(&d, TOWER, whole);
+        let (ll, out) = compile_and_run(d.path(), TOWER, whole);
         assert_eq!(out, "tower 70\nnullable 2 threw:0 2\n", "whole={whole}");
         let call = body(&ll, "call");
         let switch = call
@@ -216,10 +209,10 @@ console.log("values", s);
 
 #[test]
 fn a_call_through_a_local_holding_two_closures_is_one_indirect_call() {
-    let d = tmp("values");
+    let d = tempfile::tempdir().unwrap();
     {
         let whole = true;
-        let (ll, out) = compile_and_run(&d, VALUES, whole);
+        let (ll, out) = compile_and_run(d.path(), VALUES, whole);
         assert_eq!(out, "values 13\n", "whole={whole}");
         if whole {
             assert!(!ll.contains("call double @js_closure_call"), "{ll}");
@@ -247,10 +240,10 @@ fn a_proven_static_is_called_without_its_guard() {
     // FVA 3.4: a static that holds its declaration for the program's life
     // (`Body.sun`, `Pk.of` through a value) is its body's direct call; one
     // replaced after its definition (`C.k`) keeps the guarded call.
-    let d = tmp("statics");
+    let d = tempfile::tempdir().unwrap();
     {
         let whole = true;
-        let (ll, out) = compile_and_run(&d, STATICS, whole);
+        let (ll, out) = compile_and_run(d.path(), STATICS, whole);
         assert_eq!(
             out, "statics 1,2 33 3\nreplaced 1\nreplaced 2\n",
             "whole={whole}"
@@ -282,10 +275,10 @@ fn a_getter_on_a_new_key_keeps_the_layout() {
     // FVA 4.3a: `defineProperty(ns, "k", { get })` adds an accessor key to
     // the literal's layout (not E5), and a getter over an existing data key
     // (`m.tag`) stays E5. Output pinned to node in both modes.
-    let d = tmp("accessors");
+    let d = tempfile::tempdir().unwrap();
     {
         let whole = true;
-        let (_, out) = compile_and_run(&d, ACCESSORS, whole);
+        let (_, out) = compile_and_run(d.path(), ACCESSORS, whole);
         assert_eq!(out, "accessors 10 tag,k\nredefined 7 3\n", "whole={whole}");
     }
 }

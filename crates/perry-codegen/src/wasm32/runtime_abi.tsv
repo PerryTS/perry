@@ -3085,6 +3085,7 @@ js_perry_net_pipe_connect	i32s	i64,i32s,ptr,usize,ptr
 js_perry_net_pipe_listen	i32s	i64,i32s,ptr,usize,i32u,ptr
 js_perry_net_queued_bytes	usize	i64
 js_perry_net_read_start	i32s	i64,ptr
+js_perry_net_refuse_attempt	void	
 js_perry_net_register_link_sink	i32s	i32s,ptr
 js_perry_net_register_sink	i32s	i32s,ptr,ptr
 js_perry_net_set_ref	i32s	i64,i32s

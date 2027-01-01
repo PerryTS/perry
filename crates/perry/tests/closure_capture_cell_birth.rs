@@ -278,6 +278,7 @@ fn compile(dir: &Path) -> (PathBuf, String) {
         .arg(&bin)
         .env("PERRY_NO_CACHE", "1")
         .env("PERRY_LLVM_KEEP_IR", "1")
+        .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, dir)))
         .env("PERRY_ASSERT_CAPTURE_CELLS", "1")
         .output()
         .expect("run perry compile");
