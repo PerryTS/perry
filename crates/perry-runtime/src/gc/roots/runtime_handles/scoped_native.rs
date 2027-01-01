@@ -329,10 +329,11 @@ fn retire(index: usize, slot: RuntimeHandleSlot) {
 /// A run-time count of rooted values. The handles live in one buffer on the
 /// Rust heap; a `HandleVec` entry of the handle stack names the buffer's
 /// owner, and the runtime-handle scanner visits every word of it. Dereferences
-/// to the handles.
+/// to the handles. A list of a call without arguments stays empty: it has
+/// neither a buffer nor an entry.
 #[must_use = "the values are rooted until the slice is dropped"]
 pub struct RootedSlice<'scope> {
-    cells: Box<Vec<RuntimeHandle<'scope>>>,
+    cells: Option<Box<Vec<RuntimeHandle<'scope>>>>,
     index: usize,
 }
 
@@ -341,10 +342,22 @@ impl<'scope> RootedSlice<'scope> {
         let cells = Box::new(cells);
         let address = &raw const *cells as usize;
         let index = runtime_handle_stack().push(RuntimeHandleSlot::HandleVec(address));
+        let cells = Some(cells);
         Self { cells, index }
     }
 
-    pub(super) fn of_words(words: impl Iterator<Item = u64>) -> Self {
+    #[inline(always)]
+    const fn unpublished() -> Self {
+        Self {
+            cells: None,
+            index: 0,
+        }
+    }
+
+    pub(super) fn of_words(words: impl ExactSizeIterator<Item = u64>) -> Self {
+        if words.len() == 0 {
+            return Self::unpublished();
+        }
         Self::publish(words.map(value_handle).collect())
     }
 
@@ -357,28 +370,36 @@ impl<'scope> RootedSlice<'scope> {
     }
 
     #[inline]
+    fn cells_mut(&mut self) -> &mut Vec<RuntimeHandle<'scope>> {
+        if self.cells.is_none() {
+            *self = Self::new();
+        }
+        self.cells.as_mut().expect("the slice was just published")
+    }
+
+    #[inline]
     pub fn push(&mut self, handle: RuntimeHandle<'scope>) {
-        self.cells.push(handle);
+        self.cells_mut().push(handle);
     }
 
     #[inline]
     pub fn pop(&mut self) -> Option<RuntimeHandle<'scope>> {
-        self.cells.pop()
+        self.cells_mut().pop()
     }
 
     #[inline]
     pub fn clear(&mut self) {
-        self.cells.clear();
+        self.cells_mut().clear();
     }
 
     #[inline]
     pub fn remove(&mut self, index: usize) -> RuntimeHandle<'scope> {
-        self.cells.remove(index)
+        self.cells_mut().remove(index)
     }
 
     #[inline]
     pub fn truncate(&mut self, len: usize) {
-        self.cells.truncate(len);
+        self.cells_mut().truncate(len);
     }
 }
 
@@ -390,6 +411,10 @@ impl Default for RootedSlice<'_> {
 
 impl<'scope> FromIterator<RuntimeHandle<'scope>> for RootedSlice<'scope> {
     fn from_iter<I: IntoIterator<Item = RuntimeHandle<'scope>>>(iter: I) -> Self {
+        let iter = iter.into_iter();
+        if iter.size_hint().1 == Some(0) {
+            return Self::unpublished();
+        }
         // The iterator may allocate between two items: the buffer is
         // published first and filled in place.
         let mut rooted = Self::new();
@@ -405,7 +430,7 @@ impl<'scope> std::ops::Deref for RootedSlice<'scope> {
 
     #[inline(always)]
     fn deref(&self) -> &Self::Target {
-        &self.cells
+        self.cells.as_deref().map_or(&[], Vec::as_slice)
     }
 }
 
@@ -414,14 +439,17 @@ impl<'a, 'scope> IntoIterator for &'a RootedSlice<'scope> {
     type IntoIter = std::slice::Iter<'a, RuntimeHandle<'scope>>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.cells.iter()
+        self.iter()
     }
 }
 
 impl Drop for RootedSlice<'_> {
+    #[inline]
     fn drop(&mut self) {
-        let address = &raw const *self.cells as usize;
-        retire(self.index, RuntimeHandleSlot::HandleVec(address));
+        if let Some(cells) = &self.cells {
+            let address = &raw const **cells as usize;
+            retire(self.index, RuntimeHandleSlot::HandleVec(address));
+        }
     }
 }
 

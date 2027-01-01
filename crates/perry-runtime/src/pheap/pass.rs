@@ -1033,7 +1033,7 @@ fn dead_large(run: usize, f: &mut dyn FnMut(*mut u8)) {
 /// After the trace: call `f` for every dead cell of a finalize kind (in a
 /// young collection: of the visited pages and the young large runs), then
 /// zero its header word, so no cell is reported twice.
-pub fn for_each_dead_finalizable(f: &mut dyn FnMut(*mut u8)) {
+pub fn for_each_dead_finalizable<F: FnMut(*mut u8)>(f: &mut F) {
     // The end of a marking cycle finds dead old cells only; the sweep meets
     // them, page by page (`sweep.rs`).
     if heap().judge {
@@ -1068,11 +1068,18 @@ pub fn for_each_dead_finalizable(f: &mut dyn FnMut(*mut u8)) {
                     continue; // a large run: below
                 }
                 let pg = Page(r.page_addr(p));
-                for i in 0..pg.nslots() {
-                    let c = pg.slot_addr(i) as *mut u64;
-                    if unsafe { *c != 0 && *pg.mark(i >> 6) & (1u64 << (i & 63)) == 0 } {
-                        f(c as *mut u8);
-                        unsafe { *c = 0 };
+                let (slots, first, stride) = (pg.nslots(), pg.slot_addr(0), pg.cell_words() * 8);
+                for w in 0..slots.div_ceil(64) {
+                    let in_word = (slots - w * 64).min(64);
+                    let mut unmarked = unsafe { !*pg.mark(w) } & (!0 >> (64 - in_word));
+                    while unmarked != 0 {
+                        let i = w * 64 + unmarked.trailing_zeros() as usize;
+                        unmarked &= unmarked - 1;
+                        let c = (first + i * stride) as *mut u64;
+                        if unsafe { *c } != 0 {
+                            f(c as *mut u8);
+                            unsafe { *c = 0 };
+                        }
                     }
                 }
             }

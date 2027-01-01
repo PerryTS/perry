@@ -254,6 +254,10 @@ unsafe fn append_words<const KEEP: bool>(
         }
         let raw = flags & (GC_ARRAY_RAW_F64_LAYOUT | GC_ARRAY_RAW_F64_HOLES) != 0;
         all_numbers = run.iter_mut().all(|word| {
+            // Its raw double is the word itself.
+            if super::alloc::is_ordinary_number(*word) {
+                return true;
+            }
             let number = value_bits_to_number(*word);
             if let Some(number) = number.filter(|_| raw) {
                 // GC_STORE_AUDIT(POINTER_FREE): the raw double of the same Number.

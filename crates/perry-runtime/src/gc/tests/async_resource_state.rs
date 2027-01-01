@@ -210,3 +210,41 @@ fn native_async_context_without_resource_retains_its_captured_store() {
         crate::value::TAG_UNDEFINED
     );
 }
+
+/// A collection runs the finalize hook of a dead promise only if the promise
+/// names a state or a callback context.
+#[test]
+fn a_dead_promise_owes_its_hook_only_for_a_state_or_a_context() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
+    crate::async_hooks::reset_for_tests();
+    let promise = crate::promise::js_promise_new();
+    let plain = unsafe {
+        (*promise).async_id = 0;
+        let plain = crate::promise::owes_finalize(promise);
+        (*promise).async_id = 4242;
+        plain || crate::promise::owes_finalize(promise)
+    };
+    assert!(!plain, "a bare serial is no state");
+    let holder = crate::async_context::alloc_snapshot_holder(Default::default());
+    unsafe {
+        (*promise).callback_context = holder;
+        assert!(crate::promise::owes_finalize(promise));
+        (*promise).callback_context = std::ptr::null_mut();
+    }
+
+    let ids = crate::async_hooks::init_resource(
+        "PROMISE",
+        crate::value::js_nanbox_pointer(promise as i64),
+        true,
+    );
+    unsafe { (*promise).async_id = ids.async_id };
+    assert!(!crate::async_hooks::gc_destroy_work_pending());
+    let _ = gc_collect_minor();
+    assert!(
+        crate::async_hooks::gc_destroy_work_pending(),
+        "the dead promise queues its destroy notification"
+    );
+    crate::async_hooks::reset_for_tests();
+}

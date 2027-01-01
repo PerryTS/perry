@@ -311,7 +311,9 @@ pub(crate) unsafe fn fill_capacity_with_holes_from(ptr: *mut ArrayHeader, from: 
     for i in from as usize..(*ptr).capacity as usize {
         // GC_STORE_AUDIT(INIT): a just-allocated array nothing references yet,
         // written with a non-pointer sentinel: no old value, no edge, no barrier.
-        std::ptr::write(elements.add(i), crate::value::TAG_HOLE);
+        // Volatile, or the loop becomes a call to `memset_pattern16`, which
+        // costs more than the few slots a copy leaves over.
+        elements.add(i).write_volatile(crate::value::TAG_HOLE);
     }
 }
 

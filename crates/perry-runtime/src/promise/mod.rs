@@ -992,6 +992,15 @@ pub(crate) fn clear_promise_context(promise: *mut Promise) {
     }
 }
 
+/// Does the finalize hook of this dead promise have anything to do? Without an
+/// async resource state and a callback context it has not.
+#[inline]
+pub(crate) unsafe fn owes_finalize(promise: *const Promise) -> bool {
+    !(*promise).callback_context.is_null()
+        || ((*promise).async_id != 0
+            && crate::async_hook_slots::resource_state::is_state((*promise).async_id))
+}
+
 /// Detach the owned callback context when a swept Promise is finalized.
 /// Reaction and combinator children die through ordinary owner reachability.
 pub(crate) fn clear_promise_context_for_gc(promise: *mut Promise) {

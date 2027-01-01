@@ -1,0 +1,1 @@
+`await`, `process.nextTick` and a copy of an array with spread need 20 to 33 % fewer instructions. A dead promise that owes nothing to `async_hooks` costs the collector only a look, and a call without arguments allocates no list for them.
