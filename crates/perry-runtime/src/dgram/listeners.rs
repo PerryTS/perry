@@ -207,13 +207,13 @@ pub(crate) fn remove_listener(socket: f64, event: f64, listener: f64) -> bool {
 
 pub(crate) fn emit_event_value(socket: f64, event: f64, args: &[f64]) -> bool {
     match event_atom(event) {
-        Some(atom) => emit_atom(socket, atom, args, false) == Some(true),
+        Some(atom) => emit_atom(socket, atom, args, Emitter::Program) == Some(true),
         None => false,
     }
 }
 
 pub(crate) fn emit_event(socket: f64, event: &str, args: &[f64]) -> bool {
-    emit_host_event(socket, event, args) != Some(false)
+    emit_host_event(socket, event, args, Emitter::Socket) != Some(false)
 }
 
 /// Emit `event` on the next tick, as Node does: a listener attached after the
@@ -240,7 +240,7 @@ extern "C" fn event_tick(closure: *const ClosureHeader, _this: crate::closure::J
     let event = string_to_rust(js_closure_get_capture_f64(closure, 1)).unwrap_or_default();
     let closing = event == "close";
     if closing || !is_truthy_hidden(socket.get_nanbox_f64(), KEY_CLOSED) {
-        emit_host_event(socket.get_nanbox_f64(), &event, &[]);
+        emit_host_event(socket.get_nanbox_f64(), &event, &[], Emitter::Tick);
     }
     if closing {
         let ids = socket_async_ids(socket.get_nanbox_f64());
@@ -249,17 +249,26 @@ extern "C" fn event_tick(closure: *const ClosureHeader, _this: crate::closure::J
     undefined_value()
 }
 
-fn emit_host_event(socket: f64, event: &str, args: &[f64]) -> Option<bool> {
+fn emit_host_event(socket: f64, event: &str, args: &[f64], from: Emitter) -> Option<bool> {
     match name_atom(event) {
-        Some(atom) => emit_atom(socket, atom, args, true),
+        Some(atom) => emit_atom(socket, atom, args, from),
         None => Some(false),
     }
 }
 
-/// `by_host`: an event of the socket itself. A listener's throw is then an
-/// uncaught exception, and `None` is returned; out of a program's own `emit` it
-/// reaches the caller.
-fn emit_atom(socket: f64, atom: *const StringHeader, args: &[f64], by_host: bool) -> Option<bool> {
+#[derive(Clone, Copy, PartialEq)]
+enum Emitter {
+    /// The program's own `emit`, which a listener's throw reaches.
+    Program,
+    Socket,
+    /// The socket, in a tick: the listeners run in the tick's async scope and
+    /// not in the one of the socket's `UDPWRAP`.
+    Tick,
+}
+
+/// A listener's throw out of an event of the socket itself is an uncaught
+/// exception, and `None` is returned.
+fn emit_atom(socket: f64, atom: *const StringHeader, args: &[f64], from: Emitter) -> Option<bool> {
     let Some(pairs) = pairs_of(socket, atom) else {
         return Some(false);
     };
@@ -274,7 +283,9 @@ fn emit_atom(socket: f64, atom: *const StringHeader, args: &[f64], by_host: bool
     let pairs = scope.root_nanbox_f64(pairs);
     let args = scope.root_nanbox_f64_slice(args);
     let async_ids = socket_async_ids(socket.get_nanbox_f64());
-    crate::async_hook_slots::enter_resource_scope(async_ids);
+    if from != Emitter::Tick {
+        crate::async_hook_slots::enter_resource_scope(async_ids);
+    }
     for p in 0..len / 2 {
         let raw = raw_ptr_from_value(pairs.get_nanbox_f64()) as *const ArrayHeader;
         let listener = crate::array::js_array_get_f64(raw, 2 * p);
@@ -291,7 +302,7 @@ fn emit_atom(socket: f64, atom: *const StringHeader, args: &[f64], by_host: bool
         }
         let args = RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
         let (listener, socket) = (listener.get_nanbox_f64(), socket.get_nanbox_f64());
-        if !by_host {
+        if from == Emitter::Program {
             call_function(listener, socket, &args);
         } else if crate::exception::run_host_callback(|| call_function(listener, socket, &args))
             .is_none()
@@ -300,7 +311,9 @@ fn emit_atom(socket: f64, atom: *const StringHeader, args: &[f64], by_host: bool
             break;
         }
     }
-    crate::async_hook_slots::leave_resource_scope(async_ids.async_id);
+    if from != Emitter::Tick {
+        crate::async_hook_slots::leave_resource_scope(async_ids.async_id);
+    }
     returned
 }
 

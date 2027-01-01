@@ -241,7 +241,7 @@
       "path": "crates/perry-runtime/src/dgram/listeners.rs",
       "function": "atom_of_value",
       "body_sha256": "21ea20bab5128f5960c987c79a2c55183970c2cff8473cc950b29b33b3acf587",
-      "claim": "Reviewed 2026-11-15 (introduced by 887474f1ad): every value passed here is an event atom this file boxed itself, from crate::string::property_atom_from_value (a heap property atom, minted from the value when no atom exists yet) or from atom_value of an atom pointer, so it always carries STRING_TAG and names a heap header. A user event value never reaches it unconverted. Re-reviewed 2026-12-29: emit_atom roots the listener and its arguments; the atom's boxing is unchanged. Re-reviewed 2027-01-01: emit_on_tick hands its event to add_listener, which takes the atom of it, and event_tick goes through name_atom.",
+      "claim": "Reviewed 2026-11-15 (introduced by 887474f1ad): every value passed here is an event atom this file boxed itself, from crate::string::property_atom_from_value (a heap property atom, minted from the value when no atom exists yet) or from atom_value of an atom pointer, so it always carries STRING_TAG and names a heap header. A user event value never reaches it unconverted. Re-reviewed 2026-12-29: emit_atom roots the listener and its arguments; the atom's boxing is unchanged. Re-reviewed 2027-01-01: emit_on_tick hands its event to add_listener, which takes the atom of it, and event_tick goes through name_atom; the Emitter argument chooses a scope and reaches no value.",
       "rule": "mask-cast",
       "support_files": [
         "crates/perry-runtime/src/dgram/listeners.rs"
@@ -530,7 +530,7 @@
     "crates/perry-runtime/src/object/builtin_proto_entries.rs": "5d6c600abb8cf12ec0754d95c47fcdc5ea7df3fa2421a61429e92a111c01f040",
     "crates/perry-runtime/src/object/property_ops/put_value.rs": "6c5799708d80bcf76fc71d931f518ca0dc3871638379515629957d5481152cf4",
     "crates/perry-runtime/src/array/join.rs": "68f958899daa554a42678614fe16b061f61cbac9788d4dff7c8ffe1d75f444bc",
-    "crates/perry-runtime/src/dgram/listeners.rs": "840f6c3799ca55bb2fd636e6e2f015cba6f1dfb831febc0fbaadb5ee989ba6db",
+    "crates/perry-runtime/src/dgram/listeners.rs": "1bb466b69e838874c115c6d2e5f099c98168e92aca1cc94a4831307f414987a4",
     "crates/perry-codegen/src/expr/rest_fields.rs": "24091eaad7503a41772c030590e0db04235be4d99aa7ed73969ad934e0cc067c",
     "crates/perry-runtime/src/object/layout_probe/computed.rs": "f5c4da6a4947a2c22d05ff1eed78444cf70ce817921f410641857e3e4e1814c5",
     "crates/perry-runtime/src/object/property_key.rs": "c8b9c6dd4ae653a397eaa0d81dbe94d0f4c39a90c43d055a64c7b4089724df00",
