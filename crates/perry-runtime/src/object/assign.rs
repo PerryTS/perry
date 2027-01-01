@@ -699,7 +699,6 @@ unsafe fn object_assign_string_source(
 unsafe fn takes_index_keys(target: *mut ObjectHeader, count: usize, define: bool) -> bool {
     use crate::array::plain_elements;
     if count == 0
-        || count > plain_elements::PLAIN_ELEMENTS_MAX_INDEX as usize
         || !crate::value::addr_class::try_read_gc_header(target as usize).is_some_and(|header| {
             crate::gc_type_is_object!(header.obj_type)
                 && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
@@ -798,16 +797,11 @@ unsafe fn object_assign_enumerated_source(
 /// The object an object-rest pattern binds for a primitive string. A string's
 /// own properties are its code units, enumerable data properties `0` and up,
 /// and `length`, which is not enumerable. No code of the program can run, so
-/// the units go straight into the elements of the new object. A string longer
-/// than an elements store takes [`rest_by_key`].
+/// the units go straight into the elements of the new object.
 pub(super) unsafe fn rest_of_string(source: f64, left_out: LeftOut<'_>) -> *mut ObjectHeader {
-    use crate::array::plain_elements;
     // Nothing collects before the allocation of the new object, and neither
     // the string nor the names are read after it.
     let units = crate::string::code_units(source);
-    if units.len() > plain_elements::PLAIN_ELEMENTS_MAX_INDEX as usize {
-        return rest_by_key(source, left_out);
-    }
     let indices = left_out.indices();
     let kept = |index: usize| !indices.contains(&(index as u32));
     let rest = super::js_object_alloc_plain(0);

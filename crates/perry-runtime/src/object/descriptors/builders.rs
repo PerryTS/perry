@@ -134,7 +134,13 @@ pub(super) unsafe fn string_primitive_descriptor(str_value: f64, key_value: f64)
         Some((p, b)) if !p.is_null() => (p, b),
         _ => return f64::from_bits(crate::value::TAG_UNDEFINED),
     };
-    let utf16_len = crate::string::compute_utf16_len(sptr, sblen);
+    // A heap string keeps its length: no scan of the text for each key.
+    let str_js = crate::JSValue::from_bits(str_value.to_bits());
+    let utf16_len = if str_js.is_string() {
+        crate::string::js_string_length(str_js.as_string_ptr())
+    } else {
+        crate::string::compute_utf16_len(sptr, sblen)
+    };
 
     if name == "length" {
         return build_data_descriptor(utf16_len as f64, false, false, false);
