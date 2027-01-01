@@ -150,8 +150,7 @@ impl Births {
         birth: &PlainBirth,
         dest: Option<(u32, u32)>,
     ) -> u32 {
-        let func_name =
-            crate::fn_info::closure_body_symbol(ctx.strings.module_prefix(), birth.func_id);
+        let func_name = crate::fn_info::closure_body_symbol(ctx.strings.names(), birth.func_id);
         let info = ctx.block().fn_info_ref(&func_name);
         let count = perry_abi::checked_closure_capture_count(birth.captures.len());
         let first = self.capture_indices.len() as u32;

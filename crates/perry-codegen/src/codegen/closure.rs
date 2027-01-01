@@ -34,7 +34,7 @@ fn emit_public_typed_closure_trampoline(
     llmod: &mut LlModule,
     func_id: perry_hir::types::FuncId,
     closure_expr: &perry_hir::Expr,
-    module_prefix: &str,
+    module_prefix: &crate::module_names::ModuleNames,
     generic_body_name: &str,
     kind: TypedFunctionTrampolineKind,
     capture_reps: &[TypedParamRep],
@@ -187,7 +187,7 @@ pub(super) fn compile_typed_string_closure(
     llmod: &mut LlModule,
     func_id: perry_hir::types::FuncId,
     closure_expr: &perry_hir::Expr,
-    module_prefix: &str,
+    module_prefix: &crate::module_names::ModuleNames,
     module_local_types: &HashMap<u32, perry_hir::types::Type>,
 ) -> Result<()> {
     let (params, body) = match closure_expr {
@@ -242,7 +242,7 @@ pub(super) fn compile_typed_f64_closure(
     llmod: &mut LlModule,
     func_id: perry_hir::types::FuncId,
     closure_expr: &perry_hir::Expr,
-    module_prefix: &str,
+    module_prefix: &crate::module_names::ModuleNames,
     module_local_types: &HashMap<u32, perry_hir::types::Type>,
 ) -> Result<()> {
     let (params, body) = match closure_expr {
@@ -297,7 +297,7 @@ pub(super) fn compile_typed_i1_closure(
     llmod: &mut LlModule,
     func_id: perry_hir::types::FuncId,
     closure_expr: &perry_hir::Expr,
-    module_prefix: &str,
+    module_prefix: &crate::module_names::ModuleNames,
     module_local_types: &HashMap<u32, perry_hir::types::Type>,
 ) -> Result<()> {
     let (params, body) = match closure_expr {
@@ -345,7 +345,7 @@ pub(super) fn compile_typed_i32_closure(
     llmod: &mut LlModule,
     func_id: perry_hir::types::FuncId,
     closure_expr: &perry_hir::Expr,
-    module_prefix: &str,
+    module_prefix: &crate::module_names::ModuleNames,
     module_local_types: &HashMap<u32, perry_hir::types::Type>,
 ) -> Result<()> {
     let (params, body) = match closure_expr {
@@ -458,7 +458,7 @@ pub(crate) struct ClosureTables<'a> {
     pub(crate) class_ids: &'a HashMap<String, u32>,
     pub(crate) func_signatures: &'a HashMap<u32, (usize, bool, bool)>,
     pub(crate) func_synthetic_arguments: &'a std::collections::HashSet<u32>,
-    pub(crate) module_prefix: &'a str,
+    pub(crate) module_prefix: &'a crate::module_names::ModuleNames,
     pub(crate) module_boxed_vars: &'a std::collections::HashSet<u32>,
     /// #6369: receiver-type oracle (module-wide `Stmt::Let` types, unfiltered).
     /// Seeds `FnCtx.local_types` so a binding captured from an enclosing scope

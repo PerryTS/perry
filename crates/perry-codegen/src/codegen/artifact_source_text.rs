@@ -18,7 +18,7 @@ use super::helpers::{scoped_method_name, scoped_static_method_name};
 pub(super) fn extend_class_method_source_text<'a>(
     hir: &'a HirModule,
     closures: &super::function_source_header::ClosureHeaders<'_>,
-    module_prefix: &str,
+    module_prefix: &crate::module_names::ModuleNames,
     llmod: &LlModule,
     user_fn_source: &mut Vec<(String, Cow<'a, str>, bool, FuncId)>,
 ) {
@@ -177,7 +177,7 @@ pub(super) fn collect_user_fn_source<'a>(
     closures: &[(FuncId, perry_hir::Expr)],
     registered_fn_ids: &HashSet<FuncId>,
     materialized_closure_ids: &HashSet<FuncId>,
-    module_prefix: &str,
+    module_prefix: &crate::module_names::ModuleNames,
     llmod: &LlModule,
 ) -> Vec<(String, Cow<'a, str>, bool, FuncId)> {
     // #4101: collect retained function source text, keyed by the same
@@ -227,7 +227,7 @@ pub(super) fn collect_user_fn_source<'a>(
         .collect();
     materialized_closure_sources.sort_by_key(|(func_id, _)| **func_id);
     for (func_id, src) in materialized_closure_sources {
-        let sym = crate::symbol_names::closure(module_prefix, func_id);
+        let sym = module_prefix.closure(func_id);
         user_fn_source.push((
             sym,
             super::function_source_header::retained_function_text(

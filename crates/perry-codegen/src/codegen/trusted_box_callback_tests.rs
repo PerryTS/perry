@@ -374,9 +374,12 @@ fn erased_captured_closure_ir(reassigned: bool, under_applied: bool) -> String {
 #[test]
 fn immutable_captured_closure_with_erased_type_uses_its_proven_body() {
     let ir = erased_captured_closure_ir(false, false);
-    let caller = function_body(&ir, "perry_closure_erased_immutable_closure_ts__99");
+    let caller = function_body(
+        &ir,
+        "perry_closure_erased_immutable_closure_ts__.f.outer.a0",
+    );
     assert!(
-        caller.contains("call double @perry_closure_erased_immutable_closure_ts__98"),
+        caller.contains("call double @perry_closure_erased_immutable_closure_ts__.f.outer..target"),
         "an immutable captured target must use its proven body despite the erased type:\n{caller}"
     );
 }
@@ -384,10 +387,14 @@ fn immutable_captured_closure_with_erased_type_uses_its_proven_body() {
 #[test]
 fn reassigned_captured_closure_with_erased_type_keeps_dynamic_dispatch() {
     let ir = erased_captured_closure_ir(true, false);
-    let caller = function_body(&ir, "perry_closure_erased_immutable_closure_ts__99");
+    let caller = function_body(
+        &ir,
+        "perry_closure_erased_immutable_closure_ts__.f.outer.a0",
+    );
     assert!(caller.contains("@js_closure_call0("), "{caller}");
     assert!(
-        !caller.contains("call double @perry_closure_erased_immutable_closure_ts__98"),
+        !caller
+            .contains("call double @perry_closure_erased_immutable_closure_ts__.f.outer..target"),
         "{caller}"
     );
 }
@@ -395,10 +402,14 @@ fn reassigned_captured_closure_with_erased_type_keeps_dynamic_dispatch() {
 #[test]
 fn under_applied_captured_closure_with_erased_type_keeps_argument_padding() {
     let ir = erased_captured_closure_ir(false, true);
-    let caller = function_body(&ir, "perry_closure_erased_immutable_closure_ts__99");
+    let caller = function_body(
+        &ir,
+        "perry_closure_erased_immutable_closure_ts__.f.outer.a0",
+    );
     assert!(caller.contains("@js_closure_call0("), "{caller}");
     assert!(
-        !caller.contains("call double @perry_closure_erased_immutable_closure_ts__98"),
+        !caller
+            .contains("call double @perry_closure_erased_immutable_closure_ts__.f.outer..target"),
         "{caller}"
     );
 }
@@ -419,10 +430,10 @@ fn named_block_body(function: &str, prefix: &str) -> String {
 #[test]
 fn named_tdz_reads_reach_public_and_trusted_callbacks() {
     let ir = emit_with_tdz(true, true);
-    let public = function_body(&ir, "perry_closure_trusted_box_callback_ts__99");
+    let public = function_body(&ir, "perry_closure_trusted_box_callback_ts__.f.outer.a0");
     let trusted = function_body(
         &ir,
-        "perry_closure_trusted_box_callback_ts__99$trusted_boxes",
+        "perry_closure_trusted_box_callback_ts__.f.outer.a0$trusted_boxes",
     );
     // The TDZ-seeded binding lives in a scope object: the public body reads
     // the slot inline and raises the named error from a cold arm.
@@ -442,10 +453,10 @@ fn named_tdz_reads_reach_public_and_trusted_callbacks() {
 #[test]
 fn direct_arrow_gets_a_private_body_but_keeps_the_public_validation_path() {
     let ir = emit(true);
-    let public = function_body(&ir, "perry_closure_trusted_box_callback_ts__99");
+    let public = function_body(&ir, "perry_closure_trusted_box_callback_ts__.f.outer.a0");
     let trusted = function_body(
         &ir,
-        "perry_closure_trusted_box_callback_ts__99$trusted_boxes",
+        "perry_closure_trusted_box_callback_ts__.f.outer.a0$trusted_boxes",
     );
 
     assert!(public.contains("@js_box_get_bits("), "{public}");
@@ -487,10 +498,10 @@ fn direct_arrow_gets_a_private_body_but_keeps_the_public_validation_path() {
 
     // The body's `JsFunctionInfo` names the trusted clone and its exact
     // one-box capture layout (`crate::fn_info`).
-    let info = info_line(&ir, "perry_closure_trusted_box_callback_ts__99");
+    let info = info_line(&ir, "perry_closure_trusted_box_callback_ts__.f.outer.a0");
     assert!(
         info.contains(
-            "i32 1, ptr @perry_closure_trusted_box_callback_ts__99$trusted_boxes, i64 1, ptr null"
+            "i32 1, ptr @perry_closure_trusted_box_callback_ts__.f.outer.a0$trusted_boxes, i64 1, ptr null"
         ),
         "{info}"
     );
@@ -509,7 +520,7 @@ fn additive_property_callback_gets_a_cold_deopting_private_body() {
     let ir = emit_versioned_callback();
     let special = function_body(
         &ir,
-        "perry_closure_versioned_loop_callback_ts__100$trusted_boxes$versioned_loop",
+        "perry_closure_versioned_loop_callback_ts__.f.outer.a0$trusted_boxes$versioned_loop",
     );
     assert!(
         special.lines().next().is_some_and(|line| {
@@ -524,12 +535,12 @@ fn additive_property_callback_gets_a_cold_deopting_private_body() {
             && special.contains("versioned_callback.deopt.mark"),
         "both observable cold arms must poison the loop before fallback:\n{special}"
     );
-    let info = info_line(&ir, "perry_closure_versioned_loop_callback_ts__100");
+    let info = info_line(&ir, "perry_closure_versioned_loop_callback_ts__.f.outer.a0");
     assert!(
         info.contains(
-            "ptr @perry_closure_versioned_loop_callback_ts__100$trusted_boxes$versioned_loop, i32 1, i16"
+            "ptr @perry_closure_versioned_loop_callback_ts__.f.outer.a0$trusted_boxes$versioned_loop, i32 1, i16"
         ) && info.contains("i64 1, i16 0 }")
-            && info.contains("ptr @perry_closure_versioned_loop_callback_ts__100$call_entry, { ptr, i32, i32 }"),
+            && info.contains("ptr @perry_closure_versioned_loop_callback_ts__.f.outer.a0$call_entry, { ptr, i32, i32 }"),
         "{info}"
     );
 }
@@ -540,7 +551,7 @@ fn captured_update_callback_guards_number_and_deopts_before_tonumeric() {
         emit_versioned_callback_with(versioned_update_callback(100, UpdateOp::Increment, false));
     let special = function_body(
         &ir,
-        "perry_closure_versioned_loop_callback_ts__100$trusted_boxes$versioned_loop",
+        "perry_closure_versioned_loop_callback_ts__.f.outer.a0$trusted_boxes$versioned_loop",
     );
     assert!(special.contains("versioned_update.number"), "{special}");
     assert!(special.contains("versioned_update.tonumeric"), "{special}");
@@ -805,7 +816,7 @@ fn captured_scope_callee_resolution_uses_a_decoded_base() {
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&module, opts).expect("fixture compiles")).unwrap();
-    let body = function_body(&ir, "perry_closure_scoped_callee_root_ts__99");
+    let body = function_body(&ir, "perry_closure_scoped_callee_root_ts__.f.outer.a0");
     let entry = body
         .split("@js_closure_resolve_plain_direct_call")
         .next()
@@ -907,7 +918,7 @@ fn captured_array_and_with_writes_decode_the_box_container() {
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&module, opts).expect("fixture compiles")).unwrap();
-    let body = function_body(&ir, "perry_closure_captured_box_writes_ts__99");
+    let body = function_body(&ir, "perry_closure_captured_box_writes_ts__.f.outer.a0");
     let setters = body
         .lines()
         .filter_map(|line| {

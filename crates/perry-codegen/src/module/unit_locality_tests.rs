@@ -42,7 +42,7 @@ impl Fixture {
                 f.names.push(format!("perry_method_lib__C{c}__m{m}"));
                 f.bytes.push(size());
             }
-            f.names.push(format!("perry_closure_lib__{c}"));
+            f.names.push(format!("perry_closure_lib__.c.C{c}.m.m4.a0"));
             f.bytes.push(size());
             let call = |from, to| UnitEdge {
                 from,
@@ -191,7 +191,7 @@ fn callers_compile_with_their_callees() {
         // The closure body with the method that creates it.
         assert_eq!(
             m(4),
-            unit[&format!("perry_closure_lib__{c}")],
+            unit[&format!("perry_closure_lib__.c.C{c}.m.m4.a0")],
             "class {c}: closure"
         );
     }

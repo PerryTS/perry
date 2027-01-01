@@ -422,6 +422,7 @@ mod stubs_tests;
 mod array_record_stack;
 mod lower_array_record_length;
 
+mod module_names;
 /// Canonical linker symbol constructors for JavaScript names.
 pub mod symbol_names;
 

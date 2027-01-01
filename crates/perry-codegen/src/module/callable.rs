@@ -232,6 +232,21 @@ mod tests {
         assert!(error.contains("one of them in f"), "{error}");
     }
 
+    #[test]
+    fn two_closure_bodies_with_one_name_fail_the_build() {
+        let mut module = LlModule::new("x86_64-unknown-linux-gnu");
+        let [f, g] = ["perry_closure_m__..f", "perry_closure_m__..g"];
+        module.define_function(f, crate::types::VOID, vec![]);
+        module.define_function(g, crate::types::VOID, vec![]);
+        module.check_sites().unwrap();
+        module.define_function(f, crate::types::VOID, vec![]);
+        let error = module.check_sites().unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("the function {f} twice")),
+            "{error}"
+        );
+    }
+
     /// Literals are named by content, so groups that share one share its name
     /// already. The merge keeps one definition, and every function still names
     /// the literal it named, also when the merge has to rename it.

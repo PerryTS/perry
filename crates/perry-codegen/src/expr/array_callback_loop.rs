@@ -113,7 +113,7 @@ fn inline_callback(ctx: &FnCtx<'_>, method: Method, callback: &Expr) -> Option<I
         && !*captures_new_target
         && crate::type_analysis::compute_auto_captures(ctx, params, body, captures).is_empty();
     Some(InlineCallback {
-        body: crate::symbol_names::closure(ctx.strings.module_prefix(), *func_id),
+        body: ctx.strings.names().closure(*func_id),
         params: params.len(),
         captureless,
     })

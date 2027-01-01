@@ -728,8 +728,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 *is_async && !*fixed_state && matches!(obj.as_ref(), Expr::Closure { .. });
             if *fixed_state || async_record {
                 if let (false, Expr::Closure { func_id, .. }) = (async_record, obj.as_ref()) {
-                    let name =
-                        crate::fn_info::closure_body_symbol(ctx.strings.module_prefix(), *func_id);
+                    let name = crate::fn_info::closure_body_symbol(ctx.strings.names(), *func_id);
                     ctx.block().note_fn_info(&name, |facts| {
                         facts.set_generator();
                         facts.fixed_generator_state = true;

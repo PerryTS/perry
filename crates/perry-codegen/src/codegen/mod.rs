@@ -487,7 +487,9 @@ fn lower_module(
     // module-level globals) gets prefixed with this. The entry module's
     // `main` is the only globally-named symbol — non-entry modules emit
     // `<prefix>__init` instead.
-    let module_prefix = sanitize(&hir.name);
+    let module_names = std::sync::Arc::new(crate::module_names::ModuleNames::of(hir));
+    module_names.check()?;
+    let module_prefix = module_names.to_string();
     // Anonymous rodata constants (`add_string_constant`) carry the prefix
     // too: codegen-unit splitting promotes them to link-visible symbols,
     // and their per-module counter would otherwise collide across modules
@@ -531,7 +533,7 @@ fn lower_module(
         .thread_literal_module_prefixes
         .first()
         .unwrap_or(&module_prefix);
-    let mut strings = StringPool::with_prefix(module_prefix.clone());
+    let mut strings = StringPool::with_names(module_names.clone());
     strings.set_thread_literal_callback_prefix(thread_literal_callback_prefix.clone());
     strings.set_image_literals(permanent_image);
     (strings.tdz_binding_names, strings.tdz_seeded) = tdz_names::collect(hir);
@@ -881,7 +883,7 @@ fn lower_module(
     // Step 5C: a literal's method slot holding a module function's value is a
     // ConstFn lane too; births and lowering read the same admitted set.
     static_constfn::set_module_function_values(hir, &module_prefix);
-    static_constfn::set_module_constructions(hir, &module_prefix);
+    static_constfn::set_module_constructions(hir, &module_names);
     static_constfn::set_module_object_create_protos(hir);
     if let Some(births) = births {
         *births = static_shape_ids::module_births(
@@ -918,7 +920,7 @@ fn lower_module(
                 .collect();
             let class_finals = static_constfn_class::module_class_finals(
                 hir,
-                &module_prefix,
+                &module_names,
                 births,
                 &class_keys_globals_map,
                 &class_ids,
@@ -948,7 +950,7 @@ fn lower_module(
                 .collect();
             births.extend(static_constfn::module_literal_finals(
                 hir,
-                &module_prefix,
+                &module_names,
                 &reps,
                 &widths,
             ));
@@ -1537,7 +1539,7 @@ fn lower_module(
         .collect();
     // Every body's kind bits before the first body compiles: a closure's
     // birth sizes its own slots from them (`body_kinds`).
-    body_kinds::note_body_kinds(&llmod, hir, &module_prefix, &func_names, &closures);
+    body_kinds::note_body_kinds(&llmod, hir, &module_names, &func_names, &closures);
 
     progress.checkpoint("class dispatch and representation analysis");
 
@@ -1572,7 +1574,7 @@ fn lower_module(
         &cross_module.wpfacts.constructed,
         FamilySources {
             func_names: &func_names,
-            prefix_name: &module_prefix,
+            prefix_name: &module_names,
             globals: &module_globals,
             closures: &closures,
             boxed: &module_boxed_vars,
@@ -1686,7 +1688,7 @@ fn lower_module(
 
     // Step 5C: a method site whose static lane names one of these bodies
     // calls it directly, so it needs each body's exact parameter count.
-    static_constfn::set_module_body_arities(&module_prefix, &collected.closure_arities);
+    static_constfn::set_module_body_arities(&module_names, &collected.closure_arities);
 
     // #8103: closure bodies are emitted before their enclosing regions. Prove
     // inline array-callback element shapes module-wide now, while both sides
@@ -1716,7 +1718,7 @@ fn lower_module(
         &closures,
         &typed_abi_local_types,
         &mut typed_clone_rejection_records,
-        &module_prefix,
+        &module_names,
     );
 
     // Trusted bodies deliberately use the ordinary closure ABI. Keep them

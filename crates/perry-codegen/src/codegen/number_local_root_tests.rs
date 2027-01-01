@@ -254,7 +254,7 @@ fn closure_module() -> Module {
 fn closure_number_local_owns_no_root_slot() {
     let _pin = NativeRootsPin::shadow();
     let ir = ir_of(&closure_module());
-    let body = function_slice(&ir, "perry_closure_p6_closure_ts__30");
+    let body = function_slice(&ir, "perry_closure_p6_closure_ts__.f.probe.a0");
     assert!(
         value_slot_binds(body) >= 1,
         "the pointer-capable local must stay rooted (a module with binds):\n{body}"

@@ -75,7 +75,8 @@ fn go(method: &str, call: &str, nullable: bool) -> (String, String) {
         .and_then(|i| ir[..i].rfind("define "))
         .unwrap_or_else(|| panic!("no go in\n{ir}"));
     let end = ir[start..].find("\n}\n").map_or(ir.len(), |e| start + e);
-    (ir[start..end].to_string(), format!("__{}(", body.func_id))
+    let symbol = crate::module_names::ModuleNames::of(&m).closure(body.func_id);
+    (ir[start..end].to_string(), format!("{symbol}("))
 }
 
 /// The arguments of the direct call in `go`, or `None`.

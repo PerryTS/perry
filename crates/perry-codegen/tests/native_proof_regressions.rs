@@ -14329,9 +14329,9 @@ fn typed_f64_closure_clone_emits_internal_clone_and_guarded_direct_call() {
         compile_module(&typed_f64_closure_clone_module("eligible"), empty_opts()).unwrap(),
     )
     .unwrap();
-    let public = "perry_closure_typed_f64_closure_abi_ts__300";
-    let generic_body = "perry_closure_typed_f64_closure_abi_ts__300$generic";
-    let typed = "perry_closure_typed_f64_closure_abi_ts__300$typed_f64";
+    let public = "perry_closure_typed_f64_closure_abi_ts__.f.probe..adder";
+    let generic_body = "perry_closure_typed_f64_closure_abi_ts__.f.probe..adder$generic";
+    let typed = "perry_closure_typed_f64_closure_abi_ts__.f.probe..adder$typed_f64";
     let wrapper_ir = function_ir_section(&ir, public);
     assert!(
         ir.contains(&format!(
@@ -14390,11 +14390,11 @@ fn artifact_records_typed_f64_closure_clone_selection() {
                     notes.iter().any(|note| {
                         note.as_str().is_some_and(|text| {
                             text.contains(
-                                "typed_clone=perry_closure_typed_f64_closure_abi_ts__300$typed_f64",
+                                "typed_clone=perry_closure_typed_f64_closure_abi_ts__.f.probe..adder$typed_f64",
                             )
                         })
                     }) && notes.iter().any(|note| {
-                        note == "generic_closure=perry_closure_typed_f64_closure_abi_ts__300$generic"
+                        note == "generic_closure=perry_closure_typed_f64_closure_abi_ts__.f.probe..adder$generic"
                     }) && notes.iter().any(|note| note == "closure_func_id=300")
                 })
         }),
@@ -14433,9 +14433,9 @@ fn typed_f64_closure_clone_accepts_immutable_numeric_capture() {
         compile_module(&typed_f64_closure_clone_module("capture"), empty_opts()).unwrap(),
     )
     .unwrap();
-    let public = "perry_closure_typed_f64_closure_abi_ts__300";
-    let generic_body = "perry_closure_typed_f64_closure_abi_ts__300$generic";
-    let typed = "perry_closure_typed_f64_closure_abi_ts__300$typed_f64";
+    let public = "perry_closure_typed_f64_closure_abi_ts__.f.probe..adder";
+    let generic_body = "perry_closure_typed_f64_closure_abi_ts__.f.probe..adder$generic";
+    let typed = "perry_closure_typed_f64_closure_abi_ts__.f.probe..adder$typed_f64";
     let caller_ir = defined_function_ir_section(&ir, "perry_fn_typed_f64_closure_abi_ts__probe");
     let typed_ir = defined_function_ir_section(&ir, typed);
     let wrapper_ir = function_ir_section(&ir, public);
@@ -14482,9 +14482,9 @@ fn typed_i32_closure_clone_emits_internal_clone_and_guarded_direct_call() {
         compile_module(&typed_i32_closure_clone_module("eligible"), empty_opts()).unwrap(),
     )
     .unwrap();
-    let public = "perry_closure_typed_i32_closure_eligible_ts__303";
-    let generic_body = "perry_closure_typed_i32_closure_eligible_ts__303$generic";
-    let typed = "perry_closure_typed_i32_closure_eligible_ts__303$typed_i32";
+    let public = "perry_closure_typed_i32_closure_eligible_ts__.f.probe..mix_i32";
+    let generic_body = "perry_closure_typed_i32_closure_eligible_ts__.f.probe..mix_i32$generic";
+    let typed = "perry_closure_typed_i32_closure_eligible_ts__.f.probe..mix_i32$typed_i32";
     let wrapper_ir = function_ir_section(&ir, public);
     assert!(
         ir.contains(&format!(
@@ -14549,11 +14549,11 @@ fn artifact_records_typed_i32_closure_clone_selection() {
                     notes.iter().any(|note| {
                         note.as_str().is_some_and(|text| {
                             text.contains(
-                                "typed_clone=perry_closure_typed_i32_closure_eligible_ts__303$typed_i32",
+                                "typed_clone=perry_closure_typed_i32_closure_eligible_ts__.f.probe..mix_i32$typed_i32",
                             )
                         })
                     }) && notes.iter().any(|note| {
-                        note == "generic_closure=perry_closure_typed_i32_closure_eligible_ts__303$generic"
+                        note == "generic_closure=perry_closure_typed_i32_closure_eligible_ts__.f.probe..mix_i32$generic"
                     }) && notes.iter().any(|note| note == "closure_func_id=303")
                         && notes
                             .iter()
@@ -14573,9 +14573,9 @@ fn typed_i32_closure_clone_accepts_immutable_i32_capture() {
         compile_module(&typed_i32_closure_clone_module("capture"), empty_opts()).unwrap(),
     )
     .unwrap();
-    let public = "perry_closure_typed_i32_closure_capture_ts__303";
-    let generic_body = "perry_closure_typed_i32_closure_capture_ts__303$generic";
-    let typed = "perry_closure_typed_i32_closure_capture_ts__303$typed_i32";
+    let public = "perry_closure_typed_i32_closure_capture_ts__.f.probe..mix_i32";
+    let generic_body = "perry_closure_typed_i32_closure_capture_ts__.f.probe..mix_i32$generic";
+    let typed = "perry_closure_typed_i32_closure_capture_ts__.f.probe..mix_i32$typed_i32";
     let caller_ir =
         defined_function_ir_section(&ir, "perry_fn_typed_i32_closure_capture_ts__probe");
     let typed_ir = defined_function_ir_section(&ir, typed);
@@ -14646,9 +14646,9 @@ fn typed_i32_closure_clone_rejects_dynamic_callee_call_site() {
     )
     .unwrap();
     let caller = "perry_fn_typed_i32_closure_dynamic_ts__probe";
-    let public = "perry_closure_typed_i32_closure_dynamic_ts__303";
-    let generic_body = "perry_closure_typed_i32_closure_dynamic_ts__303$generic";
-    let typed = "perry_closure_typed_i32_closure_dynamic_ts__303$typed_i32";
+    let public = "perry_closure_typed_i32_closure_dynamic_ts__.f.probe..mix_i32";
+    let generic_body = "perry_closure_typed_i32_closure_dynamic_ts__.f.probe..mix_i32$generic";
+    let typed = "perry_closure_typed_i32_closure_dynamic_ts__.f.probe..mix_i32$typed_i32";
     let caller_ir = body_ir_section(&ir, caller);
     let wrapper_ir = function_ir_section(&ir, public);
     assert!(
@@ -14677,9 +14677,9 @@ fn typed_i1_closure_clone_emits_internal_clone_and_guarded_direct_call() {
         compile_module(&typed_i1_closure_clone_module("eligible"), empty_opts()).unwrap(),
     )
     .unwrap();
-    let public = "perry_closure_typed_i1_closure_eligible_ts__301";
-    let generic_body = "perry_closure_typed_i1_closure_eligible_ts__301$generic";
-    let typed = "perry_closure_typed_i1_closure_eligible_ts__301$typed_i1";
+    let public = "perry_closure_typed_i1_closure_eligible_ts__.f.probe..pred";
+    let generic_body = "perry_closure_typed_i1_closure_eligible_ts__.f.probe..pred$generic";
+    let typed = "perry_closure_typed_i1_closure_eligible_ts__.f.probe..pred$typed_i1";
     let wrapper_ir = function_ir_section(&ir, public);
     assert!(
         ir.contains(&format!(
@@ -14747,11 +14747,11 @@ fn artifact_records_typed_i1_closure_clone_selection() {
                     notes.iter().any(|note| {
                         note.as_str().is_some_and(|text| {
                             text.contains(
-                                "typed_clone=perry_closure_typed_i1_closure_eligible_ts__301$typed_i1",
+                                "typed_clone=perry_closure_typed_i1_closure_eligible_ts__.f.probe..pred$typed_i1",
                             )
                         })
                     }) && notes.iter().any(|note| {
-                        note == "generic_closure=perry_closure_typed_i1_closure_eligible_ts__301$generic"
+                        note == "generic_closure=perry_closure_typed_i1_closure_eligible_ts__.f.probe..pred$generic"
                     }) && notes.iter().any(|note| note == "closure_func_id=301")
                         && notes
                             .iter()
@@ -14775,9 +14775,10 @@ fn typed_i1_numeric_predicate_closure_uses_f64_params_and_guarded_direct_call() 
         .unwrap(),
     )
     .unwrap();
-    let public = "perry_closure_typed_i1_closure_numeric_predicate_ts__301";
-    let generic_body = "perry_closure_typed_i1_closure_numeric_predicate_ts__301$generic";
-    let typed = "perry_closure_typed_i1_closure_numeric_predicate_ts__301$typed_i1";
+    let public = "perry_closure_typed_i1_closure_numeric_predicate_ts__.f.probe..pred";
+    let generic_body =
+        "perry_closure_typed_i1_closure_numeric_predicate_ts__.f.probe..pred$generic";
+    let typed = "perry_closure_typed_i1_closure_numeric_predicate_ts__.f.probe..pred$typed_i1";
     let wrapper_ir = function_ir_section(&ir, public);
     assert!(
         ir.contains(&format!(
@@ -14821,11 +14822,11 @@ fn typed_i1_numeric_predicate_closure_uses_f64_params_and_guarded_direct_call() 
                     notes.iter().any(|note| {
                         note.as_str().is_some_and(|text| {
                             text.contains(
-                                "typed_clone=perry_closure_typed_i1_closure_numeric_predicate_ts__301$typed_i1",
+                                "typed_clone=perry_closure_typed_i1_closure_numeric_predicate_ts__.f.probe..pred$typed_i1",
                             )
                         })
                     }) && notes.iter().any(|note| {
-                        note == "generic_closure=perry_closure_typed_i1_closure_numeric_predicate_ts__301$generic"
+                        note == "generic_closure=perry_closure_typed_i1_closure_numeric_predicate_ts__.f.probe..pred$generic"
                     }) && notes
                         .iter()
                         .any(|note| note == "typed_signature=i1(i64 closure, f64, ...)->i1")
@@ -14844,9 +14845,9 @@ fn typed_i1_closure_clone_accepts_immutable_boolean_capture() {
         compile_module(&typed_i1_closure_clone_module("capture"), empty_opts()).unwrap(),
     )
     .unwrap();
-    let public = "perry_closure_typed_i1_closure_capture_ts__301";
-    let generic_body = "perry_closure_typed_i1_closure_capture_ts__301$generic";
-    let typed = "perry_closure_typed_i1_closure_capture_ts__301$typed_i1";
+    let public = "perry_closure_typed_i1_closure_capture_ts__.f.probe..pred";
+    let generic_body = "perry_closure_typed_i1_closure_capture_ts__.f.probe..pred$generic";
+    let typed = "perry_closure_typed_i1_closure_capture_ts__.f.probe..pred$typed_i1";
     let caller_ir = defined_function_ir_section(&ir, "perry_fn_typed_i1_closure_capture_ts__probe");
     let typed_ir = defined_function_ir_section(&ir, typed);
     let wrapper_ir = function_ir_section(&ir, public);
@@ -14894,9 +14895,9 @@ fn typed_i1_closure_clone_rejects_dynamic_callee_call_site() {
     )
     .unwrap();
     let caller = "perry_fn_typed_i1_closure_dynamic_ts__probe";
-    let public = "perry_closure_typed_i1_closure_dynamic_ts__301";
-    let generic_body = "perry_closure_typed_i1_closure_dynamic_ts__301$generic";
-    let typed = "perry_closure_typed_i1_closure_dynamic_ts__301$typed_i1";
+    let public = "perry_closure_typed_i1_closure_dynamic_ts__.f.probe..pred";
+    let generic_body = "perry_closure_typed_i1_closure_dynamic_ts__.f.probe..pred$generic";
+    let typed = "perry_closure_typed_i1_closure_dynamic_ts__.f.probe..pred$typed_i1";
     let caller_ir = body_ir_section(&ir, caller);
     let wrapper_ir = function_ir_section(&ir, public);
     assert!(
@@ -14925,9 +14926,9 @@ fn typed_string_closure_clone_emits_internal_clone_and_guarded_direct_call() {
         compile_module(&typed_string_closure_clone_module("eligible"), empty_opts()).unwrap(),
     )
     .unwrap();
-    let public = "perry_closure_typed_string_closure_eligible_ts__302";
-    let generic_body = "perry_closure_typed_string_closure_eligible_ts__302$generic";
-    let typed = "perry_closure_typed_string_closure_eligible_ts__302$typed_string";
+    let public = "perry_closure_typed_string_closure_eligible_ts__.f.probe..id";
+    let generic_body = "perry_closure_typed_string_closure_eligible_ts__.f.probe..id$generic";
+    let typed = "perry_closure_typed_string_closure_eligible_ts__.f.probe..id$typed_string";
     let wrapper_ir = function_ir_section(&ir, public);
     assert!(
         ir.contains(&format!(
@@ -14985,9 +14986,9 @@ fn typed_string_closure_clone_accepts_immutable_string_capture() {
         compile_module(&typed_string_closure_clone_module("capture"), empty_opts()).unwrap(),
     )
     .unwrap();
-    let public = "perry_closure_typed_string_closure_capture_ts__302";
-    let generic_body = "perry_closure_typed_string_closure_capture_ts__302$generic";
-    let typed = "perry_closure_typed_string_closure_capture_ts__302$typed_string";
+    let public = "perry_closure_typed_string_closure_capture_ts__.f.probe..id";
+    let generic_body = "perry_closure_typed_string_closure_capture_ts__.f.probe..id$generic";
+    let typed = "perry_closure_typed_string_closure_capture_ts__.f.probe..id$typed_string";
     let typed_ir = defined_function_ir_section(&ir, typed);
     let wrapper_ir = function_ir_section(&ir, public);
     assert!(
@@ -15025,11 +15026,11 @@ fn artifact_records_typed_string_closure_clone_selection() {
                     notes.iter().any(|note| {
                         note.as_str().is_some_and(|text| {
                             text.contains(
-                                "typed_clone=perry_closure_typed_string_closure_eligible_ts__302$typed_string",
+                                "typed_clone=perry_closure_typed_string_closure_eligible_ts__.f.probe..id$typed_string",
                             )
                         })
                     }) && notes.iter().any(|note| {
-                        note == "generic_closure=perry_closure_typed_string_closure_eligible_ts__302$generic"
+                        note == "generic_closure=perry_closure_typed_string_closure_eligible_ts__.f.probe..id$generic"
                     }) && notes.iter().any(|note| note == "closure_func_id=302")
                         && notes.iter().any(|note| {
                             note == "typed_signature=string(i64 closure, string)->string"
@@ -15064,9 +15065,9 @@ fn typed_string_closure_clone_rejects_dynamic_callee_call_site() {
     )
     .unwrap();
     let caller = "perry_fn_typed_string_closure_dynamic_ts__probe";
-    let public = "perry_closure_typed_string_closure_dynamic_ts__302";
-    let generic_body = "perry_closure_typed_string_closure_dynamic_ts__302$generic";
-    let typed = "perry_closure_typed_string_closure_dynamic_ts__302$typed_string";
+    let public = "perry_closure_typed_string_closure_dynamic_ts__.f.probe..id";
+    let generic_body = "perry_closure_typed_string_closure_dynamic_ts__.f.probe..id$generic";
+    let typed = "perry_closure_typed_string_closure_dynamic_ts__.f.probe..id$typed_string";
     let caller_ir = body_ir_section(&ir, caller);
     let wrapper_ir = function_ir_section(&ir, public);
     assert!(

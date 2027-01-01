@@ -20,7 +20,7 @@ pub struct StringPool {
     /// construction time so the pool's `bytes_global`/`handle_global`
     /// names match what `emit_string_pool` generates and the codegen
     /// use sites can reference them directly.
-    module_prefix: String,
+    module_names: std::sync::Arc<crate::module_names::ModuleNames>,
     /// Immutable graph callback owner, set once before lowering. Launch sites
     /// share the symbol even when their local string pool belongs to another
     /// module. Defaults to this module for graph-free direct codegen callers.
@@ -165,9 +165,16 @@ impl StringPool {
     /// multiple modules in the same link can each have their own pool
     /// without colliding on `.str.0.handle` etc.
     pub fn with_prefix(module_prefix: String) -> Self {
+        Self::with_names(std::sync::Arc::new(
+            crate::module_names::ModuleNames::of_prefix(module_prefix),
+        ))
+    }
+
+    /// A pool of the module `names` describes.
+    pub(crate) fn with_names(names: std::sync::Arc<crate::module_names::ModuleNames>) -> Self {
         Self {
-            thread_literal_callback_prefix: module_prefix.clone(),
-            module_prefix,
+            thread_literal_callback_prefix: names.to_string(),
+            module_names: names,
             interned: HashMap::new(),
             names: ContentNames::default(),
             entries: Vec::new(),
@@ -193,7 +200,16 @@ impl StringPool {
     }
 
     pub fn module_prefix(&self) -> &str {
-        &self.module_prefix
+        &self.module_names
+    }
+
+    pub(crate) fn shared_names(&self) -> std::sync::Arc<crate::module_names::ModuleNames> {
+        self.module_names.clone()
+    }
+
+    /// The symbols of the module's closures.
+    pub(crate) fn names(&self) -> &crate::module_names::ModuleNames {
+        &self.module_names
     }
 
     pub(crate) fn set_thread_literal_callback_prefix(&mut self, prefix: String) {
@@ -298,10 +314,10 @@ impl StringPool {
     /// The `.bytes`, `.handle` and `.dispatch` symbols of a new entry.
     fn symbols(&mut self, content_hash: u64) -> [String; 3] {
         let content = self.names.name(content_hash);
-        let stem = if self.module_prefix.is_empty() {
+        let stem = if self.module_names.is_empty() {
             format!(".str.{content}")
         } else {
-            format!("{}_.str.{content}", self.module_prefix)
+            format!("{}_.str.{content}", self.module_names)
         };
         ["bytes", "handle", "dispatch"].map(|role| format!("{stem}.{role}"))
     }
@@ -702,7 +718,7 @@ mod tests {
 #[derive(Clone)]
 pub(crate) struct CallableStringConfig {
     image_literals: bool,
-    prefix: String,
+    names: std::sync::Arc<crate::module_names::ModuleNames>,
     callback: String,
     tdz: HashMap<u32, String>,
     tdz_seeded: std::collections::HashSet<u32>,
@@ -715,7 +731,7 @@ impl StringPool {
     pub(crate) fn callable_config(&self) -> CallableStringConfig {
         CallableStringConfig {
             image_literals: self.image_literals,
-            prefix: self.module_prefix.clone(),
+            names: self.module_names.clone(),
             callback: self.thread_literal_callback_prefix.clone(),
             tdz: self.tdz_binding_names.clone(),
             tdz_seeded: self.tdz_seeded.clone(),
@@ -748,7 +764,7 @@ impl StringPool {
 }
 impl CallableStringConfig {
     pub(crate) fn pool(&self) -> StringPool {
-        let mut pool = StringPool::with_prefix(self.prefix.clone());
+        let mut pool = StringPool::with_names(self.names.clone());
         pool.image_literals = self.image_literals;
         pool.thread_literal_callback_prefix = self.callback.clone();
         pool.tdz_binding_names = self.tdz.clone();

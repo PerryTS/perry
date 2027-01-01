@@ -139,8 +139,10 @@ fn bodies(ir: &[u8]) -> std::collections::BTreeMap<String, String> {
     bodies
 }
 
-/// One more local or one more property read in ONE function leaves the text of
-/// every other function alone, whoever lowers it.
+/// One more local, property read or closure in ONE function leaves the text of
+/// every other function alone, whoever lowers it. Only the module's string
+/// initializer follows a new closure: it registers every closure's name and
+/// source.
 #[test]
 fn an_edit_changes_the_text_of_its_own_function_only() {
     let source = |edit: &str| {
@@ -150,7 +152,7 @@ fn an_edit_changes_the_text_of_its_own_function_only() {
             source.push_str(&format!(
                 "function fn{i}(x: any, y: any) {{ {edit} const o = {{ name: y }}; \
                  const cb = (z: any, w: any) => [z.name, w, x, /ok/.test(w), z[w]]; \
-                 x.name = y; return [x.name, x[y], cb(o, x), performance]; }}\n"
+                 x.name = y; return [x.name, x[y], cb(o, x), performance, (v: any) => [v, y]]; }}\n"
             ));
         }
         source.push_str("console.log(");
@@ -177,11 +179,28 @@ fn an_edit_changes_the_text_of_its_own_function_only() {
     };
     for jobs in [1, 4] {
         let before = compile("", jobs);
-        for edit in ["const added = y; if (added === 1) return added;", "x.name;"] {
+        for (edit, adds_closure) in [
+            ("const added = y; if (added === 1) return added;", false),
+            ("x.name;", false),
+            ("const added = (v: any) => [v, x]; added(y);", true),
+            // Ahead of the closure without a name `fn30` already has.
+            ("x((v: any) => [v, x]);", true),
+        ] {
             let after = compile(edit, jobs);
             assert!(
-                before.keys().eq(after.keys()),
-                "{edit}: no function is added or renamed"
+                before.keys().all(|name| after.contains_key(name)),
+                "{edit}: no function is renamed"
+            );
+            let added: Vec<_> = after
+                .keys()
+                .filter(|name| !before.contains_key(*name))
+                .collect();
+            assert_eq!(!added.is_empty(), adds_closure, "{edit}: {added:?}");
+            assert!(
+                added
+                    .iter()
+                    .all(|name| name.starts_with("perry_closure_one_edit__.f.fn30.")),
+                "{edit}: {added:?}"
             );
             let changed: Vec<_> = before
                 .iter()
@@ -190,7 +209,10 @@ fn an_edit_changes_the_text_of_its_own_function_only() {
                 .collect();
             assert!(!changed.is_empty(), "{edit}: the edited function changes");
             assert!(
-                changed.iter().all(|name| name.contains("__fn30")),
+                changed.iter().all(
+                    |name| (name.contains("__fn30") || name.contains("__.f.fn30."))
+                        || adds_closure && name.starts_with("__perry_init_strings_")
+                ),
                 "{edit}, {jobs} jobs: {changed:?}"
             );
         }

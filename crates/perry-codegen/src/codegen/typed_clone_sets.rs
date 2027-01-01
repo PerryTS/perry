@@ -189,7 +189,7 @@ pub(super) fn classify_typed_closures(
     closures: &[(perry_hir::types::FuncId, perry_hir::Expr)],
     typed_abi_local_types: &std::collections::HashMap<u32, perry_hir::types::Type>,
     typed_clone_rejection_records: &mut Vec<crate::native_value::NativeRepRecord>,
-    module_prefix: &str,
+    module_prefix: &crate::module_names::ModuleNames,
 ) {
     cross_module.typed_f64_closures.clear();
     cross_module.typed_i32_closures.clear();
@@ -234,10 +234,7 @@ pub(super) fn classify_typed_closures(
                     format!("closure_func_id={func_id}"),
                     format!(
                         "symbol={}",
-                        typed_f64_closure_name(&crate::symbol_names::closure(
-                            module_prefix,
-                            func_id
-                        ))
+                        typed_f64_closure_name(&module_prefix.closure(func_id))
                     ),
                 ],
             ),
@@ -263,10 +260,7 @@ pub(super) fn classify_typed_closures(
                     format!("closure_func_id={func_id}"),
                     format!(
                         "symbol={}",
-                        typed_i1_closure_name(&crate::symbol_names::closure(
-                            module_prefix,
-                            func_id
-                        ))
+                        typed_i1_closure_name(&module_prefix.closure(func_id))
                     ),
                 ],
             ),
@@ -293,10 +287,7 @@ pub(super) fn classify_typed_closures(
                     format!("closure_func_id={func_id}"),
                     format!(
                         "symbol={}",
-                        typed_i32_closure_name(&crate::symbol_names::closure(
-                            module_prefix,
-                            func_id
-                        ))
+                        typed_i32_closure_name(&module_prefix.closure(func_id))
                     ),
                 ],
             ),
@@ -325,10 +316,7 @@ pub(super) fn classify_typed_closures(
                     format!("closure_func_id={func_id}"),
                     format!(
                         "symbol={}",
-                        typed_string_closure_name(&crate::symbol_names::closure(
-                            module_prefix,
-                            func_id
-                        ))
+                        typed_string_closure_name(&module_prefix.closure(func_id))
                     ),
                 ],
             ),

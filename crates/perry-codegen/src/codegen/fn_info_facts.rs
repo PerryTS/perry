@@ -38,11 +38,11 @@ pub(super) struct FnInfoFactSources<'a> {
 /// * the trusted direct-call and versioned-loop clones of eligible arrows.
 pub(super) fn record_fn_info_facts(
     llmod: &LlModule,
-    module_prefix: &str,
+    module_prefix: &crate::module_names::ModuleNames,
     src: FnInfoFactSources<'_>,
 ) {
     use crate::fn_info::RestKind;
-    let closure = |fid: u32| crate::symbol_names::closure(module_prefix, fid);
+    let closure = |fid: u32| module_prefix.closure(fid);
     for (&fid, &fixed) in src.closure_rest_params {
         let kind = if src.closure_rest_and_arguments.contains(&fid) {
             RestKind::UserAndArguments

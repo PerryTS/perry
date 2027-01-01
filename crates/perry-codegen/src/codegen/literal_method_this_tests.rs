@@ -186,9 +186,9 @@ fn compile_ir(hir: &Module) -> String {
         .expect("LLVM IR is UTF-8")
 }
 
-/// The body of the closure's public symbol.
-fn closure_body(ir: &str, func_id: u32) -> &str {
-    let symbol = format!("@perry_closure_literal_method_this_test__{func_id}(");
+/// The body of the public symbol of the closure `literal_module` was given.
+fn closure_body(ir: &str) -> &str {
+    let symbol = "@perry_closure_literal_method_this_test__.a0(";
     let start = ir
         .find(&format!("define double {symbol}"))
         .or_else(|| ir.find(&format!("define internal double {symbol}")))
@@ -242,7 +242,7 @@ fn entry_receiver_slot(body: &str) -> (String, String) {
 fn literal_method_reads_its_receiver_once_at_entry_into_a_rooted_slot() {
     let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = compile_ir(&literal_module(method(METHOD, false, false)));
-    let body = closure_body(&ir, METHOD);
+    let body = closure_body(&ir);
 
     assert_eq!(
         body.matches("%js_this").count(),
@@ -270,7 +270,7 @@ fn sloppy_prologue_sends_a_symbol_receiver_to_the_coercion() {
     // A Symbol is POINTER_TAG'd like an object, so the object edge itself
     // must tell them apart by the payload's first word.
     let ir = compile_ir(&literal_module(method(METHOD, false, false)));
-    let body = closure_body(&ir, METHOD);
+    let body = closure_body(&ir);
     let magic = format!(", {}", crate::runtime_abi::SYMBOL_HEADER_MAGIC as i32);
     assert!(
         body.lines()
@@ -282,7 +282,7 @@ fn sloppy_prologue_sends_a_symbol_receiver_to_the_coercion() {
 #[test]
 fn strict_literal_method_binds_the_raw_receiver() {
     let ir = compile_ir(&literal_module(method(METHOD, false, true)));
-    let body = closure_body(&ir, METHOD);
+    let body = closure_body(&ir);
     let _ = entry_receiver_slot(body);
     assert_eq!(calls_to(body, "js_this_coerce_sloppy"), 0, "{body}");
 }
@@ -294,7 +294,7 @@ fn arrow_keeps_its_per_use_receiver_reads() {
     // no enclosing receiver its `this` is module code's (sloppy: globalThis),
     // per use.
     let ir = compile_ir(&literal_module(method(METHOD, true, false)));
-    let body = closure_body(&ir, METHOD);
+    let body = closure_body(&ir);
     assert!(!body.contains("bitcast i64 %js_this"), "{body}");
     assert_eq!(calls_to(body, "js_this_coerce_sloppy"), 3, "{body}");
     assert!(!body.contains("@js_class_field_get_ic("), "{body}");

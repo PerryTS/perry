@@ -701,8 +701,17 @@ fn a_boxed_capture_self_append_uses_the_amortized_path() {
 
     // Every access of the cell reads the capture slot of the closure again, by
     // the accessor or by the one load the accessor does, and untags its word.
+    let header = ir
+        .lines()
+        .find(|line| {
+            line.starts_with("define ")
+                && line.contains("@perry_closure_declared_string_add_ts__")
+                && line.contains("(i64 %this_closure")
+                && !line.contains('$')
+        })
+        .expect("the closure is defined");
     let body = ir
-        .split_once("@perry_closure_declared_string_add_ts__2(i64 %this_closure")
+        .split_once(header)
         .and_then(|(_, rest)| rest.split_once("\n}"))
         .map(|(body, _)| body)
         .expect("the closure body is defined");

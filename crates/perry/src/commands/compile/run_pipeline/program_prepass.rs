@@ -79,29 +79,6 @@ pub(super) fn run(
         methods.finish("proven methods", in_program);
     }
 
-    // Immutable object-literal method capabilities are keyed exactly like the
-    // other producer facts below. Import resolution later follows barrels to
-    // this defining path/name before installing a consumer-local binding.
-    let mut exported_object_literals: BTreeMap<
-        (String, String),
-        perry_codegen::ExportedObjectLiteralCapability,
-    > = BTreeMap::new();
-    let mut object_literal_writes = BTreeMap::new();
-    let literals = facts.map(|facts| &facts.literals);
-    for (path, hir_module) in &ctx.native_modules {
-        let path_str = path.to_string_lossy().to_string();
-        let (capabilities, writes) = FactsOf::of(literals, path, identities.get(path), || {
-            perry_codegen::exported_object_literal_method_facts(hir_module)
-        })?;
-        object_literal_writes.insert(path.clone(), writes);
-        for (export_name, capability) in capabilities {
-            exported_object_literals.insert((path_str.clone(), export_name), capability);
-        }
-    }
-
-    if let Some(literals) = literals {
-        literals.finish("object literals", in_program);
-    }
     drop(identities);
 
     // Propagate enum re-exports: when module A has `export * from "./B"`,
@@ -284,6 +261,37 @@ pub(super) fn run(
     ctx.final_identities = Identities::now(ctx.pass_results.as_deref(), &ctx.native_modules);
     // The facts pass is the last to set a switch that an object key names.
     ctx.object_env = Some(super::super::object_cache::ObjectEnv::now());
+
+    // The names of the closures count their places in the HIR
+    // (`ModuleNames`), so they are read off the HIR the exporter is compiled
+    // from: an importer calls a method by the symbol made here.
+    //
+    // Immutable object-literal method capabilities are keyed exactly like the
+    // other producer facts below. Import resolution later follows barrels to
+    // this defining path/name before installing a consumer-local binding.
+    let mut exported_object_literals: BTreeMap<
+        (String, String),
+        perry_codegen::ExportedObjectLiteralCapability,
+    > = BTreeMap::new();
+    let mut object_literal_writes = BTreeMap::new();
+    let literals = facts.map(|facts| &facts.literals);
+    for (path, hir_module) in &ctx.native_modules {
+        let path_str = path.to_string_lossy().to_string();
+        let (capabilities, writes) =
+            FactsOf::of(literals, path, ctx.final_identities.get(path), || {
+                perry_codegen::exported_object_literal_method_facts(hir_module)
+            })?;
+        object_literal_writes.insert(path.clone(), writes);
+        for (export_name, capability) in capabilities {
+            exported_object_literals.insert((path_str.clone(), export_name), capability);
+        }
+    }
+
+    if let Some(literals) = literals {
+        literals.finish("object literals", |path| {
+            ctx.native_modules.contains_key(path)
+        });
+    }
     Ok(Prepass {
         exported_enums,
         class_proven_this_methods,

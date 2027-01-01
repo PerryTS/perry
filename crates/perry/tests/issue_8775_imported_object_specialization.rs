@@ -148,6 +148,20 @@ fn read_native_records(dir: &Path) -> Vec<serde_json::Value> {
     records
 }
 
+/// The symbol of `method` of the literal that `module` exports, as `module`
+/// defines it: with external linkage, or its importers could not call it.
+fn producer_method<'a>(module_ir: &'a str, module: &str, method: &str) -> &'a str {
+    module_ir
+        .lines()
+        .filter_map(|line| line.strip_prefix("define double @")?.split_once('('))
+        .map(|(symbol, _)| symbol)
+        .find(|symbol| {
+            symbol.starts_with(&format!("perry_closure_{module}__"))
+                && symbol.ends_with(&format!("..{method}"))
+        })
+        .unwrap_or_else(|| panic!("producer closure must have external linkage: {method}"))
+}
+
 fn record_notes(record: &serde_json::Value) -> Vec<&str> {
     record["notes"]
         .as_array()
@@ -174,18 +188,14 @@ fn stable_imported_object_methods_use_guarded_direct_closure_bodies() {
         .expect("read adapter LLVM IR");
     let runner_ir = std::fs::read_to_string(temp.path().join(".perry-trace/llvm/runner_js.ll"))
         .expect("read runner LLVM IR");
-    for func_id in [6, 7, 8, 9] {
-        let symbol = format!("perry_closure_adapter_js__{func_id}");
-        assert!(
-            adapter_ir.contains(&format!("define double @{symbol}(")),
-            "producer closure must have external linkage: {symbol}"
-        );
-    }
-    for func_id in [7, 8, 9] {
-        let symbol = format!("perry_closure_adapter_js__{func_id}");
+    producer_method(&adapter_ir, "adapter_js", "setup");
+    for method in ["createEntity", "addComponent", "destroyEntity"] {
+        let symbol = producer_method(&adapter_ir, "adapter_js", method);
         let fast_block = runner_ir
             .split("\n\n")
-            .find(|block| block.contains("object_method.direct.") && block.contains(&symbol))
+            .find(|block| {
+                block.contains("object_method.direct.") && block.contains(&format!("@{symbol}("))
+            })
             .unwrap_or_else(|| panic!("no dynamic-object direct block for {symbol}:\n{runner_ir}"));
         assert!(
             !fast_block.contains("js_native_call_method_by_id")
@@ -202,10 +212,11 @@ fn stable_imported_object_methods_use_guarded_direct_closure_bodies() {
     assert!(runner_ir.contains("call double @perry_probe_get_value("));
     assert!(!main_ir.contains("call i32 @js_typed_feedback_closure_direct_call_guard"));
     assert!(!runner_ir.contains("call i32 @js_typed_feedback_closure_direct_call_guard"));
+    let perform = producer_method(&runner_ir, "runner_js", "perform");
     assert!(
         main_ir.split("\n\n").any(|block| {
             block.contains("object_method.direct.")
-                && block.contains("call double @perry_closure_runner_js__1(")
+                && block.contains(&format!("call double @{perform}("))
         }),
         "the no-this concise wrapper method must be published and selected:\n{main_ir}"
     );
@@ -263,8 +274,11 @@ fn mutations_rebinding_function_values_proxy_and_barrel_match_node() {
 
     let ir = std::fs::read_to_string(temp.path().join(".perry-trace/llvm/semantics_js.ll"))
         .expect("read semantics LLVM IR");
+    let adapter_ir = std::fs::read_to_string(temp.path().join(".perry-trace/llvm/adapter_js.ll"))
+        .expect("read adapter LLVM IR");
+    let symbol = producer_method(&adapter_ir, "adapter_js", "createEntity");
     assert!(
-        ir.contains("call double @perry_closure_adapter_js__7"),
+        ir.contains(&format!("call double @{symbol}(")),
         "barrel import must retain producer method provenance:\n{ir}"
     );
     assert!(

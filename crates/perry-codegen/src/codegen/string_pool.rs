@@ -1854,7 +1854,7 @@ pub(super) fn emit_string_pool(
                 continue;
             };
             let Ok(shape) = super::static_constfn_class::class_final(
-                module_prefix,
+                strings.names(),
                 class,
                 classes,
                 ordinary.rep,
@@ -2004,7 +2004,7 @@ pub(super) fn emit_string_pool(
     }
     record_fn_info_facts(
         llmod,
-        module_prefix,
+        strings.names(),
         FnInfoFactSources {
             closure_rest_params,
             closure_arities,

@@ -107,7 +107,7 @@ fn a_run_of_scope_slot_closure_declarations_is_one_table_walk() {
     // Every body, in declaration order.
     let mut at = 0;
     for id in &ids {
-        let info = format!("@perry_closure_closure_births_probe_ts__{}$info", 100 + id);
+        let info = format!("@perry_closure_closure_births_probe_ts__.f.probe1..f{id}$info");
         let found = table[at..]
             .find(&info)
             .unwrap_or_else(|| panic!("{info} in order: {table}"));
@@ -150,7 +150,7 @@ fn a_derived_body_is_born_with_the_own_slots_its_info_names() {
     );
     // The own-slot count is the last field of the base info value.
     let own = |id: u32| {
-        let body = format!("{{ ptr @perry_closure_closure_births_probe_ts__{id}, ");
+        let body = format!("{{ ptr @perry_closure_closure_births_probe_ts__.f.probe1..f{id}, ");
         let at = ir
             .find(&body)
             .unwrap_or_else(|| panic!("the info of {id} is emitted"));

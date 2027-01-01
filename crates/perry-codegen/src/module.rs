@@ -1111,11 +1111,11 @@ impl LlModule {
         self.globals.push(line);
     }
 
-    /// Fail the build when two globals of this module share a name, or two
-    /// sites an operand. Both are computed ([`crate::expr::FnCtx::site_global`],
-    /// [`crate::expr::site_operands`]), so an equal pair would silently make two
-    /// sites share their state. Run once, when the module's functions are
-    /// lowered.
+    /// Fail the build when two globals or two closure bodies of this module
+    /// share a name, or two sites an operand. All of them are computed
+    /// ([`crate::expr::FnCtx::site_global`], [`crate::expr::site_operands`]),
+    /// so an equal pair would silently make two share their state or body. Run
+    /// once, when the module's functions are lowered.
     pub(crate) fn check_sites(&self) -> anyhow::Result<()> {
         let mut defined = HashSet::with_capacity(self.globals.len());
         for line in self.globals.iter().filter(|line| !is_external_global(line)) {
@@ -1126,6 +1126,7 @@ impl LlModule {
             }
         }
         let mut operands = HashSet::new();
+        let mut bodies = HashSet::new();
         for function in &self.functions {
             for operand in crate::expr::site_operands(&self.symbol_prefix, function) {
                 if !operands.insert(operand) {
@@ -1134,6 +1135,9 @@ impl LlModule {
                         function.name
                     );
                 }
+            }
+            if function.name.starts_with("perry_closure_") && !bodies.insert(&function.name) {
+                anyhow::bail!("codegen defined the function {} twice", function.name);
             }
         }
         Ok(())

@@ -86,6 +86,7 @@ struct Build<'a> {
     bodies: Vec<Body<'a>>,
     roots: Vec<(usize, &'static str, bool)>,
     seen_closures: HashSet<usize>,
+    symbols: Vec<crate::module_names::ModuleNames>,
     decorated: Vec<(usize, usize, &'a perry_hir::Decorator)>,
 }
 
@@ -154,11 +155,7 @@ impl<'a> Build<'a> {
         } = expr
             && self.seen_closures.insert(expr as *const Expr as usize)
         {
-            let symbol = format!(
-                "perry_closure_{}__{}",
-                sanitize(&self.modules[mi].1.name),
-                func_id
-            );
+            let symbol = self.symbols[mi].closure(func_id);
             let n = if let Some(&n) = self.funcs.get(&(mi, *func_id)) {
                 n
             } else {
@@ -447,6 +444,10 @@ impl Census {
             bodies: vec![],
             roots: vec![],
             seen_closures: HashSet::new(),
+            symbols: modules
+                .iter()
+                .map(|(_, m)| crate::module_names::ModuleNames::of(m))
+                .collect(),
             decorated: vec![],
         };
         for (mi, (_, m)) in modules.iter().enumerate() {

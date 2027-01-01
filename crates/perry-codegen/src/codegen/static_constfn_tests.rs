@@ -42,6 +42,10 @@ fn opts(output: &str) -> CompileOptions {
     }
 }
 
+fn names(prefix: &str) -> crate::module_names::ModuleNames {
+    crate::module_names::ModuleNames::of_prefix(prefix.into())
+}
+
 #[test]
 fn default_and_explicit_constfn_modes_discover_and_emit_only_executable_final_shapes() {
     let module = fixture();
@@ -94,7 +98,7 @@ fn final_literal_seed_and_birth_share_symbols_and_patch_after_publication() {
     assert_eq!(shape.rep, 3, "only the safe closure lane becomes SPECIAL");
     assert_eq!(
         shape.constfn[0].symbol,
-        "perry_closure_cf_final_order__1$info"
+        "perry_closure_cf_final_order__.a0$info"
     );
     let assigned =
         super::super::static_shape_ids::assign_static_shape_ids(births.iter().map(|b| &b.shape));
@@ -141,7 +145,7 @@ fn final_literal_seed_and_birth_share_symbols_and_patch_after_publication() {
         "birth uses the final shape"
     );
     assert!(
-        ir.contains("hidden constant") && ir.contains("perry_closure_cf_final_order__1$info"),
+        ir.contains("hidden constant") && ir.contains("perry_closure_cf_final_order__.a0$info"),
         "seed body info must be linkable"
     );
     let seeds = super::super::static_shape_ids::take_module_static_seeds();
@@ -184,23 +188,23 @@ fn final_literal_seed_and_birth_share_symbols_and_patch_after_publication() {
 #[test]
 fn literal_proof_rejects_duplicates_and_rebindable_rest_bodies() {
     let safe = closure(1, false);
-    let first = literal_final("p", &[("m".into(), safe.clone())], 0).unwrap();
-    let second = literal_final("p", &[("m".into(), closure(2, false))], 0).unwrap();
+    let first = literal_final(&names("p"), &[("m".into(), safe.clone())], 0).unwrap();
+    let second = literal_final(&names("p"), &[("m".into(), closure(2, false))], 0).unwrap();
     assert_ne!(first, second, "exact body symbols split final identity");
     assert_eq!(
         first,
-        literal_final("p", &[("m".into(), safe.clone())], 0).unwrap()
+        literal_final(&names("p"), &[("m".into(), safe.clone())], 0).unwrap()
     );
     assert!(
         literal_final(
-            "p",
+            &names("p"),
             &[("m".into(), safe.clone()), ("m".into(), safe.clone())],
             0
         )
         .is_none()
     );
-    assert!(literal_final("p", &[("__proto__".into(), safe.clone())], 0).is_none());
-    assert!(literal_final("p", &[("m".into(), closure(3, true))], 0).is_none());
+    assert!(literal_final(&names("p"), &[("__proto__".into(), safe.clone())], 0).is_none());
+    assert!(literal_final(&names("p"), &[("m".into(), closure(3, true))], 0).is_none());
     let mut rest = safe;
     if let Expr::Closure { params, .. } = &mut rest {
         params.push(Param {
@@ -215,7 +219,7 @@ fn literal_proof_rejects_duplicates_and_rebindable_rest_bodies() {
             arguments_object: None,
         });
     }
-    assert!(literal_final("p", &[("m".into(), rest)], 0).is_none());
+    assert!(literal_final(&names("p"), &[("m".into(), rest)], 0).is_none());
 }
 
 /// I32 at rest: a class whose birth rep has an I32 lane keeps its birth
@@ -228,7 +232,7 @@ fn literal_with_an_i32_lane_has_no_constfn_final() {
         ("ordinary".to_string(), closure(1, false)),
         ("make".to_string(), closure(2, false)),
     ];
-    let plain = literal_final("p", &props, 0).unwrap();
+    let plain = literal_final(&names("p"), &props, 0).unwrap();
     assert_eq!(crate::expr::rest_fields::lanes_of_rep(plain.rep), 0b110);
     assert_eq!(
         plain.constfn.iter().map(|b| b.slot).collect::<Vec<_>>(),
@@ -236,13 +240,20 @@ fn literal_with_an_i32_lane_has_no_constfn_final() {
         "without lanes every `11` lane has its body"
     );
     let laned = crate::expr::rest_fields::with_lanes(0, 1);
-    assert!(literal_final("p", &props, laned).is_none());
+    assert!(literal_final(&names("p"), &props, laned).is_none());
     // A lane past the closures declines the same way.
     let tail = [
         ("m".to_string(), closure(1, false)),
         ("n".to_string(), Expr::Integer(1)),
     ];
-    assert!(literal_final("p", &tail, crate::expr::rest_fields::with_lanes(0, 0b10)).is_none());
+    assert!(
+        literal_final(
+            &names("p"),
+            &tail,
+            crate::expr::rest_fields::with_lanes(0, 0b10)
+        )
+        .is_none()
+    );
 }
 
 #[cfg(feature = "llvm-inprocess")]
@@ -251,7 +262,7 @@ fn final_key_bytes_survive_llvm_decoding_and_codegen_unit_splitting() {
     use crate::types::{I32, PTR, VOID};
 
     let shape = literal_final(
-        "packed_keys",
+        &names("packed_keys"),
         &[
             ("mé雪🦀".into(), closure(1, false)),
             ("quote\"slash\\".into(), Expr::Number(1.0)),
@@ -524,7 +535,7 @@ fn general_class_proof_covers_local_inheritance_and_declines_uncertain_construct
         0,
     ))]));
     let parents = HashMap::from([("Base".into(), &base)]);
-    let shape = class_final("p", &child, &parents, 0, 88).unwrap();
+    let shape = class_final(&names("p"), &child, &parents, 0, 88).unwrap();
     assert_eq!(shape.proto, BirthProto::Class(88));
     assert_eq!(shape.keys, b"m7\0m8\0");
     assert_eq!(shape.rep, 15);
@@ -532,40 +543,40 @@ fn general_class_proof_covers_local_inheritance_and_declines_uncertain_construct
         shape.constfn.iter().map(|e| e.slot).collect::<Vec<_>>(),
         vec![0, 1]
     );
-    assert_eq!(shape.constfn[0].symbol, "perry_closure_p__1$info");
+    assert_eq!(shape.constfn[0].symbol, "perry_closure_p__.x1$info");
     assert_eq!(
-        class_final("p", &child, &HashMap::new(), 0, 88).unwrap_err(),
+        class_final(&names("p"), &child, &HashMap::new(), 0, 88).unwrap_err(),
         "unresolved named heritage"
     );
     child.constructor = Some(constructor(vec![Stmt::Return(None, 0)]));
     assert_eq!(
-        class_final("p", &child, &parents, 0, 88).unwrap_err(),
+        class_final(&names("p"), &child, &parents, 0, 88).unwrap_err(),
         "constructor control flow or property mutation"
     );
     child.constructor = Some(constructor(vec![Stmt::Return(
         Some(Expr::Object(Vec::new())),
         0,
     )]));
-    assert!(class_final("p", &child, &parents, 0, 88).is_err());
+    assert!(class_final(&names("p"), &child, &parents, 0, 88).is_err());
     child.constructor = None;
     child.fields[0].key_expr = Some(Expr::String("m8".into()));
     assert_eq!(
-        class_final("p", &child, &parents, 0, 88).unwrap_err(),
+        class_final(&names("p"), &child, &parents, 0, 88).unwrap_err(),
         "nonpublic or captured field layout"
     );
     child.fields[0].key_expr = None;
     child.fields[0].is_private = true;
-    assert!(class_final("p", &child, &parents, 0, 88).is_err());
+    assert!(class_final(&names("p"), &child, &parents, 0, 88).is_err());
     child.fields[0].is_private = false;
     child.fields[0].name = "m7".into();
     assert_eq!(
-        class_final("p", &child, &parents, 0, 88).unwrap_err(),
+        class_final(&names("p"), &child, &parents, 0, 88).unwrap_err(),
         "no safe closure initializer or uncertain slot order"
     );
     child.fields[0].name = "m8".into();
     child.extends_expr = Some(Box::new(Expr::GlobalGet(1)));
     assert_eq!(
-        class_final("p", &child, &parents, 0, 88).unwrap_err(),
+        class_final(&names("p"), &child, &parents, 0, 88).unwrap_err(),
         "unresolved or external heritage"
     );
     let mut mutated = base.clone();
@@ -577,7 +588,7 @@ fn general_class_proof_covers_local_inheritance_and_declines_uncertain_construct
         byte_end: 0,
     })]));
     assert_eq!(
-        class_final("p", &mutated, &HashMap::new(), 0, 77).unwrap_err(),
+        class_final(&names("p"), &mutated, &HashMap::new(), 0, 77).unwrap_err(),
         "constructor control flow or property mutation"
     );
 }
@@ -667,7 +678,7 @@ fn general_class_records_follow_registration_and_finalize_the_completed_result()
         "{mint_line}"
     );
     assert!(mint_line.contains("ptr @perry_constfn_final_cf_user_class__"));
-    assert!(ir.contains("perry_closure_cf_user_class__1$info = hidden constant"));
+    assert!(ir.contains("perry_closure_cf_user_class__.c.User.f.m7.a0$info = hidden constant"));
     let stamp = calls
         .iter()
         .position(|l| l.contains("@js_object_finalize_constfn_static"))
@@ -986,7 +997,7 @@ fn final_literal_keys_are_not_limited_by_representation_word_width() {
     for index in 1..80 {
         props.push((format!("k{index}"), Expr::Number(index as f64)));
     }
-    let shape = literal_final("wide", &props, 0).unwrap();
+    let shape = literal_final(&names("wide"), &props, 0).unwrap();
     assert_eq!(shape.key_count, 80);
     assert_eq!(shape.live, 80);
     assert_eq!(shape.constfn.len(), 1);
