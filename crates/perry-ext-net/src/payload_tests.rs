@@ -213,7 +213,7 @@ fn a_listener_that_cannot_accept_leaves_no_socket_file() {
 }
 
 /// `listen({ fd })` takes a bound socket of the program, of an address or a
-/// path, and leaves a descriptor that is no stream socket alone.
+/// path, once, and leaves a descriptor that is no stream socket alone.
 #[cfg(unix)]
 #[test]
 fn a_server_listens_on_a_descriptor_of_the_program() {
@@ -241,8 +241,13 @@ fn a_server_listens_on_a_descriptor_of_the_program() {
 
         let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = tcp.local_addr().unwrap();
-        let owner = server_on(tcp.into_raw_fd());
+        let fd = tcp.into_raw_fd();
+        let owner = server_on(fd);
         assert!(listening(owner.get()));
+        assert!(
+            !listening(server_on(fd).get()),
+            "one owner for a descriptor"
+        );
         std::net::TcpStream::connect(address).unwrap();
         let bound = unsafe {
             let core = p::server_core(server::link(owner.get())).unwrap();
