@@ -16,7 +16,7 @@
 //! same array once it is a field of an object), is a half-fix that reads as a
 //! working one.
 
-use super::colors::{special, styled};
+use super::colors::styled;
 use crate::value::JSValue;
 
 /// `[class …]` for the class function `class`, whose class id is `class_id`.
@@ -336,41 +336,17 @@ pub(crate) fn hidden_length_entry(length: usize) -> ArrayEntry {
 /// The layout counts ENTRIES, not array slots: `new Array(7)` is seven slots
 /// but one entry, and Node prints it as `[ <7 empty items> ]`. Entries are
 /// right-aligned in columns only when every one is a number (a hole run or the
-/// `showHidden` `[length]` tail is not).
-pub(crate) fn array_body(parts: Vec<ArrayEntry>, depth: usize, compact: bool) -> String {
+/// `showHidden` `[length]` tail is not). `prefix` is the width of what shares
+/// the line before the bracket.
+pub(crate) fn array_body(
+    parts: Vec<ArrayEntry>,
+    depth: usize,
+    compact: bool,
+    prefix: usize,
+) -> String {
     let pad_start = parts.iter().all(|p| p.numeric);
     let texts = parts.into_iter().map(|p| p.text).collect();
-    super::array_layout::reduce_array_entries(texts, depth, pad_start, compact)
-}
-
-/// Node's `util.inspect` rendering of a Promise: `Promise { <pending> }`,
-/// `Promise { <value> }` once fulfilled, `Promise { <rejected> <reason> }` once
-/// rejected.
-///
-/// Perry hard-coded the pending form, so every settled promise misreported its
-/// state — `console.log(Promise.resolve(1))` said `<pending>` for a promise
-/// that had already resolved. The state is a plain byte in the `Promise` cell;
-/// nothing about the tag encoding was involved.
-///
-/// # Safety
-///
-/// `ptr` must be a live `GC_TYPE_PROMISE` cell.
-pub(crate) unsafe fn promise_inspect<F>(ptr: *const crate::promise::Promise, mut fmt: F) -> String
-where
-    F: FnMut(f64) -> String,
-{
-    let pending = || format!("Promise {{ {} }}", special("<pending>"));
-    if ptr.is_null() {
-        return pending();
-    }
-    match (*ptr).state {
-        crate::promise::PromiseState::Pending => pending(),
-        crate::promise::PromiseState::Fulfilled => format!("Promise {{ {} }}", fmt((*ptr).value)),
-        crate::promise::PromiseState::Rejected => {
-            let reason = fmt((*ptr).reason);
-            format!("Promise {{ {} {reason} }}", special("<rejected>"))
-        }
-    }
+    super::array_layout::array_body(texts, depth, pad_start, compact, prefix)
 }
 
 #[cfg(test)]
@@ -419,7 +395,7 @@ mod tests {
         let parts = array_entries_with_holes(&slots, |_| ArrayEntry::new("?".to_string(), true));
         assert_eq!(parts.len(), 1);
         // Seven SLOTS but one ENTRY, so Node keeps it on one line.
-        assert_eq!(array_body(parts, 0, true), "[ <7 empty items> ]");
+        assert_eq!(array_body(parts, 0, true, 0), "[ <7 empty items> ]");
     }
 
     /// #9463: `%o` is `util.inspect(v, { showHidden: true, depth: 4 })`, and an
@@ -428,11 +404,11 @@ mod tests {
     #[test]
     fn the_show_hidden_tail_is_nodes_length_entry() {
         let parts = vec![entry("1", true), entry("2", true), hidden_length_entry(2)];
-        assert_eq!(array_body(parts, 0, true), "[ 1, 2, [length]: 2 ]");
+        assert_eq!(array_body(parts, 0, true, 0), "[ 1, 2, [length]: 2 ]");
         // An empty array still carries it: node's `%o` on `[]` is
         // `[ [length]: 0 ]` where `%O` is a bare `[]`.
         assert_eq!(
-            array_body(vec![hidden_length_entry(0)], 0, true),
+            array_body(vec![hidden_length_entry(0)], 0, true, 0),
             "[ [length]: 0 ]"
         );
         // The tail is not numeric, so it never joins the right-aligned column
@@ -443,7 +419,7 @@ mod tests {
             .chain(std::iter::once(hidden_length_entry(8)))
             .collect();
         assert_eq!(
-            array_body(many, 0, true),
+            array_body(many, 0, true, 0),
             "[ 1, 2, 3, 4, 5, 6, 7, 8, [length]: 8 ]"
         );
     }
@@ -455,14 +431,14 @@ mod tests {
             entry("<1 empty item>", false),
             entry("3", true),
         ];
-        assert_eq!(array_body(parts, 0, true), "[ 1, <1 empty item>, 3 ]");
-        assert_eq!(array_body(Vec::new(), 0, true), "[]");
+        assert_eq!(array_body(parts, 0, true, 0), "[ 1, <1 empty item>, 3 ]");
+        assert_eq!(array_body(Vec::new(), 0, true, 0), "[]");
     }
 
     #[test]
     fn seven_numeric_entries_still_column_wrap() {
         let parts: Vec<ArrayEntry> = (0..7).map(|i| entry(&i.to_string(), true)).collect();
-        let body = array_body(parts, 0, true);
+        let body = array_body(parts, 0, true, 0);
         assert!(
             body.starts_with("[\n"),
             "expected multi-line body, got {body}"

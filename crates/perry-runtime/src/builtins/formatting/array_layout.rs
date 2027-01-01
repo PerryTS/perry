@@ -181,7 +181,8 @@ fn one_entry_per_line(output: &[String]) -> String {
 /// or more objects below it (`ctx.currentDepth - recurseTimes`); with the
 /// default depth of 2 that cannot happen, and Perry's formatters do not track
 /// it.
-pub(crate) fn reduce_array_entries(
+#[cfg(test)]
+fn reduce_array_entries(
     entries: Vec<String>,
     depth: usize,
     pad_start: bool,
@@ -190,11 +191,52 @@ pub(crate) fn reduce_array_entries(
     array_body(entries, depth, pad_start, compact, 0)
 }
 
-/// A view that lies below the depth shown is only named. Not part of
+/// The text of a view whose first elements are `shown`. Not part of
 /// `format_view`, of which there is one per element kind.
+///
+/// # Safety
+/// `owner` is the live view.
 #[inline(never)]
-fn view_past_depth(name: &str, len: usize, depth: usize) -> Option<String> {
-    (len > 0 && super::past_depth(depth)).then(|| super::special(format!("[{name}]")))
+unsafe fn view_text(
+    owner: usize,
+    name: &str,
+    len: usize,
+    depth: usize,
+    shown: Vec<String>,
+) -> String {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let view = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(owner as i64));
+    let addr = || crate::value::js_nanbox_get_pointer(view.get_nanbox_f64()) as usize;
+    let size = format!("({len})");
+    let mut prefix =
+        super::tag::builtin_name(&view, name, &size).unwrap_or_else(|| format!("{name}{size}"));
+    prefix.push(' ');
+    if super::past_depth(depth)
+        && (len > 0
+            || !crate::buffer::buffer_own_prop_names(addr()).is_empty()
+            || super::boxed_primitives::has_shown_symbol(&view))
+    {
+        return super::special(super::tag::name_past_depth(&view, name));
+    }
+    let flavour = if name.starts_with("Big") {
+        "bigint"
+    } else {
+        "number"
+    };
+    let mut entries: Vec<_> = shown
+        .into_iter()
+        .map(|text| styled(text, flavour))
+        .collect();
+    let (_, rest) = super::settings::shown_items(len);
+    entries.extend(super::value_repr::more_items_label(rest));
+    let names = crate::typedarray_props::named_keys(addr());
+    let names = crate::value::js_nanbox_pointer(names as i64);
+    entries.extend(super::own_entries_named(&view, names, depth));
+    // As Node, which aligns the columns by the value at each entry's index.
+    let pad_start = entries.len() <= len;
+    let compact = super::inspect_settings().compact;
+    let body = array_body(entries, depth, pad_start, compact, utf16_len(&prefix));
+    prefix + &body
 }
 
 pub(crate) fn format_view(
@@ -204,50 +246,16 @@ pub(crate) fn format_view(
     depth: usize,
     element: impl Fn(usize) -> String,
 ) -> String {
-    if let Some(named) = view_past_depth(name, len, depth) {
-        return named;
-    }
-    let mut prefix = format!("{name}({len}) ");
-    let (shown, rest) = super::settings::shown_items(len);
-    let mut entries: Vec<_> = (0..shown).map(element).collect();
-    entries.extend(super::value_repr::more_items_label(rest));
-    // A data tag changes inspection, never the underlying element kind.
-    let key = crate::symbol::well_known_symbol_if_cached("toStringTag") as usize;
-    if key != 0
-        && let Some(bits) = crate::symbol::symbol_property_root_bits(owner, key)
-        && let Some(tag) = super::jsvalue_string_content(f64::from_bits(bits))
-    {
-        if crate::symbol::symbol_property_is_enumerable(owner, key) {
-            entries.push(format!(
-                "{}: {}",
-                styled("Symbol(Symbol.toStringTag)", "symbol"),
-                styled(quote_inspect_string(&tag), "string")
-            ));
-        } else if !tag.is_empty() && tag != name {
-            prefix.push_str(&format!("[{tag}] "));
-        }
-    }
-    let flavour = if name.starts_with("Big") {
-        "bigint"
+    let count = if super::past_depth(depth) {
+        0
     } else {
-        "number"
+        super::settings::shown_items(len).0
     };
-    for entry in entries.iter_mut().take(shown) {
-        *entry = styled(std::mem::take(entry), flavour);
-    }
-    // As Node, which aligns the columns by the value at each entry's index.
-    let pad_start = entries.len() <= len;
-    let body = array_body(
-        entries,
-        depth,
-        pad_start,
-        super::inspect_settings().compact,
-        utf16_len(&prefix),
-    );
-    prefix + &body
+    // SAFETY: the caller passes a live view, and reading an element collects nothing.
+    unsafe { view_text(owner, name, len, depth, (0..count).map(element).collect()) }
 }
 
-fn array_body(
+pub(super) fn array_body(
     entries: Vec<String>,
     depth: usize,
     pad_start: bool,

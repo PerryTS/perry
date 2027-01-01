@@ -116,15 +116,79 @@ pub(super) unsafe fn is_own_class(object: &mut *const ObjectHeader, tag: &str) -
 
 /// Node's `getPrefix`: a tag that ends in the constructor's name stands for it.
 pub(super) fn prefix(constructor: &str, tag: &str) -> String {
+    sized_prefix(constructor, "", tag)
+}
+
+fn sized_prefix(constructor: &str, size: &str, tag: &str) -> String {
     let name = match tag.rfind('.') {
         Some(dot) if dot > 0 => &tag[dot + 1..],
         _ => tag,
     };
     if name == constructor {
-        tag.to_string()
+        format!("{tag}{size}")
     } else {
-        format!("{constructor} [{tag}]")
+        format!("{constructor}{size} [{tag}]")
     }
+}
+
+/// What Node prints before the body of `value`, an instance of the built-in
+/// class `builtin` or of a subclass: `Table(1) [Map]`. `None` for an instance
+/// of `builtin` itself, which needs no search.
+pub(super) fn builtin_name(
+    value: &crate::gc::RuntimeHandle<'_>,
+    builtin: &str,
+    size: &str,
+) -> Option<String> {
+    let addr = crate::value::js_nanbox_get_pointer(value.get_nanbox_f64()) as usize;
+    let symbol = crate::symbol::well_known_symbol_if_cached("toStringTag") as usize;
+    if !crate::object::prototype_chain::has_recorded_prototype(addr)
+        && (symbol == 0 || crate::symbol::symbol_property_root_bits(addr, symbol).is_none())
+    {
+        return None;
+    }
+    // The prototypes of the built-in classes have their tag once the symbol exists.
+    crate::symbol::well_known_symbol("toStringTag");
+    let constructor = constructor_name(value, builtin);
+    let tag = super::error_stack::shown_tag(value);
+    Some(match (constructor, tag) {
+        (None, None) => format!("[{builtin}{size}: null prototype]"),
+        (None, Some(tag)) => format!("[{builtin}{size}: null prototype] [{tag}]"),
+        (Some(name), None) => format!("{name}{size}"),
+        (Some(name), Some(tag)) => sized_prefix(&name, size, &tag),
+    })
+}
+
+/// [`builtin_name`] of a value below the depth shown, which is only named.
+pub(super) fn name_past_depth(value: &crate::gc::RuntimeHandle<'_>, builtin: &str) -> String {
+    match builtin_name(value, builtin, "") {
+        Some(name) if name.starts_with('[') => name,
+        name => format!("[{}]", name.as_deref().unwrap_or(builtin)),
+    }
+}
+
+/// The name of the first constructor with one on the prototype chain of
+/// `value`, `builtin` if there is none; `None` without a prototype.
+fn constructor_name(value: &crate::gc::RuntimeHandle<'_>, builtin: &str) -> Option<String> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let next = |value: f64| crate::object::js_object_get_prototype_of(value);
+    let prototype = scope.root_nanbox_f64(next(value.get_nanbox_f64()));
+    let is_object = || crate::JSValue::from_bits(prototype.get_nanbox_f64().to_bits()).is_pointer();
+    if !is_object() {
+        return None;
+    }
+    // A chain through a Proxy may have no end.
+    for _ in 0..1000 {
+        let holder = prototype.get_nanbox_f64();
+        let name = crate::object::property_ops::put_value::inherited_constructor_name(holder);
+        if name.is_some() {
+            return name;
+        }
+        prototype.set_nanbox_f64(next(prototype.get_nanbox_f64()));
+        if !is_object() {
+            break;
+        }
+    }
+    Some(builtin.to_string())
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! `util.inspect` / `console.log` formatting for the collection types that
 //! the generic object/array formatter can't render from a keys array: `Map`,
-//! `Set`, and `RegExp`. Node prints these as `Map(2) { 'a' => 1 }`,
+//! `Set`, `Promise`, `Date` and `RegExp`. Node prints these as `Map(2) { 'a' => 1 }`,
 //! `Set(3) { 1, 2, 3 }`, and `/ab+c/gi` respectively — see #800.
 //!
 //! Kept in a sibling submodule so the (already ~2000-line) parent
@@ -11,6 +11,7 @@
 use super::colors::{special, styled};
 use super::format_jsvalue;
 use super::value_repr::more_items_label;
+use crate::gc::RuntimeHandle;
 use crate::string::StringHeader;
 
 /// Format a single Map key/value or Set element the way Node's `util.inspect`
@@ -25,19 +26,52 @@ fn format_member(value: f64, depth: usize) -> String {
     }
 }
 
-/// Whether the Map or Set at `container` has an own property that prints: any
-/// under `showHidden`.
-unsafe fn has_shown_key(container: *const u8) -> bool {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let container = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(container as i64));
+/// Whether `value` has an own property that prints: any under `showHidden`.
+pub(super) unsafe fn has_shown_key(value: &RuntimeHandle<'_>) -> bool {
     let names = if super::inspect_settings().show_hidden {
-        let names = crate::object::js_object_get_own_property_names(container.get_nanbox_f64());
+        let names = crate::object::js_object_get_own_property_names(value.get_nanbox_f64());
         crate::value::js_nanbox_get_pointer(names) as *const crate::array::ArrayHeader
     } else {
-        crate::object::js_object_keys_value(container.get_nanbox_f64()).cast_const()
+        crate::object::js_object_keys_value(value.get_nanbox_f64()).cast_const()
     };
-    crate::array::js_array_length(names) > 0
-        || super::boxed_primitives::has_shown_symbol(&container)
+    crate::array::js_array_length(names) > 0 || super::boxed_primitives::has_shown_symbol(value)
+}
+
+/// The Map or Set that `container` roots, with `size` members: `entry` gives
+/// the member at a raw index, `Some(None)` where one was deleted.
+///
+/// A member's inspect hook can move the container or change it, so `entry`
+/// reads it through the root at each step. As in Node, at most the `size`
+/// members it began with are shown, or a hook that adds one on each call would
+/// never end the walk.
+unsafe fn format_collection(
+    container: &RuntimeHandle<'_>,
+    builtin: &str,
+    size: usize,
+    depth: usize,
+    entry: impl Fn(usize) -> Option<Option<String>>,
+) -> String {
+    let count = format!("({size})");
+    let name = super::tag::builtin_name(container, builtin, &count)
+        .unwrap_or_else(|| format!("{builtin}{count}"));
+    if super::past_depth(depth) && (size > 0 || has_shown_key(container)) {
+        return special(super::tag::name_past_depth(container, builtin));
+    }
+    let (shown, rest) = super::settings::shown_items(size);
+    let mut parts: Vec<String> = Vec::with_capacity(shown);
+    let mut i = 0;
+    while parts.len() < shown
+        && let Some(member) = entry(i)
+    {
+        i += 1;
+        parts.extend(member);
+    }
+    parts.extend(more_items_label(rest));
+    parts.extend(super::own_entries(container, depth));
+    if parts.is_empty() {
+        return format!("{name} {{}}");
+    }
+    super::props_body(name, parts, depth, 2)
 }
 
 /// Render a `Map` as `Map(size) { key => value, ... }`.
@@ -49,56 +83,27 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
         return "Map(0) {}".to_string();
     }
     let size = (*map).size as usize;
-    if size == 0 || (*map).entries.is_null() {
-        if super::past_depth(depth) && has_shown_key(map.cast()) {
-            return special("[Map]");
-        }
-        return "Map(0) {}".to_string();
-    }
-    if super::past_depth(depth) {
-        return special("[Map]");
-    }
-    // #9415: `size` is the LIVE count, but the raw entry indices run `0..used`
-    // — a tombstoned `delete` writes `MAP_HOLE_KEY_BITS` (`TAG_HOLE`) over the
-    // slot, decrements `size`, and leaves `used` alone. Walking `0..size` both
-    // rendered the tombstone (whose key bits read back as a NaN, so
-    // `new Map([["a",1],["b",2]])` after `delete "a"` printed
-    // `Map(1) { NaN => undefined }`) and stopped short of the live tail. Bound
-    // by `used` and skip the holes, exactly as the Map iterator object does.
-    //
-    // A member's inspect hook can move the Map or change it: the bound and the
-    // entry are read through the root at each step. As in Node, at most the
-    // `size` members it began with are shown, or a hook that adds one on each
-    // call would never end the walk.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let map = scope.root_raw_const_ptr(map);
-    let entry_at = |i: usize| {
-        map.with_const_ptr(|map: *const crate::map::MapHeader| {
-            (i < crate::map::map_used_entries(map) as usize).then(|| {
-                let entry = (*map).entries.add(i * 2);
-                (*entry, *entry.add(1))
-            })
-        })
-    };
-    let (shown, rest) = super::settings::shown_items(size);
-    let mut parts: Vec<String> = Vec::with_capacity(shown);
-    let mut i = 0;
-    while parts.len() < shown
-        && let Some((key, value)) = entry_at(i)
-    {
-        i += 1;
-        if key.to_bits() == crate::map::MAP_HOLE_KEY_BITS {
-            continue;
+    let map = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(map as i64));
+    format_collection(&map, "Map", size, depth, |i| {
+        let live = crate::value::js_nanbox_get_pointer(map.get_nanbox_f64())
+            as *const crate::map::MapHeader;
+        // The indices run to `used`, past `size`: a deleted entry keeps its slot.
+        if (*live).entries.is_null() || i >= crate::map::map_used_entries(live) as usize {
+            return None;
         }
-        let entry_scope = crate::gc::RuntimeHandleScope::new();
-        let value = entry_scope.root_nanbox_f64(value);
+        let slot = (*live).entries.add(i * 2);
+        let (key, value) = (*slot, *slot.add(1));
+        if key.to_bits() == crate::map::MAP_HOLE_KEY_BITS {
+            return Some(None);
+        }
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let value = scope.root_nanbox_f64(value);
         let mut entry = format_member(key, depth);
         entry.push_str(" => ");
         entry.push_str(&format_member(value.get_nanbox_f64(), depth));
-        parts.push(entry);
-    }
-    parts.extend(more_items_label(rest));
-    super::props_body(format!("Map({size})"), parts, depth, 2)
+        Some(Some(entry))
+    })
 }
 
 /// Render a `Set` as `Set(size) { value, ... }`.
@@ -110,39 +115,93 @@ pub(super) unsafe fn format_set(set: *const crate::set::SetHeader, depth: usize)
         return "Set(0) {}".to_string();
     }
     let size = (*set).size as usize;
-    if size == 0 || (*set).elements.is_null() {
-        if super::past_depth(depth) && has_shown_key(set.cast()) {
-            return special("[Set]");
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let set = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(set as i64));
+    format_collection(&set, "Set", size, depth, |i| {
+        let live = crate::value::js_nanbox_get_pointer(set.get_nanbox_f64())
+            as *const crate::set::SetHeader;
+        // Bounded as in `format_map`.
+        if (*live).elements.is_null() || i >= crate::set::set_used_entries(live) as usize {
+            return None;
         }
-        return "Set(0) {}".to_string();
+        let value = *(*live).elements.add(i);
+        let is_hole = value.to_bits() == crate::set::SET_HOLE_VALUE_BITS;
+        Some((!is_hole).then(|| format_member(value, depth)))
+    })
+}
+
+/// Render `owner`, whose state is in the cell `promise`: itself, or the cell
+/// behind an instance of a subclass.
+///
+/// # Safety
+/// `promise` is the live cell of `owner`.
+pub(super) unsafe fn format_promise(
+    owner: f64,
+    promise: *const crate::promise::Promise,
+    depth: usize,
+) -> String {
+    let addr = crate::value::js_nanbox_get_pointer(owner) as usize;
+    if let Err(back_edge) = super::circular::enter(addr) {
+        return back_edge;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let owner = scope.root_nanbox_f64(owner);
+    let (is_rejected, settled) = match (*promise).state {
+        crate::promise::PromiseState::Pending => (false, None),
+        crate::promise::PromiseState::Fulfilled => (false, Some((*promise).value)),
+        crate::promise::PromiseState::Rejected => (true, Some((*promise).reason)),
+    };
+    let settled = settled.map(|value| scope.root_nanbox_f64(value));
+    if super::past_depth(depth) {
+        return super::circular::finish(special(super::tag::name_past_depth(&owner, "Promise")));
+    }
+    let name = super::tag::builtin_name(&owner, "Promise", "");
+    let state = match settled {
+        None => special("<pending>"),
+        Some(value) => {
+            let text = super::format_jsvalue_for_json(value.get_nanbox_f64(), depth + 1);
+            if is_rejected {
+                format!("{} {text}", special("<rejected>"))
+            } else {
+                text
+            }
+        }
+    };
+    let mut parts = vec![state];
+    parts.extend(super::own_entries(&owner, depth));
+    let name = name.unwrap_or_else(|| "Promise".to_string());
+    super::circular::finish(super::props_body(name, parts, depth, 2))
+}
+
+/// A Date or RegExp, whose `text` stands before its own properties.
+pub(super) unsafe fn format_leaf(
+    value: &RuntimeHandle<'_>,
+    builtin: &str,
+    text: &str,
+    depth: usize,
+) -> String {
+    let base = match super::tag::builtin_name(value, builtin, "") {
+        Some(name) if name != builtin => format!("{name} {text}"),
+        _ => text.to_string(),
+    };
+    let is_date = builtin == "Date";
+    if !has_shown_key(value) || !is_date && super::past_depth(depth) {
+        return styled(base, if is_date { "date" } else { "regexp" });
+    }
+    let addr = crate::value::js_nanbox_get_pointer(value.get_nanbox_f64()) as usize;
+    if let Err(back_edge) = super::circular::enter(addr) {
+        return back_edge;
     }
     if super::past_depth(depth) {
-        return special("[Set]");
+        return super::circular::finish(special(super::tag::name_past_depth(value, builtin)));
     }
-    // #9415: same tombstone bound as `format_map` above — `new Set([1,2,3])`
-    // after `delete 1` printed `Set(2) { NaN, 2 }`, both rendering the hole and
-    // never reaching the live `3`. Read and bounded as in `format_map`.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let set = scope.root_raw_const_ptr(set);
-    let value_at = |i: usize| {
-        set.with_const_ptr(|set: *const crate::set::SetHeader| {
-            (i < crate::set::set_used_entries(set) as usize).then(|| *(*set).elements.add(i))
-        })
+    let base = if is_date {
+        base
+    } else {
+        styled(base, "regexp")
     };
-    let (shown, rest) = super::settings::shown_items(size);
-    let mut parts: Vec<String> = Vec::with_capacity(shown);
-    let mut i = 0;
-    while parts.len() < shown
-        && let Some(value) = value_at(i)
-    {
-        i += 1;
-        if value.to_bits() == crate::set::SET_HOLE_VALUE_BITS {
-            continue;
-        }
-        parts.push(format_member(value, depth));
-    }
-    parts.extend(more_items_label(rest));
-    super::props_body(format!("Set({size})"), parts, depth, 2)
+    let parts = super::own_entries(value, depth);
+    super::circular::finish(super::props_body(base, parts, depth, 1))
 }
 
 /// `format_map` wrapped in the parent's circular-reference bookkeeping so a
@@ -211,7 +270,9 @@ unsafe fn read_string_header(s: *const StringHeader) -> String {
 /// # Safety
 /// `re` must be a registered `RegExpHeader` (callers gate on
 /// `crate::regex::is_registered_regex`).
-pub(super) unsafe fn format_regexp(re: *const crate::regex::RegExpHeader) -> String {
+pub(super) unsafe fn format_regexp(re: *const crate::regex::RegExpHeader, depth: usize) -> String {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(re as i64));
     let source = read_string_header(crate::regex::js_regexp_get_source(re));
     let flags = read_string_header(crate::regex::original_flags(re));
     let source = if source.is_empty() {
@@ -219,7 +280,7 @@ pub(super) unsafe fn format_regexp(re: *const crate::regex::RegExpHeader) -> Str
     } else {
         source
     };
-    styled(format!("/{}/{}", source, flags), "regexp")
+    format_leaf(&value, "RegExp", &format!("/{source}/{flags}"), depth)
 }
 
 #[cfg(test)]

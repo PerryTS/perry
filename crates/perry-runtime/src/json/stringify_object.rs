@@ -62,9 +62,7 @@ unsafe fn member_to_json(value: f64) -> ToJson<f64> {
                 ToJson::Absent(f64::from_bits(make_pointer_bits(live as *const u8)))
             }
         },
-        crate::gc_object_type_pat!()
-            if crate::builtins::is_json_boxed_primitive(value) =>
-        {
+        crate::gc_object_type_pat!() if crate::builtins::is_json_boxed_primitive(value) => {
             ToJson::Absent(value)
         }
         crate::gc_object_type_pat!() => match object_get_to_json(ptr) {

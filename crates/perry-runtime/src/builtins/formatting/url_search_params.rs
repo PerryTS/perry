@@ -139,7 +139,7 @@ fn array_of(items: &[String]) -> String {
     if inspect_settings().show_hidden {
         parts.push(hidden_length_entry(length));
     }
-    array_body(parts, 0, inspect_settings().compact)
+    array_body(parts, 0, inspect_settings().compact, 0)
 }
 
 fn format_iterator(kind: i32, pairs: &[(f64, f64)], depth: usize) -> String {
