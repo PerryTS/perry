@@ -83,7 +83,7 @@ fn error_to_text(error: &RuntimeHandle<'_>) -> Option<String> {
 }
 
 /// The `Symbol.toStringTag` of `error` when no listed property shows it.
-fn shown_tag(error: &RuntimeHandle<'_>) -> Option<String> {
+pub(super) fn shown_tag(error: &RuntimeHandle<'_>) -> Option<String> {
     let symbol = crate::symbol::well_known_symbol_if_cached("toStringTag");
     if symbol.is_null() {
         return None;

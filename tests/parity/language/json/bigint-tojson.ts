@@ -1,0 +1,20 @@
+// JSON.stringify asks BigInt.prototype.toJSON for a BigInt and for its wrapper.
+const show = (n: string, f: () => any) => { try { console.log(n, f()); } catch (e: any) { console.log(n, e.name + ": " + e.message); } };
+show("none", () => JSON.stringify([255n]));
+show("none boxed", () => JSON.stringify([Object(255n)]));
+(BigInt.prototype as any).toJSON = function (k: string) { return typeof this + ":" + k + ":" + this.toString(); };
+show("array", () => JSON.stringify([255n, Object(255n)]));
+show("top", () => JSON.stringify(255n));
+show("top boxed", () => JSON.stringify(Object(255n)));
+show("object", () => JSON.stringify({ a: 255n, b: Object(255n) }));
+show("indent", () => JSON.stringify({ a: 255n, b: [Object(255n)] }, null, 1));
+show("replacer", () => JSON.stringify({ a: 255n, b: [Object(255n)] }, (k, v) => v));
+show("list", () => JSON.stringify({ a: 255n, b: Object(255n) }, ["b"]));
+(BigInt.prototype as any).toJSON = function () { "use strict"; return this; };
+show("self", () => JSON.stringify([255n]));
+show("self boxed", () => JSON.stringify([Object(255n)]));
+delete (BigInt.prototype as any).toJSON;
+Object.defineProperty(BigInt.prototype, "toJSON", { configurable: true, get() { "use strict"; const t = typeof this; return () => t; } });
+show("getter", () => JSON.stringify([255n, Object(255n), { a: 1n }]));
+show("getter top", () => JSON.stringify(1n));
+delete (BigInt.prototype as any).toJSON;

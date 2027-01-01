@@ -120,14 +120,7 @@ pub extern "C" fn js_promise_subclass_init(this: f64, executor: f64) -> f64 {
     // 27.2.3.1 step 2: a non-callable executor throws a TypeError, before any
     // promise is created.
     if !super::spec_combinators::is_callable_value(executor.get_nanbox_f64()) {
-        let msg = b"Promise resolver is not a function";
-        let s = scope.root_string_ptr(crate::string::js_string_from_bytes(
-            msg.as_ptr(),
-            msg.len() as u32,
-        ));
-        let err = s.with_mut_ptr::<crate::StringHeader, _>(crate::error::CoreError::type_error);
-        let v = err;
-        crate::exception::throw_core(v);
+        super::combinators::throw_bad_executor(executor.get_nanbox_f64());
     }
 
     // Build the backing promise + resolving functions, run the executor. Keep a

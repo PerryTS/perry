@@ -289,7 +289,7 @@ pub(crate) fn register_class_parent_dynamic(
         super::super::native_module::bound_native_callable_module_and_method(parent_value)
     } {
         if !super::super::native_module::is_native_module_constructor_export(&module, &method) {
-            throw_object_type_error(b"Class extends value is not a constructor");
+            throw_bad_superclass(parent_value);
         }
         let module = super::super::native_module::normalize_native_module_alias(&module);
         if module == "wasi" && method == "WASI" {
@@ -354,7 +354,7 @@ pub(crate) fn register_class_parent_dynamic(
     // at class-definition time (before any `.prototype` access). (Test262
     // subclass/superclass-* and definition/invalid-extends.)
     if extends_target_must_throw(parent_value) {
-        throw_object_type_error(b"Class extends value is not a constructor");
+        throw_bad_superclass(parent_value);
     }
 
     // The shared prototype birth performs the ordinary superclass.prototype
@@ -674,6 +674,14 @@ pub extern "C" fn js_object_mark_class(obj: i64) {
             super::class_object_value_root_store(cid, obj as *mut ObjectHeader);
         }
     }
+}
+
+#[cold]
+fn throw_bad_superclass(parent: f64) -> ! {
+    let parent = crate::error::value_display_name(parent);
+    crate::collection_iter::throw_type_error(&format!(
+        "Class extends value {parent} is not a constructor or null"
+    ))
 }
 
 /// #1789: is `ptr` a heap class object?

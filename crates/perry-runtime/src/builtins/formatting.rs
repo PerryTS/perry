@@ -22,7 +22,7 @@ mod errors;
 pub(crate) use boxed_primitives::test_boxed_primitive_allocation_count;
 pub(crate) use boxed_primitives::{
     boxed_primitive_json_value, boxed_primitive_payload, boxed_primitive_to_string_tag,
-    boxed_string_wrapper_utf16_len,
+    boxed_string_wrapper_utf16_len, is_json_boxed_primitive,
 };
 pub use boxed_primitives::{
     js_boxed_bigint_new, js_boxed_boolean_new, js_boxed_number_new, js_boxed_string_new,
@@ -215,17 +215,8 @@ fn format_function_for_console(
         return "[Function (anonymous)]".to_string();
     }
     if let Some(class_id) = crate::object::class_value::class_closure_id(closure_ptr as usize) {
-        if inspect_settings().show_hidden {
-            return format_function_show_hidden(
-                closure_ptr,
-                value_repr::class_label(
-                    class_id,
-                    f64::from_bits(crate::value::POINTER_TAG | closure_ptr as u64),
-                ),
-                depth,
-            );
-        }
-        return format_class_for_console(class_id, closure_ptr);
+        let class = crate::value::js_nanbox_pointer(closure_ptr as i64);
+        return format_class_for_console(class_id, class, depth);
     }
 
     // Snapshot user-attached own properties and filter out the built-in
@@ -282,7 +273,8 @@ fn format_function_for_console(
         None => format!("[{kind} (anonymous)]"),
     };
     if inspect_settings().show_hidden {
-        return format_function_show_hidden(closure_ptr, label, depth);
+        let function = crate::value::js_nanbox_pointer(closure_ptr as i64);
+        return format_function_show_hidden(function, kind, label, depth);
     }
 
     // The enumerable own keys, accessors included, in own-key order. Their
@@ -460,23 +452,18 @@ fn props_body(base: String, mut parts: Vec<String>, depth: usize, brace_len: usi
 /// `showHidden` lists every own property in key order, the non-enumerable
 /// ones (`length`, `name`, `prototype`) bracketed; `prototype.constructor`
 /// is the cycle back to the function.
-fn format_function_show_hidden(
-    closure_ptr: *const crate::closure::ClosureHeader,
-    base: String,
-    depth: usize,
-) -> String {
+fn format_function_show_hidden(function: f64, kind: &str, base: String, depth: usize) -> String {
     // A back-reference wins over the depth limit, past which Node names only
     // the constructor: its own keys are what would be expanded.
-    let addr = closure_ptr as usize;
+    let addr = crate::value::js_nanbox_get_pointer(function) as usize;
     if let Err(back_edge) = circular::enter(addr) {
         return back_edge;
     }
     if past_depth(depth) {
         return circular::finish(special("[Function]"));
     }
-    let kind = function_kind_name(closure_ptr);
     let scope = crate::gc::RuntimeHandleScope::new();
-    let function = scope.root_nanbox_f64(f64::from_bits(crate::value::POINTER_TAG | addr as u64));
+    let function = scope.root_nanbox_f64(function);
     let names = scope.root_nanbox_f64(crate::object::js_object_get_own_property_names(
         function.get_nanbox_f64(),
     ));
@@ -578,53 +565,43 @@ fn own_enumerable_names(value: f64) -> Vec<String> {
 
 /// Node's `util.inspect` of a class constructor: `[class A extends B]`, then
 /// its enumerable own properties (static fields, runtime-added keys) as
-/// `{ k: v }` — the same decoration a plain function gets. An accessor
-/// shows as its label, its getter does not run.
-fn format_class_for_console(
-    class_id: u32,
-    closure_ptr: *const crate::closure::ClosureHeader,
-) -> String {
-    // The class function object is pinned: `closure_ptr` stays valid across
-    // the allocations below.
-    let value = f64::from_bits(crate::value::POINTER_TAG | closure_ptr as u64);
-    let label = value_repr::class_label(class_id, value);
-    let names = own_enumerable_names(value);
-    if names.is_empty() {
-        return special(label);
+/// `{ k: v }`, the same decoration a plain function gets.
+fn format_class_for_console(class_id: u32, class: f64, depth: usize) -> String {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let class = scope.root_nanbox_f64(class);
+    let label = value_repr::class_label(class_id, class.get_nanbox_f64());
+    if inspect_settings().show_hidden {
+        return format_function_show_hidden(class.get_nanbox_f64(), "Function", label, depth);
     }
-    let mut parts: Vec<String> = Vec::with_capacity(names.len());
-    for name in names {
-        if let Some(acc) = crate::object::get_accessor_descriptor(closure_ptr as usize, &name) {
-            let rendered = format_accessor_property(acc, value, 0);
-            parts.push(format!("{}: {}", styled_property_key(&name), rendered));
-            continue;
+    // SAFETY: `class` is rooted.
+    unsafe {
+        if !collections::has_shown_key(&class) {
+            return special(label);
         }
-        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        let v = crate::object::js_object_get_field_by_name_f64(
-            closure_ptr as *const crate::object::ObjectHeader,
-            key,
-        );
-        let rendered = format_jsvalue(v, 1);
-        let rendered = if crate::validators::is_string(v) {
-            styled(format!("'{rendered}'"), "string")
+        let addr = crate::value::js_nanbox_get_pointer(class.get_nanbox_f64()) as usize;
+        if let Err(back_edge) = circular::enter(addr) {
+            return back_edge;
+        }
+        circular::finish(if past_depth(depth) {
+            special("[Function]")
         } else {
-            rendered
-        };
-        parts.push(format!("{}: {}", styled_property_key(&name), rendered));
+            props_body(label, own_entries(&class, depth), depth, 1)
+        })
     }
-    format!("{} {{ {} }}", label, parts.join(", "))
 }
 
-/// #2089: a Date's `util.inspect` rendering — ISO string (unquoted) or "Invalid Date". DateCell pointer only (gated by callers).
-unsafe fn date_inspect_string(value: f64) -> String {
-    let s_ptr = crate::date_hook_slots::js_date_to_iso_string(value);
-    if s_ptr.is_null() {
-        return styled("Invalid Date", "date");
-    }
-    let len = (*s_ptr).byte_len as usize;
-    let data = (s_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-    let bytes = std::slice::from_raw_parts(data, len);
-    styled(std::str::from_utf8(bytes).unwrap_or("Invalid Date"), "date")
+/// A Date's text: ISO string (unquoted) or "Invalid Date". DateCell pointer only (gated by callers).
+unsafe fn date_inspect_string(value: f64, depth: usize) -> String {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let date = scope.root_nanbox_f64(value);
+    let iso = crate::date_hook_slots::js_date_to_iso_string(value);
+    let text = if iso.is_null() {
+        None
+    } else {
+        jsvalue_string_content(crate::value::js_nanbox_string(iso as i64))
+    };
+    let text = text.as_deref().unwrap_or("Invalid Date");
+    collections::format_leaf(&date, "Date", text, depth)
 }
 
 /// `util.inspect` arm for a Temporal cell: `Temporal.X <iso>` (or
@@ -734,7 +711,7 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
             {
                 // RegExp literals have their own GC kind and no enumerable
                 // keys; render `/source/flags` instead (#800).
-                collections::format_regexp(ptr as *const crate::regex::RegExpHeader)
+                collections::format_regexp(ptr as *const crate::regex::RegExpHeader, depth)
             } else if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
                 format_proxy_value(value, depth, false)
             } else if crate::date::is_date_cell_addr(ptr as usize) {
@@ -742,7 +719,7 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
                 // `util.inspect` prints the ISO string unquoted (or
                 // `Invalid Date`). Handle before the GC-header object dispatch
                 // below, which would deref the 8-byte cell as an ObjectHeader.
-                date_inspect_string(value)
+                date_inspect_string(value, depth)
             } else if let Some(s) = temporal_inspect_arm(ptr as usize, value) {
                 // Temporal (#4686): `util.inspect` prints `Temporal.Duration
                 // <P1Y…>`. Handle before the GC-header object dispatch (the cell
@@ -794,9 +771,7 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
                 } else if gc_type == crate::gc::GC_TYPE_CLOSURE {
                     format_function_for_console(ptr as *const crate::closure::ClosureHeader, depth)
                 } else if gc_type == crate::gc::GC_TYPE_PROMISE {
-                    value_repr::promise_inspect(ptr as *const crate::promise::Promise, |v| {
-                        format_jsvalue_for_json(v, depth + 1)
-                    })
+                    collections::format_promise(value, ptr as *const crate::promise::Promise, depth)
                 } else {
                     // Safe fallback for unknown GC types — avoid heuristic
                     // pointer interpretation which can crash on closures,
@@ -833,15 +808,20 @@ unsafe fn format_array_value(
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let arr = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(ptr as i64));
+    let array = format!("Array({})", (*ptr).length);
+    let prefix = tag::builtin_name(&arr, "Array", &array["Array".len()..]);
+    let prefix = prefix.filter(|name| *name != array);
+    let prefix = prefix.map_or_else(String::new, |name| name + " ");
     if past_depth(depth) {
-        let is_empty = (*ptr).length == 0
+        let live = value_repr::rooted_array(&arr);
+        let is_empty = (*live).length == 0
             && !inspect_settings().show_hidden
-            && array_extra_names(ptr).is_empty()
+            && array_extra_names(live).is_empty()
             && !boxed_primitives::has_shown_symbol(&arr);
         return circular::finish(if is_empty {
-            "[]".to_string()
+            prefix + "[]"
         } else {
-            special("[Array]")
+            special(tag::name_past_depth(&arr, "Array"))
         });
     }
     let mut parts = value_repr::array_entries(&arr, depth, |elem| {
@@ -877,8 +857,9 @@ unsafe fn format_array_value(
     if parts.is_empty() && (*live).length > 0 {
         parts.push(value_repr::ArrayEntry::new(String::new(), false));
     }
-    let body = value_repr::array_body(parts, depth, inspect_settings().compact);
-    circular::finish(body)
+    let compact = inspect_settings().compact;
+    let body = value_repr::array_body(parts, depth, compact, array_layout::utf16_len(&prefix));
+    circular::finish(prefix + &body)
 }
 
 /// An ordinary object, with the back-edge check and depth cap of
@@ -910,6 +891,13 @@ unsafe fn format_object_without_hook(
         return body;
     }
     let value = crate::value::js_nanbox_pointer(obj_ptr as i64);
+    if crate::object::class_registry::is_class_object_ptr(obj_ptr.cast()) {
+        let class_id = crate::object::object_member_class_id(obj_ptr);
+        return format_class_for_console(class_id, value, depth);
+    }
+    if let Some(promise) = crate::promise::own_backing_promise(value) {
+        return collections::format_promise(value, promise, depth);
+    }
     if let Some(text) = native_object::format_native_object(value, depth) {
         return text;
     }
@@ -1288,7 +1276,7 @@ unsafe fn format_null_proto_namespace(
     if proto.to_bits() != crate::value::TAG_NULL {
         return None;
     }
-    let parts = namespace_entries(&ns, depth);
+    let parts = own_entries(&ns, depth);
     let prefix = "[Object: null prototype]";
     Some(if parts.is_empty() {
         format!("{prefix} {{}}")
@@ -1297,16 +1285,24 @@ unsafe fn format_null_proto_namespace(
     })
 }
 
-/// The own entries of a native namespace. Formatting a value can run user code
-/// that moves the namespace or changes it: each key is read through its handle
-/// when it is reached.
-unsafe fn namespace_entries(ns: &crate::gc::RuntimeHandle<'_>, depth: usize) -> Vec<String> {
+/// The own entries of `ns`, whatever its kind.
+unsafe fn own_entries(ns: &crate::gc::RuntimeHandle<'_>, depth: usize) -> Vec<String> {
+    let names = crate::object::js_object_get_own_property_names(ns.get_nanbox_f64());
+    own_entries_named(ns, names, depth)
+}
+
+/// The own entries of `ns` whose names the Array `names` holds, then the
+/// symbols. Formatting a value can run user code that moves `ns` or changes
+/// it: each key is read through its handle when it is reached.
+unsafe fn own_entries_named(
+    ns: &crate::gc::RuntimeHandle<'_>,
+    names: f64,
+    depth: usize,
+) -> Vec<String> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let show_hidden = inspect_settings().show_hidden;
     let addr = || crate::value::js_nanbox_get_pointer(ns.get_nanbox_f64()) as usize;
-    let names = scope.root_nanbox_f64(crate::object::js_object_get_own_property_names(
-        ns.get_nanbox_f64(),
-    ));
+    let names = scope.root_nanbox_f64(names);
     let names_ptr = || {
         crate::value::js_nanbox_get_pointer(names.get_nanbox_f64())
             as *const crate::array::ArrayHeader
@@ -2084,7 +2080,7 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
                     // #2089: Date inside an inspected object — ISO string
                     // unquoted (or `Invalid Date`), not the 8-byte cell deref'd
                     // as an object.
-                    date_inspect_string(value)
+                    date_inspect_string(value, depth)
                 } else if let Some(s) = temporal_inspect_arm(ptr as usize, value) {
                     // Temporal value inside an inspected object → `Temporal.X <iso>`.
                     s
@@ -2153,9 +2149,11 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
                         // Promise-valued field. Without this arm it fell to
                         // `[object Object]` below, so the state defect was
                         // invisible here rather than merely wrong (#9415).
-                        value_repr::promise_inspect(ptr as *const crate::promise::Promise, |v| {
-                            format_jsvalue_for_json(v, depth + 1)
-                        })
+                        collections::format_promise(
+                            value,
+                            ptr as *const crate::promise::Promise,
+                            depth,
+                        )
                     } else {
                         "[object Object]".to_string()
                     }

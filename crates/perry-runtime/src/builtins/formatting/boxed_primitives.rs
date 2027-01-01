@@ -357,6 +357,21 @@ pub(crate) fn boxed_primitive_json_value(value: f64) -> Option<f64> {
     }
 }
 
+/// Is `value` a wrapper that [`boxed_primitive_json_value`] unwraps? Converts
+/// nothing, so it runs no user code and a BigInt wrapper does not throw.
+#[inline]
+pub(crate) fn is_json_boxed_primitive(value: f64) -> bool {
+    boxed_primitive_payload(value).is_some_and(|(class_id, _)| {
+        matches!(
+            class_id,
+            CLASS_ID_BOXED_BOOLEAN
+                | CLASS_ID_BOXED_BIGINT
+                | CLASS_ID_BOXED_NUMBER
+                | CLASS_ID_BOXED_STRING
+        )
+    })
+}
+
 #[inline]
 pub(crate) fn boxed_primitive_payload(value: f64) -> Option<(u32, f64)> {
     let ptr = crate::value::addr_class::object_ref_addr(value) as *mut crate::object::ObjectHeader;

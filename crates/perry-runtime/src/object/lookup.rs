@@ -95,13 +95,36 @@ unsafe fn reads_beyond_list(obj: *const ObjectHeader) -> bool {
     !meta.is_null() && ((*meta).flags & READ_BEYOND_LIST != 0 || (*meta).elements != 0)
 }
 
+/// What the overflow of `obj` says about `key`; `None` without an overflow or
+/// an entry of that key.
+#[inline(always)]
+unsafe fn overflow_own(obj: *const ObjectHeader, key: Key) -> Option<Own> {
+    if (*obj).parent_class_id & crate::object::overflow::SHADOW_BIT == 0 {
+        return None;
+    }
+    // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
+    let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
+    if meta.is_null() || (*meta).overflow == 0 {
+        return None;
+    }
+    let t = (*meta).overflow as usize as *const crate::object::overflow::Table;
+    let i = crate::object::overflow::find_hashed(t, key.bits, key.hash)?;
+    let accessor = *crate::object::overflow::attrs_at(t, i) as u8
+        & crate::object::key_attrs::ENTRY_ACCESSOR_MASK
+        != 0;
+    Some(match crate::object::overflow::get_from_probe(t, obj, i) {
+        Some(pair) if accessor => Own::Pair(pair),
+        Some(v) if v != TAG_HOLE => Own::Value(v),
+        _ => Own::Other,
+    })
+}
+
 /// `obj`'s own `key`, for an object with the present ordinary record `r`: its
 /// list, then (shadow bit) its overflow. A key whose slot holds the hole is
 /// absent from the list. An object whose keys are not all in its list and
 /// overflow answers a key it lists and nothing about one it does not.
 #[inline(always)]
 unsafe fn own_in(obj: *const ObjectHeader, r: *mut ShapeRecord, key: Key) -> Own {
-    let word = (*obj).parent_class_id;
     if (*obj).class_id == crate::object::deferred_namespace::DEFERRED_NAMESPACE_CLASS_ID {
         return Own::Other;
     }
@@ -121,6 +144,10 @@ unsafe fn own_in(obj: *const ObjectHeader, r: *mut ShapeRecord, key: Key) -> Own
     }
     if let Ok((pos, pair)) = own_entry(r, key.bits, key.hash) {
         if pair != NO_PAIR || !plain_data_at(r, pos) {
+            // The attributes of an object with an overflow live in its entries.
+            if let Some(own) = overflow_own(obj, key) {
+                return own;
+            }
             // A private entry has no pair to read: the private read's.
             return accessor_in(obj, r, pos, pair).map_or(Own::Other, Own::Pair);
         }
@@ -132,20 +159,8 @@ unsafe fn own_in(obj: *const ObjectHeader, r: *mut ShapeRecord, key: Key) -> Own
     if reads_beyond_list(obj) {
         return Own::Other;
     }
-    // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
-    let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
-    if word & crate::object::overflow::SHADOW_BIT != 0 && !meta.is_null() && (*meta).overflow != 0 {
-        let t = (*meta).overflow as usize as *const crate::object::overflow::Table;
-        if let Some(i) = crate::object::overflow::find_hashed(t, key.bits, key.hash) {
-            let accessor = *crate::object::overflow::attrs_at(t, i) as u8
-                & crate::object::key_attrs::ENTRY_ACCESSOR_MASK
-                != 0;
-            return match crate::object::overflow::get_from_probe(t, obj, i) {
-                Some(pair) if accessor => Own::Pair(pair),
-                Some(v) if v != TAG_HOLE => Own::Value(v),
-                _ => Own::Other,
-            };
-        }
+    if let Some(own) = overflow_own(obj, key) {
+        return own;
     }
     let kind = (*r).object_kind();
     if kind == super::super::ShapeObjectKind::Ordinary || listed(obj, kind) {

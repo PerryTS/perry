@@ -141,7 +141,17 @@ pub(crate) fn nonconstructable_builtin_throw_expr(
         "BigInt" => "js_throw_bigint_constructor_type_error",
         "Math" => "js_throw_math_constructor_type_error",
         "JSON" => "js_throw_json_constructor_type_error",
-        _ => "js_throw_not_a_constructor",
+        // No primitive constructs: this `new` only runs `args` and throws.
+        _ => {
+            return Expr::NewDynamic {
+                callee: Box::new(Expr::Undefined),
+                args,
+                byte_offset,
+                byte_end: 0,
+                callee_text: Some(name.into()),
+                cjs_class_ref: None,
+            };
+        }
     };
     let throw_expr = Expr::Call {
         byte_end: 0,

@@ -16,9 +16,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{
-    FnCtx, lower_array_literal, lower_expr, nanbox_pointer_inline, unbox_pointer_or_null,
-};
+use crate::expr::{FnCtx, lower_array_literal, lower_expr, nanbox_pointer_inline};
 use crate::nanbox::double_literal;
 use crate::rooting::{self, RootedGroup};
 use crate::types::{DOUBLE, I32, I64};
@@ -1428,16 +1426,9 @@ pub(super) fn lower_builtin_new<'a>(
             // synchronously. The executor must actually run to honor
             // imperative patterns like `new Promise(r => { setTimeout(r,1) })`
             // that are common in the tests.
-            if args.is_empty() {
-                let p = ctx.block().call(I64, "js_promise_new", &[]);
-                return Ok(Some(nanbox_pointer_inline(ctx.block(), &p)));
-            }
-            let exec_box = lower_expr(ctx, &args[0])?;
+            let executor = adopt_leading_arg_discard_rest(ctx, args, group)?;
             let blk = ctx.block();
-            // By the tag alone: a Number executor (also an address-shaped
-            // one) reaches the runtime as null and throws its TypeError.
-            let exec_handle = unbox_pointer_or_null(blk, &exec_box);
-            let p = blk.call(I64, "js_promise_new_with_executor", &[(I64, &exec_handle)]);
+            let p = blk.call(I64, "js_promise_new_with_executor", &[(DOUBLE, &executor)]);
             Ok(Some(nanbox_pointer_inline(blk, &p)))
         }
         "WeakMap" => {

@@ -397,6 +397,8 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
     // Spread `[...x]` — strict GetIterator/materialization.
     module.declare_function("js_array_clone_for_spread", I64, &[DOUBLE]);
     module.declare_function("js_array_spread_append", I64, &[I64, DOUBLE]);
+    module.declare_function("js_array_clone_for_spread_text", I64, &[DOUBLE, PTR]);
+    module.declare_function("js_array_spread_append_text", I64, &[I64, DOUBLE, PTR]);
     module.declare_function("js_array_spread_first", I64, &[DOUBLE, I32]);
     module.declare_function("js_array_literal_push", I64, &[I64, DOUBLE]);
     // The spread drain of an iterator the site obtained itself.
@@ -466,6 +468,7 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
     // #1831: `yield*` iterator resolution — `operand[Symbol.iterator]()` or the
     // operand itself when already an iterator. Returns a NaN-boxed JSValue.
     module.declare_function("js_get_iterator", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_get_iterator_text", DOUBLE, &[DOUBLE, PTR]);
     module.declare_function("js_get_async_iterator", DOUBLE, &[DOUBLE]);
     // #321: materialize an untyped `for...of` receiver into a plain Array by
     // inspecting its runtime GC kind (Map/Set/Array/string/iterable).

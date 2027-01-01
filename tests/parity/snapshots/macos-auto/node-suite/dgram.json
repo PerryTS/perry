@@ -77,13 +77,6 @@
       "added": "2026-12-23",
       "category": "untriaged",
       "reason": ""
-    },
-    "node-suite/dgram/validation/create-socket-advanced-options": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
     }
   }
 }
