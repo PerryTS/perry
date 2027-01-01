@@ -1,0 +1,1 @@
+A young collection reads only the pairs of a `WeakMap` or `WeakSet` that were written since the last one, and each of them once. Before, it read every pair of every such table at least three times: with 400,000 live pairs and many short-lived objects beside them, each young collection stopped the program for about 80 ms and now for less than 1 ms.
