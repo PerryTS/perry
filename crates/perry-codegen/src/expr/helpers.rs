@@ -256,8 +256,7 @@ pub(crate) fn emit_string_addref_if_heap_string(ctx: &mut FnCtx<'_>, value: &str
     ctx.current_block = done_idx;
 }
 
-/// `"lit"` the string pool atomises (non-empty UTF-8 of at most
-/// `INTERN_MAX_BYTE_LEN` = 64 bytes, perry-runtime `string/intern.rs`), or a
+/// A non-empty `"lit"` of at most 64 bytes, an atom of the string pool, or a
 /// conditional choosing between such. `PERRY_UNBOXED_CLASS_FIELDS=0` answers
 /// false.
 pub(crate) fn expr_is_pool_atom_literal(value: &Expr) -> bool {
