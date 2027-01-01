@@ -43,6 +43,7 @@
 //! zero-event poll.
 
 use std::cell::{Cell, RefCell};
+use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::ThreadId;
@@ -242,7 +243,8 @@ pub(super) struct AgentLoop {
     /// and so teardown can clear the right route entry.
     agent: AgentId,
     profile: Profile,
-    driver: Loop,
+    /// Dropped by hand: its own drop waits for threads of the loop.
+    driver: ManuallyDrop<Loop>,
     completions: Completions,
     stats: LoopStats,
     /// This loop's half of its route's `in_turn` flag (see [`Route`]).
@@ -261,7 +263,7 @@ impl AgentLoop {
             id: NEXT_LOOP_ID.fetch_add(1, Ordering::Relaxed),
             agent,
             profile,
-            driver,
+            driver: ManuallyDrop::new(driver),
             completions: Completions::with_capacity(capacity),
             stats: LoopStats::default(),
             in_turn,
@@ -289,6 +291,9 @@ impl AgentLoop {
 
 impl Drop for AgentLoop {
     fn drop(&mut self) {
+        if crate::arena::thread_exit::windows_ends_process() {
+            return;
+        }
         // Thread exit is a teardown path too (unit-test threads, embedders),
         // and so is a profile upgrade, which drops this loop and installs a
         // replacement in the same slot. Clear the endpoint only if it is still
@@ -302,7 +307,10 @@ impl Drop for AgentLoop {
             route.notifier = None;
             route.poster = None;
         }
+        drop(routes);
         // `Loop::drop` closes the notifier, poster and native backend.
+        // SAFETY: the driver is dropped only here, and nothing uses it after.
+        unsafe { ManuallyDrop::drop(&mut self.driver) };
     }
 }
 
@@ -343,6 +351,9 @@ struct ClaimGuard {
 
 impl Drop for ClaimGuard {
     fn drop(&mut self) {
+        if crate::arena::thread_exit::windows_ends_process() {
+            return;
+        }
         // A parked owner cannot be dropping its own claim, so the flag can only
         // be false here; clearing it is belt-and-braces against a wake that
         // races the teardown and finds a stale `true` with no notifier.

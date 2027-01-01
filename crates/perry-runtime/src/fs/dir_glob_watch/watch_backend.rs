@@ -429,18 +429,6 @@ mod native {
     #[cfg(not(unix))]
     const ENOENT_CODE: i32 = 2;
 
-    /// True in a destructor that runs while the process ends. Windows ends every
-    /// other thread first, so the thread of `notify` answers no request then.
-    #[cfg(windows)]
-    fn process_is_ending() -> bool {
-        #[link(name = "ntdll")]
-        unsafe extern "system" {
-            fn RtlDllShutdownInProgress() -> u8;
-        }
-        // SAFETY: no arguments, reads a flag of the process.
-        unsafe { RtlDllShutdownInProgress() != 0 }
-    }
-
     fn errno_error(code: i32) -> WatchError {
         WatchError {
             errno: Some(code),
@@ -503,8 +491,8 @@ mod native {
         }
 
         pub(super) fn unwatch(&mut self, root: &Path) {
-            #[cfg(windows)]
-            if process_is_ending() {
+            // The thread of `notify` answers no request then.
+            if crate::arena::thread_exit::windows_ends_process() {
                 return;
             }
             let _ = self.0.unwatch(root);
