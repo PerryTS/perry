@@ -82,8 +82,17 @@ pub(super) fn register_noalias_buffer_view(
     let native_owned = match init.native_owner_local_id {
         Some(owner_local_id) => {
             let owner_local_id = crate::expr::native_arena_canonical_owner_id(ctx, owner_local_id);
+            let owner_slot = ctx.func.alloca_entry(I64);
+            let blk = ctx.block();
+            // A new view links its owner directly; only a later named property
+            // puts a bag between them.
+            let link = blk.add(I64, &handle, &crate::runtime_abi::BYTES_LINK.to_string());
+            let link = blk.inttoptr(I64, &link);
+            let owner = blk.load(I64, &link);
+            blk.store(I64, &owner, &owner_slot);
             Some(NativeOwnedViewSlot {
                 owner_local_id,
+                owner_slot,
                 byte_offset: init.native_byte_offset,
                 byte_length: init.native_byte_length,
                 owner_rooted: true,

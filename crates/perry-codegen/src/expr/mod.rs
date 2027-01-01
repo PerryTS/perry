@@ -246,7 +246,7 @@ pub(crate) use proven_view_access::{
     try_lower_proven_view_checked_store, try_lower_proven_view_checked_u32_load,
 };
 pub(crate) use proven_view_guarded::{
-    try_lower_proven_view_guarded_load, try_lower_proven_view_guarded_store,
+    arena_view_receiver, try_lower_proven_view_guarded_load, try_lower_proven_view_guarded_store,
 };
 pub(crate) use range_facts::{
     IntRange, IntRangeFact, bounds_for_buffer_access_width, effective_alias_state_for_access,

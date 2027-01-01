@@ -35,6 +35,14 @@
 //! ordinary key `"undefined"`, the same class as `ta.foo`. None of them names
 //! the `buffer` getter, so the exit leaves the view valid.
 //!
+//! ## NativeArena views
+//!
+//! A view of a `NativeArena` takes the same access. Its data pointer and
+//! length never change, but `dispose()` frees the bytes, possibly behind a call
+//! or on a loop's back edge, where no compile-time state sees it. So `ok` also
+//! tests the DETACHED bit of the owner, after the operands ran: a disposed
+//! arena takes the exit, which throws.
+//!
 //! ## Value semantics
 //!
 //! TypedArraySetElement converts the value with ToNumber before the bounds
@@ -88,8 +96,48 @@ fn guarded_view_for(
     object: &Expr,
     index: &Expr,
 ) -> Option<(u32, crate::native_value::BufferViewSlot)> {
-    let (id, view) = proven_view_receiver(ctx, object)?;
+    let (id, view) =
+        proven_view_receiver(ctx, object).or_else(|| arena_view_receiver(ctx, object))?;
     index_is_numeric_key(ctx, index).then_some((id, view))
+}
+
+/// `object` is a local view of a NativeArena that nothing recorded a hazard
+/// for (an escape, an alias, a disposal). Only the guarded tier may use it: the
+/// other proven tiers do not test for disposal.
+pub(crate) fn arena_view_receiver(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+) -> Option<(u32, crate::native_value::BufferViewSlot)> {
+    let Expr::LocalGet(id) = object else {
+        return None;
+    };
+    let view = ctx.receiver_descriptors.buffer_view(id)?;
+    (!ctx.disable_buffer_fast_path
+        && view.native_owned.is_some()
+        && view.pointer_state.is_stable()
+        && view.alias.allows_noalias()
+        && view.scope_idx.is_some()
+        && !ctx.buffer_hazard_reasons.contains_key(id)
+        && !ctx.closure_captures.contains_key(id))
+    .then(|| (*id, view.clone()))
+}
+
+/// `ok`, and for an arena view also that its arena is not disposed.
+fn and_arena_alive(
+    ctx: &mut FnCtx<'_>,
+    view: &crate::native_value::BufferViewSlot,
+    ok: String,
+) -> String {
+    let Some(native) = view.native_owned.as_ref() else {
+        return ok;
+    };
+    let blk = ctx.block();
+    let owner = blk.load(I64, &native.owner_slot);
+    let header = super::byte_cell::header_word(blk, &owner);
+    let detached = u64::from(crate::runtime_abi::BYTES_DETACHED) << 16;
+    let detached = blk.and(I64, &header, &detached.to_string());
+    let alive = blk.icmp_eq(I64, &detached, "0");
+    blk.and(I1, &ok, &alive)
 }
 
 /// Emit the exact in-bounds index test on `idx_d` (any JS value as a double)
@@ -127,6 +175,7 @@ pub(crate) fn try_lower_proven_view_guarded_load(
         let (obj_box, idx_d) = (&vals[0], &vals[1]);
         let (data_ptr, len) = load_data_and_len(ctx, &view);
         let (ok, idx_i32) = emit_exact_index_test(ctx, idx_d, &len);
+        let ok = and_arena_alive(ctx, &view, ok);
 
         let load_idx = ctx.new_block("pview.gget.load");
         let slow_idx = ctx.new_cold_block("pview.gget.slow");
@@ -207,6 +256,7 @@ pub(crate) fn try_lower_proven_view_guarded_store(
         let (obj_box, idx_d, val_d) = (&vals[0], &vals[1], &vals[2]);
         let (data_ptr, len) = load_data_and_len(ctx, &view);
         let (idx_ok, idx_i32) = emit_exact_index_test(ctx, idx_d, &len);
+        let idx_ok = and_arena_alive(ctx, &view, idx_ok);
         let (ok, number) = if value_is_number {
             (idx_ok, val_d.clone())
         } else {
