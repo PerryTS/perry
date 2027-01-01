@@ -3621,7 +3621,7 @@ mod array_push_own;
 mod arrays_finds;
 pub(crate) mod bigint64;
 mod bigint_set;
-mod binary;
+pub(crate) mod binary;
 #[cfg(test)]
 mod boolean_number_tests;
 pub(crate) mod call_spread;

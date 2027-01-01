@@ -166,6 +166,21 @@ impl Plan {
         Some((root, index))
     }
 
+    /// `e` reads a view the region admits only with byte elements; the type
+    /// of the binding alone would not prove that.
+    fn reads_byte(&self, e: &Expr) -> bool {
+        let (Expr::Uint8ArrayGet { array: view, .. } | Expr::BufferIndexGet { buffer: view, .. }) =
+            e
+        else {
+            return false;
+        };
+        let Expr::LocalGet(id) = view.as_ref() else {
+            return false;
+        };
+        let root = self.aliases.get(id).unwrap_or(id);
+        matches!(self.arrays.get(root), Some(1 | 8))
+    }
+
     fn string_read<'a>(&mut self, ctx: &FnCtx<'_>, e: &'a Expr) -> Option<(u32, &'a Expr)> {
         let (id, index) = string::read(e)?;
         if self.body_bindings.contains(&id)
@@ -1357,6 +1372,12 @@ fn numeric(
             let l = l.f64(ctx);
             let r = r.f64(ctx);
             let value = match op {
+                BinaryOp::Add
+                    if (p.reads_byte(left) || p.reads_byte(right))
+                        && crate::expr::binary::reduction_add_is_reassociable(ctx, left, right) =>
+                {
+                    ctx.block().fadd_reassoc(&l, &r)
+                }
                 BinaryOp::Add => ctx.block().fadd(&l, &r),
                 BinaryOp::Sub => ctx.block().fsub(&l, &r),
                 BinaryOp::Mul => ctx.block().fmul(&l, &r),

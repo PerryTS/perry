@@ -1,0 +1,1 @@
+A sum of the bytes of a `Uint8Array` or `Buffer` in a loop with a bounded count is vectorized again (`sum += bytes[i]`): the lowering of typed-array loops had lost the permission to reorder the additions.
