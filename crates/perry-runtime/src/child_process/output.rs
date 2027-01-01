@@ -283,11 +283,13 @@ pub(crate) fn cp_make_launch_error(
 
 /// Node's `ChildProcess.spawn` throws a failure that is not about the program:
 /// a descriptor of `stdio` that is not open, a batch file without a shell.
-pub(crate) fn cp_throw_refused_launch(error: &std::io::Error) {
+/// A throw runs no destructor, so it closes `pipes` first; otherwise they come back.
+pub(crate) fn cp_throw_refused_launch<P>(error: &std::io::Error, pipes: P) -> P {
     let code = cp_io_error_code(error);
     if !matches!(code, "EBADF" | "EINVAL" | "ENOTSUP") || cp_refusal_reason(error).is_some() {
-        return;
+        return pipes;
     }
+    drop(pipes);
     let error = cp_make_error(
         &format!("spawn {code}"),
         &[

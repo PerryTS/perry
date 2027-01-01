@@ -228,7 +228,7 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
         Ok(parents) => fork_launch(
             cp.get_nanbox_f64(),
             parents,
-            command,
+            &mut command,
             ForkOptions {
                 advanced,
                 timeout,
@@ -247,7 +247,7 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
                 stderr_obj: stderr_obj.get_nanbox_f64(),
                 stdin_obj: stdin_obj.get_nanbox_f64(),
             },
-            command,
+            &mut command,
             ForkOptions {
                 advanced,
                 timeout,
@@ -263,7 +263,9 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
     if let Err((error, pipes)) = launch {
         // Spawn failure: emit a deferred `error`, leave `connected` false.
         let code = cp_io_error_code(&error);
-        super::cp_throw_refused_launch(&error);
+        // `command` holds the child's ends. It lives on past the sockets made
+        // below: macOS refuses options on a socket whose peer is closed.
+        let (pipes, _command) = super::cp_throw_refused_launch(&error, (pipes, command));
         let syscall = format!("spawn {exec_path}");
         let err = cp_make_launch_error(
             &format!("{syscall} {code}"),
@@ -358,7 +360,7 @@ struct ForkOptions {
 fn fork_launch(
     cp: f64,
     parents: Vec<(usize, std::os::fd::OwnedFd)>,
-    mut command: Command,
+    command: &mut Command,
     ForkOptions {
         advanced,
         timeout,
@@ -392,7 +394,7 @@ fn fork_launch(
         });
     }
 
-    match super::default_signals::spawn(&mut command) {
+    match super::default_signals::spawn(command) {
         Ok(child) => {
             // The child now holds fd 3; the parent keeps `parent_sock`.
             drop(child_sock);
@@ -453,7 +455,7 @@ fn fork_launch(
 fn fork_launch(
     cp: f64,
     stdio: ForkStdio,
-    command: Command,
+    command: &mut Command,
     ForkOptions {
         advanced,
         timeout,
@@ -473,7 +475,7 @@ fn fork_launch(
         || crate::process::private_environment_snapshot().is_some();
     let detached = cp_get_field(opts_val, b"detached").to_bits() == TAG_TRUE_F64.to_bits();
     match super::windows_fork::spawn(
-        &command,
+        command,
         stdio_kinds,
         Some(ipc_fd),
         super::options::cp_read_argv0(opts_val).as_deref(),
@@ -532,7 +534,7 @@ fn fork_launch(
 fn fork_launch(
     cp: f64,
     stdio: ForkStdio,
-    mut command: Command,
+    command: &mut Command,
     ForkOptions {
         advanced: _advanced,
         timeout,

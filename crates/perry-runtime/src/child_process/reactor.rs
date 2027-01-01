@@ -1312,7 +1312,9 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
             // `spawn <cmd> <CODE>`.
             cp_set_field(cp.get_nanbox_f64(), b"pid", cp_undefined());
             let code = super::cp_io_error_code(&e);
-            super::cp_throw_refused_launch(&e);
+            // `command` holds the child's ends. It lives on past the sockets made
+            // below: macOS refuses options on a socket whose peer is closed.
+            let (pipes, _command) = super::cp_throw_refused_launch(&e, (pipes, command));
             let syscall = format!("spawn {cmd_str}");
             // A spawn an embedding host refused names the reason.
             let message = if code == "ENOTSUP" {

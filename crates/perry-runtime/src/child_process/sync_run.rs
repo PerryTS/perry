@@ -266,28 +266,28 @@ pub(super) fn cp_run_to_completion(mut command: Command, options: &CpRunOptions)
     let stdin_piped = matches!(options.stdio[0], CpStdio::Pipe) && options.input.is_some();
     let stdout_piped = matches!(options.stdio[1], CpStdio::Pipe);
     let stderr_piped = matches!(options.stdio[2], CpStdio::Pipe);
-    command.stdin(match options.stdio[0] {
-        CpStdio::Pipe if stdin_piped => Stdio::piped(),
-        CpStdio::Pipe | CpStdio::Ignore => Stdio::null(),
-        CpStdio::Inherit => Stdio::inherit(),
-        CpStdio::Fd(fd) => super::cp_stdio_from_fd(fd),
-    });
-    command.stdout(match options.stdio[1] {
-        CpStdio::Pipe => Stdio::piped(),
-        CpStdio::Ignore => Stdio::null(),
-        CpStdio::Inherit => Stdio::inherit(),
-        CpStdio::Fd(fd) => super::cp_stdio_from_fd(fd),
-    });
-    command.stderr(match options.stdio[2] {
-        CpStdio::Pipe => Stdio::piped(),
-        CpStdio::Ignore => Stdio::null(),
-        CpStdio::Inherit => Stdio::inherit(),
-        CpStdio::Fd(fd) => super::cp_stdio_from_fd(fd),
-    });
+    let mut standard = Ok(());
+    for fd in 0..3 {
+        let stdio = match options.stdio[fd] {
+            CpStdio::Pipe if fd > 0 || stdin_piped => Stdio::piped(),
+            CpStdio::Pipe | CpStdio::Ignore => Stdio::null(),
+            CpStdio::Inherit => Stdio::inherit(),
+            CpStdio::Fd(source) => super::cp_stdio_from_fd(source).unwrap_or_else(|error| {
+                standard = Err(error);
+                Stdio::null()
+            }),
+        };
+        match fd {
+            0 => command.stdin(stdio),
+            1 => command.stdout(stdio),
+            _ => command.stderr(stdio),
+        };
+    }
     #[cfg(unix)]
-    let extra = super::options::cp_apply_extra_stdio(&mut command, &options.stdio);
+    let extra =
+        standard.and_then(|()| super::options::cp_apply_extra_stdio(&mut command, &options.stdio));
     #[cfg(not(any(unix, windows)))]
-    let extra = Ok(Vec::<(usize, super::options::CpParentPipe)>::new());
+    let extra = standard.map(|()| Vec::<(usize, super::options::CpParentPipe)>::new());
     #[cfg(not(windows))]
     let launch = extra.and_then(|extra| {
         let program = command.get_program().to_string_lossy();
@@ -301,17 +301,20 @@ pub(super) fn cp_run_to_completion(mut command: Command, options: &CpRunOptions)
         if !stdin_piped && matches!(stdio[0], CpStdio::Pipe) {
             stdio[0] = CpStdio::Ignore;
         }
-        super::windows_child::spawn(
-            &mut command,
-            &stdio,
-            options.argv0.as_deref(),
-            options.clear_environment,
-            options.detached,
-        )
-        .map(|mut child| {
-            let extra = std::mem::take(&mut child.extra);
-            (child, extra)
-        })
+        standard
+            .and_then(|()| {
+                super::windows_child::spawn(
+                    &mut command,
+                    &stdio,
+                    options.argv0.as_deref(),
+                    options.clear_environment,
+                    options.detached,
+                )
+            })
+            .map(|mut child| {
+                let extra = std::mem::take(&mut child.extra);
+                (child, extra)
+            })
     };
     // It holds the child's ends of the extra pipes, which would never end.
     drop(command);

@@ -354,7 +354,7 @@ pub(crate) fn cp_apply_live_stdio(
                         .map_or_else(Stdio::null, Stdio::from)
                 }
                 CpStdio::Inherit => Stdio::inherit(),
-                CpStdio::Fd(source) => cp_stdio_from_fd(source),
+                CpStdio::Fd(source) => cp_stdio_from_fd(source)?,
             };
             match fd {
                 0 => command.stdin(child_stdio),
@@ -369,18 +369,20 @@ pub(crate) fn cp_apply_live_stdio(
     #[cfg(not(unix))]
     {
         // `inherit` in an embedded agent is the agent's descriptor.
-        let to_stdio = |kind: CpStdio, fd: i32| match kind {
-            CpStdio::Pipe => Stdio::piped(),
-            CpStdio::Ignore => Stdio::null(),
-            CpStdio::Inherit if crate::agent_state::active() => {
-                crate::agent_state::stdio::clone_fd(fd).map_or_else(Stdio::null, Stdio::from)
-            }
-            CpStdio::Inherit => Stdio::inherit(),
-            CpStdio::Fd(fd) => cp_stdio_from_fd(fd),
+        let to_stdio = |kind: CpStdio, fd: i32| -> std::io::Result<Stdio> {
+            Ok(match kind {
+                CpStdio::Pipe => Stdio::piped(),
+                CpStdio::Ignore => Stdio::null(),
+                CpStdio::Inherit if crate::agent_state::active() => {
+                    crate::agent_state::stdio::clone_fd(fd).map_or_else(Stdio::null, Stdio::from)
+                }
+                CpStdio::Inherit => Stdio::inherit(),
+                CpStdio::Fd(fd) => return cp_stdio_from_fd(fd),
+            })
         };
-        command.stdin(to_stdio(slot(0), 0));
-        command.stdout(to_stdio(slot(1), 1));
-        command.stderr(to_stdio(slot(2), 2));
+        command.stdin(to_stdio(slot(0), 0)?);
+        command.stdout(to_stdio(slot(1), 1)?);
+        command.stderr(to_stdio(slot(2), 2)?);
     }
 
     #[cfg(not(unix))]
@@ -500,14 +502,19 @@ fn cp_clone_fd(fd: i32) -> std::io::Result<std::os::fd::OwnedFd> {
     }
 }
 
+/// Only a missing standard stream of this process is not an error.
 #[cfg(unix)]
-pub(crate) fn cp_stdio_from_fd(fd: i32) -> Stdio {
-    cp_clone_fd(fd).map_or_else(|_| Stdio::null(), Stdio::from)
+pub(crate) fn cp_stdio_from_fd(fd: i32) -> std::io::Result<Stdio> {
+    match cp_clone_fd(fd) {
+        Err(_) if fd < 3 => Ok(Stdio::null()),
+        source => source.map(Stdio::from),
+    }
 }
 
+/// Windows refuses a closed descriptor at the launch (`windows_fork::check_sources`).
 #[cfg(not(unix))]
-pub(crate) fn cp_stdio_from_fd(fd: i32) -> Stdio {
-    crate::fs::try_clone_registered_fd(fd).map_or_else(Stdio::null, Stdio::from)
+pub(crate) fn cp_stdio_from_fd(fd: i32) -> std::io::Result<Stdio> {
+    Ok(crate::fs::try_clone_registered_fd(fd).map_or_else(Stdio::null, Stdio::from))
 }
 
 /// Default shell for `{ shell: true }` (`shell: "<path>"` overrides it).

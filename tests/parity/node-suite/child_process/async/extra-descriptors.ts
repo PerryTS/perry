@@ -1,8 +1,8 @@
 // Slots 3 and up of `stdio` reach the child whatever they are: a pipe carries
 // bytes both ways, a number and `inherit` give the parent's descriptor, and a
 // descriptor that is not open makes the call throw.
-import { fork, spawn } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { fork, spawn, spawnSync } from "node:child_process";
+import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -83,7 +83,8 @@ if (process.env[ROLE] === "inherit") {
     console.log("end", await closed(child), out.all.trim());
   }
 
-  for (const slot of [987_654, "inherit"] as any[]) {
+  // Node on a Mac also refuses `inherit` of a closed slot, which Perry leaves closed on unix.
+  for (const slot of process.platform === "win32" ? [987_654, "inherit"] : [987_654]) {
     const stdio: any[] = Array(200).fill("ignore");
     stdio.push(slot);
     try {
@@ -92,6 +93,29 @@ if (process.env[ROLE] === "inherit") {
     } catch (error: any) {
       console.log("closed descriptor", error.message, error.code, error.syscall, Object.keys(error).join());
     }
+  }
+  const open = () => (process.platform === "win32" ? 0 : readdirSync("/dev/fd").length);
+  const before = open();
+  for (const slot of [0, 1, 2, 4]) {
+    const stdio: any[] = ["ignore", "pipe", "pipe", "ipc", "pipe"];
+    stdio[slot] = 987_654;
+    for (let i = 0; i < 10; i++) {
+      for (const start of [() => fork("x", { stdio }), () => spawn("node", ["-e", "0"], { stdio: stdio.with(3, "pipe") })]) {
+        try {
+          start();
+          console.log("not refused");
+        } catch (error: any) {
+          if (i === 0) console.log("closed descriptor in slot", slot, error.message);
+        }
+      }
+    }
+    const run = spawnSync("node", ["-e", "0"], { stdio: stdio.with(3, "pipe") });
+    console.log("sync", run.status, run.error?.message);
+  }
+  console.log("the pipes are closed:", open() - before < 10);
+  for (const start of [() => spawn("/no/such/program", [], { stdio: Array(5).fill("pipe") }), () => fork("x", { execPath: "/no/such/program", stdio: ["pipe", "pipe", "pipe", "ipc", "pipe"] })]) {
+    const error: any = await new Promise((resolve) => start().on("error", resolve));
+    console.log("missing program", error.code);
   }
   rmSync(dir, { recursive: true, force: true });
 }
