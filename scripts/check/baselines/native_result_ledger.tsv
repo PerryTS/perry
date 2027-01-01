@@ -37,11 +37,7 @@ js_https_get_overload	NR_HANDLE_ID	crates/perry-ext-http/src/lib.rs	Handle
 js_https_request_overload	NR_HANDLE_ID	crates/perry-ext-http/src/lib.rs	Handle
 js_net_block_list_new	NR_GCPTR	crates/perry-ext-net/src/classes.rs	i64
 js_net_socket_address_new	NR_GCPTR	crates/perry-ext-net/src/classes.rs	i64
-js_node_http2_connect	NR_HANDLE_ID	crates/perry-ext-http/src/server/http2_server/session.rs	i64
-js_node_http2_create_secure_server	NR_HANDLE_ID	crates/perry-ext-http/src/server/http2_server.rs	i64
-js_node_http2_create_server	NR_HANDLE_ID	crates/perry-ext-http/src/server/http2_server.rs	i64
 js_node_http2_get_packed_settings	NR_GCPTR	crates/perry-ext-http/src/server/http2_settings.rs	*mut BufferHeader
-js_node_http2_server_listen	NR_HANDLE_ID	crates/perry-ext-http/src/server/http2_server.rs	i64
 js_node_http_im_pause_self	NR_REFERENCE	crates/perry-ext-http/src/server/request.rs	i64
 js_node_http_im_resume_self	NR_REFERENCE	crates/perry-ext-http/src/server/request.rs	i64
 js_node_http_im_set_timeout	NR_REFERENCE	crates/perry-ext-http/src/server/request.rs	i64

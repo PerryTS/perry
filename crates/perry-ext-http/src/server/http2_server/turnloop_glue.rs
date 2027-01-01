@@ -10,8 +10,6 @@
 use super::stream_state::Transport;
 use super::*;
 
-use std::collections::HashMap;
-
 use perry_ffi::{get_handle, get_handle_mut, register_handle};
 
 use crate::server::http2_session_settings::Http2SettingsState;
@@ -45,8 +43,7 @@ pub(crate) fn register_turnloop_server_session(
         authority: String::new(),
         local_settings,
         remote_settings: Http2SettingsState::default(),
-        listeners: HashMap::new(),
-        max_listeners: 10.0,
+        object: f64::from_bits(TAG_UNDEFINED),
         close_emitted: false,
         ping_sent: Default::default(),
         settings_sent: Default::default(),
@@ -58,6 +55,8 @@ pub(crate) fn register_turnloop_server_session(
         block_list: f64::from_bits(TAG_UNDEFINED),
         settings_error: f64::from_bits(TAG_UNDEFINED),
         origins: Default::default(),
+        goaway: [0.0; 2],
+        socket_proxy: f64::from_bits(TAG_UNDEFINED),
     });
     if !encrypted {
         announce_session(server_handle, session_handle);
@@ -389,8 +388,7 @@ pub(super) fn register_stream(session_handle: i64, peer: Option<(i64, i64)>) -> 
         sent_entries: None,
         sent_trailers: f64::from_bits(TAG_UNDEFINED),
         sent_info_headers: f64::from_bits(TAG_UNDEFINED),
-        listeners: HashMap::new(),
-        max_listeners: 10.0,
+        object: f64::from_bits(TAG_UNDEFINED),
         turnloop_conn: conn_id,
         exchange: None,
         state: Some(if client {

@@ -14,6 +14,7 @@ use perry_ffi::{
 use crate::response_headers::is_single_value_header;
 use crate::server::http2_server::client_stream::READ_AHEAD;
 use crate::server::http2_server::stream_state::Transport;
+use crate::server::http2_server::{emit, object};
 use crate::server::types::{PTR_MASK, STRING_TAG, jsvalue_to_owned_string, read_string_header};
 
 /// Per-request handle backing `IncomingMessage` JS-side. Stored in
@@ -225,6 +226,14 @@ impl IncomingMessage {
 
     fn has_listeners(&self, event: &str) -> bool {
         self.listeners.get(event).is_some_and(|ls| !ls.is_empty())
+            || (self.reads_for_stream(event) && object::listens(self.h2_stream, event))
+    }
+
+    /// Whether `event` is one that a stream emits as this message is read. Its
+    /// listeners are in the object of the stream; the others of a stream are
+    /// told by the stream itself.
+    fn reads_for_stream(&self, event: &str) -> bool {
+        self.h2_stream != 0 && matches!(event, "data" | "end" | "readable")
     }
 
     /// What `read()` takes from, and the bytes of one unit of its size.
@@ -990,29 +999,37 @@ pub unsafe extern "C" fn js_node_http_im_on(
             .entry(event.clone())
             .or_default()
             .push(callback);
-        match event.as_str() {
-            "data" if im.flowing != Some(false) => js_node_http_im_resume(handle),
-            "readable" if !im.end_emitted && !im.readable_listening => {
-                im.readable_listening = true;
-                im.need_readable = true;
-                im.flowing = Some(false);
-                im.emitted_readable = false;
-                if im.unread() > 0 {
-                    emit_readable(handle);
-                } else {
-                    if std::mem::take(&mut im.end_unseen) {
-                        emit_readable(handle);
-                    }
-                    next_tick(handle, |handle| {
-                        read(handle, 0.0);
-                    });
-                }
-            }
-            _ => {}
-        }
+        listened(handle, &event);
         // Node's `req.on` returns the IncomingMessage itself for chaining.
         // Return the same handle re-NaN-boxed so `req.on().on()` works.
         f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits())
+    }
+}
+
+/// What `on(event)` of Node's `Readable` does to the flow.
+pub(crate) fn listened(handle: i64, event: &str) {
+    let Some(im) = message_mut(handle).filter(|im| !im.retired) else {
+        return;
+    };
+    match event {
+        "data" if im.flowing != Some(false) => js_node_http_im_resume(handle),
+        "readable" if !im.end_emitted && !im.readable_listening => {
+            im.readable_listening = true;
+            im.need_readable = true;
+            im.flowing = Some(false);
+            im.emitted_readable = false;
+            if im.unread() > 0 {
+                emit_readable(handle);
+            } else {
+                if std::mem::take(&mut im.end_unseen) {
+                    emit_readable(handle);
+                }
+                next_tick(handle, |handle| {
+                    read(handle, 0.0);
+                });
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1027,21 +1044,26 @@ pub(crate) fn remove_listener(handle: i64, event: &str, callback: i64) -> bool {
         return false;
     }
     if event == "readable" {
-        next_tick(handle, |handle| {
-            let Some(im) = message_mut(handle) else {
-                return;
-            };
-            im.readable_listening = im.has_listeners("readable");
-            if im.resume_scheduled && !im.paused {
-                im.flowing = Some(true);
-            } else if im.has_listeners("data") {
-                js_node_http_im_resume(handle);
-            } else if !im.readable_listening {
-                im.flowing = None;
-            }
-        });
+        readable_removed(handle);
     }
     true
+}
+
+/// Node's `updateReadableListening`, on the next tick.
+pub(crate) fn readable_removed(handle: i64) {
+    next_tick(handle, |handle| {
+        let Some(im) = message_mut(handle) else {
+            return;
+        };
+        im.readable_listening = im.has_listeners("readable");
+        if im.resume_scheduled && !im.paused {
+            im.flowing = Some(true);
+        } else if im.has_listeners("data") {
+            js_node_http_im_resume(handle);
+        } else if !im.readable_listening {
+            im.flowing = None;
+        }
+    });
 }
 
 /// Remove the last listener of `event` that is `callback` or its `once`.
@@ -1729,13 +1751,25 @@ pub(crate) fn emit_event<const N: usize>(
     let Some(im) = message_mut(handle) else {
         return false;
     };
-    let listeners = im.listeners.get(event).cloned().unwrap_or_default();
-    let emitter = match im.h2_stream {
-        0 => handle,
-        stream => stream,
+    let stored = im.listeners.get(event).map_or(&[][..], Vec::as_slice);
+    let stream = im.h2_stream;
+    let listeners = if im.reads_for_stream(event) {
+        // Its own ones are those of `pipe`.
+        let mut listeners = object::listeners(stream, event);
+        listeners.extend_from_slice(stored);
+        listeners
+    } else {
+        stored.to_vec()
     };
-    crate::server::http2_server::emit(handle_to_pointer_f64(emitter), &listeners, args);
-    !listeners.is_empty()
+    if listeners.is_empty() {
+        return false;
+    }
+    let emitter = match stream {
+        0 => handle_to_pointer_f64(handle),
+        stream => object::value(stream),
+    };
+    emit(emitter, &listeners, args);
+    true
 }
 
 /// Mark the request as closed, abort `req.signal`, and fire `'close'` once.

@@ -232,8 +232,16 @@ pub(super) fn outcome(handle: i64) -> f64 {
 /// Run `method` of a stream or a request.
 pub(super) unsafe fn call(handle: i64, method: &str, args: &[f64]) {
     unsafe {
-        let emitter = emitter::dispatch(handle, method, args);
-        if emitter.or_else(|| dispatch(handle, method, args)).is_none() {
+        if get_handle::<Http2StreamHandle>(handle).is_some() {
+            let method: &'static [u8] = match method {
+                "on" => b"on",
+                "off" => b"off",
+                _ => unreachable!("the iterator calls no other"),
+            };
+            object::call(handle, method, args);
+            return;
+        }
+        if emitter::dispatch(handle, method, args).is_none() {
             request_method(
                 handle,
                 method.as_ptr(),
@@ -268,7 +276,7 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
     {
         return None;
     }
-    let this = handle_to_pointer_f64(handle);
+    let this = object::value(handle);
     let undefined = f64::from_bits(TAG_UNDEFINED);
     let on_request = || unsafe {
         request_method(
@@ -1177,7 +1185,7 @@ pub(crate) fn of_compat(handle: i64) -> Option<f64> {
         return None;
     }
     if state.h2_stream != 0 {
-        return Some(handle_to_pointer_f64(state.h2_stream));
+        return Some(object::value(state.h2_stream));
     }
     let Some((crate::server::turnloop_route::ResponseConnection::H2Session(session), id)) =
         state.turnloop
@@ -1203,7 +1211,7 @@ pub(crate) fn of_compat(handle: i64) -> Option<f64> {
         tick(stream, Step::Later, None);
     }
     crate::server::request::catch_up(reader(stream), request);
-    Some(handle_to_pointer_f64(stream))
+    Some(object::value(stream))
 }
 
 fn headers_sent(handle: i64, response: i64) -> bool {
@@ -1268,7 +1276,7 @@ pub(super) fn end_with_head(handle: i64, response: i64) {
     unsafe { response_method(response, end.as_ptr(), end.len(), std::ptr::null(), 0) };
 }
 
-pub(super) fn is_head_request(handle: i64) -> bool {
+pub(crate) fn is_head_request(handle: i64) -> bool {
     get_handle::<IncomingMessage>(reader(handle)).is_some_and(|im| im.method == "HEAD")
 }
 
@@ -1564,10 +1572,10 @@ fn emit_close(handle: i64, error: Option<f64>) {
 }
 
 pub(crate) fn emit_own(handle: i64, event: &str) {
-    let listeners = get_handle::<Http2StreamHandle>(handle)
-        .and_then(|stream| stream.listeners.get(event).cloned())
-        .unwrap_or_default();
-    emit(handle_to_pointer_f64(handle), &listeners, || []);
+    let listeners = object::listeners(handle, event);
+    if !listeners.is_empty() {
+        emit(object::value(handle), &listeners, || []);
+    }
 }
 
 /// The compat request hears of it first.
@@ -1584,14 +1592,12 @@ fn emit_error(handle: i64, error: f64) -> bool {
     if transition(handle, StreamState::error) != Some(true) {
         return false;
     }
-    let listeners = get_handle::<Http2StreamHandle>(handle)
-        .and_then(|stream| stream.listeners.get("error").cloned())
-        .unwrap_or_default();
+    let listeners = object::listeners(handle, "error");
     let uncaught = if listeners.is_empty() {
         let shared = exchange_of(handle).is_some_and(|exchange| exchange.shared);
         (!shared).then_some(error)
     } else {
-        emit_catching(handle_to_pointer_f64(handle), &listeners, || [error])
+        emit_catching(object::value(handle), &listeners, || [error])
     };
     if let Some(error) = uncaught {
         perry_ext_net::native_transport::uncaught(error);

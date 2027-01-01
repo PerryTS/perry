@@ -677,67 +677,6 @@ unsafe fn arm_http_server(handle: i64, method_name: &str, args: &[f64]) -> Optio
                 )
             });
         }
-
-        let is_h2_session_method = matches!(
-            method_name,
-            "request"
-                | "on"
-                | "addListener"
-                | "close"
-                | "destroy"
-                | "ref"
-                | "unref"
-                | "setTimeout"
-                | "setLocalWindowSize"
-                | "ping"
-                | "settings"
-                | "goaway"
-                | "origin"
-                | "altsvc"
-        );
-        if is_h2_session_method
-            && unsafe { crate::common::wrapper_imports::js_ext_http2_session_is_handle(handle) }
-                != 0
-        {
-            return Some(unsafe {
-                crate::common::wrapper_imports::js_ext_http2_session_dispatch_method(
-                    handle,
-                    method_name.as_ptr(),
-                    method_name.len(),
-                    args.as_ptr(),
-                    args.len(),
-                )
-            });
-        }
-
-        let is_h2_stream_method = matches!(
-            method_name,
-            "on" | "addListener"
-                | "setEncoding"
-                | "respond"
-                | "end"
-                | "close"
-                | "setTimeout"
-                | "priority"
-                | "additionalHeaders"
-                | "pushStream"
-                | "respondWithFD"
-                | "respondWithFile"
-                | "sendTrailers"
-        );
-        if is_h2_stream_method
-            && unsafe { crate::common::wrapper_imports::js_ext_http2_stream_is_handle(handle) } != 0
-        {
-            return Some(unsafe {
-                crate::common::wrapper_imports::js_ext_http2_stream_dispatch_method(
-                    handle,
-                    method_name.as_ptr(),
-                    method_name.len(),
-                    args.as_ptr(),
-                    args.len(),
-                )
-            });
-        }
     }
     None
 }

@@ -920,6 +920,7 @@ impl Writer<'_> {
         let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
         if (!meta.is_null() && crate::native_payload::is_payload_state_word((*meta).native_state))
             || crate::native_payload::payload_cell_of_object(obj).is_some()
+            || crate::object::node_http2::native_handle(value).is_some()
         {
             return self.unsupported("native handle");
         }

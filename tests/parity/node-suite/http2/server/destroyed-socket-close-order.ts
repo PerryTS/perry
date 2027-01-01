@@ -22,7 +22,6 @@ async function run(secure: boolean, when: "in the request" | "later" | "idle", e
   server.on("sessionError", (error: any) => log.push(`sessionError ${error.message}`));
   server.on("session", (session: any) => {
     session.on("error", (error: any) => log.push(`session error ${error.message}`));
-    socket = session.socket;
     session.on("close", () => end(`session close, destroyed ${session.destroyed}`));
   });
   server.on(secure ? "secureConnection" : "connection", (raw: any) => {

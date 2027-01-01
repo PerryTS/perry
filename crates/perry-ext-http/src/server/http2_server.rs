@@ -34,28 +34,27 @@ use crate::server::types::{
 
 unsafe extern "C" {
     fn js_json_parse(text_ptr: *const StringHeader) -> u64;
-    fn js_class_method_bind(
-        instance: f64,
-        method_name_ptr: *const u8,
-        method_name_len: usize,
-    ) -> f64;
 }
 
 #[cfg(test)]
 mod agent_tests;
 pub(crate) mod async_iterator;
 pub(crate) mod client_stream;
+pub(crate) mod compat_prototypes;
 pub(crate) mod compat_response;
 mod controls;
 pub(crate) mod dispatch;
 pub(crate) mod emitter;
 mod file_response;
 pub(crate) mod headers;
+pub(crate) mod object;
 pub(crate) mod origin_frames;
 pub(crate) mod parked;
+pub(crate) mod prototypes;
 mod pump;
 pub(crate) mod server_stream;
 mod session;
+mod socket_proxy;
 pub(crate) mod stream_state;
 pub(crate) mod timeout;
 pub(crate) mod trailers;
@@ -162,9 +161,8 @@ pub(crate) fn retire_events(agent: u64) {
     }
 }
 
-/// Backing struct for `http2.Http2SecureServer` JS-side handle.
+/// The record of an `Http2Server` or an `Http2SecureServer`.
 pub struct Http2SecureServer {
-    pub handler: i64,
     pub tls_config: Option<Arc<perry_ext_net::ServerTls>>,
     /// `options.SNICallback` and `options.ALPNCallback`, undefined for none.
     pub tls_callbacks: [f64; 2],
@@ -173,6 +171,8 @@ pub struct Http2SecureServer {
     /// `options.settings`, merged over the defaults at construction because the
     /// options object is not kept until `listen()`.
     pub settings: Http2SettingsState,
+    /// What reading them threw, which each connection reports, or `undefined`.
+    pub(crate) settings_error: f64,
     /// Node's `allowHTTP1`: what an ALPN negotiation of `http/1.1` means.
     pub allow_http1: bool,
     /// What one peer may do and hold.
@@ -206,8 +206,8 @@ pub struct Http2SessionHandle {
     pub authority: String,
     pub local_settings: Http2SettingsState,
     pub remote_settings: Http2SettingsState,
-    pub listeners: HashMap<String, Vec<i64>>,
-    pub(crate) max_listeners: f64,
+    /// What the program has for it, or `undefined` until it asks (`object`).
+    pub(crate) object: f64,
     /// `'close'` has been emitted; a session emits it once.
     pub close_emitted: bool,
     /// The PINGs still awaiting acknowledgement, oldest first: when each was
@@ -234,6 +234,10 @@ pub struct Http2SessionHandle {
     /// What the `settings` of a client threw, its error once it is connected, or `undefined`.
     pub(crate) settings_error: f64,
     pub(crate) origins: origin_frames::OriginSet,
+    /// What `session.socket` gave, or `undefined`.
+    pub(crate) socket_proxy: f64,
+    /// The code and the last stream of the GOAWAY of the peer.
+    pub(crate) goaway: [f64; 2],
 }
 
 /// The compat pair a server stream reads its body from and answers through.
@@ -272,8 +276,8 @@ pub struct Http2StreamHandle {
     pub(crate) sent_trailers: f64,
     /// The array of what `additionalHeaders()` sent, or `undefined`.
     pub(crate) sent_info_headers: f64,
-    pub listeners: HashMap<String, Vec<i64>>,
-    pub(crate) max_listeners: f64,
+    /// What the program has for it, or `undefined` until it asks (`object`).
+    pub(crate) object: f64,
     /// The messages the stream reads from and writes to.
     pub(crate) exchange: Option<StreamExchange>,
     /// `closed` and `destroyed` follow from it.
@@ -510,10 +514,6 @@ pub(crate) fn buffer_value_from_bytes(bytes: &[u8]) -> f64 {
     }
 }
 
-pub(crate) fn bind_handle_method(handle: i64, name: &'static [u8]) -> f64 {
-    unsafe { js_class_method_bind(handle_to_pointer_f64(handle), name.as_ptr(), name.len()) }
-}
-
 pub(crate) fn closure_arg(value: Option<f64>) -> i64 {
     let Some(value) = value else { return 0 };
     let bits = value.to_bits();
@@ -578,20 +578,10 @@ pub(crate) fn emit_catching<const N: usize>(
     // SAFETY: Every value the calls use is rooted above, outside the trap.
     let outcome = unsafe {
         super::bun_server::call_catching(|| {
-            for listener in &listeners {
-                let closure = JsClosure::from_raw(listener.get() as *const RawClosureHeader);
-                if closure.is_null() {
-                    continue;
-                }
+            for listener in listeners.iter().filter(|listener| listener.get() != 0) {
                 let this = perry_ffi::JsThis::from_f64(this.get());
-                match &args[..] {
-                    [] => closure.call0(this),
-                    [a] => closure.call1(this, a.get()),
-                    [a, b] => closure.call2(this, a.get(), b.get()),
-                    [a, b, c] => closure.call3(this, a.get(), b.get(), c.get()),
-                    [a, b, c, d] => closure.call4(this, a.get(), b.get(), c.get(), d.get()),
-                    _ => unreachable!("no event carries more than four arguments"),
-                };
+                let args = args.each_ref().map(|arg| arg.get());
+                perry_ffi::call_value(handle_to_pointer_f64(listener.get()), this, &args);
             }
             f64::from_bits(TAG_UNDEFINED)
         })
@@ -599,12 +589,29 @@ pub(crate) fn emit_catching<const N: usize>(
     outcome.thrown
 }
 
+/// The object of a new server: its fields, then Node's own `'connection'`
+/// listener and the `handler` of `createServer`.
+fn new_server(server: Http2SecureServer, handler: i64, block_list: Option<f64>) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let handler = scope.root_addr(handler);
+    let list = block_list.map(|list| scope.root_nanbox(list));
+    let server = scope.root_nanbox(object::value(register_handle(server)));
+    prototypes::server_fields(server.get());
+    perry_ext_net::block_list::install(server.get(), list.map(|list| list.get()));
+    let connection = perry_ffi::alloc_closure(&object::CONNECTION, 0) as i64;
+    object::listen(server.get(), "connection", connection, false);
+    if handler.get() != 0 {
+        object::listen(server.get(), "request", handler.get(), false);
+    }
+    server.get()
+}
+
 /// `http2.createSecureServer(opts, handler)` — opts carries `{ key, cert }`
 /// PEM strings + the usual handler closure. As in Node, ALPN offers `http/1.1`
 /// beside `h2` only with `allowHTTP1: true`; another client is refused in the
 /// handshake.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handler: i64) -> i64 {
+pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handler: i64) -> f64 {
     unsafe {
         ensure_gc_scanner_registered();
 
@@ -614,7 +621,8 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
         let handler = scope.root_addr(handler);
         server_stream::assert_object("options", opts_f64);
         let opts = scope.root_nanbox(perry_ext_net::own_options(opts_f64));
-        let (settings, allow_http1, budget, origins) = turnloop_listen::server_options(opts.get());
+        let (settings, settings_error, allow_http1, budget, origins) =
+            turnloop_listen::server_options(opts.get());
         let mut alpn = vec![b"h2".to_vec()];
         if allow_http1 {
             alpn.push(b"http/1.1".to_vec());
@@ -637,29 +645,24 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
         }
         let list =
             perry_ext_net::block_list::option(opts.get()).map(|list| scope.root_nanbox(list));
-        let handler = handler.get();
-        let server = register_handle(Http2SecureServer {
-            handler,
+        let server = Http2SecureServer {
             tls_config: Some(tls_config),
             tls_callbacks: tls_callbacks.map(|it| it.get()),
             plaintext: false,
-            base: HttpServer::with_handler(handler),
+            base: HttpServer::with_handler(0),
             settings,
+            settings_error,
             allow_http1,
             budget,
             origins,
-        });
-        perry_ext_net::block_list::install(
-            handle_to_pointer_f64(server),
-            list.map(|list| list.get()),
-        );
-        server
+        };
+        new_server(server, handler.get(), list.map(|list| list.get()))
     }
 }
 
 /// `http2.createServer([options][, handler])` — plaintext h2c server.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg: f64) -> i64 {
+pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg: f64) -> f64 {
     unsafe {
         ensure_gc_scanner_registered();
         let first_bits = first_arg.to_bits();
@@ -683,46 +686,25 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
         let options = scope.root_nanbox(options);
         let list =
             perry_ext_net::block_list::option(options.get()).map(|list| scope.root_nanbox(list));
-        let (settings, allow_http1, budget, origins) =
+        let (settings, settings_error, allow_http1, budget, origins) =
             turnloop_listen::server_options(options.get());
-        let handler = handler.get();
-        let server = register_handle(Http2SecureServer {
-            handler,
+        let server = Http2SecureServer {
             tls_config: None,
             tls_callbacks: [f64::from_bits(TAG_UNDEFINED); 2],
             plaintext: true,
-            base: HttpServer::with_handler(handler),
+            base: HttpServer::with_handler(0),
             settings,
+            settings_error,
             allow_http1,
             budget,
             origins,
-        });
-        perry_ext_net::block_list::install(
-            handle_to_pointer_f64(server),
-            list.map(|list| list.get()),
-        );
-        server
-    }
-}
-
-/// `http2SecureServer.listen(port?, host?, backlog?, cb?)`. `args_array`
-/// carries the variadic `listen()` arguments; see `js_node_http_server_listen`
-/// / `parse_listen_args` for the overload resolution. Issue #2041.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_node_http2_server_listen(server_handle: i64, args_array: i64) -> i64 {
-    unsafe {
-        let args = args_array as *const perry_ffi::ArrayHeader;
-        let count = if args.is_null() { 0 } else { (*args).length };
-        let args: Vec<f64> = (0..count)
-            .map(|i| f64::from_bits(perry_ffi::js_array_get(args, i).bits()))
-            .collect();
-        listen_http2_server(server_handle, &args)
+        };
+        new_server(server, handler.get(), list.map(|list| list.get()))
     }
 }
 
 pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i64 {
     unsafe {
-        // Returns `server_handle` for chainability (#2129).
         let scope = perry_ffi::TransientRootScope::enter();
         let args: Vec<_> = args.iter().map(|&arg| scope.root_nanbox(arg)).collect();
         let args = || args.iter().map(|arg| arg.get()).collect::<Vec<_>>();
@@ -738,7 +720,7 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
         if target.path.is_none() && target.host.is_none() {
             target.host = listen_args::ignored_host(&args());
         }
-        listen_args::close_on_abort(handle_to_pointer_f64(server_handle), &args());
+        listen_args::close_on_abort(object::value(server_handle), &args());
         let callback = listen_args::listen_callback(&args())
             .filter(|cb| crate::server::types::js_value_is_closure(cb.to_bits() as i64) != 0);
         if let Some(callback) = callback
@@ -747,6 +729,7 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
             let callback = perry_ffi::JsValue::from_bits(callback.to_bits());
             let callback = callback.as_pointer::<u8>() as i64;
             crate::server::http_server::register_listen_callback(&mut s.base, callback);
+            object::listen(object::value(server_handle), "listening", callback, true);
         }
         if listening() {
             return server_handle;

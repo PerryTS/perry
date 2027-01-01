@@ -168,8 +168,14 @@ pub(super) fn readable_finished(stream: &RuntimeHandle<'_>) -> bool {
 
 /// What an HTTP/2 stream or request answers here apart from `readableEnded`.
 fn http2_readable_finished(stream: &RuntimeHandle<'_>) -> Option<bool> {
-    is_handle(stream.get_nanbox_f64())
-        .then(|| flag_of(stream, crate::runtime_state_key!(b"@@readableFinished")))?
+    let value = stream.get_nanbox_f64();
+    let handle = match is_handle(value) {
+        true => value,
+        false => crate::object::node_http2::native_handle(value)?,
+    };
+    let scope = RuntimeHandleScope::new();
+    let handle = scope.root_nanbox_f64(handle);
+    flag_of(&handle, crate::runtime_state_key!(b"@@readableFinished"))
 }
 
 /// `'finish'` was emitted, or everything is written.

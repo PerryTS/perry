@@ -910,9 +910,6 @@ pub(crate) fn lower_module_decl(
                                                 ("tls", "createServer") | ("tls", "Server") => {
                                                     Some("Server")
                                                 }
-                                                ("http2", "createSecureServer") => {
-                                                    Some("Http2SecureServer")
-                                                }
                                                 ("async_hooks", "createHook") => Some("AsyncHook"),
                                                 ("dns" | "dns/promises", "Resolver") => {
                                                     Some("Resolver")
@@ -981,9 +978,6 @@ pub(crate) fn lower_module_decl(
                                         .and_then(|(m, method)| match (m, method) {
                                             ("tls", Some("createServer"))
                                             | ("tls", Some("Server")) => Some("Server"),
-                                            ("http2", Some("createSecureServer")) => {
-                                                Some("Http2SecureServer")
-                                            }
                                             ("async_hooks", Some("createHook")) => {
                                                 Some("AsyncHook")
                                             }

@@ -27,13 +27,48 @@ pub(crate) fn init_fresh_emitter(target: f64) -> bool {
     let Some(slots) = (unsafe { absent_slots(&target) }) else {
         return false;
     };
+    store_fresh(&target, slots, capture.get_nanbox_f64());
+    true
+}
+
+/// [`init_fresh_emitter`] of a newborn object of the runtime on the keys of the
+/// emitter's layout. Its prototypes are the runtime's own too.
+pub(crate) fn init_newborn_emitter(target: f64) {
+    use crate::object::runtime_layouts::emitter_slot as at;
+    use crate::object::slot_value::SlotValue;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    let shared = super::super::constructors::event_emitter_prototype_value("EventEmitter");
+    // SAFETY: a live value, and a live object.
+    let is_plain = unsafe {
+        emitter_prototype_is_sealed(shared)
+            && ordinary_object(target.get_nanbox_f64()).is_some_and(|(obj, _)| {
+                crate::object::native_instance_layout::instance_layout(obj).is_some()
+            })
+    };
+    if !is_plain {
+        let none = undefined_value();
+        crate::stream_hooks::js_event_emitter_subclass_init(target.get_nanbox_f64(), none);
+        return;
+    }
+    let capture = scope.root_nanbox_f64(capture_default::read_default().bits());
+    let mut slots = [0; KEYS];
+    slots[EVENTS] = at::EVENTS;
+    slots[EVENTS_COUNT] = at::EVENTS_COUNT;
+    slots[SHAPE_MODE] = at::SHAPE_MODE;
+    slots[MAX_LISTENERS] = at::MAX_LISTENERS;
+    slots[CAPTURE] = at::CAPTURE;
+    store_fresh(&target, slots, capture.get_nanbox_f64());
+}
+
+fn store_fresh(target: &crate::gc::RuntimeHandle<'_>, slots: [u32; KEYS], capture: f64) {
     let events = new_events_object();
     let values = [
         (EVENTS, events),
         (EVENTS_COUNT, 0.0),
         (SHAPE_MODE, bool_value(false)),
         (MAX_LISTENERS, undefined_value()),
-        (CAPTURE, capture.get_nanbox_f64()),
+        (CAPTURE, capture),
     ];
     let obj = super::super::raw_ptr_from_value(target.get_nanbox_f64()) as *mut ObjectHeader;
     for (key, value) in values {
@@ -43,7 +78,6 @@ pub(crate) fn init_fresh_emitter(target: f64) -> bool {
             crate::object::store_object_field_slot(obj, slots[key] as usize, value.to_bits())
         };
     }
-    true
 }
 
 /// The slots of [`KEYS`] on `target`: its layout leads with them, every slot

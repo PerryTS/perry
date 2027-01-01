@@ -64,7 +64,7 @@ pub use event_emitter::validate_max_listeners;
 // node EventEmitter instance state (EventEmitter.init) and the prototype defaults.
 pub(crate) use event_emitter::{
     StreamEvents, init_event_emitter_capture, init_event_emitter_state,
-    init_event_emitter_state_with_presence, init_fresh_emitter,
+    init_event_emitter_state_with_presence, init_fresh_emitter, init_newborn_emitter,
     install_event_emitter_prototype_state, new_events_object, new_stream_events_object,
     own_plain_value, set_shape_mode,
 };

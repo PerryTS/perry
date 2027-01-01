@@ -44,7 +44,10 @@ pub(crate) fn queue_deferred_listening_emit(s: &mut HttpServer) {
 pub(crate) fn register_listen_callback(s: &mut HttpServer, callback: i64) {
     let was_active = server_is_active(s);
     if callback != 0 {
-        s.add_listener("listening", callback, false, false);
+        // An object has it as a real `once` listener.
+        if s.object.to_bits() == TAG_UNDEFINED {
+            s.add_listener("listening", callback, false, false);
+        }
         s.deferred_listen_cbs.push(callback);
         s.listen_failed = false;
     }
@@ -168,7 +171,7 @@ where
         }
         None => return 0,
     };
-    let this_val = handle_to_pointer_f64(server_handle);
+    let this_val = crate::server::http2_server::object::value(server_handle);
     // #8082: the drained snapshot crosses each callback — root it.
     let scope = perry_ffi::TransientRootScope::enter();
     let rooted = scope.root_addrs(&cbs);
@@ -222,7 +225,7 @@ where
         }
         None => return 0,
     };
-    let this_value = handle_to_pointer_f64(server_handle);
+    let this_value = crate::server::http2_server::object::value(server_handle);
     let scope = perry_ffi::TransientRootScope::enter();
     let callbacks = scope.root_addrs(&callbacks);
     let this_rooted = scope.root_nanbox(this_value);
@@ -392,7 +395,7 @@ where
             }
             None => return 0,
         };
-    let this_val = handle_to_pointer_f64(server_handle);
+    let this_val = crate::server::http2_server::object::value(server_handle);
     let scope = perry_ffi::TransientRootScope::enter();
     let rooted = scope.root_addrs(&cbs);
     let this_rooted = scope.root_nanbox(this_val);

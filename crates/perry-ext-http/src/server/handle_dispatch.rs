@@ -25,7 +25,10 @@
 use perry_ffi::{JsValue, StringHeader, alloc_string, get_handle, js_object_alloc_with_shape};
 
 use crate::server::http_server::HttpServer;
-use crate::server::http2_server::{Http2SecureServer, async_iterator, emitter, server_stream};
+use crate::server::http2_server::dispatch as h2;
+use crate::server::http2_server::{
+    Http2SecureServer, async_iterator, emitter, object, server_stream,
+};
 use crate::server::request::IncomingMessage;
 use crate::server::response::ServerResponse;
 use crate::server::server_emitter;
@@ -46,8 +49,6 @@ unsafe extern "C" {
     fn js_node_http_server_set_timeout_method(handle: i64, msecs: f64, callback: i64) -> i64;
     fn js_node_http_server_ref(handle: i64) -> i64;
     fn js_node_http_server_unref(handle: i64) -> i64;
-    fn js_node_http2_server_close(server_handle: i64, callback: i64);
-    fn js_node_http2_server_address_json(handle: i64) -> *mut StringHeader;
     /// Runtime-side JSON.parse — converts the JSON-encoded `address()`
     /// payload into the `{ port, address, family }` object Node returns.
     /// Returns the JSValue bits as u64 (NaN-boxed value).
@@ -271,20 +272,26 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
         if method_ptr.is_null() || method_len == 0 {
             return undef;
         }
-        let method = String::from_utf8_lossy(std::slice::from_raw_parts(method_ptr, method_len))
-            .into_owned();
+        let method = String::from_utf8_lossy(std::slice::from_raw_parts(method_ptr, method_len));
         let args: &[f64] = if args_len > 0 && !args_ptr.is_null() {
             std::slice::from_raw_parts(args_ptr, args_len)
         } else {
             &[]
         };
-        let is_h2 = get_handle::<Http2SecureServer>(handle).is_some();
-        // Server re-boxed as POINTER_TAG so chained calls (`server.on(...).on(...)`,
-        // `server.listen(...).address()`) keep flowing through this same dispatcher.
-        let self_ref =
-            f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits());
+        server_method(handle, &method, args)
+    }
+}
 
-        match method.as_str() {
+/// [`js_ext_http_server_dispatch_method`], also for the object of a
+/// `node:http2` server.
+pub(crate) unsafe fn server_method(handle: i64, method: &str, args: &[f64]) -> f64 {
+    unsafe {
+        let undef = f64::from_bits(TAG_UNDEFINED);
+        let is_h2 = get_handle::<Http2SecureServer>(handle).is_some();
+        // The server, so that chained calls go on with it.
+        let self_ref = object::value(handle);
+
+        match method {
             "getConnections" => {
                 let scope = perry_ffi::TransientRootScope::enter();
                 let self_ref = scope.root_nanbox(self_ref);
@@ -307,7 +314,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                         perry_ffi::ErrorKind::TypeError,
                     )
                 };
-                match method.as_str() {
+                match method {
                     "addContext" => tls.add_context_value(arg(0), arg(1)),
                     "setSecureContext" => tls.set_context_value(arg(0)),
                     "getTicketKeys" => return tls.ticket_keys_value(),
@@ -329,7 +336,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
             "close" => {
                 let cb = closure_arg(args.first().copied());
                 if is_h2 {
-                    js_node_http2_server_close(handle, cb);
+                    h2::close_server(handle, cb);
                     return undef;
                 }
                 js_node_http_server_close(handle, cb);
@@ -338,7 +345,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
             "closeAllConnections" => {
                 if is_h2 {
                     // HTTP/2 close-all is represented by close() in this surface.
-                    js_node_http2_server_close(handle, 0);
+                    h2::close_server(handle, 0);
                 } else {
                     js_node_http_server_close_all_connections(handle);
                 }
@@ -357,7 +364,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 // back a JSON-encoded string (`"null"` when not listening); run
                 // it through JSON.parse so the value the caller sees matches Node.
                 let s = if is_h2 {
-                    js_node_http2_server_address_json(handle)
+                    h2::server_address(handle)
                 } else {
                     js_node_http_server_address_json(handle)
                 };
@@ -367,50 +374,26 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                     f64::from_bits(js_json_parse(s))
                 }
             }
-            // Node's own `'connection'` listener comes first and takes the
-            // socket. It is served also when a listener throws.
-            "emit" if is_h2 && event_arg(args) == "connection" => {
-                let scope = perry_ffi::TransientRootScope::enter();
-                let rest = args.get(1..).unwrap_or(&[]);
-                let rest: Vec<_> = rest.iter().map(|v| scope.root_nanbox(*v)).collect();
-                let emit = || bool_value(server_emitter::emit(handle, "connection", &rest));
-                let handed = rest
-                    .first()
-                    .and_then(|socket| crate::server::turnloop_h2::hand_over(handle, socket.get()));
-                let is_served = rest
-                    .first()
-                    .is_some_and(|socket| crate::server::turnloop_h2::serves(handle, socket.get()));
-                let emitted = crate::server::bun_server::call_catching(emit);
-                let thrown = emitted.thrown.map(|error| scope.root_nanbox(error));
-                if let Some(handed) = &handed {
-                    handed.serve();
-                }
-                if let Some(error) = thrown {
-                    // `handed` holds the scope below the error's root: read first.
-                    let error = error.get();
-                    drop(handed);
-                    perry_ffi::throw_program_value(error);
-                }
-                // One that nobody serves answers for the program's listeners only.
-                if !is_served {
-                    return emitted.value;
-                }
-                f64::from_bits(JsValue::TRUE.bits())
-            }
             "setTimeout" => {
                 let msecs = args.first().copied().unwrap_or(0.0);
-                let cb = closure_arg(args.get(1).copied());
+                let callback = args.get(1).copied();
                 if is_h2 {
                     crate::server::http_server::with_base_server_mut(handle, |server| {
                         server.idle_timeout = msecs;
                     });
-                    if cb != 0 {
-                        server_emitter::add(handle, "timeout", cb, false, false);
+                    if callback.is_some_and(|callback| callback.to_bits() != TAG_UNDEFINED) {
+                        let callback = server_stream::function_arg("callback", callback);
+                        object::listen(self_ref, "timeout", callback, false);
                     }
                 } else {
+                    let cb = closure_arg(callback);
                     js_node_http_server_set_timeout_method(handle, msecs, cb);
                 }
                 self_ref
+            }
+            "updateSettings" if is_h2 => {
+                h2::update_settings(handle, args.first().copied().unwrap_or(undef));
+                undef
             }
             // #5011 — `server.ref()` / `server.unref()` return `this` (the
             // server) for chaining; `unref()` drops the server out of the
@@ -443,7 +426,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
             "@@__perry_wk_asyncDispose" => {
                 if server_is_listening(handle, is_h2) {
                     if is_h2 {
-                        js_node_http2_server_close(handle, 0);
+                        h2::close_server(handle, 0);
                     } else {
                         js_node_http_server_close(handle, 0);
                     }
@@ -455,7 +438,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
             // `listening` is a property on the JS side; the only known property
             // bound through this dispatcher would be `.listening()` — Node doesn't
             // expose it as a method, so fall through to undef.
-            _ => server_emitter::dispatch(handle, &method, args).unwrap_or(undef),
+            _ => server_emitter::dispatch(handle, method, args).unwrap_or(undef),
         }
     }
 }
@@ -477,64 +460,68 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_property(
         if let Some(name) = http_server_method_bytes(&property) {
             return bind_handle_method(handle, name);
         }
-        let is_h2 = get_handle::<Http2SecureServer>(handle).is_some();
-        match property.as_str() {
-            "hostname" => crate::server::bun_server::hostname(handle)
-                .map(|hostname| string_ptr_value(alloc_string(&hostname).as_raw()))
-                .unwrap_or(undef),
-            "port" => crate::server::bun_server::port(handle)
-                .map(|port| port as f64)
-                .unwrap_or(undef),
-            "development" => crate::server::bun_server::development(handle)
-                .map(bool_value)
-                .unwrap_or(undef),
-            "protocol" if crate::server::bun_server::is_bun_server(handle) => {
-                string_ptr_value(alloc_string("http").as_raw())
-            }
-            "listening" => bool_value(server_is_listening(handle, is_h2)),
-            // #4974: `server[kConnectionsCheckingInterval]` — the
-            // `_http_server` introspection key resolves to Node's
-            // connections-checking interval timer; tests assert on its
-            // `_destroyed` flag after `close()`. Perry has no such timer,
-            // so synthesize the minimal Timeout shape from the tracked flag.
-            "@@kConnectionsCheckingInterval" => {
-                let destroyed = if is_h2 {
-                    get_handle::<Http2SecureServer>(handle)
-                        .map(|s| s.base.connections_checking_interval_destroyed)
-                } else {
-                    get_handle::<HttpServer>(handle)
-                        .map(|s| s.connections_checking_interval_destroyed)
-                };
-                match destroyed {
-                    Some(d) => {
-                        let json = format!("{{\"_destroyed\":{}}}", d);
-                        json_string_value(alloc_string(&json).as_raw())
-                    }
-                    None => undef,
-                }
-            }
-            "headersTimeout" => {
-                server_base_property(handle, is_h2, |s| s.headers_timeout).unwrap_or(undef)
-            }
-            "keepAliveTimeout" => {
-                server_base_property(handle, is_h2, |s| s.keep_alive_timeout).unwrap_or(undef)
-            }
-            "keepAliveTimeoutBuffer" => {
-                server_base_property(handle, is_h2, |s| s.keep_alive_timeout_buffer)
-                    .unwrap_or(undef)
-            }
-            "requestTimeout" => {
-                server_base_property(handle, is_h2, |s| s.request_timeout).unwrap_or(undef)
-            }
-            "timeout" => server_base_property(handle, is_h2, |s| s.idle_timeout).unwrap_or(undef),
-            "maxHeadersCount" => {
-                server_base_property(handle, is_h2, |s| s.max_headers_count).unwrap_or(undef)
-            }
-            "maxRequestsPerSocket" => {
-                server_base_property(handle, is_h2, |s| s.max_requests_per_socket).unwrap_or(undef)
-            }
-            _ => undef,
+        server_property(handle, &property)
+    }
+}
+
+/// [`js_ext_http_server_dispatch_property`] without the methods.
+pub(crate) fn server_property(handle: i64, property: &str) -> f64 {
+    let undef = f64::from_bits(TAG_UNDEFINED);
+    let is_h2 = get_handle::<Http2SecureServer>(handle).is_some();
+    match property {
+        "hostname" => crate::server::bun_server::hostname(handle)
+            .map(|hostname| string_ptr_value(alloc_string(&hostname).as_raw()))
+            .unwrap_or(undef),
+        "port" => crate::server::bun_server::port(handle)
+            .map(|port| port as f64)
+            .unwrap_or(undef),
+        "development" => crate::server::bun_server::development(handle)
+            .map(bool_value)
+            .unwrap_or(undef),
+        "protocol" if crate::server::bun_server::is_bun_server(handle) => {
+            string_ptr_value(alloc_string("http").as_raw())
         }
+        "listening" => bool_value(server_is_listening(handle, is_h2)),
+        // #4974: `server[kConnectionsCheckingInterval]` — the
+        // `_http_server` introspection key resolves to Node's
+        // connections-checking interval timer; tests assert on its
+        // `_destroyed` flag after `close()`. Perry has no such timer,
+        // so synthesize the minimal Timeout shape from the tracked flag.
+        "@@kConnectionsCheckingInterval" => {
+            let destroyed = if is_h2 {
+                get_handle::<Http2SecureServer>(handle)
+                    .map(|s| s.base.connections_checking_interval_destroyed)
+            } else {
+                get_handle::<HttpServer>(handle).map(|s| s.connections_checking_interval_destroyed)
+            };
+            match destroyed {
+                Some(d) => {
+                    let json = format!("{{\"_destroyed\":{}}}", d);
+                    json_string_value(alloc_string(&json).as_raw())
+                }
+                None => undef,
+            }
+        }
+        "headersTimeout" => {
+            server_base_property(handle, is_h2, |s| s.headers_timeout).unwrap_or(undef)
+        }
+        "keepAliveTimeout" => {
+            server_base_property(handle, is_h2, |s| s.keep_alive_timeout).unwrap_or(undef)
+        }
+        "keepAliveTimeoutBuffer" => {
+            server_base_property(handle, is_h2, |s| s.keep_alive_timeout_buffer).unwrap_or(undef)
+        }
+        "requestTimeout" => {
+            server_base_property(handle, is_h2, |s| s.request_timeout).unwrap_or(undef)
+        }
+        "timeout" => server_base_property(handle, is_h2, |s| s.idle_timeout).unwrap_or(undef),
+        "maxHeadersCount" => {
+            server_base_property(handle, is_h2, |s| s.max_headers_count).unwrap_or(undef)
+        }
+        "maxRequestsPerSocket" => {
+            server_base_property(handle, is_h2, |s| s.max_requests_per_socket).unwrap_or(undef)
+        }
+        _ => undef,
     }
 }
 
@@ -1500,7 +1487,7 @@ pub(super) fn string_value_arg(value: f64) -> *const StringHeader {
 }
 
 #[inline]
-fn bind_handle_method(handle: i64, name: &'static [u8]) -> f64 {
+pub(super) fn bind_handle_method(handle: i64, name: &'static [u8]) -> f64 {
     unsafe { js_class_method_bind(handle_to_pointer_f64(handle), name.as_ptr(), name.len()) }
 }
 

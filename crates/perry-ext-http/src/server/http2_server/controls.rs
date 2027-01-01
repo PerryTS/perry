@@ -45,6 +45,7 @@ pub(super) fn is_nullish(value: f64) -> bool {
 }
 
 pub(crate) fn queue_session_ping(handle: i64, args: &[f64]) -> f64 {
+    throw_if_destroyed(handle);
     let first_callback = args
         .first()
         .copied()
@@ -111,6 +112,7 @@ pub(crate) fn queue_session_ping(handle: i64, args: &[f64]) -> f64 {
 }
 
 pub(crate) fn queue_session_settings(handle: i64, args: &[f64]) -> f64 {
+    throw_if_destroyed(handle);
     let settings_value_arg = args
         .first()
         .copied()

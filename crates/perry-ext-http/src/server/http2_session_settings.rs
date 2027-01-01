@@ -107,46 +107,6 @@ impl Http2SettingsState {
         self.apply_records(&records.unwrap_or_default());
     }
 
-    /// The same for `createServer({ settings })`, whose options reach Rust as JSON.
-    pub(crate) fn apply_json(&mut self, parsed: &serde_json::Value) {
-        let Some(obj) = parsed.as_object() else {
-            return;
-        };
-        if let Some(v) = obj.get("headerTableSize").and_then(json_u32) {
-            self.header_table_size = v;
-            self.given |= 1 << 1;
-        }
-        if let Some(v) = obj.get("enablePush").and_then(|v| v.as_bool()) {
-            self.enable_push = v;
-            self.given |= 1 << 2;
-        }
-        if let Some(v) = obj.get("initialWindowSize").and_then(json_u32) {
-            self.initial_window_size = v;
-            self.given |= 1 << 4;
-        }
-        if let Some(v) = obj.get("maxFrameSize").and_then(json_u32) {
-            self.max_frame_size = v;
-            self.given |= 1 << 5;
-        }
-        if let Some(v) = obj.get("maxConcurrentStreams").and_then(json_u32) {
-            self.max_concurrent_streams = v;
-            self.given |= 1 << 3;
-        }
-        if let Some(v) = obj.get("maxHeaderSize").and_then(json_u32) {
-            self.max_header_size = v;
-            self.max_header_list_size = v;
-            self.given |= 1 << 6;
-        } else if let Some(v) = obj.get("maxHeaderListSize").and_then(json_u32) {
-            self.max_header_list_size = v;
-            self.max_header_size = v;
-            self.given |= 1 << 6;
-        }
-        if let Some(v) = obj.get("enableConnectProtocol").and_then(|v| v.as_bool()) {
-            self.enable_connect_protocol = v;
-            self.given |= 1 << 8;
-        }
-    }
-
     pub(crate) fn to_json(&self) -> String {
         let custom: Vec<String> = self
             .custom
@@ -181,9 +141,4 @@ impl Http2SettingsState {
             custom
         )
     }
-}
-
-fn json_u32(value: &serde_json::Value) -> Option<u32> {
-    let n = value.as_u64()?;
-    u32::try_from(n).ok()
 }

@@ -33,7 +33,6 @@ pub(crate) fn native_factory_result_class(
         // live under module "http" for both schemes.
         ("http" | "https", "request" | "get") => return Some(("http", "ClientRequest")),
         ("tls", "createServer" | "Server") => "Server",
-        ("http2", "createSecureServer") => "Http2SecureServer",
         // readline.createInterface() returns a handle whose .question/.on/
         // .close dispatch via the ("readline", class "Interface") rows.
         ("readline", "createInterface") => "Interface",
@@ -137,7 +136,6 @@ fn module_static(module: &str) -> Option<&'static str> {
         "http" => "http",
         "https" => "https",
         "tls" => "tls",
-        "http2" => "http2",
         "readline" => "readline",
         "perry/tui" => "perry/tui",
         _ => return None,

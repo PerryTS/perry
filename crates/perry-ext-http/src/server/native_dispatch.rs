@@ -98,7 +98,7 @@ unsafe fn client_overload(module: &str, method: &str, args: Args) -> i64 {
 }
 
 /// HTTP/2 factories pass the handler pointer separately from options.
-unsafe fn create_server(module: &str, method: &str, args: Args) -> i64 {
+unsafe fn create_http2_server(secure: bool, args: Args) -> f64 {
     unsafe {
         let mut handler_ptr: i64 = 0;
         let mut options = f64::from_bits(TAG_UNDEFINED);
@@ -111,12 +111,9 @@ unsafe fn create_server(module: &str, method: &str, args: Args) -> i64 {
             }
         }
         let handler = handle_value(handler_ptr);
-        match module {
-            "http2" if method == "createSecureServer" => {
-                super::js_node_http2_create_secure_server(options, handler_ptr)
-            }
-            "http2" => super::js_node_http2_create_server(options, handler),
-            _ => 0,
+        match secure {
+            true => super::js_node_http2_create_secure_server(options, handler_ptr),
+            false => super::js_node_http2_create_server(options, handler),
         }
     }
 }
@@ -241,7 +238,7 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
                     0 => 0,
                     _ => (arg(2).to_bits() & POINTER_MASK) as i64,
                 };
-                super::http2_server::js_node_http2_connect(arg(0), arg(1), listener)
+                return super::http2_server::js_node_http2_connect(arg(0), arg(1), listener);
             }
             ("http2", "getDefaultSettings") => {
                 return super::http2_settings::js_node_http2_get_default_settings();
@@ -257,7 +254,19 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
                     super::http2_settings::js_node_http2_get_unpacked_settings(bits, options);
                 return f64::from_bits(js_json_parse(text));
             }
-            ("http2", _) => create_server(module, method, args),
+            ("http2", "#prototype") => {
+                let name = JsValue::from_bits(arg(1).to_bits())
+                    .to_owned_string()
+                    .unwrap_or_default();
+                super::http2_server::prototypes::install(arg(0), &name);
+                return arg(0);
+            }
+            ("http2", "createServer" | "#Http2Server") => {
+                return create_http2_server(false, args);
+            }
+            ("http2", "createSecureServer" | "#Http2SecureServer") => {
+                return create_http2_server(true, args);
+            }
             _ => 0,
         };
         handle_value(handle)

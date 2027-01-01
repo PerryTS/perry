@@ -158,14 +158,26 @@ pub(crate) unsafe fn get(addr: usize, symbol: usize) -> Option<u64> {
 /// key an object was born with at index 0 costs one compare.
 #[inline]
 pub(crate) unsafe fn own_private(obj: *const ObjectHeader, symbol: usize) -> Option<u64> {
+    own_private_at(obj, symbol, 0)
+}
+
+/// [`own_private`] of a key that is usually at position `likely`.
+///
+/// # Safety
+/// As [`own_private`].
+pub(crate) unsafe fn own_private_at(
+    obj: *const ObjectHeader,
+    symbol: usize,
+    likely: usize,
+) -> Option<u64> {
     let (keys, live) = object_keys_and_live_slot_count(obj);
     let bits = crate::value::POINTER_TAG | symbol as u64;
     let (slots, count) = keys.dense_slots();
-    if count == 0 {
+    if count <= likely {
         return None;
     }
-    let index = if (*slots.add(0)).to_bits() == bits {
-        0
+    let index = if (*slots.add(likely)).to_bits() == bits {
+        likely as u32
     } else {
         position_in(keys, symbol)?
     };

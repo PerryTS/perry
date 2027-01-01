@@ -38,7 +38,7 @@ pub(crate) fn emit_to_listeners(server_handle: i64, event: &str, args: &[f64]) {
     })
     .unwrap_or_default();
     let listeners = scope.root_addrs(&listeners);
-    let this = crate::server::request::handle_to_pointer_f64(server_handle);
+    let this = crate::server::http2_server::object::value(server_handle);
     for callback in listeners {
         let args: Vec<f64> = args.iter().map(|arg| arg.get()).collect();
         perry_ext_net::native_transport::call(

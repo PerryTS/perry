@@ -1,5 +1,4 @@
-//! The `EventEmitter` members of a server that is a handle: that of
-//! `node:http2`, and Bun's.
+//! The `EventEmitter` members of a server that is a handle, which is Bun's.
 
 use perry_ffi::{JsThis, JsValue, TransientRootScope, TransientRootedNanbox, get_handle_mut};
 
@@ -8,7 +7,7 @@ use crate::server::http_server::{
     HttpServer, Listener, server_has_event_listener, with_base_server, with_base_server_mut,
 };
 use crate::server::http2_server::server_stream::function_arg;
-use crate::server::http2_server::{Http2SecureServer, bool_value, headers, json_value};
+use crate::server::http2_server::{bool_value, headers, json_value};
 use crate::server::request::{self, handle_to_pointer_f64};
 use crate::server::types::TAG_UNDEFINED;
 
@@ -18,11 +17,8 @@ const REMOVED: &str = "removeListener";
 /// The `createServer` handler becomes the listener that it is in Node, once
 /// the program looks at the listeners or changes them.
 fn adopt_handler(server: i64) {
-    let handler = get_handle_mut::<Http2SecureServer>(server)
-        .map(|server| std::mem::take(&mut server.handler))
-        .or_else(|| {
-            get_handle_mut::<HttpServer>(server).map(|server| std::mem::take(&mut server.handler))
-        });
+    let handler =
+        get_handle_mut::<HttpServer>(server).map(|server| std::mem::take(&mut server.handler));
     if let Some(handler) = handler.filter(|handler| *handler != 0) {
         with_base_server_mut(server, |server| {
             server.add_listener("request", handler, false, true);
@@ -50,7 +46,7 @@ fn announce(server: i64, change: &str, event: &str, callback: i64) {
     emit(server, change, &[scope.root_nanbox(event), callback]);
 }
 
-pub(crate) fn add(server: i64, event: &str, callback: i64, once: bool, first: bool) {
+fn add(server: i64, event: &str, callback: i64, once: bool, first: bool) {
     adopt_handler(server);
     let scope = TransientRootScope::enter();
     let callback = scope.root_addr(callback);
@@ -99,7 +95,7 @@ fn remove_all(server: i64, event: Option<String>) {
 /// Run the listeners of `event` in order, the `once` ones without their
 /// registration from now on; whether there was one. An unheard `'error'`
 /// throws its argument.
-pub(crate) fn emit(server: i64, event: &str, args: &[TransientRootedNanbox]) -> bool {
+fn emit(server: i64, event: &str, args: &[TransientRootedNanbox]) -> bool {
     let listeners = listeners_of(server, event);
     with_base_server_mut(server, |server| {
         if let Some(listeners) = server.listeners.get_mut(event) {

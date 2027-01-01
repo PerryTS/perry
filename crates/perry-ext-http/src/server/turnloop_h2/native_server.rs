@@ -193,7 +193,7 @@ pub(crate) struct Handed {
 
 /// Whether [`hand_over`] serves this kind of socket on this server, open or
 /// not: a `net.Socket` without TLS, on a server without TLS.
-pub(crate) fn serves(server_handle: i64, socket: f64) -> bool {
+fn serves(server_handle: i64, socket: f64) -> bool {
     let plaintext =
         perry_ffi::get_handle::<crate::server::http2_server::Http2SecureServer>(server_handle)
             .is_some_and(|server| server.plaintext);
@@ -252,11 +252,12 @@ impl Handed {
 /// encrypted. The `'connection'` listeners have not run.
 unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64, bool)> {
     unsafe {
-        let Some((settings, allow_http1, budget, secure, tls_callbacks)) =
+        let Some((settings, settings_error, allow_http1, budget, secure, tls_callbacks)) =
             perry_ffi::get_handle::<crate::server::http2_server::Http2SecureServer>(server_handle)
                 .map(|server| {
                     (
                         server.settings.clone(),
+                        server.settings_error,
                         server.allow_http1,
                         server.budget,
                         !server.plaintext,
@@ -267,6 +268,11 @@ unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64
             net::destroy(socket.value());
             return None;
         };
+        if settings_error.to_bits() != undefined().to_bits() {
+            net::uncaught(settings_error);
+            net::destroy(socket.value());
+            return None;
+        }
         let asks = secure && tls_callbacks.map(f64::to_bits) != [undefined().to_bits(); 2];
         if asks {
             net::set_server_callbacks(socket.value(), tls_callbacks);
@@ -278,7 +284,7 @@ unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64
             peer.as_ref().map(|peer| peer.port).unwrap_or(0),
             secure,
             if secure { "h2" } else { "h2c" },
-            conn::advertised_settings(&settings, turnloop_http::http2::Role::Server),
+            settings.clone(),
         );
         let scope = TransientRootScope::enter();
         let codec = scope.root_nanbox(np::alloc_in(
@@ -683,7 +689,7 @@ pub(crate) fn listen(
     });
     net::accept_for(
         listener.get(),
-        crate::server::request::handle_to_pointer_f64(server_handle),
+        crate::server::http2_server::object::value(server_handle),
     );
     crate::server::http_server::with_base_server_mut(server_handle, |server| {
         server.transport_listener = listener.get()
