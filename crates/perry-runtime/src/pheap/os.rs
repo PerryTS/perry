@@ -394,6 +394,7 @@ mod sys {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEM_DECOMMIT, MEM_RELEASE, MEM_RESERVE, MEM_RESET, MEMORY_BASIC_INFORMATION,
         PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect, VirtualQuery,
+        VirtualUnlock,
     };
     use windows_sys::Win32::System::SystemInformation::{
         GetSystemInfo, GlobalMemoryStatusEx, MEMORYSTATUSEX, SYSTEM_INFO,
@@ -445,12 +446,18 @@ mod sys {
         unsafe { VirtualFree(a as *mut _, len, MEM_DECOMMIT) != 0 }
     }
 
-    /// `MEM_RESET`: the pages stay committed and readable (a
-    /// helper thread may read them while this runs; decommitted pages fault
-    /// on read), the working set falls, the commit charge stays until the
-    /// region is decommitted by a full collection.
+    /// The pages stay committed and readable (a helper thread may read them
+    /// while this runs; decommitted pages fault on read), the commit charge
+    /// stays until the region is decommitted by a full collection.
+    /// `MEM_RESET` gives up the contents and leaves the pages in the working
+    /// set. `VirtualUnlock` takes pages that are not locked out of it and
+    /// reports `ERROR_NOT_LOCKED`; the runtime locks none, and a later access
+    /// faults the page in again.
     pub unsafe fn discard(a: usize, len: usize) {
-        unsafe { VirtualAlloc(a as *const _, len, MEM_RESET, PAGE_READWRITE) };
+        unsafe {
+            VirtualAlloc(a as *const _, len, MEM_RESET, PAGE_READWRITE);
+            VirtualUnlock(a as *const _, len);
+        }
     }
 
     #[inline(always)]
@@ -631,6 +638,22 @@ mod tests {
         map.iter().filter(|&&b| b & 1 != 0).count() * real
     }
 
+    /// Bytes of `[a, a + len)` in the working set.
+    #[cfg(windows)]
+    fn resident(a: usize, len: usize) -> usize {
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> isize;
+            fn K32QueryWorkingSetEx(process: isize, pages: *mut [usize; 2], bytes: u32) -> i32;
+        }
+        let mut pages: Vec<[usize; 2]> = (a..a + len).step_by(4096).map(|p| [p, 0]).collect();
+        let bytes = std::mem::size_of_val(pages.as_slice()) as u32;
+        assert_ne!(
+            unsafe { K32QueryWorkingSetEx(GetCurrentProcess(), pages.as_mut_ptr(), bytes) },
+            0
+        );
+        pages.iter().filter(|page| page[1] & 1 != 0).count() * 4096
+    }
+
     #[test]
     fn reserve_commit_discard_decommit() {
         unsafe {
@@ -651,11 +674,10 @@ mod tests {
             for at in (0..os.max(PAGE)).step_by(PAGE) {
                 assert_eq!(*bytes.add(at), 7);
             }
+            #[cfg(any(target_os = "linux", windows))]
+            assert_eq!(resident(a, REGION), os.max(PAGE));
             #[cfg(target_os = "linux")]
-            {
-                assert_eq!(resident(a, REGION), os.max(PAGE));
-                assert_eq!(*bytes.add(REGION - PAGE), 0);
-            }
+            assert_eq!(*bytes.add(REGION - PAGE), 0);
             // The range is written again without another call (after `reuse` where the system wants one).
             reuse(a + PAGE, REGION - PAGE);
             *bytes.add(REGION - 1) = 9;
