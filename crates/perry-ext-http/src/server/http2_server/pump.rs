@@ -419,7 +419,8 @@ pub(super) fn event_handles(event: &Http2PendingEvent) -> (Option<i64>, Option<i
         | Http2PendingEvent::ClientIdentity { session_handle, .. }
         | Http2PendingEvent::ClientRefused { session_handle, .. }
         | Http2PendingEvent::SessionFailed { session_handle }
-        | Http2PendingEvent::SessionSocketError { session_handle, .. } => {
+        | Http2PendingEvent::SessionSocketError { session_handle, .. }
+        | Http2PendingEvent::SessionUnreachable { session_handle, .. } => {
             (Some(*session_handle), None)
         }
         Http2PendingEvent::StreamHeaders { stream_handle, .. }
@@ -728,6 +729,12 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
                 .filter(|error| error.to_bits() != TAG_UNDEFINED);
             super::session::destroy_streams(session_handle, error, None, true);
         }
+        Http2PendingEvent::SessionUnreachable {
+            session_handle,
+            attempts,
+        } => fail_session(session_handle, || {
+            perry_ext_net::connect_attempts_error(&attempts)
+        }),
         Http2PendingEvent::SessionSocketError {
             session_handle,
             syscall,

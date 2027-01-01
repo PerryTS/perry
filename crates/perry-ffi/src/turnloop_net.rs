@@ -1252,6 +1252,13 @@ unsafe extern "C" {
         fd: i32,
         err: *mut RawNetError,
     ) -> i32;
+    fn js_perry_net_link_listen_descriptor(
+        core: *mut std::ffi::c_void,
+        link: usize,
+        fd: i32,
+        backlog: u32,
+        err: *mut RawNetError,
+    ) -> i32;
     fn js_perry_net_link_read_start(
         core: *mut std::ffi::c_void,
         link: usize,
@@ -1748,6 +1755,27 @@ pub fn link_adopt_descriptor(
         },
         {
             let _ = (core, link, fd);
+            Err(unavailable())
+        }
+    )
+}
+
+/// `server.listen({ fd })`: listen on the program's socket `fd`, which the
+/// server owns from then on. `EINVAL` for anything else, and on Windows.
+pub fn link_listen_descriptor(
+    core: &mut TransportCore,
+    link: OwnerLink,
+    fd: i32,
+    backlog: u32,
+) -> Result<(), NetError> {
+    runtime_call!(
+        {
+            link_call(|err| unsafe {
+                js_perry_net_link_listen_descriptor(core.raw(), link.raw(), fd, backlog, err)
+            })
+        },
+        {
+            let _ = (core, link, fd, backlog);
             Err(unavailable())
         }
     )

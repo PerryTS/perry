@@ -263,7 +263,9 @@ unsafe fn close_parser(owner: f64) {
     // `checkServerIdentity` or the program's own socket failed with.
     let exact = net::record_get(state.get(), "identityRefused").to_bits() == JsValue::TRUE.bits()
         || (close_error(&socket).is_some()
-            && with_conn(&socket, |conn| conn.program()).unwrap_or(false));
+            && with_conn(&socket, |conn| conn.program()).unwrap_or(false))
+        || text("syscall").as_deref() == Some("connect")
+        || JsValue::from_bits(net::own_get(error.get(), "errors").to_bits()).is_pointer();
     let effects =
         with_conn(&socket, |conn| protocol::on_destroy(conn, &code, &message)).unwrap_or_default();
     let parser = scope.root_nanbox(net::record_get(state.get(), PARSER_EDGE));
@@ -924,9 +926,12 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
                 net::emit(socket.value(), "timeout", &[]);
             }
         }
-        // The program's socket reports its own failure: `close_parser` hands
-        // the same error to the request.
-        tl::NET_ERROR if with_conn(&socket, |conn| conn.program()).unwrap_or(false) => unsafe {
+        // The program's socket reports its own failure, and every socket that
+        // of its connect: `close_parser` hands the same error to the request.
+        tl::NET_ERROR
+            if unsafe { event.syscall() } == Some("connect")
+                || with_conn(&socket, |conn| conn.program()).unwrap_or(false) =>
+        unsafe {
             net::fail_common(event);
         },
         tl::NET_ERROR => {

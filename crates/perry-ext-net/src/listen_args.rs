@@ -92,6 +92,33 @@ pub fn listen_callback(args: &[f64]) -> Option<f64> {
         .filter(|&last| unsafe { js_value_typeof_tag(last) } == 5)
 }
 
+/// The descriptor of `listen({ fd })` of a `net.Server`, which Node asks for
+/// before a port or a path, and the backlog, which the options do not give.
+/// It can run JS: `args` must be rooted by the caller.
+pub(crate) fn listen_descriptor(args: &[f64]) -> Option<(i32, f64)> {
+    let scope = TransientRootScope::enter();
+    let args: Vec<_> = args.iter().map(|&arg| scope.root_nanbox(arg)).collect();
+    let options = args.first()?;
+    if !JsValue::from_bits(options.get().to_bits()).is_pointer()
+        // SAFETY: the tag of a live value.
+        || unsafe { js_value_typeof_tag(options.get()) } == 5
+    {
+        return None;
+    }
+    // SAFETY: a rooted live object.
+    let fd = unsafe { crate::get_object_value_field(options.get(), "fd") }?;
+    let fd = JsValue::from_bits(fd.to_bits());
+    if !fd.is_number() || fd.to_number().is_nan() || fd.to_number() < 0.0 {
+        return None;
+    }
+    let backlog = args.iter().skip(1).take(2).find_map(|arg| {
+        // SAFETY: a rooted live value.
+        let backlog = unsafe { js_number_from_value(arg.get()) };
+        (backlog > 0.0).then_some(backlog)
+    });
+    Some((fd.to_number() as i32, backlog.unwrap_or(0.0)))
+}
+
 /// Throws what Node throws for arguments without a valid port or path. It can
 /// run JS: `args` must be rooted by the caller.
 pub fn listen_target(args: &[f64]) -> ListenTarget {

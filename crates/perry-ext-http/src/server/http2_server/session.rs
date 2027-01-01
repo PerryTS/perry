@@ -275,6 +275,7 @@ pub unsafe extern "C" fn js_node_http2_connect(
             true => SettingsEntries::new(most.to_number()),
             false => SettingsEntries::default(),
         };
+        let single_family = perry_ext_net::single_family(options.get());
         let server_name = tls.as_ref().map_or("", |tls| tls.servername.as_str());
         let origins = super::origin_frames::OriginSet::of_client(server_name, most_origins);
         let local_server_handle = h2_listening_server_for_authority(&host_port).unwrap_or(0);
@@ -321,6 +322,7 @@ pub unsafe extern "C" fn js_node_http2_connect(
         }
         let options = ClientOptions {
             tls,
+            single_family,
             settings,
             entries,
         };

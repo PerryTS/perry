@@ -224,12 +224,7 @@ pub(crate) fn bind_impl(socket: f64, args: &[f64]) -> f64 {
     };
     match bind_result {
         Ok(()) => {
-            let callback = callback_from_args(args);
-            emit_event_then(socket, "listening", callback, |callback, socket| {
-                crate::async_hook_slots::run_resource_scope(socket_async_ids(socket), || {
-                    crate::exception::run_host_callback(|| call_function(callback, socket, &[]));
-                });
-            });
+            emit_on_tick(socket, "listening", callback_from_args(args));
         }
         Err(error) => {
             set_hidden_value(socket, KEY_BIND_ATTEMPTED, bool_value(true));
@@ -263,7 +258,6 @@ pub(crate) fn close_impl(socket: f64, args: &[f64]) -> f64 {
     if is_truthy_hidden(socket, KEY_CLOSED) {
         return undefined_value();
     }
-    let async_ids = socket_async_ids(socket);
     if deterministic() {
         remove_bound_socket(socket);
     } else if let Some(id) = reactor_id(socket) {
@@ -273,70 +267,105 @@ pub(crate) fn close_impl(socket: f64, args: &[f64]) -> f64 {
     set_hidden_value(socket, KEY_BOUND, bool_value(false));
     set_hidden_value(socket, KEY_CONNECTED, bool_value(false));
     set_hidden_value(socket, KEY_CLOSED, bool_value(true));
-    // The UDPWRAP represents the socket lifetime. Node does not enter the
-    // socket's execution scope merely to invoke the optional close()
-    // completion callback (event listeners have their own dispatch path).
-    let callback = callback_from_args(args);
-    emit_event_then(socket, "close", callback, |callback, socket| {
-        crate::exception::run_host_callback(|| call_function(callback, socket, &[]));
-    });
-    crate::async_hook_slots::destroy(async_ids.async_id);
+    emit_on_tick(socket, "close", callback_from_args(args));
     socket
 }
 
+/// Connects on the next tick, from which `remoteAddress()` answers, and emits
+/// `'connect'` on the one after it.
 pub(crate) fn connect_impl(socket: f64, args: &[f64]) -> f64 {
-    if is_truthy_hidden(socket, KEY_CONNECTED) {
-        crate::fs::validate::throw_error_with_code(
-            "Already connected",
-            "ERR_SOCKET_DGRAM_IS_CONNECTED",
-        );
-    }
     let port = args
         .first()
         .copied()
         .map(|value| port_from_value(value, false))
         .unwrap_or_else(|| port_from_value(undefined_value(), false));
+    if is_truthy_hidden(socket, KEY_CONNECTED) || is_truthy_hidden(socket, KEY_CONNECTING) {
+        crate::fs::validate::throw_error_with_code(
+            "Already connected",
+            "ERR_SOCKET_DGRAM_IS_CONNECTED",
+        );
+    }
     let address = args
         .get(1)
         .copied()
         .and_then(string_to_rust)
         .unwrap_or_else(|| default_loopback_address(socket));
-    let mut address = normalize_address(&address, socket);
-    if let Ok(false) = ensure_bound(socket) {
+    let address = normalize_address(&address, socket);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let socket = scope.root_nanbox_f64(socket);
+    let callback = scope.root_nanbox_f64(callback_from_args(args).unwrap_or_else(undefined_value));
+    set_hidden_value(socket.get_nanbox_f64(), KEY_CONNECTING, bool_value(true));
+    // An unbound socket registers it once it is bound, as in Node.
+    let registers = is_truthy_hidden(socket.get_nanbox_f64(), KEY_BOUND);
+    if registers && is_callable_value(callback.get_nanbox_f64()) {
+        let event = str_value("connect");
+        add_listener(
+            socket.get_nanbox_f64(),
+            event,
+            callback.get_nanbox_f64(),
+            true,
+        );
+    }
+    let address = scope.root_nanbox_f64(str_value(&address));
+    let tick = js_closure_alloc(crate::fn_info!(connect_tick, 0; with_declared(0)), 5);
+    js_closure_set_capture_f64(tick, 0, socket.get_nanbox_f64());
+    js_closure_set_capture_f64(tick, 1, f64::from(port));
+    js_closure_set_capture_f64(tick, 2, address.get_nanbox_f64());
+    js_closure_set_capture_f64(tick, 3, callback.get_nanbox_f64());
+    js_closure_set_capture_f64(tick, 4, f64::from(u8::from(registers)));
+    crate::builtins::js_queue_next_tick(tick as i64);
+    undefined_value()
+}
+
+extern "C" fn connect_tick(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let socket = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
+    let callback = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 3));
+    let port = js_closure_get_capture_f64(closure, 1) as u16;
+    let registered = js_closure_get_capture_f64(closure, 4) != 0.0;
+    let mut address = string_to_rust(js_closure_get_capture_f64(closure, 2)).unwrap_or_default();
+    let store = |slot, value| set_hidden_value(socket.get_nanbox_f64(), slot, value);
+    store(KEY_CONNECTING, bool_value(false));
+    if is_truthy_hidden(socket.get_nanbox_f64(), KEY_CLOSED) {
         return undefined_value();
     }
-    if get_hidden_value(socket, KEY_SEND_BLOCK_LIST).is_some() {
+    let mut failure = match ensure_bound(socket.get_nanbox_f64()) {
+        Ok(true) => None,
+        Ok(false) => return undefined_value(),
+        Err(error) => Some(error),
+    };
+    if failure.is_none() && get_hidden_value(socket.get_nanbox_f64(), KEY_SEND_BLOCK_LIST).is_some()
+    {
         // The list knows addresses, and the sends go to the one it let pass.
-        let failure = match super::net::resolve_send_addr(&address, port, is_udp6(socket)) {
+        let socket = socket.get_nanbox_f64();
+        failure = match super::net::resolve_send_addr(&address, port, is_udp6(socket)) {
             Ok(found) => {
                 address = found.ip().to_string();
                 blocked(socket, KEY_SEND_BLOCK_LIST, &address).then(|| blocked_error(&address))
             }
             Err(error) => Some(error),
         };
-        if let Some(error) = failure {
-            match callback_from_args(args) {
-                Some(_) => finish_send(socket, args, Err(error)),
-                None => {
-                    emit_error_deferred(socket, error, false);
-                    undefined_value()
-                }
-            };
-            return undefined_value();
-        }
     }
-    set_hidden_value(socket, KEY_REMOTE_ADDRESS, str_value(&address));
-    set_hidden_value(
-        socket,
-        KEY_REMOTE_FAMILY,
-        str_value(family_for_address(&address, socket)),
-    );
-    set_hidden_value(socket, KEY_REMOTE_PORT, port as f64);
-    set_hidden_value(socket, KEY_CONNECTED, bool_value(true));
-    let callback = callback_from_args(args);
-    emit_event_then(socket, "connect", callback, |callback, socket| {
-        crate::exception::run_host_callback(|| call_function(callback, socket, &[]));
-    });
+    let called_back = is_callable_value(callback.get_nanbox_f64());
+    if let Some(error) = failure {
+        let error = scope.root_nanbox_f64(error);
+        if called_back {
+            let event = str_value("connect");
+            remove_listener(socket.get_nanbox_f64(), event, callback.get_nanbox_f64());
+            let args = [callback.get_nanbox_f64()];
+            finish_send(socket.get_nanbox_f64(), &args, Err(error.get_nanbox_f64()));
+        } else {
+            emit_error_deferred(socket.get_nanbox_f64(), error.get_nanbox_f64(), false);
+        }
+        return undefined_value();
+    }
+    let callback = (called_back && !registered).then(|| callback.get_nanbox_f64());
+    emit_on_tick(socket.get_nanbox_f64(), "connect", callback);
+    store(KEY_REMOTE_ADDRESS, str_value(&address));
+    let family = family_for_address(&address, socket.get_nanbox_f64());
+    store(KEY_REMOTE_FAMILY, str_value(family));
+    store(KEY_REMOTE_PORT, f64::from(port));
+    store(KEY_CONNECTED, bool_value(true));
     undefined_value()
 }
 

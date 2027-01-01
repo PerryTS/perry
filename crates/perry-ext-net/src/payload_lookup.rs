@@ -55,6 +55,15 @@ impl Default for Wanted {
     }
 }
 
+/// The family of the one address that `options` let a connect try, 0 for any,
+/// and `None` when it tries every address.
+pub fn single_family(options: f64) -> Option<u8> {
+    match wanted(options) {
+        Wanted::All(_) => None,
+        Wanted::One(family) => Some(family),
+    }
+}
+
 pub(crate) fn wanted(options: f64) -> Wanted {
     let scope = TransientRootScope::enter();
     let options = scope.root_nanbox(options);
@@ -870,24 +879,55 @@ pub(crate) fn connect_error(owner: f64, error: f64, target: Option<&tl::Endpoint
         }
         return is_current(owner.get(), token.get()).then(|| error.get());
     }
+    let aggregate = scope.root_nanbox(aggregate_error(errors.get()));
+    // The race is over: no attempt is left for a destroy to cancel.
+    p::record_set(state.get(), ERRORS, undefined());
+    Some(aggregate.get())
+}
+
+/// Node's `AggregateError` of the array `errors`, with the code of the first.
+fn aggregate_error(errors: f64) -> f64 {
+    let scope = TransientRootScope::enter();
+    let errors = scope.root_nanbox(errors);
+    let array = || JsValue::from_bits(errors.get().to_bits());
     // SAFETY: The errors array is a live array on this agent; the read cannot collect.
     let first = scope.root_nanbox(f64::from_bits(
-        unsafe { perry_ffi::js_array_get(errors_value.as_pointer(), 0) }.bits(),
+        unsafe { perry_ffi::js_array_get(array().as_pointer(), 0) }.bits(),
     ));
     let message = scope.root_addr(perry_ffi::alloc_string("").as_raw() as i64);
     // SAFETY: Both operands are rooted; the constructor roots the array across its allocation.
     let aggregate = scope.root_addr(unsafe {
         js_aggregateerror_new(
-            errors_value.as_pointer(),
+            array().as_pointer(),
             message.get() as *mut perry_ffi::StringHeader,
         )
     } as i64);
     let aggregate = scope.root_nanbox(p::boxed_addr(aggregate.get()));
     let code = scope.root_nanbox(p::own_get(first.get(), "code"));
     p::own_set(aggregate.get(), "code", code.get());
-    // The race is over: no attempt is left for a destroy to cancel.
-    p::record_set(state.get(), ERRORS, undefined());
-    Some(aggregate.get())
+    aggregate.get()
+}
+
+/// The error of a connect for which each of `attempts`, a code and the address
+/// that it is of, failed. The caller roots the result before allocating again.
+pub fn connect_attempts_error(attempts: &[(String, tl::Endpoint)]) -> f64 {
+    let scope = TransientRootScope::enter();
+    // SAFETY: This allocation runs on the owning agent and its result is rooted.
+    let empty = unsafe { perry_ffi::js_array_alloc(0) };
+    let mut errors = scope.root_nanbox(p::boxed_addr(empty as i64));
+    for (code, target) in attempts {
+        let error = super::payload_io::socket_error_value("connect", code, Some(target));
+        // SAFETY: the array is rooted and read after the error's allocation;
+        // the push roots its operands and the moved array is rooted at once.
+        let grown = unsafe {
+            perry_ffi::js_array_push(
+                JsValue::from_bits(errors.get().to_bits()).as_pointer(),
+                JsValue::from_bits(error.to_bits()),
+            )
+        };
+        errors = scope.root_nanbox(p::boxed_addr(grown as i64));
+    }
+    aggregate_error(errors.get())
 }
 
 /// The socket state key holding the current connect's token, a fresh object

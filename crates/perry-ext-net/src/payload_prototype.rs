@@ -566,10 +566,10 @@ unsafe extern "C" fn setup_listen_handle(
     port: f64,
     _address_type: f64,
     backlog: f64,
-    _fd: f64,
+    fd: f64,
     flags: f64,
 ) -> f64 {
-    super::payload_server::setup_listen_handle(this.as_f64(), address, port, backlog, flags);
+    super::payload_server::setup_listen_handle(this.as_f64(), address, port, backlog, fd, flags);
     p::undefined()
 }
 
@@ -624,7 +624,7 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
                 calls(field(this, emit), this = this, args = [str("drop")], throws = host);
                 calls(field(this, emit), this = this, args = [str("error"), fresh(Error.prototype, fields = {
                     code: prim(str), errno: prim(num | undefined), syscall: prim(str | undefined),
-                    address: prim(str | undefined), port: prim(num | undefined)})], throws = host);
+                    address: prim(str | null | undefined), port: prim(num | undefined)})], throws = host);
                 // A transport error after accept-start also initiates close.
                 calls(field(this, emit), this = this, args = [str("close")], throws = host);
                 throws(fresh(TypeError.prototype) | fresh(RangeError.prototype));
@@ -635,7 +635,7 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
             "listen",
             perry_ffi::fn_info!(#[realm("node:net.Server.prototype.listen", effects = {
                 calls(field(this, once), this = this, args = [str("listening"), last_arg], if_callable = 1);
-                reads(field(arg(0), path), field(arg(0), host), field(arg(0), port),
+                reads(field(arg(0), fd), field(arg(0), path), field(arg(0), host), field(arg(0), port),
                     field(arg(0), backlog), field(arg(0), exclusive),
                     field(arg(0), ipv6Only), field(arg(0), reusePort));
                 bind(field(arg(0), signal));
@@ -646,8 +646,8 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
                     calls(field(this, close), this = this, args = []);
                 });
                 coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive);
-                calls(field(this, _listen2), this = this, args = [prim(str | null), prim(num),
-                    prim(num), prim(num | bool), prim(undefined), prim(num | undefined)]);
+                calls(field(this, _listen2), this = this, args = [prim(str | null), prim(num | null),
+                    prim(num | null), prim(num | bool), prim(num | undefined), prim(num | undefined)]);
                 // A cluster bind can fail before dispatch to the receiver's _listen2.
                 calls(field(this, emit), this = this, args = [str("error"), fresh(Error.prototype, fields = {
                     code: prim(str), errno: prim(num), syscall: prim(str), address: prim(str),

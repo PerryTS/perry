@@ -192,6 +192,16 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
         let event = events::string("listening");
         call_method(owner.get(), "once", &[event, callback.get()]);
     }
+    if let Some((fd, backlog)) = listen_args::listen_descriptor(&args()) {
+        listen_args::close_on_abort(owner.get(), &args());
+        if !listening() {
+            let null = f64::from_bits(JsValue::NULL.bits());
+            let fd = f64::from(fd);
+            let args = [null, null, null, backlog, fd, p::undefined()];
+            call_method(owner.get(), "_listen2", &args);
+        }
+        return owner.get();
+    }
     let target = listen_args::listen_target(&args());
     listen_args::close_on_abort(owner.get(), &args());
     if listening() {
@@ -231,7 +241,7 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
                 (*payload).ext.cluster = Some(registration);
             },
             Err(failure) => {
-                listen_error(owner.get(), host, port as i32, failure);
+                listen_error(owner.get(), Some(host), port as i32, failure);
                 return owner.get();
             }
         }
@@ -286,7 +296,8 @@ fn reopen(owner: f64, server: OwnerLink) {
     }
 }
 
-fn listen_error(owner: f64, address: &str, port: i32, failure: tl::NetError) {
+/// `address`: `None` for a descriptor, whose error names none.
+fn listen_error(owner: f64, address: Option<&str>, port: i32, failure: tl::NetError) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let errno = if failure.errno != 0 {
@@ -294,9 +305,14 @@ fn listen_error(owner: f64, address: &str, port: i32, failure: tl::NetError) {
     } else {
         tl::errno_for_code(&failure.code)
     };
-    let error =
-        super::payload_io::listen_error_value(&failure.code, errno, "listen", address, port);
-    events::queue_server(owner.get(), "error", Some(error));
+    let text = address.unwrap_or_default();
+    let error = super::payload_io::listen_error_value(&failure.code, errno, "listen", text, port);
+    let error = scope.root_nanbox(error);
+    if address.is_none() {
+        let null = f64::from_bits(JsValue::NULL.bits());
+        p::own_set(error.get(), "address", null);
+    }
+    events::queue_server(owner.get(), "error", Some(error.get()));
     // A failed bind releases its handle but never starts a server close.
     // SAFETY: the rooted owner retains the link. No payload borrow is live.
     unsafe { np::close_link(link(owner.get()), &SERVER) };
@@ -304,14 +320,23 @@ fn listen_error(owner: f64, address: &str, port: i32, failure: tl::NetError) {
 
 /// _listen2 consumes the normalized endpoint. A wrapper can call the saved
 /// method without re-registering callbacks or looking up the override again.
-pub(crate) fn setup_listen_handle(owner: f64, address: f64, port: f64, backlog: f64, flags: f64) {
+pub(crate) fn setup_listen_handle(
+    owner: f64,
+    address: f64,
+    port: f64,
+    backlog: f64,
+    fd: f64,
+    flags: f64,
+) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let server = link(owner.get());
     let _account = p::AccountServer(server);
     let address = unsafe { crate::jsvalue_to_owned_string(address) }.unwrap_or_else(|| "::".into());
     let backlog = listen_args::backlog(backlog);
-    if port != -1.0 {
+    let fd = JsValue::from_bits(fd.to_bits());
+    let descriptor = (fd.is_number() && fd.to_number() >= 0.0).then(|| fd.to_number() as i32);
+    if port != -1.0 && descriptor.is_none() {
         // A direct call or a forwarding wrapper can supply its own port.
         unsafe { js_net_validate_listen_port(port) };
     }
@@ -324,7 +349,9 @@ pub(crate) fn setup_listen_handle(owner: f64, address: f64, port: f64, backlog: 
     let result = unsafe {
         let core = p::server_core(server).unwrap_or_else(super::payload_prototype::throw_miss);
 
-        if shared {
+        if let Some(fd) = descriptor {
+            tl::link_listen_descriptor(&mut *core, server, fd, backlog)
+        } else if shared {
             Ok(())
         } else if port == -1.0 {
             tl::link_pipe_listen(&mut *core, server, &address, backlog)
@@ -344,7 +371,13 @@ pub(crate) fn setup_listen_handle(owner: f64, address: f64, port: f64, backlog: 
     let result = result.and_then(|_| start_accepting(server, on_path.then_some(address.as_str())));
     let file = match result {
         Ok(file) => file,
-        Err(failure) => return listen_error(owner.get(), &address, port as i32, failure),
+        Err(failure) => {
+            let (address, port) = match descriptor {
+                Some(_) => (None, 0),
+                None => (Some(address.as_str()), port as i32),
+            };
+            return listen_error(owner.get(), address, port, failure);
+        }
     };
     #[cfg(any(unix, windows))]
     if shared {

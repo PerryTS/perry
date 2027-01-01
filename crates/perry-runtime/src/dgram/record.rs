@@ -35,6 +35,8 @@ pub(crate) enum Slot {
     Family,
     Port,
     Connected,
+    /// From `connect()` to the tick that connects.
+    Connecting,
     RemoteAddress,
     RemoteFamily,
     RemotePort,

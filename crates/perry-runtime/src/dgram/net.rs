@@ -98,7 +98,7 @@ pub(crate) fn ensure_bound(socket: f64) -> Result<bool, f64> {
     } else {
         real_bind(socket, 0, &default_bind_address(socket))?;
     }
-    emit_event_then(socket, "listening", None, |_, _| {});
+    emit_event(socket, "listening", &[]);
     Ok(!is_truthy_hidden(socket, KEY_CLOSED))
 }
 
