@@ -1643,8 +1643,15 @@ fn attempt_next_address(id: i64) {
                 plan.last_error = Some(err);
             }
         });
+        report_failed_attempt(subsystem, id, addr, err);
         attempt_next_address(id);
     }
+}
+
+fn report_failed_attempt(subsystem: u8, id: i64, addr: SocketAddr, err: NodeError) {
+    let ip = addr.ip().to_string();
+    let failed = NetCompletion::attempt(id, sink::NET_ATTEMPT_FAILED, &ip, addr.port(), Some(err));
+    sink::emit(subsystem, failed);
 }
 
 /// A connect attempt failed. Returns true when the failure was absorbed into
@@ -1656,10 +1663,7 @@ fn connect_failed(id: i64, err: NodeError) -> bool {
         Some((plan.subsystem, plan.attempt?))
     });
     if let Some((subsystem, addr)) = attempt {
-        let ip = addr.ip().to_string();
-        let failed =
-            NetCompletion::attempt(id, sink::NET_ATTEMPT_FAILED, &ip, addr.port(), Some(err));
-        sink::emit(subsystem, failed);
+        report_failed_attempt(subsystem, id, addr, err);
     }
     let retry = NET.with(|net| {
         let mut net = net.borrow_mut();
