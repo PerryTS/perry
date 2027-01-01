@@ -407,15 +407,16 @@ pub(crate) struct ColdBody {
 }
 
 pub(crate) fn cold_body(lf: &mut crate::function::LlFunction, id: u32) -> ColdBody {
+    let never = cold_bodies_enabled() && (all_bodies_cold() || inactive(id, ""));
+    // Before `before` exists: its drop would undo what `run_once` sets.
+    if !never && RUN_ONCE_IDS.with(|ids| ids.borrow().contains(&id)) {
+        return run_once(lf);
+    }
     let before = ColdBody {
         cold: in_cold_body(),
         outline: crate::codegen::full_outline_ic_enabled(),
         once: RUN_ONCE.with(Cell::get),
     };
-    let never = cold_bodies_enabled() && (all_bodies_cold() || inactive(id, ""));
-    if !never && RUN_ONCE_IDS.with(|ids| ids.borrow().contains(&id)) {
-        return run_once(lf);
-    }
     RUN_ONCE.with(|c| c.set(None));
     if never {
         COLD.with(|c| c.set(true));
