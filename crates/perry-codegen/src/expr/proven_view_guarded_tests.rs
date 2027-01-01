@@ -225,3 +225,133 @@ fn a_non_object_length_owns_the_storage_and_a_parameter_does_not() {
     .1;
     assert!(!public.contains("pview."), "{public}");
 }
+
+/// `const arena = NativeArena.alloc(64); const view = arena.view(TA, 0, 8);
+/// <between>; view[k] = k; return view[k]` with `k = p / 2`.
+fn arena_ir(class: &str, kind: u8, between: Vec<Stmt>) -> String {
+    let byte = kind == perry_hir::TYPED_ARRAY_KIND_UINT8;
+    let view = || Box::new(Expr::LocalGet(21));
+    let key = || Box::new(Expr::LocalGet(22));
+    let mut body = vec![
+        let_(
+            20,
+            false,
+            Type::Any,
+            Expr::NativeArenaAlloc(Box::new(Expr::Integer(64))),
+        ),
+        let_(
+            21,
+            false,
+            Type::Named(class.into()),
+            Expr::NativeArenaView {
+                owner: Box::new(Expr::LocalGet(20)),
+                kind,
+                byte_offset: Box::new(Expr::Integer(0)),
+                length: Box::new(Expr::Integer(8)),
+            },
+        ),
+        let_(
+            22,
+            false,
+            Type::Number,
+            Expr::Binary {
+                byte_offset: 0,
+                op: BinaryOp::Div,
+                left: Box::new(Expr::LocalGet(1)),
+                right: Box::new(Expr::Integer(2)),
+            },
+        ),
+    ];
+    body.extend(between);
+    body.push(Stmt::Expr(if byte {
+        Expr::Uint8ArraySet {
+            array: view(),
+            index: key(),
+            value: key(),
+            element_offset: 0,
+        }
+    } else {
+        Expr::IndexSet {
+            object: view(),
+            index: key(),
+            value: key(),
+            element_offset: 0,
+            byte_offset: 0,
+            byte_end: 0,
+        }
+    }));
+    let read = if byte {
+        Expr::Uint8ArrayGet {
+            array: view(),
+            index: key(),
+            element_offset: 0,
+        }
+    } else {
+        get(21, Expr::LocalGet(22))
+    };
+    body.push(Stmt::Return(Some(read), 0));
+    probe_ir("gview_arena", vec![param(1, Type::Number)], body)
+}
+
+/// Every element kind of an arena view takes the guarded tier, and every
+/// access tests the owner's DETACHED bit: `dispose()` on a loop's back edge or
+/// behind a call is invisible to the compiler. A clamped store has no arm, as
+/// on a plain array.
+#[test]
+fn an_arena_view_takes_the_guarded_tier_and_tests_for_disposal() {
+    let detached = (u64::from(crate::runtime_abi::BYTES_DETACHED) << 16).to_string();
+    for (class, kind, lane) in [
+        ("Int8Array", perry_hir::TYPED_ARRAY_KIND_INT8, "i8"),
+        ("Uint8Array", perry_hir::TYPED_ARRAY_KIND_UINT8, "i8"),
+        (
+            "Uint8ClampedArray",
+            perry_hir::TYPED_ARRAY_KIND_UINT8_CLAMPED,
+            "i8",
+        ),
+        ("Int16Array", perry_hir::TYPED_ARRAY_KIND_INT16, "i16"),
+        ("Uint16Array", perry_hir::TYPED_ARRAY_KIND_UINT16, "i16"),
+        ("Int32Array", perry_hir::TYPED_ARRAY_KIND_INT32, "i32"),
+        ("Uint32Array", perry_hir::TYPED_ARRAY_KIND_UINT32, "i32"),
+        ("Float32Array", perry_hir::TYPED_ARRAY_KIND_FLOAT32, "float"),
+        (
+            "Float64Array",
+            perry_hir::TYPED_ARRAY_KIND_FLOAT64,
+            "double",
+        ),
+    ] {
+        let ir = arena_ir(class, kind, vec![]);
+        let load = block_body(&ir, "pview.gget.load")
+            .unwrap_or_else(|| panic!("{class}: no guarded load:\n{ir}"));
+        assert!(load.contains(&format!("load {lane}")), "{class}: {load}");
+        let clamped = kind == perry_hir::TYPED_ARRAY_KIND_UINT8_CLAMPED;
+        assert_eq!(
+            ir.contains("pview.gset.store"),
+            !clamped,
+            "{class}: guarded store:\n{ir}"
+        );
+        let accesses = ir.matches("= call double @js_dyn_index_get(").count()
+            + ir.matches("= call double @js_dyn_index_set_strict(")
+                .count();
+        let tests = ir
+            .lines()
+            .filter(|l| l.contains("= and i64 ") && l.ends_with(&format!(", {detached}")))
+            .count();
+        assert!(tests > 0, "{class}: no disposal test:\n{ir}");
+        if !clamped {
+            assert_eq!(tests, accesses, "{class}: an access without a test:\n{ir}");
+        }
+    }
+}
+
+/// A view whose arena was disposed above the access keeps the runtime call.
+#[test]
+fn a_disposed_arena_view_is_not_guarded() {
+    let dispose = Stmt::Expr(Expr::NativeArenaDispose(Box::new(Expr::LocalGet(20))));
+    for (class, kind) in [
+        ("Uint8Array", perry_hir::TYPED_ARRAY_KIND_UINT8),
+        ("Uint32Array", perry_hir::TYPED_ARRAY_KIND_UINT32),
+    ] {
+        let ir = arena_ir(class, kind, vec![dispose.clone()]);
+        assert!(!ir.contains("pview."), "{class}: {ir}");
+    }
+}
