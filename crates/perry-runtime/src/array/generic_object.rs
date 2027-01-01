@@ -134,9 +134,7 @@ pub(super) fn al_set_length(recv: f64, len: i64) {
             unsafe { crate::object::invoke_accessor_setter(acc.set, recv, len as f64) };
             return;
         }
-        crate::collection_iter::throw_type_error(
-            "Cannot set property length of object which has only a getter",
-        );
+        crate::error::throw_getter_only(recv, "length");
     }
     // A class instance without an own `length` meets its class's
     // `get length()` / `set length(v)` on the prototype chain: the setter
@@ -159,9 +157,7 @@ pub(super) fn al_set_length(recv: f64, len: i64) {
                 crate::object::instance_chain_setter_apply(raw, "length", recv, len as f64)
             } {
                 Some(true) => return,
-                Some(false) => crate::collection_iter::throw_type_error(
-                    "Cannot set property length of object which has only a getter",
-                ),
+                Some(false) => crate::error::throw_getter_only(recv, "length"),
                 None => {}
             }
         }

@@ -648,8 +648,9 @@ fn eval_assign(ctx: &Ctx, a: &ast::AssignExpr, env_idx: usize) -> f64 {
         }
     };
     let target = target::of_simple(ctx, simple, env_idx);
-    let name = match target {
-        Target::Name(name) => name,
+    // A parenthesized name gives none.
+    let name = match (&target, simple) {
+        (Target::Name(name), ast::SimpleAssignTarget::Ident(_)) => *name,
         _ => "",
     };
     let value = match a.op.to_update() {

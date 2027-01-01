@@ -589,9 +589,12 @@ pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescript
     let Some(key_name) = key_name else {
         return surrogate_name_set_descriptor(target, key_handle.get_nanbox_f64());
     };
-    // Class constructors have an immutable own prototype even though their
-    // ClassRef representation has no heap address or descriptor side table.
-    if key_name == "prototype" && crate::object::class_ref_id(target).is_some() {
+    // Class constructors have an immutable own prototype, which no descriptor
+    // side table holds.
+    if key_name == "prototype"
+        && (crate::object::class_ref_id(target).is_some()
+            || crate::object::class_registry::is_class_object_value(target))
+    {
         return Some(OwnSetDescriptor::Data { writable: false });
     }
     let obj_ptr = extract_pointer(target.to_bits()) as usize;

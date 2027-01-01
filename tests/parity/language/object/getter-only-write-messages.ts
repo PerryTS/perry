@@ -30,6 +30,8 @@ t("ArrayBuffer byteLength", () => { (new ArrayBuffer(2) as any).byteLength = 1; 
 t("Symbol description", () => { (Object(Symbol("q")) as any).description = 1; });
 t("compound", () => { a.x += 1; });
 t("assign", () => { Object.assign(a, { x: 1 }); });
+t("generic push", () => { Array.prototype.push.call({ get length() { return 0; } } as any, 1); });
+t("generic push on an instance", () => { class L { get length() { return 0; } } Array.prototype.push.call(new L() as any, 1); });
 // A definition an element of a typed array refuses.
 t("element read-only", () => Object.defineProperty(Buffer.from("ab"), "0", { value: 7, writable: false }));
 t("element past the end", () => Object.defineProperty(Buffer.from("ab"), "5", { value: 7 }));

@@ -199,7 +199,7 @@ pub(crate) unsafe fn fs_open_sync_result(
     path_value: f64,
     flags_value: f64,
 ) -> Result<i32, (std::io::Error, String)> {
-    fs_open_sync_mode_result(
+    open_unchecked_flags(
         path_value,
         flags_value,
         f64::from_bits(crate::value::TAG_UNDEFINED),
@@ -226,6 +226,21 @@ pub(crate) unsafe fn fs_open_sync_mode_result(
     mode_value: f64,
 ) -> Result<i32, (std::io::Error, String)> {
     crate::fs::validate::validate_path("path", path_value);
+    let flags = crate::value::JSValue::from_bits(flags_value.to_bits());
+    if !flags.is_undefined() && !flags.is_null() {
+        super::require_open_flag(flags_value);
+    }
+    open_unchecked_flags(path_value, flags_value, mode_value)
+}
+
+/// The open of [`fs_open_sync_mode_result`] and of the streams, which report a
+/// failure as an event: a flag `open` does not know reads.
+unsafe fn open_unchecked_flags(
+    path_value: f64,
+    flags_value: f64,
+    mode_value: f64,
+) -> Result<i32, (std::io::Error, String)> {
+    crate::fs::validate::validate_path("path", path_value);
     let path_str = match decode_path_value(path_value) {
         Some(s) => s,
         None => {
@@ -235,10 +250,6 @@ pub(crate) unsafe fn fs_open_sync_mode_result(
             ));
         }
     };
-    let flags = crate::value::JSValue::from_bits(flags_value.to_bits());
-    if !flags.is_undefined() && !flags.is_null() {
-        super::require_open_flag(flags_value);
-    }
     let mode = super::parse_file_mode(mode_value, "mode");
     if opens_read_only(flags_value) {
         if let Some(bytes) = crate::embedded::lookup(&path_str) {
