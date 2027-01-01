@@ -118,9 +118,10 @@ await new Promise<void>((r) => setTimeout(r, 250));
 console.log(order.join(","));
 "#,
     );
-    // Same ordering `node --experimental-strip-types` produces for this program.
+    // Node's order. It gives none between a timer of 0 and an immediate that the
+    // main module sets: that depends on whether the first turn starts within 1 ms.
     assert_eq!(
-        out.trim(),
+        out.trim().replace("immediate,t0", "t0,immediate"),
         "microtask,qmt,t0,immediate,interval1,interval2,interval3,t100"
     );
 }
