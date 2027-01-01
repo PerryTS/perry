@@ -329,7 +329,11 @@ extern "C" fn connect_tick(closure: *const ClosureHeader, _this: crate::closure:
     if is_truthy_hidden(socket.get_nanbox_f64(), KEY_CLOSED) {
         return undefined_value();
     }
-    let mut failure = ensure_bound(socket.get_nanbox_f64()).err();
+    let mut failure = match ensure_bound(socket.get_nanbox_f64()) {
+        Ok(true) => None,
+        Ok(false) => return undefined_value(),
+        Err(error) => Some(error),
+    };
     if failure.is_none() && get_hidden_value(socket.get_nanbox_f64(), KEY_SEND_BLOCK_LIST).is_some()
     {
         // The list knows addresses, and the sends go to the one it let pass.
@@ -427,8 +431,9 @@ pub(crate) fn send_impl(socket: f64, args: &[f64]) -> f64 {
         let target = send_target(socket, args, port);
         return real_send_bytes(socket, args, bytes, port, address, target);
     }
-    // The registry of the deterministic mode refuses no bind.
-    let _ = ensure_bound(socket);
+    if let Ok(false) = ensure_bound(socket) {
+        return undefined_value();
+    }
     if blocked(socket, KEY_SEND_BLOCK_LIST, &address) {
         return finish_send(socket, args, Err(blocked_error(&address)));
     }

@@ -28,4 +28,4 @@ await attempt("with a path", { fd: 9999, path: "x" });
 await attempt("negative", { fd: -1 });
 await attempt("text", { fd: "3" });
 await attempt("null", { fd: null });
-await attempt("no descriptor but a port", { fd: null, port: 0, host: "127.0.0.1" });
+await attempt("no descriptor but a port", { fd: null, port: 0 });

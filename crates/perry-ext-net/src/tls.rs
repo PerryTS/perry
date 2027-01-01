@@ -679,7 +679,7 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
             host = text("host")
                 .filter(|host| !host.is_empty())
                 .unwrap_or_else(|| "localhost".to_string());
-            servername = text("servername").unwrap_or_else(|| host.clone());
+            servername = text("servername").unwrap_or_default();
             verify = options
                 .and_then(|index| reject_unauthorized(rooted_args[index].get()))
                 .unwrap_or(true);
@@ -803,8 +803,12 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
                 Some(h) if !h.is_empty() => h,
                 _ => "localhost".to_string(),
             };
+            // The server of a path is told no name that the program did not give.
             servername = get_object_string_field(rooted_args[0].get(), "servername")
-                .unwrap_or_else(|| host.clone());
+                .unwrap_or_else(|| {
+                    path.as_ref()
+                        .map_or_else(|| host.clone(), |_| String::new())
+                });
             verify = reject_unauthorized(rooted_args[0].get()).unwrap_or(true);
             callback_arg = is_closure(rooted_args[1].get()).then_some(1);
             metadata_options_arg = Some(0);

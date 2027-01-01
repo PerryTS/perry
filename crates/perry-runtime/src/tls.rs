@@ -999,7 +999,11 @@ fn validate_connect_options(options: f64, require_endpoint: bool) {
     let obj = scope.root_raw_mut_ptr(obj);
     // TLS over the caller's own socket opens no connection.
     let socket = JSValue::from_bits(rooted_field(&obj, "socket").to_bits());
-    let dials = socket.is_undefined() || socket.is_null();
+    let path = rooted_field(&obj, "path");
+    // A path wins over the port.
+    let names_path =
+        JSValue::from_bits(path.to_bits()).is_any_string() && crate::value::js_is_truthy(path) != 0;
+    let dials = (socket.is_undefined() || socket.is_null()) && !names_path;
     let port = rooted_field(&obj, "port");
     if dials && object_has_own(&obj, "port") {
         let port_js = JSValue::from_bits(port.to_bits());

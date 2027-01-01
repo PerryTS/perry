@@ -89,17 +89,17 @@ pub(crate) fn bind_socket(socket: f64, port: u16, address: String) -> u16 {
 
 /// Bind a socket that its first `send` or `connect` finds unbound, which emits
 /// `'listening'` as `bind` does. False when a listener closed the socket.
-pub(crate) fn ensure_bound(socket: f64) -> Result<(), f64> {
+pub(crate) fn ensure_bound(socket: f64) -> Result<bool, f64> {
     if is_truthy_hidden(socket, KEY_BOUND) {
-        return Ok(());
+        return Ok(true);
     }
     if deterministic() {
         bind_socket(socket, 0, default_loopback_address(socket));
     } else {
         real_bind(socket, 0, &default_bind_address(socket))?;
     }
-    emit_on_tick(socket, "listening", None);
-    Ok(())
+    emit_event(socket, "listening", &[]);
+    Ok(!is_truthy_hidden(socket, KEY_CLOSED))
 }
 
 pub(crate) fn lookup_bound_socket(address: &str, port: u16, socket: f64) -> Option<f64> {
@@ -596,8 +596,10 @@ pub(crate) fn real_send_bytes(
             undefined_value()
         }
     };
-    if let Err(err) = ensure_bound(socket) {
-        return early(err, true);
+    match ensure_bound(socket) {
+        Ok(true) => {}
+        Ok(false) => return undefined_value(),
+        Err(err) => return early(err, true),
     }
     let dest = match resolve_send_addr(&address, port, is_udp6(socket)) {
         Ok(dest) => dest,
