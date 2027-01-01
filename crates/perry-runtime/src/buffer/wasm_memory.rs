@@ -18,11 +18,7 @@ pub(crate) unsafe fn wasm_memory_buffer(
     let scope = RuntimeHandleScope::new();
     let cell = scope.root_raw_mut_ptr(cell);
     let backing = Backing::external(data, length, opaque, release).with_external_accounting();
-    let buffer = scope.root_raw_mut_ptr(super::header::alloc_backing(
-        crate::gc::GC_TYPE_BUFFER_ARRAY_BUFFER,
-        backing,
-        length,
-    ));
+    let buffer = scope.root_raw_mut_ptr(super::header::buffer_adopt_backing(backing, length));
     let properties =
         buffer.with_mut_ptr::<BufferHeader, _>(|b| super::store::bag_ensure(b as usize));
     let owner =

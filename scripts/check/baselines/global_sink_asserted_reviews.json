@@ -309,9 +309,9 @@
     }
   },
   "crates/perry-runtime/src/buffer/wasm_memory.rs::RELEASES": {
-    "claim": "Function-local to detach_releases_one_lease_and_only_its_private_owner_edge, incremented only by the release callback that test hands its own handle, and asserted equal to 1 by the same test; a fn-local static cannot be named outside its function. The other asserted RELEASES is a separate function-local in tls/roots/macos_tests.rs. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process.",
+    "claim": "Function-local to detach_releases_one_lease_and_only_its_private_owner_edge, incremented only by the release callback that test hands its own handle, and asserted equal to 1 by the same test; a fn-local static cannot be named outside its function. The other asserted RELEASES is a separate function-local in tls/roots/macos_tests.rs. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process. Re-audited 2027-01-01: wasm_memory_buffer creates its cell through buffer_adopt_backing, so the birth check sees it. The test, its callback and RELEASES are unchanged.",
     "source_sha256": {
-      "crates/perry-runtime/src/buffer/wasm_memory.rs": "29164fa963f6cfb1e1cda27df890f6d9df27c94cb0b9b72315de89448ffa2f32",
+      "crates/perry-runtime/src/buffer/wasm_memory.rs": "3b209b9177da066abbb0c9dc19623fba07c1d169bc6cfff71361ba0a0faf5a48",
       "crates/perry-runtime/src/tls/roots/macos_tests.rs": "94d29bab96709cba014161a9951cebcdbb19d19699a5fcd8a32c451f9f5fcd40"
     }
   },

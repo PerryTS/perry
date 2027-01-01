@@ -66,11 +66,7 @@ pub unsafe extern "C" fn perry_array_buffer_external_new_v1(
     if !crate::gc::host_active() {
         return std::ptr::null_mut();
     }
-    super::header::alloc_backing(
-        crate::gc::GC_TYPE_BUFFER_ARRAY_BUFFER,
-        Backing::external(data, length, opaque, release),
-        length,
-    )
+    super::header::buffer_adopt_backing(Backing::external(data, length, opaque, release), length)
 }
 
 /// Replace storage without changing the ArrayBuffer identity, aliases or key.
