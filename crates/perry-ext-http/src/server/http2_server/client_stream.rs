@@ -47,6 +47,7 @@ pub(super) fn open(session_handle: i64, args: &[f64]) -> f64 {
     if options.get().to_bits() != TAG_UNDEFINED && !server_stream::is_plain_object(options.get()) {
         server_stream::throw_invalid_type("options", "of type object", options.get());
     }
+    check_priority(&options);
     let ends = headers::ends_stream(&head.method, options.get());
     let signal = JsValue::from_bits(options.get().to_bits());
     let signal = perry_ffi::object_field_by_name(signal, "signal");
@@ -99,6 +100,43 @@ pub(super) fn open(session_handle: i64, args: &[f64]) -> f64 {
         unsafe { js_node_stream_add_abort_signal(signal.get(), stream.get()) };
     }
     stream.get()
+}
+
+/// The options of a priority have no effect, and Node still checks them.
+fn check_priority(options: &perry_ffi::TransientRootedNanbox) {
+    let option = |name| {
+        let options = JsValue::from_bits(options.get().to_bits());
+        perry_ffi::object_field_by_name(options, name)
+    };
+    let parent = option("parent");
+    if !parent.is_undefined() {
+        let value = f64::from_bits(parent.bits());
+        let Some(number) = numeric_value(value) else {
+            server_stream::throw_invalid_type("options.parent", "of type number", value)
+        };
+        if number.is_nan() || number < 0.0 {
+            let received = crate::client_incoming_emitter::describe_received(value);
+            let received = received.trim_start_matches("type number (");
+            throw_with_code(
+                &format!(
+                    "The value of \"options.parent\" is out of range. It must be >= 0. Received {}",
+                    received.trim_end_matches(')')
+                ),
+                "ERR_OUT_OF_RANGE",
+                ErrorKind::RangeError,
+            );
+        }
+    }
+    for (name, path) in [
+        ("exclusive", "options.exclusive"),
+        ("silent", "options.silent"),
+    ] {
+        let value = option(name);
+        if !value.is_undefined() && !value.is_bool() {
+            let value = f64::from_bits(value.bits());
+            server_stream::throw_invalid_type(path, "of type boolean", value);
+        }
+    }
 }
 
 unsafe extern "C" {
@@ -284,7 +322,7 @@ pub(super) fn destroy_with_session(handle: i64, error: Option<f64>, code: Option
     if over && !state.client && error.is_none() {
         return server_stream::lose(handle);
     }
-    if !over {
+    if !over || !state.client {
         // The GOAWAY of the session ends the stream for the peer.
         let stream = get_handle_mut::<Http2StreamHandle>(handle);
         if let Some(state) = stream.and_then(|stream| stream.state.as_mut()) {

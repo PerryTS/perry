@@ -101,6 +101,14 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
             "ping" => queue_session_ping(handle, args),
             "settings" => queue_session_settings(handle, args),
             "goaway" => queue_session_goaway(handle, args),
+            "origin" | "altsvc" if super::origin_frames::is_server(handle) => {
+                if method == "origin" {
+                    super::origin_frames::send_origin(handle, args);
+                } else {
+                    super::origin_frames::send_altsvc(handle, args);
+                }
+                undef
+            }
             _ => undef,
         }
     }
@@ -131,6 +139,12 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_property(
             "ping" => bind_handle_method(handle, b"ping"),
             "settings" => bind_handle_method(handle, b"settings"),
             "goaway" => bind_handle_method(handle, b"goaway"),
+            "origin" if super::origin_frames::is_server(handle) => {
+                bind_handle_method(handle, b"origin")
+            }
+            "altsvc" if super::origin_frames::is_server(handle) => {
+                bind_handle_method(handle, b"altsvc")
+            }
             "type" => get_handle::<Http2SessionHandle>(handle)
                 .map(|s| s.session_type as f64)
                 .unwrap_or(0.0),
@@ -179,7 +193,7 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_property(
                 .map(|s| settings_value(&s.remote_settings))
                 .unwrap_or_else(empty_object_value),
             "state" => get_handle::<Http2SessionHandle>(handle)
-                .map(session_state_value)
+                .map(|session| session_state_value(handle, session))
                 .unwrap_or_else(empty_object_value),
             "socket" => session_socket(handle),
             _ => undef,
@@ -211,6 +225,9 @@ fn client_socket(handle: i64) -> f64 {
         "writable": open,
         "encrypted": session.encrypted,
     });
+    if session.encrypted && session.connected {
+        socket["alpnProtocol"] = session.alpn_protocol.as_str().into();
+    }
     let id = session.turnloop_conn;
     for (side, end) in [
         ("remote", perry_ffi::turnloop_net::peer_address(id)),

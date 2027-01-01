@@ -65,7 +65,7 @@ fn lists(owner: &Owner, home: i64) -> Option<&'static mut HashMap<String, Vec<i6
     }
 }
 
-fn listeners_of(handle: i64, event: &str) -> Vec<i64> {
+pub(super) fn listeners_of(handle: i64, event: &str) -> Vec<i64> {
     let lists = home(handle, event).and_then(|(owner, home)| lists(&owner, home));
     let listeners = lists.and_then(|lists| lists.get(event).cloned());
     listeners.unwrap_or_default()

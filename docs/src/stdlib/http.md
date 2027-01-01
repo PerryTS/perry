@@ -100,6 +100,7 @@ Fastify:
   heard it, where Node.js returns `true`.
 - The headers of an `http2` server and client have no `http2.sensitiveHeaders`, and those that a program
   marks with it are sent as ordinary ones.
+- An `http2` server sends ORIGIN frames with `session.origin()`; it has no `origins` option.
 - An `http2` server also takes its address from `listen({ port, hostname })`, where Node.js listens
   on every address.
 
@@ -108,6 +109,9 @@ Fastify:
 - A response has no `setTimeout` and no `wrap`. Use `request.setTimeout`.
 - There is no `MaxListenersExceededWarning` for a response, and no `'newListener'` or
   `'removeListener'` event.
+- `maxHeaderSize`, `insecureHTTPParser` and `joinDuplicateHeaders` of a request are checked and shown
+  on `request`, but do not change how its response is read.
+- The `readableHighWaterMark` of `new net.Socket()` is checked, but has no effect.
 - The `timeout` option of `globalAgent` does not make a request emit `'timeout'`.
 - `agent._sessionCache` holds only what your program puts there.
 - A socket that your own `createConnection` returns must be a `net.Socket` or `tls.TLSSocket`.

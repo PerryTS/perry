@@ -15,87 +15,66 @@ use super::{PTR_MASK, TAG_UNDEFINED, is_string_value};
 // Client factory overload normalization (#3226 / #3227 / #3228)
 // ------------------------------------------------------------------
 
-/// Resolved positional arguments for `request()` / `get()` after Node's
-/// type-directed overload handling. Mirrors `parse_listen_args` in
-/// `perry-ext-http`: codegen packs every user argument into a
-/// single JS array (`NA_VARARGS`) and we resolve each slot by value
-/// type so the callback is picked up wherever it floats.
+/// The arguments of `request()` / `get()` as Node sorts them, by position.
 pub(crate) struct ClientArgs {
-    /// First string argument — the URL (`request(url, ...)` /
-    /// `get(url, ...)`). `undefined` when the caller passed only an
-    /// options object.
+    /// The URL as text, `undefined` when the first argument is the options.
     pub(crate) url: f64,
-    /// First object argument — the options bag (`request(options, ...)`
-    /// or the options half of `request(url, options, ...)`). `undefined`
-    /// when the caller passed only a URL.
+    /// The options, `undefined` when there are none.
     pub(crate) opts: f64,
-    /// Raw `*const ClosureHeader` pointer for the response callback, or
-    /// `0` when no function argument was supplied.
+    /// The address of the response callback, or `0`.
     pub(crate) callback: i64,
+    /// Why the callback is refused. Node reports it after the bad options.
+    pub(crate) refusal: Option<String>,
 }
 
-/// Normalize the JS-side `http.request(...)` / `http.get(...)` argument
-/// array into `(url, options, callback)`. Accepts every Node overload:
-/// `(url[, cb])`, `(options[, cb])`, and `(url, options[, cb])`. The
-/// single function argument is the response callback regardless of
-/// position; the first string is the URL; the first object is the
-/// options bag.
+/// Sorts the arguments: `(url[, cb])`, `(url, options[, cb])` or
+/// `(options[, cb])`, where only text and a `URL` are a URL.
 ///
 /// # Safety
 /// `args_array` must be `0`/null or a valid Perry-runtime `ArrayHeader`.
 pub(crate) unsafe fn parse_client_args(args_array: i64) -> ClientArgs {
     unsafe {
-        let mut out = ClientArgs {
-            url: f64::from_bits(TAG_UNDEFINED),
-            opts: f64::from_bits(TAG_UNDEFINED),
-            callback: 0,
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        // A clean raw pointer: a NaN-boxed value is no array.
+        let array = match (args_array as u64) >> 48 {
+            0 => args_array as *const ArrayHeader,
+            _ => std::ptr::null(),
         };
-        let arr_ptr = args_array as *const ArrayHeader;
-        if arr_ptr.is_null() {
-            return out;
-        }
-        // Codegen passes a clean raw pointer; reject a stray NaN-boxed value
-        // rather than dereferencing tag bits as an address.
-        if (args_array as u64) >> 48 != 0 {
-            return out;
-        }
-        let len = (*arr_ptr).length as usize;
-        for i in 0..len {
-            let bits = perry_ffi::js_array_get(arr_ptr, i as u32).bits();
-            // The response callback is the (single) function argument — match
-            // it by value type, not position.
-            if js_value_is_closure(bits as i64) != 0 {
-                out.callback = (bits & PTR_MASK) as i64;
-                continue;
+        let arg = |index: u32| match !array.is_null() && index < (*array).length {
+            true => f64::from_bits(perry_ffi::js_array_get(array, index).bits()),
+            false => undefined,
+        };
+        let scope = perry_ffi::TransientRootScope::enter();
+        let second = scope.root_nanbox(arg(1));
+        let third = scope.root_nanbox(arg(2));
+        let first = scope.root_nanbox(arg(0));
+        let url = href_or_self(first.get());
+        let (url, opts, callback) = match is_string_value(url) {
+            true if js_value_is_closure(second.get().to_bits() as i64) != 0 => {
+                (url, undefined, second)
             }
-            let f = f64::from_bits(bits);
-            let v = JsValue::from_bits(bits);
-            if is_string_value(f) {
-                if out.url.to_bits() == TAG_UNDEFINED {
-                    out.url = f;
-                }
-            } else if !v.is_undefined() && !v.is_null() && v.is_pointer_or_raw() {
-                // #3880: a `URL` *instance* is the URL argument, not the options
-                // bag. Route it to the string-URL path via its href. Otherwise it
-                // falls through to `parse_options_object`, which JSON-stringifies
-                // the URL and throws `Converting circular structure to JSON` on the
-                // URL's `searchParams` ↔ owner back-reference.
-                // `https.get(new URL(...))` (#4975).
-                if !v.is_pointer() {
-                    continue;
-                }
-                let href = js_url_href_if_url(f);
-                if is_string_value(href) {
-                    if out.url.to_bits() == TAG_UNDEFINED {
-                        out.url = href;
-                    }
-                } else if out.opts.to_bits() == TAG_UNDEFINED {
-                    // First non-string, non-callback, non-URL pointer → options.
-                    out.opts = f;
-                }
-            }
+            true => (url, second.get(), third),
+            false => (undefined, first.get(), second),
+        };
+        let mut args = ClientArgs {
+            url,
+            opts: match JsValue::from_bits(opts.to_bits()).is_pointer() {
+                true => opts,
+                false => undefined,
+            },
+            callback: 0,
+            refusal: None,
+        };
+        let callback = callback.get();
+        if js_value_is_closure(callback.to_bits() as i64) != 0 {
+            args.callback = (callback.to_bits() & PTR_MASK) as i64;
+        } else if crate::server::response_payload::truthy(callback) {
+            args.refusal = Some(format!(
+                "The \"listener\" argument must be of type function. Received {}",
+                crate::client_incoming_emitter::describe_received(callback)
+            ));
         }
-        out
+        args
     }
 }
 

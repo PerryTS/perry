@@ -404,8 +404,12 @@ fn is_undefined(value: f64) -> bool {
 
 pub(crate) fn throw_invalid_type(name: &str, expected: &str, value: f64) -> ! {
     let received = crate::client_incoming_emitter::describe_received(value);
+    let kind = match name.contains('.') {
+        true => "property",
+        false => "argument",
+    };
     throw_with_code(
-        &format!("The \"{name}\" argument must be {expected}. Received {received}"),
+        &format!("The \"{name}\" {kind} must be {expected}. Received {received}"),
         "ERR_INVALID_ARG_TYPE",
         ErrorKind::TypeError,
     )
@@ -419,6 +423,18 @@ pub(crate) fn function_arg(name: &str, value: Option<f64>) -> i64 {
             throw_invalid_type(name, "of type function", value)
         }
         callback => callback,
+    }
+}
+
+/// Node's `assertIsObject`: no other value than an object or `undefined`.
+pub(crate) fn assert_object(name: &str, value: f64) {
+    unsafe extern "C" {
+        fn js_is_symbol(value: f64) -> i32;
+    }
+    // SAFETY: the value is live, and only its kind is read.
+    let symbol = unsafe { js_is_symbol(value) } != 0;
+    if !is_undefined(value) && (symbol || !is_plain_object(value)) {
+        throw_invalid_type(name, "of type object", value);
     }
 }
 

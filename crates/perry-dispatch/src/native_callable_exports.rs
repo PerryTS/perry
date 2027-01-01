@@ -1267,6 +1267,7 @@ pub fn canonical_native_callable_property<'a>(
         ("sqlite", "Database") => "DatabaseSync",
         ("sqlite", "Statement") => "StatementSync",
         ("net", "Stream") => "Socket",
+        ("net", "createConnection") => "connect",
         ("fs", "FileReadStream") => "ReadStream",
         ("fs", "FileWriteStream") => "WriteStream",
         ("path" | "path.posix" | "path.win32", "_makeLong") => "toNamespacedPath",

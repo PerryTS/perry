@@ -293,6 +293,10 @@ method3!(tls_export, |owner, length, label, context| {
     socket::link(owner);
     unsafe { js_tls_client_export_keying_material(p::raw_owner(owner), length, label, context) }
 });
+method1!(tls_max_fragment, |owner, size| {
+    let set = super::payload_tls::set_max_fragment(owner, size);
+    f64::from_bits(JsValue::from_bool(set).bits())
+});
 // The TLS library gives neither side's Finished message.
 method0!(tls_finished, |owner| {
     socket::link(owner);
@@ -545,7 +549,7 @@ unsafe fn install_socket_tls(proto: &mut PayloadPrototype) {
         "getPeerCertificate" => tls_peer_certificate/1/0, "getCertificate" => tls_own_certificate/0/0,
         "getSession" => tls_session/0/0, "isSessionReused" => tls_session_reused/0/0,
         "exportKeyingMaterial" => tls_export/3/3, "getFinished" => tls_finished/0/0,
-        "getPeerFinished" => tls_finished/0/0,
+        "getPeerFinished" => tls_finished/0/0, "setMaxSendFragment" => tls_max_fragment/1/1,
         "upgradeToTLS" => tls_upgrade/2/2
     );
     getters!(proto;

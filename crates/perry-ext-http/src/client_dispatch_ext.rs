@@ -24,7 +24,6 @@ use crate::server::http2_server::async_iterator;
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
 const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-const PTR_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 
 unsafe extern "C" {
     fn js_register_handle_method_dispatch_extension(
@@ -208,6 +207,9 @@ fn is_client_request_property(name: &str) -> bool {
                 | "finished"
                 | "reusedSocket"
                 | "maxHeadersCount"
+                | "maxHeaderSize"
+                | "insecureHTTPParser"
+                | "joinDuplicateHeaders"
                 | "writableEnded"
                 | "writableFinished"
                 | "writableHighWaterMark"
@@ -265,6 +267,8 @@ fn is_incoming_message_property(name: &str) -> bool {
             name,
             "statusCode"
                 | "statusMessage"
+                | "method"
+                | "url"
                 | "headers"
                 | "trailers"
                 | "rawTrailers"
@@ -475,14 +479,12 @@ unsafe extern "C" fn http_client_property_dispatch_ext(
                 crate::client_incoming_read::state_property(handle, name)
             }
             "statusCode" => im::js_http_status_code(handle),
-            "statusMessage" => {
-                let ptr = im::js_http_status_message(handle);
-                if ptr.is_null() {
-                    f64::from_bits(TAG_UNDEFINED)
-                } else {
-                    f64::from_bits(0x7FFF_0000_0000_0000 | (ptr as u64 & PTR_MASK))
-                }
-            }
+            "statusMessage" => im::js_http_status_message(handle),
+            // Of the class, for a request: a response has neither.
+            "method" => f64::from_bits(TAG_NULL),
+            "url" => f64::from_bits(
+                perry_ffi::JsValue::from_string_ptr(perry_ffi::alloc_string("").as_raw()).bits(),
+            ),
             "headers" => im::js_http_response_headers(handle),
             "trailers" => im::js_http_response_trailers(handle),
             "rawTrailers" => im::raw_trailers(handle),

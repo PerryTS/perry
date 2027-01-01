@@ -209,12 +209,20 @@ pub(crate) fn initialize_socket(
     let scope = TransientRootScope::enter();
     let receiver = receiver.map(|value| scope.root_nanbox(value));
     let options = scope.root_nanbox(options);
+    let checked = match route == super::payload_io::ROUTE {
+        true => super::payload_options::socket(options.get()),
+        false => Default::default(),
+    };
     let option = p::own_get(options.get(), "allowHalfOpen");
     // SAFETY: The ordinary property lookup has finished and truthiness cannot
     // allocate or call JS. Constructor coercion is distinct from the strict
     // false check used after EOF; subsequent public writes are not coerced.
     let allow_half_open = unsafe { js_is_truthy(option) != 0 };
-    let fields = SocketFields::default();
+    let fields = SocketFields {
+        type_of_service: checked.type_of_service,
+        write_high_water: checked.write_high_water,
+        ..Default::default()
+    };
     let owner = scope.root_nanbox(match receiver {
         Some(receiver) => {
             if !p::attach_socket(receiver.get(), route, fields) {
@@ -415,9 +423,21 @@ pub(crate) fn connect(owner: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
     // SAFETY: The argument is a live JS value on this agent; conversions finish before any payload
     // projection, and allocating paths retain their rooted operands.
     let (host, port, path, callback, lookup) = unsafe {
-        if let Some(path) = crate::jsvalue_to_owned_string(arg1.get()) {
+        let object = JsValue::from_bits(arg1.get().to_bits()).is_pointer();
+        if object {
+            super::payload_options::connect(arg1.get());
+        } else {
+            super::payload_options::port_or_path(arg1.get());
+            if JsValue::from_bits(arg2.get().to_bits()).is_any_string() {
+                super::payload_options::host(arg2.get());
+            }
+        }
+        // As in Node, text that is a number is a port.
+        let path = crate::jsvalue_to_owned_string(arg1.get())
+            .filter(|text| !super::payload_options::is_port(text));
+        if let Some(path) = path {
             (String::new(), 0.0, Some(path), arg2.get(), p::undefined())
-        } else if JsValue::from_bits(arg1.get().to_bits()).is_pointer() {
+        } else if object {
             let path = crate::get_object_string_field(arg1.get(), "path");
             let port = crate::get_object_number_field(arg1.get(), "port").unwrap_or(0.0);
             let host = crate::get_object_string_field(arg1.get(), "host")
@@ -440,7 +460,10 @@ pub(crate) fn connect(owner: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
             };
             (
                 host.unwrap_or_else(|| "localhost".into()),
-                JsValue::from_bits(arg1.get().to_bits()).to_number(),
+                match crate::jsvalue_to_owned_string(arg1.get()) {
+                    Some(text) => super::payload_options::port_number(&text),
+                    None => JsValue::from_bits(arg1.get().to_bits()).to_number(),
+                },
                 None,
                 callback,
                 p::undefined(),
@@ -658,8 +681,10 @@ impl LastFlow {
     const DID_READ: u32 = 1 << 3;
     const FLOWING_SET: u32 = 1 << 4;
     const FLOWING: u32 = 1 << 5;
-    /// The encoding tag plus one, from this bit on.
+    /// The encoding tag plus one, in the four bits from this one on.
     const ENCODING: u32 = 6;
+    /// `writableCorked`, from this bit on.
+    const CORKED: u32 = 10;
 
     fn read(fields: &p::SocketFields) -> Self {
         let bit = |on: bool, bit| if on { bit } else { 0 };
@@ -672,7 +697,8 @@ impl LastFlow {
                 | bit(fields.flowing == Some(true), Self::FLOWING)
                 | fields
                     .encoding
-                    .map_or(0, |tag| (tag as u32 + 1) << Self::ENCODING),
+                    .map_or(0, |tag| (tag as u32 + 1) << Self::ENCODING)
+                | (fields.cork_depth << Self::CORKED),
         )
     }
 
@@ -685,7 +711,7 @@ impl LastFlow {
     }
 
     fn encoding(self) -> Option<&'static str> {
-        let tag = (self.0 >> Self::ENCODING).checked_sub(1)?;
+        let tag = (self.0 >> Self::ENCODING & 0xf).checked_sub(1)?;
         ENCODING_NAMES.get(tag as usize).copied()
     }
 }
@@ -705,7 +731,7 @@ pub(crate) fn prepare_release(owner: f64, socket: OwnerLink) {
                 accepted_bytes(fields),
                 LastFlow::read(fields),
                 fields.local,
-                fields.peer,
+                fields.peer.filter(|_| fields.peer_asked),
             )
         })
     };
@@ -1284,7 +1310,7 @@ pub(crate) fn write(owner: f64, chunk: f64, encoding: f64, callback: f64) -> f64
     // before allocation or JS, and TLS results require a fresh generation check.
     let (below, waits) = unsafe {
         let fields = &mut (*payload).ext;
-        let below = fields.queued < HIGH_WATER_MARK;
+        let below = fields.queued < fields.write_high_water.unwrap_or(HIGH_WATER_MARK);
         fields.need_drain |= !below;
         let heard = user != 0 || !below;
         (below, heard && !corked && fields.queued != 0)
@@ -1801,7 +1827,13 @@ pub(crate) fn get(owner: f64, key: &str) -> f64 {
         return f64::from_bits(JsValue::from_bool(gone && !ended).bits());
     }
     if key == "writableHighWaterMark" || key == "readableHighWaterMark" {
-        return HIGH_WATER_MARK as f64;
+        // SAFETY: The projection checks family and lifecycle, and ends here.
+        let own = p::socket_link(owner.get())
+            .and_then(|link| unsafe { p::socket_ptr(link) })
+            .ok()
+            .and_then(|payload| unsafe { (*payload).ext.write_high_water })
+            .filter(|_| key == "writableHighWaterMark");
+        return own.unwrap_or(HIGH_WATER_MARK) as f64;
     }
     if key == "_readableState" || key == "_writableState" {
         let cached = p::record_get(state.get(), key);
@@ -1851,7 +1883,8 @@ pub(crate) fn get(owner: f64, key: &str) -> f64 {
     let value = unsafe {
         match p::socket_ptr(socket) {
             Ok(payload) => {
-                let fields = &(*payload).ext;
+                let fields = &mut (*payload).ext;
+                fields.peer_asked |= fields.peer.is_some() && key.starts_with("remote");
                 let bool_value =
                     |value| Scalar::Value(f64::from_bits(JsValue::from_bool(value).bits()));
                 match key {
@@ -1943,7 +1976,11 @@ pub(crate) fn get(owner: f64, key: &str) -> f64 {
                 "writableObjectMode" | "readableObjectMode" => {
                     Scalar::Value(f64::from_bits(JsValue::FALSE.bits()))
                 }
-                "writableLength" | "writableCorked" | "readableLength" => Scalar::Value(0.0),
+                "writableLength" | "readableLength" => Scalar::Value(0.0),
+                "writableCorked" => {
+                    let last = LastFlow::of(state.get());
+                    Scalar::Value(f64::from(last.0 >> LastFlow::CORKED))
+                }
                 "readyState" => Scalar::Text("closed".into()),
                 "bufferSize" => Scalar::Value(p::undefined()),
                 "readableEnded" => last_flag(LastFlow::READ_ENDED),

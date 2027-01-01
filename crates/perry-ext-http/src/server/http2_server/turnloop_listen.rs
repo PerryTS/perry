@@ -158,6 +158,11 @@ pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, PeerBudget
     let mut allow_http1 = false;
     let mut budget = PeerBudget::default();
     let value = perry_ffi::JsValue::from_bits(opts.to_bits());
+    if value.is_pointer() {
+        let settings = perry_ffi::object_field_by_name(value, "settings");
+        let settings = f64::from_bits(settings.bits());
+        super::server_stream::assert_object("options.settings", settings);
+    }
     if value.is_pointer()
         && let Some(json) = perry_ffi::json_stringify(value)
         && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json)

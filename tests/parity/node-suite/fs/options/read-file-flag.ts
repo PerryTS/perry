@@ -36,5 +36,19 @@ try {
 } catch (e) {
   console.log("missing", failure(e), fs.existsSync(made));
 }
+// A string that names no open is refused before the file is touched.
+for (const flag of ["zz", "sr", "rs+"]) {
+  fs.writeFileSync(file, "abc");
+  const read = { flag, encoding: "utf8" } as const;
+  try {
+    console.log(JSON.stringify(flag), "sync", fs.readFileSync(file, read));
+  } catch (e: any) {
+    console.log(JSON.stringify(flag), "sync", e.code, e.message);
+  }
+  await fs.promises.readFile(file, read).then(
+    (text) => console.log(JSON.stringify(flag), "promise", text),
+    (e) => console.log(JSON.stringify(flag), "promise", e.code, e.message),
+  );
+}
 
 fs.rmSync(root, { recursive: true });
