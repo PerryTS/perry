@@ -2088,6 +2088,12 @@
       "why": "The Unix accept loop owns an optional std::fs::File for /dev/null. Its descriptor is an OS resource and contains no JS values or managed addresses."
     },
     {
+      "file": "crates/perry-runtime/src/turnloop_net/transport/listen_descriptor.rs",
+      "name": "PROGRAM_LISTENERS",
+      "verdict": "not_a_gc_pointer",
+      "why": "A Vec of turnloop::Handle: an owner id and a generational slot key of the driver, minted by driver.attach and resolved only by the driver. No JS value or heap address; the socket's GC-owned payload is named by its link, not by this list."
+    },
+    {
       "file": "crates/perry-runtime/src/turnloop_net/transport.rs",
       "name": "PLANS",
       "verdict": "not_a_gc_pointer",

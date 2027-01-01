@@ -4,7 +4,7 @@ use super::*;
 
 crate::perry_thread_local! {
     /// The listeners of this thread's loop on a descriptor of the program.
-    static ADOPTED: std::cell::RefCell<Vec<Handle>> = const { std::cell::RefCell::new(Vec::new()) };
+    static PROGRAM_LISTENERS: std::cell::RefCell<Vec<Handle>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Whether an open listener of this thread has `fd`.
@@ -16,7 +16,7 @@ fn is_adopted(fd: i32) -> bool {
         })
         .flatten()
     };
-    ADOPTED.with(|adopted| {
+    PROGRAM_LISTENERS.with(|adopted| {
         let mut adopted = adopted.borrow_mut();
         adopted.retain(|&handle| held(handle).is_some());
         adopted.iter().any(|&handle| held(handle) == Some(fd))
@@ -74,7 +74,7 @@ pub unsafe fn listen_descriptor(
         let handle = turnloop::Detached::from_listener_fd(owned)
             .and_then(|listener| driver.attach(listener, LINK_NULL))
             .map_err(|e| map_error(e, "listen"))?;
-        ADOPTED.with(|adopted| adopted.borrow_mut().push(handle));
+        PROGRAM_LISTENERS.with(|adopted| adopted.borrow_mut().push(handle));
         let mut entry = Entry::new(handle, c.route, true);
         entry.local = local;
         install(driver, c, link, entry);
