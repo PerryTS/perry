@@ -1,72 +1,39 @@
 //! Allocation state for a synchronous, collection-suppressed construction.
 //!
-//! This borrows the ordinary nursery's inline cursor; it does not reserve a
-//! slab, create a second heap, or change individual object lifetimes. Regular
-//! allocations can interleave because they synchronize this same cursor.
-
-use super::InlineArenaState;
+//! This bumps the page heap's own class states, the ones every other young
+//! birth bumps; it reserves no slab, creates no second heap and changes no
+//! object's lifetime. Regular allocations interleave because both move the
+//! same cursor, and the end of the window has nothing to hand back.
 
 pub(crate) struct ConstructionBatch {
-    inline: *mut InlineArenaState,
-    free_list_nonempty: *const std::cell::Cell<bool>,
+    /// This thread's class states, looked up once for the window.
+    births: crate::pheap::OpenRuns,
 }
 
 impl ConstructionBatch {
-    /// Publish old-to-young edges from completed JSON slots. The existing
-    /// remembered set records pages, so one ordinary barrier for a young edge
-    /// on each slot page covers every other inline slot on that page. A page
-    /// with only old/longlived children is left clean. Large pointer-free JSON
-    /// strings can be malloc-backed leaves; those edges use the same existing
-    /// remembered-set predicate as ordinary stores.
+    /// Publish old-to-young edges from completed JSON slots.
     ///
-    /// Slots must contain only parser-produced JSON values: heap children are
-    /// arena strings, arrays, plain objects, or malloc-backed large strings.
+    /// A cell of this window is young: nothing collects while it is open. An
+    /// old parent is listed slot by slot, as the remembered set keeps them
+    /// (`pheap::remset`): one remembered slot says nothing about its page.
+    ///
+    /// # Safety
+    /// `parent` is a completed cell and `slots` its `len` initialized slots.
+    #[inline]
     pub(crate) unsafe fn finish_json_slots(&self, parent: *mut u8, slots: *const u64, len: usize) {
         debug_assert!(
             !crate::gc::image_cells::is_image_cell(parent as usize),
             "finish_json_slots: image cell parent"
         );
-        if !super::pointer_in_old_gen(parent as usize) {
-            return;
-        }
-        // A young leaf can escape through any slot, so with leaves alive each
-        // pointer slot is checked. With none, the first remembering of a page
-        // is the whole job, as before leaves existed.
-        let leaves = super::young_large_in_use_bytes() != 0;
-        let mut index = 0;
-        while index < len {
-            let addr = slots.add(index) as usize;
-            let page_end = (addr | (super::page_meta::GENERATION_PAGE_SIZE - 1)) + 1;
-            let end = (index + (page_end - addr) / 8).min(len);
-            let mut barriered = false;
-            while index < end {
-                let bits = *slots.add(index);
-                let child = crate::value::heap_ref_addr(bits);
-                if crate::value::is_heap_ref_bits(bits) {
-                    // One page-granular remembering covers the page, but the
-                    // escape of a young leaf is per value.
-                    if !barriered && crate::gc::remembered_child_needs_tracking(child) {
-                        crate::gc::runtime_write_barrier_slot(
-                            parent as usize,
-                            slots.add(index) as usize,
-                            bits,
-                        );
-                        if !leaves {
-                            break;
-                        }
-                        barriered = true;
-                    }
-                }
-                index += 1;
-            }
-            index = end;
+        if crate::pheap::is_old(parent.sub(crate::gc::GC_HEADER_SIZE)) {
+            crate::gc::runtime_write_barrier_newborn_slots(parent as usize, slots, len);
         }
     }
 
     /// The caller must keep collection suppressed, permit no user callbacks,
     /// and finish every payload before leaving that window. Refuse birth
-    /// flags. An open cycle needs nothing here (GCCONC slice 3): the bump stays
-    /// in the current block, whose TAMS the snapshot recorded.
+    /// flags. An open marking cycle needs nothing here: it marks what stood at
+    /// its start, and a cell handed out since then is no part of that.
     pub(crate) unsafe fn new() -> Option<Self> {
         #[cfg(feature = "external-gc")]
         if crate::gc::host_active() {
@@ -77,17 +44,16 @@ impl ConstructionBatch {
             return None;
         }
         Some(Self {
-            inline: super::js_inline_arena_state(),
-            free_list_nonempty: crate::gc::hot_arena_free_list_nonempty(),
+            births: crate::pheap::OpenRuns::of_thread(),
         })
     }
 
-    /// Allocate a final, ordinary nursery object with eight-byte alignment.
-    /// Null requests the unchanged allocator (block refill, large-object
-    /// placement or free-list reuse). This successful arm has no TLS lookup,
-    /// GC trigger, arena borrow, registration vector or page-table operation.
+    /// Allocate a final, ordinary young cell from the open page of its class.
+    /// Null requests the unchanged allocator: it opens the next page behind
+    /// the trigger and places large cells. The successful arm has no TLS
+    /// lookup, GC trigger or registration.
     ///
-    /// Only JSON cell types are admitted: Map needs an exact-start bitmap.
+    /// Only JSON cell types are admitted: none of them has a finalize hook.
     #[inline]
     pub(crate) unsafe fn try_alloc(&mut self, size: usize, obj_type: u8) -> *mut u8 {
         use crate::gc::{GC_FLAG_ARENA, GC_HEADER_SIZE, GcHeader};
@@ -95,30 +61,48 @@ impl ConstructionBatch {
             obj_type,
             crate::gc_object_type_pat!() | crate::gc_array_type_pat!() | crate::gc::GC_TYPE_STRING
         ));
+        debug_assert!(!super::allocators::hook_kind(obj_type));
         let Some(total) = size.checked_add(GC_HEADER_SIZE + 7).map(|n| n & !7) else {
             return std::ptr::null_mut();
         };
-        if crate::gc::is_large_object_total_size_for_type(total, obj_type)
-            || (*self.free_list_nonempty).get()
-        {
+        if total > crate::pheap::MAX_SMALL_BYTES {
             return std::ptr::null_mut();
         }
-        // Re-read the shared cursor, never cache a block pointer across an
-        // ordinary allocation. A key-cache miss may have filled that block.
-        let state = &mut *self.inline;
-        let offset = (state.offset + 7) & !7;
-        if total > state.size.saturating_sub(offset) {
-            return std::ptr::null_mut();
+        let class = crate::pheap::class_of(total);
+        let mut raw = self.births.bump(class);
+        if raw.is_null() {
+            raw = Self::from_next_run(class, total, obj_type);
+            if raw.is_null() {
+                return raw;
+            }
         }
-        let raw = state.data.add(offset);
-        state.offset = offset + total;
-        // GC_STORE_AUDIT(INIT): initialize a fresh GC allocation header.
-        raw.cast::<GcHeader>().write(GcHeader {
+        // One aligned word: `GcHeader` is eight initialized bytes.
+        let image = std::mem::transmute::<GcHeader, u64>(GcHeader {
             obj_type,
             gc_flags: GC_FLAG_ARENA,
             _reserved: 0,
             size: total as u32,
         });
+        // GC_STORE_AUDIT(INIT): initialize a fresh GC allocation header.
+        raw.cast::<u64>().write(image);
         raw.add(GC_HEADER_SIZE)
+    }
+
+    /// A cell from the next free run of the open page, or null. While the
+    /// allocation sampler or the startup census counts births a run is one
+    /// cell, so each birth of the window comes through here or the unchanged
+    /// allocator and is counted.
+    #[cold]
+    #[inline(never)]
+    fn from_next_run(class: u8, total: usize, obj_type: u8) -> *mut u8 {
+        if !crate::pheap::next_run_of_page(crate::pheap::state_id(class, false)) {
+            return std::ptr::null_mut();
+        }
+        super::alloc_sample::note(total, obj_type);
+        let raw = crate::pheap::alloc_small(class, false);
+        crate::snap_census::birth(raw, total);
+        #[cfg(perry_gc_instruments)]
+        super::alloc_sample::placed(raw, total, obj_type);
+        raw
     }
 }

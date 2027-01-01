@@ -398,7 +398,7 @@ pub extern "C" fn js_arena_alloc(size: u32) -> *mut u8 {
 /// Does a dead object of this kind owe per-object work (a finalize hook)?
 /// Such kinds live on FINALIZE pages (`pheap::state_of`).
 #[inline(always)]
-fn hook_kind(obj_type: u8) -> bool {
+pub(super) fn hook_kind(obj_type: u8) -> bool {
     crate::gc::GC_TYPE_PER_OBJECT_SWEEP_BITS[(obj_type >> 3) as usize] >> (obj_type & 7) & 1 != 0
 }
 
