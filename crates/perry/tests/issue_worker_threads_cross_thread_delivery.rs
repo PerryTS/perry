@@ -263,6 +263,57 @@ worker.onmessage = (ev: any) => {
     }
 }
 
+/// The `onmessage` handler of a worker has the place among the listeners of
+/// the assignment that gave it a handler where it had none, as in Bun.
+#[test]
+fn worker_onmessage_keeps_its_place_until_it_is_null() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("worker.ts"),
+        r#"
+const seen: string[] = [];
+const handler = (name: string) => () => { seen.push(name); };
+const steps: Record<string, () => void> = {
+  first: () => { onmessage = handler("a"); addEventListener("message", handler("listener")); },
+  last: () => { addEventListener("message", handler("listener")); onmessage = handler("a"); },
+  replaced: () => { steps.first(); onmessage = handler("b"); },
+  again: () => { steps.first(); onmessage = null; onmessage = handler("b"); },
+  none: () => { steps.first(); self.onmessage = null; },
+};
+const step = process.env.STEP!;
+steps[step]();
+addEventListener("message", () => setTimeout(() => {
+  postMessage([step, typeof onmessage, ...seen].join());
+}, 0));
+postMessage("ready");
+"#,
+    )
+    .expect("write worker");
+    let stdout = compile_and_run(
+        dir.path(),
+        r#"
+setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 8000);
+const steps = ["first", "last", "replaced", "again", "none"];
+function next() {
+  const STEP = steps.shift();
+  if (!STEP) process.exit(0);
+  const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module", env: { STEP } });
+  worker.onmessage = (ev: any) => {
+    if (ev.data === "ready") { worker.postMessage(1); return; }
+    console.log(ev.data);
+    worker.terminate().then(next);
+  };
+}
+next();
+"#,
+    );
+    assert_eq!(
+        stdout,
+        "first,function,a,listener\nlast,function,listener,a\nreplaced,function,b,listener\n\
+         again,function,listener,b\nnone,object,listener\n"
+    );
+}
+
 /// OpenCode mixes the browser/Bun Worker surface in the parent with Node's
 /// `parentPort` surface in OpenTUI's parser worker. Its RPC payloads also carry
 /// byte arrays, and its TUI server worker receives a complete `process.env`

@@ -164,6 +164,17 @@ pub(super) fn add_event_listener(port_id: u64, event: f64, callback: f64, option
     js_undefined()
 }
 
+/// The worker global has no `onmessage` handler that runs before a listener.
+pub(super) fn forget_handler_place(port_id: u64) {
+    MESSAGE_PORTS.with(|ports| {
+        if let Some(state) = ports.borrow_mut().get_mut(&port_id) {
+            for listener in &mut state.message_event_cbs {
+                listener.after_handler = false;
+            }
+        }
+    });
+}
+
 /// port.removeEventListener(event, callback) (#3598).
 pub(super) fn remove_event_listener(port_id: u64, event: f64, callback: f64) -> f64 {
     let Some(cb_bits) = listener_bits(callback) else {

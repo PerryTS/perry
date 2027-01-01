@@ -668,6 +668,8 @@ pub unsafe extern "C" fn js_async_module_entry(addr: i64) {
         (*entry).ancestor = 0;
         (*entry).async_order = 0;
         (*entry).cycle_root = ptr::null_mut();
+        // Their wait ended with the evaluation before.
+        (*entry).parents = ptr::null_mut();
         store_root(ptr::addr_of_mut!((*entry).capability), UNDEFINED);
         store_root(ptr::addr_of_mut!((*entry).body_promise), UNDEFINED);
     }
