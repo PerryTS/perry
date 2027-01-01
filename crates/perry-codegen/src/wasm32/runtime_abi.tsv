@@ -722,6 +722,7 @@ js_builtin_proto_generic_call2	f64	f64,i64,f64,f64
 js_builtin_proto_generic_call3	f64	f64,i64,f64,f64,f64
 js_builtin_prototype_method_value	f64	ptr,usize,ptr,usize
 js_builtin_subclass_construct	f64	i32u,ptr,usize,ptr,usize
+js_builtin_to_string_arg	f64	f64,f64
 js_builtin_write_check	void	f64,f64,f64
 js_builtin_write_guard_arm	void	ptr,usize
 js_bun_ant_get_peer_pid	f64	f64

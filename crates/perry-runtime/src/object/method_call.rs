@@ -1154,9 +1154,7 @@ unsafe fn own_method_of_cell(recv: f64, name: &[u8]) -> f64 {
     };
     let builtin = scope.root_nanbox_f64(builtin);
     let method = spec_get(recv.get_nanbox_f64(), name.as_bytes());
-    if method.to_bits() == builtin.get_nanbox_f64().to_bits()
-        || (!held && method.to_bits() == crate::value::TAG_UNDEFINED)
-    {
+    if method.to_bits() == builtin.get_nanbox_f64().to_bits() {
         direct
     } else {
         method
@@ -1232,6 +1230,17 @@ unsafe fn call_inherited_method(
     let recv = scope.root_nanbox_f64(recv);
     let args = scope.root_args(args);
     let name = crate::string::OwnedStringBytes::copy_from_slice(name);
+    // A Buffer whose prototype was written before the lookup had its method
+    // handed over: an argument wrote this one.
+    let addr = addr_of(recv.get_nanbox_f64());
+    if crate::value::JSValue::from_bits(recv.get_nanbox_u64()).is_pointer()
+        && crate::buffer::is_node_buffer(addr)
+        && view_hands_over(addr)
+        && let Ok(text) = std::str::from_utf8(name.as_bytes())
+        && let Some(result) = crate::typedarray_hook_slots::uint8_codec()(addr, text, args, false)
+    {
+        return Some(result);
+    }
     let (held, inherited) = own_and_inherited(recv.get_nanbox_f64(), name.as_bytes());
     let inherited = scope.root_nanbox_f64(inherited);
     let method = match kind_prototype(recv.get_nanbox_f64()) {

@@ -41,6 +41,25 @@ fn stores_member(e: &Expr, property: &str) -> bool {
     found
 }
 
+/// Does the chain of `class` end at a built-in whose instances are no ordinary
+/// objects: a collection, a date, an array, a buffer or a view?
+pub(super) fn extends_builtin_cell(ctx: &FnCtx<'_>, class: &str) -> bool {
+    let mut name = class;
+    for _ in 0..=ctx.classes.len() {
+        match ctx.classes.get(name).map(|c| c.extends_name.as_deref()) {
+            Some(Some(parent)) => name = parent,
+            Some(None) => return false,
+            None => break,
+        }
+    }
+    name == "DataView"
+        || perry_hir::ir::typed_array_kind_for_name(name).is_some()
+        || matches!(
+            name,
+            "Array" | "Map" | "Set" | "WeakMap" | "WeakSet" | "Date" | "Buffer"
+        )
+}
+
 /// `i1`: `recv` is a cell of the GC type `kind`, no array, and its member is the
 /// builtin: no such cell holds a named property or a `[[Prototype]]` of its
 /// own, and every builtin prototype is as it was born.

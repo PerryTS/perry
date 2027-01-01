@@ -22,13 +22,6 @@
       "category": "gap-categorical",
       "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs."
     },
-    "language/typed-array/proto-member-late-copy-within": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-28",
-      "category": "gap-categorical",
-      "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs."
-    },
     "language/typed-array/proto-member-late-includes": {
       "status": "parity_fail",
       "issue": null,

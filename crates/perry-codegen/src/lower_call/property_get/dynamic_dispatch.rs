@@ -392,25 +392,6 @@ fn classes_resolving<'c>(ctx: &FnCtx<'c>, property: &str) -> Vec<&'c str> {
     out
 }
 
-/// Does the chain of `class` end at a built-in whose instances are no ordinary
-/// objects: a collection, a date, an array, a buffer or a view?
-fn extends_builtin_cell(ctx: &FnCtx<'_>, class: &str) -> bool {
-    let mut name = class;
-    for _ in 0..=ctx.classes.len() {
-        match ctx.classes.get(name).map(|c| c.extends_name.as_deref()) {
-            Some(Some(parent)) => name = parent,
-            Some(None) => return false,
-            None => break,
-        }
-    }
-    name == "DataView"
-        || perry_hir::ir::typed_array_kind_for_name(name).is_some()
-        || matches!(
-            name,
-            "Array" | "Map" | "Set" | "WeakMap" | "WeakSet" | "Date" | "Buffer"
-        )
-}
-
 /// Interface / dynamic dispatch fallback: when the static class is unknown OR
 /// resolves to an interface name not in the class registry, BUT the property
 /// name corresponds to a method defined on at least one class in the registry,
@@ -1616,7 +1597,7 @@ fn lower_instance_method_call(
             // it. The guarded direct path below tests after evaluating args;
             // use the existing split lookup/call when there is no preselected
             // constant body. This also preserves accessor/Proxy side effects.
-            if (family_method_proof || extends_builtin_cell(ctx, &class_name))
+            if (family_method_proof || read_first::extends_builtin_cell(ctx, &class_name))
                 && !constant_static
                 && !fallback_fn.starts_with("perry_static_")
                 && crate::expr::method_site::method_site_enabled(ctx, property, args.len())
