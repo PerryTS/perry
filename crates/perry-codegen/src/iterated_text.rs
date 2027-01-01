@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::FnCtx;
+use crate::expr::FnCtx;
 use perry_hir::{Expr, Module, Param, Stmt};
 
 /// What the names start with that the lowering gives to locals of its own.

@@ -184,7 +184,8 @@ fn constructor_name(value: &crate::gc::RuntimeHandle<'_>, builtin: &str) -> Opti
     let scope = crate::gc::RuntimeHandleScope::new();
     let next = |value: f64| crate::object::js_object_get_prototype_of(value);
     let prototype = scope.root_nanbox_f64(next(value.get_nanbox_f64()));
-    let is_object = || crate::JSValue::from_bits(prototype.get_nanbox_f64().to_bits()).is_pointer();
+    let is_object =
+        || crate::JSValue::from_bits(prototype.get_nanbox_f64().to_bits()).is_reference();
     if !is_object() {
         return None;
     }

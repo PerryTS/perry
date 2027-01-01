@@ -82,7 +82,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             use perry_hir::ArrayElement;
             if let [ArrayElement::Spread(e)] = elements.as_slice() {
                 let src_box = lower_expr(ctx, e)?;
-                let cloned = match super::iterated_text::iterated_text(ctx, e) {
+                let cloned = match crate::iterated_text::iterated_text(ctx, e) {
                     Some(text) => {
                         let text = ctx.strings.text_operand(&text);
                         ctx.block().call(
@@ -176,7 +176,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             ArrayElement::Spread(e) => {
                                 let src_box = lower_expr(ctx, e)?;
                                 let src_box = Arg::Plain(DOUBLE, &src_box);
-                                match super::iterated_text::iterated_text(ctx, e) {
+                                match crate::iterated_text::iterated_text(ctx, e) {
                                     Some(text) => {
                                         let text = ctx.strings.text_operand(&text);
                                         acc.advance(

@@ -653,7 +653,7 @@ pub(crate) fn lower(
         }
         Expr::GetIterator(o) => {
             let v = lower_expr(ctx, o)?;
-            let Some(text) = super::iterated_text::iterated_text(ctx, o) else {
+            let Some(text) = crate::iterated_text::iterated_text(ctx, o) else {
                 return Ok(ctx.block().call(DOUBLE, "js_get_iterator", &[(DOUBLE, &v)]));
             };
             let text = ctx.strings.text_operand(&text);

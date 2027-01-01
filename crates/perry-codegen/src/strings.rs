@@ -75,7 +75,7 @@ pub struct StringPool {
     /// dispatch reads it, never a dispatch inside its receiver or arguments.
     pending_callee_text: std::cell::RefCell<Option<Box<str>>>,
     /// How each local is written in a not-iterable TypeError, by id
-    /// (`expr::iterated_text::collect`).
+    /// (`iterated_text::collect`).
     pub(crate) iterated_texts: std::sync::Arc<HashMap<u32, Box<str>>>,
     /// Whether this module's literals are image-resident string objects
     /// (`output_type` not `dylib`/`staticlib`); see `string_pool.rs`.

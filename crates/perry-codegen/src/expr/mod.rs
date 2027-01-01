@@ -122,7 +122,6 @@ mod fill_birth_tests;
 pub(crate) mod folded_builtin_override;
 pub(crate) mod hot_tls;
 pub(crate) mod inline_birth;
-pub(crate) mod iterated_text;
 pub(crate) mod literal_chunks;
 mod literal_descriptor;
 pub(crate) mod rest_elems;

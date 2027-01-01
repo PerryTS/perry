@@ -95,6 +95,7 @@ pub use proto_constants::MAX_OTHER_MODULE_CLASSES;
 mod app_identity_tests;
 #[cfg(all(test, feature = "llvm-inprocess"))]
 mod effect_discipline_tests;
+mod iterated_text;
 pub mod linker;
 pub(crate) mod loop_purity;
 pub(crate) mod lower_array_method;
