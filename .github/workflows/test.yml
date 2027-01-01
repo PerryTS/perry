@@ -6281,7 +6281,10 @@ jobs:
           grep -F 'test result: ok. 2 passed; 0 failed;' target/wasi-host-qualification/coff-helper-units.log
           cargo test --locked --profile perry-dev -p perry-runtime --lib layout_section_tests -- --test-threads=1 \
             2>&1 | tee target/wasi-host-qualification/layout-section-units.log
-          grep -F 'test result: ok. 2 passed; 0 failed;' target/wasi-host-qualification/layout-section-units.log
+          # One of these tests exists on Windows only. More may come, none may go.
+          layout_tests='([3-9]|[1-9][0-9]+)'
+          [[ "$RUNNER_OS" != Windows ]] || layout_tests='([4-9]|[1-9][0-9]+)'
+          grep -E "test result: ok\. $layout_tests passed; 0 failed;" target/wasi-host-qualification/layout-section-units.log
       - name: Execute both native host unit suites
         run: |
           set -euo pipefail

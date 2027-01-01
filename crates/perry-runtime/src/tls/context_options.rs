@@ -432,12 +432,12 @@ pub(super) fn read_secure_context_options(options: f64) -> f64 {
         }
     }
     let obj = &read;
-    if crate::value::js_is_truthy(rooted_field(&obj, "secureProtocol")) != 0 {
+    if crate::value::js_is_truthy(rooted_field(obj, "secureProtocol")) != 0 {
         for bound in ["minVersion", "maxVersion"] {
-            let version = JSValue::from_bits(rooted_field(&obj, bound).to_bits());
+            let version = JSValue::from_bits(rooted_field(obj, bound).to_bits());
             if !version.is_undefined() && !version.is_null() {
-                let version = json_text(rooted_field(&obj, bound));
-                let method = json_text(rooted_field(&obj, "secureProtocol"));
+                let version = json_text(rooted_field(obj, bound));
+                let method = json_text(rooted_field(obj, "secureProtocol"));
                 crate::fs::validate::throw_type_error_with_code(
                     &format!(
                         "TLS protocol version {version} conflicts with secureProtocol {method}"
@@ -447,9 +447,9 @@ pub(super) fn read_secure_context_options(options: f64) -> f64 {
             }
         }
     }
-    validate_protocol_version(rooted_field(&obj, "minVersion"), "minVersion");
-    validate_protocol_version(rooted_field(&obj, "maxVersion"), "maxVersion");
-    let method = strict_string(rooted_field(&obj, "secureProtocol"));
+    validate_protocol_version(rooted_field(obj, "minVersion"), "minVersion");
+    validate_protocol_version(rooted_field(obj, "maxVersion"), "maxVersion");
+    let method = strict_string(rooted_field(obj, "secureProtocol"));
     if let Some(method) = method.filter(|method| method_versions(method).is_none()) {
         let message = match method.get(..6) {
             Some(old @ ("SSLv2_" | "SSLv3_")) => format!("{} methods disabled", &old[..5]),
@@ -460,13 +460,13 @@ pub(super) fn read_secure_context_options(options: f64) -> f64 {
             "ERR_TLS_INVALID_PROTOCOL_METHOD",
         );
     }
-    settle_algorithms(&obj);
-    validate_certificate_compression(&obj);
-    settle_material(&obj, "cert");
-    settle_keys(&obj);
-    settle_material(&obj, "ca");
-    settle_material(&obj, "crl");
-    settle_pfx(&obj);
-    settle_tickets(&obj);
+    settle_algorithms(obj);
+    validate_certificate_compression(obj);
+    settle_material(obj, "cert");
+    settle_keys(obj);
+    settle_material(obj, "ca");
+    settle_material(obj, "crl");
+    settle_pfx(obj);
+    settle_tickets(obj);
     result()
 }
