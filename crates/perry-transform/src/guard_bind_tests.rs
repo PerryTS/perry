@@ -288,6 +288,47 @@ fn a_guard_with_no_read_behind_it_binds_nothing() {
     unchanged(function(number_params(), named(vec![read(N)])));
 }
 
+/// `if (x < lo) return lo; if (x > hi) return hi; <tail>`
+fn clamp(lo: Expr, hi: Expr, tail: Expr) -> Vec<Stmt> {
+    let leave = |op, bound: Expr| Stmt::If {
+        condition: Expr::Compare {
+            op,
+            left: get(X),
+            right: Box::new(bound.clone()),
+            byte_offset: 0,
+        },
+        then_branch: vec![Stmt::Return(Some(bound), 0)],
+        else_branch: None,
+    };
+    vec![
+        leave(CompareOp::Lt, lo),
+        leave(CompareOp::Gt, hi),
+        Stmt::Return(Some(tail), 0),
+    ]
+}
+
+#[test]
+fn a_clamp_helper_keeps_the_body_codegen_knows() {
+    let number = |id| param(id, Type::Number);
+    unchanged(function(
+        vec![number(X), number(N), number(R)],
+        clamp(Expr::LocalGet(N), Expr::LocalGet(R), Expr::LocalGet(X)),
+    ));
+    let to_byte = |op| {
+        let tail = Expr::Binary {
+            op,
+            left: get(X),
+            right: Box::new(Expr::Integer(0)),
+            byte_offset: 0,
+        };
+        let body = clamp(Expr::Integer(0), Expr::Integer(255), tail);
+        function(vec![number(X)], body)
+    };
+    unchanged(to_byte(BinaryOp::BitOr));
+    // Another tail is another function: its read takes the binding.
+    assert_eq!(optimize(to_byte(BinaryOp::BitAnd)).len(), 4);
+}
+
 /// `const r = n - x; const q = r; if (q < 4) return 0; x;`: the guard tests
 /// a copy of the difference, the shape an inlined call leaves.
 fn through_a_copy() -> Function {
