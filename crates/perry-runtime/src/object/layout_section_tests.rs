@@ -1,11 +1,12 @@
-//! Exercise the linked image, including COFF's separate read-only/writable
-//! atom sections. Looking only at the declarations cannot catch empty bounds.
+//! Exercise the linked image. Looking only at the declarations cannot catch empty bounds.
 use super::*;
 
+// Not in the section on Windows: the first record of an object file decides there
+// whether the whole section of that name is writable, so this one could make the
+// atoms beside it writable, outside the bounds.
 #[cfg(not(target_family = "wasm"))]
 #[used(linker)]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
-#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows")),
     unsafe(link_section = "perry_atoms")
@@ -52,8 +53,7 @@ fn linked_atom_sections_include_readonly_and_writable_records() {
     );
     let atoms: Vec<_> = image_atoms().map(|p| p.cast_const()).collect();
     assert_eq!(atoms.iter().filter(|&&p| p == readonly).count(), 1);
-    // COFF puts a writable record in another section of the same name, outside
-    // the bounds. Every atom that Perry emits is read-only there.
+    // Every atom that Perry emits for Windows is read-only.
     let writable = std::ptr::addr_of!(WRITABLE_ATOM);
     let in_section = usize::from(!cfg!(windows));
     assert_eq!(atoms.iter().filter(|&&p| p == writable).count(), in_section);
