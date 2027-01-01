@@ -392,8 +392,10 @@ fn find_cjs_factory_closure(init: &[perry_hir::Stmt]) -> Option<&perry_hir::Expr
 
 /// The functions of the module that run once, beside its top level: the chunks
 /// of split top-level code, a function literal that a top-level statement
-/// calls in place, and the factory of a CommonJS module. The factory runs
-/// again only when the program deletes the module from `require.cache`.
+/// calls in place, and the factory of a CommonJS module. The factory can run
+/// again: after it threw, or after the program deleted the module from
+/// `require.cache`. That is slower and not wrong: the small form assumes
+/// nothing about the number of runs.
 ///
 /// The inliner copies a literal with its id, and all copies share one body:
 /// a literal that stands in the module twice is none of these.

@@ -306,30 +306,41 @@ pub fn body_classes_used() -> bool {
 }
 
 thread_local! {
-    /// The body being lowered never runs (`cold_body`).
-    static COLD: Cell<bool> = const { Cell::new(false) };
+    static RUNS: Cell<Runs> = const { Cell::new(Runs::Often) };
+}
+
+/// How often the code being lowered runs, as far as the lowering knows.
+#[derive(Clone, Copy, PartialEq)]
+enum Runs {
+    Often,
+    Never,
+    /// Once, and in no loop. `usual_outline`: whether property access is
+    /// outlined in the module's other code.
+    Once {
+        usual_outline: bool,
+    },
 }
 
 /// Whether the code being lowered is in a body that never runs, or runs once
 /// (`run_once`).
 pub(crate) fn in_cold_body() -> bool {
-    COLD.with(Cell::get)
+    RUNS.with(Cell::get) != Runs::Often
 }
 
 /// Whether the code being lowered runs once, and is in no loop.
 pub(crate) fn in_run_once_code() -> bool {
-    RUN_ONCE.with(Cell::get).is_some()
+    matches!(RUNS.with(Cell::get), Runs::Once { .. })
 }
 
 /// Whether property access is outlined here only because the code runs once.
 pub(crate) fn outlined_by_run_once() -> bool {
-    RUN_ONCE.with(Cell::get) == Some(false)
+    RUNS.with(Cell::get)
+        == Runs::Once {
+            usual_outline: false,
+        }
 }
 
 thread_local! {
-    /// The usual form of the run-once body being lowered: whether it outlines
-    /// property access.
-    static RUN_ONCE: Cell<Option<bool>> = const { Cell::new(None) };
     /// The module's functions that run once besides its top level.
     static RUN_ONCE_IDS: std::cell::RefCell<std::collections::HashSet<u32>> =
         std::cell::RefCell::default();
@@ -363,75 +374,70 @@ impl Drop for RepeatedTopLevel {
     }
 }
 
-/// Lowers what follows, until dropped, as code that runs once: small, since a
-/// fast path costs more to compile than one execution saves.
-pub(crate) fn run_once(lf: &mut crate::function::LlFunction) -> ColdBody {
-    let before = ColdBody {
-        cold: in_cold_body(),
-        outline: crate::codegen::full_outline_ic_enabled(),
-        once: RUN_ONCE.with(Cell::get),
-    };
-    #[cfg(any(test, feature = "testing"))]
-    if REPEATED.with(Cell::get) {
-        return before;
-    }
-    lf.runs_once = true;
-    RUN_ONCE.with(|c| c.set(Some(before.outline)));
-    COLD.with(|c| c.set(true));
-    crate::codegen::set_full_outline_ic(true);
-    before
-}
-
-/// A loop of a run-once body is lowered as in any other body.
-pub(crate) fn in_loop(lf: &mut crate::function::LlFunction) -> Option<ColdBody> {
-    let usual = RUN_ONCE.with(Cell::get)?;
-    let before = ColdBody {
-        cold: in_cold_body(),
-        outline: crate::codegen::full_outline_ic_enabled(),
-        once: Some(usual),
-    };
-    lf.runs_once = false;
-    RUN_ONCE.with(|c| c.set(None));
-    COLD.with(|c| c.set(false));
-    crate::codegen::set_full_outline_ic(usual);
-    Some(before)
-}
-
-/// Lowers what follows, until dropped, as the body `id` of `lf`: small if it
-/// never runs, and marked for `inprocess/never_runs.rs`.
+/// Until dropped, the code being lowered has the form that `enter` gave it.
 #[must_use]
 pub(crate) struct ColdBody {
-    cold: bool,
+    runs: Runs,
     outline: bool,
-    once: Option<bool>,
 }
 
-pub(crate) fn cold_body(lf: &mut crate::function::LlFunction, id: u32) -> ColdBody {
-    let never = cold_bodies_enabled() && (all_bodies_cold() || inactive(id, ""));
-    // Before `before` exists: its drop would undo what `run_once` sets.
-    if !never && RUN_ONCE_IDS.with(|ids| ids.borrow().contains(&id)) {
-        return run_once(lf);
+impl ColdBody {
+    fn enter(runs: Runs, outline: bool) -> Self {
+        let before = ColdBody {
+            runs: RUNS.with(|c| c.replace(runs)),
+            outline: crate::codegen::full_outline_ic_enabled(),
+        };
+        crate::codegen::set_full_outline_ic(outline);
+        before
     }
-    let before = ColdBody {
-        cold: in_cold_body(),
-        outline: crate::codegen::full_outline_ic_enabled(),
-        once: RUN_ONCE.with(Cell::get),
-    };
-    RUN_ONCE.with(|c| c.set(None));
-    if never {
-        COLD.with(|c| c.set(true));
-        crate::codegen::set_full_outline_ic(true);
+
+    fn unchanged() -> Self {
+        let outline = crate::codegen::full_outline_ic_enabled();
+        Self::enter(RUNS.with(Cell::get), outline)
     }
-    lf.never_runs = in_cold_body();
-    before
 }
 
 impl Drop for ColdBody {
     fn drop(&mut self) {
-        COLD.with(|c| c.set(self.cold));
+        RUNS.with(|c| c.set(self.runs));
         crate::codegen::set_full_outline_ic(self.outline);
-        RUN_ONCE.with(|c| c.set(self.once));
     }
+}
+
+/// Lowers what follows, until dropped, as code that runs once: small, since a
+/// fast path costs more to compile than one execution saves.
+pub(crate) fn run_once(lf: &mut crate::function::LlFunction) -> ColdBody {
+    #[cfg(any(test, feature = "testing"))]
+    if REPEATED.with(Cell::get) {
+        return ColdBody::unchanged();
+    }
+    lf.runs_once = true;
+    let usual_outline = crate::codegen::full_outline_ic_enabled();
+    ColdBody::enter(Runs::Once { usual_outline }, true)
+}
+
+/// A loop of a run-once body is lowered as in any other body.
+pub(crate) fn in_loop(lf: &mut crate::function::LlFunction) -> Option<ColdBody> {
+    let Runs::Once { usual_outline } = RUNS.with(Cell::get) else {
+        return None;
+    };
+    lf.runs_once = false;
+    Some(ColdBody::enter(Runs::Often, usual_outline))
+}
+
+/// Lowers what follows, until dropped, as the body `id` of `lf`: small if it
+/// never runs or runs once, and marked for `inprocess/never_runs.rs`.
+pub(crate) fn cold_body(lf: &mut crate::function::LlFunction, id: u32) -> ColdBody {
+    if cold_bodies_enabled() && (all_bodies_cold() || inactive(id, "")) {
+        lf.never_runs = true;
+        return ColdBody::enter(Runs::Never, true);
+    }
+    if RUN_ONCE_IDS.with(|ids| ids.borrow().contains(&id)) {
+        return run_once(lf);
+    }
+    lf.never_runs = RUNS.with(Cell::get) == Runs::Never;
+    // A body of its own, also inside code that runs once.
+    in_loop(lf).unwrap_or_else(ColdBody::unchanged)
 }
 
 #[cfg(test)]
