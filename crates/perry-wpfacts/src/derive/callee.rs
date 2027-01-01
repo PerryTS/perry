@@ -109,7 +109,7 @@ pub(crate) fn namespace_callee(
 
 /// The member half of [`namespace_callee`]: why `ns.<member>` may not be the
 /// realm's function when the program reads it.
-pub(super) fn namespace_member_written(
+pub(crate) fn namespace_member_written(
     m: &Model,
     ns: crate::model::BuiltinNs,
     member: &str,

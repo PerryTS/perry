@@ -176,6 +176,7 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies) {
                     | Cons::CallableValues { dst }
                     | Cons::StackOverride { dst }
                     | Cons::NotObjectProto { dst }
+                    | Cons::PlainProto { dst, .. }
                     | Cons::NotInstance { dst, .. }
                     | Cons::MemberOf { dst, .. }
                     | Cons::NotRegExp { dst }
