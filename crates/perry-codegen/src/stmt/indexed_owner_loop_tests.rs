@@ -645,11 +645,11 @@ fn the_region_of_a_named_loop_carries_its_name() {
     assert!(text.contains(".operate.named\"}"), "{text}");
     let fast = fast_blocks(&text);
     assert!(!fast.is_empty(), "{text}");
-    let tags = |s: &str| s.matches("!llvm.loop").count();
-    assert!(fast.iter().all(|f| tags(f) >= 1), "{text}");
-    assert_eq!(
-        fast.iter().map(|f| tags(f)).sum::<usize>(),
-        tags(&text),
+    // The plain copy, and the one for shared storage where there is one.
+    let latches: Vec<_> = text.lines().filter(|l| l.contains("!llvm.loop")).collect();
+    assert!(!latches.is_empty(), "{text}");
+    assert!(
+        latches.iter().all(|l| l.contains("label %indexed.owner.exit")),
         "{text}"
     );
 }
