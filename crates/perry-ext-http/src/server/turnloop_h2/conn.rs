@@ -1718,8 +1718,8 @@ pub(super) fn on_error(id: impl Into<Target>, code: Option<&str>, syscall: Optio
         // The peer closed first, and there is nothing left to end.
         return id.destroy();
     }
-    if peek(id, |conn| conn.leaving).is_some_and(|leaving| leaving != Leaving::No) {
-        // The session is over and has no error to tell.
+    if peek(id, |conn| conn.leaving == Leaving::Sent).unwrap_or(false) {
+        // The client has the whole session, which has no error to tell.
         return id.fail(false);
     }
     let session = peek(id, |conn| conn.session_handle).unwrap_or(0);

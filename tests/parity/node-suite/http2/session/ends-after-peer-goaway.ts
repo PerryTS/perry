@@ -16,7 +16,9 @@ const request = Buffer.concat([Buffer.from([0x82, 0x86, 0x84, 0x41, 6]), Buffer.
 for (const body of ["text", "", "pieces"]) {
   const server = http2.createServer();
   const log: string[] = [];
-  server.on("session", (session) => session.on("close", () => log.push("session close")));
+  const closed = new Promise<void>((done) => {
+    server.on("session", (session) => session.on("close", () => { log.push("session close"); done(); }));
+  });
   server.on("stream", (stream: any) => {
     stream.on("close", () => log.push("stream close"));
     setTimeout(() => {
@@ -40,6 +42,7 @@ for (const body of ["text", "", "pieces"]) {
   console.log(JSON.stringify(body), ended, types.filter((type) => type === 1 || type === 7).join());
   peer.destroy();
   await new Promise<void>((done) => server.close(() => done()));
+  await closed;
   console.log(log.join(", "));
 }
 
@@ -68,3 +71,28 @@ console.log("peer ends");
 peer.end();
 await new Promise<void>((done) => peer.on("close", () => done()));
 await new Promise<void>((done) => server.close(() => done()));
+
+// A client that leaves before it has the whole response is an error of the
+// closed session: the response is lost.
+const large = http2.createServer();
+large.on("sessionError", (error: any) => console.log("sessionError", error.code));
+large.on("stream", (stream: any) => {
+  stream.on("error", () => {});
+  stream.respond();
+  stream.end(Buffer.alloc(8 << 20));
+  setTimeout(() => stream.session.close(), 30);
+});
+await new Promise<void>((done) => large.listen(0, "127.0.0.1", done));
+const lost = new Promise<void>((done) => {
+  large.on("session", (session) => session.on("close", () => { console.log("session close"); done(); }));
+});
+const deaf = net.connect((large.address() as net.AddressInfo).port, "127.0.0.1");
+deaf.pause();
+const window = Buffer.from([0x7f, 0, 0, 0]);
+deaf.write(Buffer.concat([
+  hello[0], frame(4, 0, 0, Buffer.from([0, 4, 0x7f, 0xff, 0xff, 0xff])), frame(4, 1, 0),
+  frame(8, 0, 0, window), frame(1, 5, 1, request),
+]));
+setTimeout(() => deaf.resetAndDestroy(), 150);
+await lost;
+await new Promise<void>((done) => large.close(() => done()));
