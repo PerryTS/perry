@@ -365,10 +365,10 @@ fn a_disposed_arena_view_is_not_guarded() {
     }
 }
 
-/// Counts the disposal tests of `ir` that leave for the throwing block.
+/// Counts the disposal tests of `ir` whose other arm throws.
 fn throwing_disposal_tests(ir: &str) -> usize {
     ir.lines()
-        .filter(|l| l.trim_start().starts_with("br i1") && l.contains("%arena.disposed"))
+        .filter(|l| l.trim_start().starts_with("br i1") && l.contains("%arena.alive"))
         .count()
 }
 
