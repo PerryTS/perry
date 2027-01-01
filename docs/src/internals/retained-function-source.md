@@ -8,8 +8,8 @@ values that reach a call which can read it: `toString` on a function, `String(va
 to a string.
 
 The text has no types. `erased_source.rs` in `perry-hir` overwrites them in the source of the module
-with blanks of the same length, as Node's type stripping does, so there is one copy and the spans
-stay valid. Enums and parameter properties have a meaning at run time and remain as written.
+with blanks of the same length, as Node's type stripping does, so the program holds one copy and the
+spans stay valid. The compiler keeps the original beside it until the module is lowered. Enums and parameter properties have a meaning at run time and remain as written.
 
 ## Two forms
 

@@ -5,6 +5,7 @@
 //! Node's type stripping leaves them, so every span still names its text.
 //! Syntax with a meaning at run time (an enum, a parameter property) stays.
 
+use std::ops::Range;
 use swc_common::{BytePos, Span, Spanned};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
@@ -15,6 +16,7 @@ pub(super) fn erased(source: &str, module: &ast::Module) -> Option<String> {
         source: source.as_bytes(),
         blanks: Vec::new(),
         written: Vec::new(),
+        restricted: None,
     };
     module.visit_with(&mut eraser);
     let Eraser {
@@ -66,6 +68,8 @@ struct Eraser<'s> {
     blanks: Vec<(usize, usize)>,
     /// Bytes that take the place of a blank.
     written: Vec<(usize, u8)>,
+    /// Where the value of the last `return`, `throw` or `yield` starts.
+    restricted: Option<BytePos>,
 }
 
 /// The 0-based offset of a span end. A made node has no place in the text.
@@ -117,7 +121,7 @@ impl Eraser<'_> {
     /// that ends before `start`, a `;` keeps them apart.
     fn keep_apart(&mut self, start: usize, next: usize) {
         let before = self.source[..start].trim_ascii_end().last();
-        if !matches!(before, None | Some(b';' | b'{' | b'}'))
+        if !matches!(before, None | Some(b';'))
             && self
                 .source
                 .get(next)
@@ -151,7 +155,7 @@ impl Eraser<'_> {
 
     /// The modifiers between the start of a class member and its name.
     /// A `;` takes the place of the first where the line before could go on into
-    /// the member: the name is computed or the method is a generator.
+    /// the member: the name is computed or an operator, or it is a generator.
     fn modifiers(&mut self, node: &ast::ClassMember, decorators: &[ast::Decorator], key: Span) {
         let member = node.span();
         let start = decorators.last().map_or(member.lo, |last| last.span.hi);
@@ -177,27 +181,75 @@ impl Eraser<'_> {
             M::ClassProp(member) => (member.is_static, false),
             _ => (false, false),
         };
-        let open = !is_static && (generator || self.source.get(key) == Some(&b'['));
+        let name = self.source.get(key..).unwrap_or_default();
+        let letters = name.iter().take_while(|byte| byte.is_ascii_alphabetic());
+        let word = &name[..letters.count()];
+        let operator = word == b"in" || word == b"instanceof";
+        let open = !is_static && (generator || operator || name.starts_with(b"["));
         if let Some(first) = first.filter(|_| open) {
             self.written.push((first, b';'));
         }
     }
 
-    /// The `?` between an object or array pattern and its type.
-    fn pattern_mark(&mut self, optional: bool, span: Span, ty: Option<&ast::TsTypeAnn>) {
+    /// The `?` after an object or array pattern whose last element ends at
+    /// `inner`.
+    fn pattern_mark(&mut self, inner: BytePos, span: Span, ty: Option<&ast::TsTypeAnn>) {
         let end = ty.map_or(span.hi, |ty| ty.span.lo);
-        if let (true, Some(end)) = (optional, offset(end)) {
-            self.word_before(end, b"?");
+        if let Some(mark) = self.last_token(inner, end, b"?") {
+            self.blank(mark.start, mark.end);
+        } else if ty.is_none() {
+            self.mark_after(span.hi);
         }
     }
 
-    /// Blanks `word` where it is what stands before `end`.
-    fn word_before(&mut self, end: usize, word: &[u8]) -> Option<usize> {
-        let before = self.source.get(..end)?.trim_ascii_end();
-        let start = before.strip_suffix(word)?.len();
-        self.blank(start, start + word.len());
-        Some(start)
+    /// `word` where it is the last token between `from` and `end`. The text
+    /// between them has no string: a caller starts after the last node.
+    fn last_token(&self, from: BytePos, end: BytePos, word: &[u8]) -> Option<Range<usize>> {
+        let end = offset(end)?;
+        let mut at = self.token(offset(from)?);
+        let mut last = at..at;
+        while at < end {
+            let rest = &self.source[at..];
+            let letters = rest.iter().take_while(|byte| byte.is_ascii_alphabetic());
+            last = at..at + letters.count().max(1);
+            at = self.token(last.end);
+        }
+        (self.source.get(last.clone()) == Some(word)).then_some(last)
     }
+
+    /// Whether a line ends between two offsets.
+    fn breaks_line(&self, start: usize, end: usize) -> bool {
+        let text = self.source.get(start..end);
+        text.is_some_and(|text| text.contains(&b'\n'))
+    }
+
+    /// A line that ends inside the erased type parameters would end a `return`
+    /// or part `async` from its `(`: the `(` takes the place of the `<`.
+    fn join_parameters(&mut self, node: &ast::ArrowExpr) {
+        let restricted = node.is_async || self.restricted == Some(node.span.lo);
+        if let (Some(ty), true) = (&node.type_params, restricted)
+            && let (Some(start), Some(end)) = (offset(ty.span.lo), offset(ty.span.hi))
+            && let paren = self.token(end)
+            && self.source.get(paren) == Some(&b'(')
+            && self.breaks_line(start, paren)
+        {
+            self.blank(paren, paren + 1);
+            self.written.push((start, b'('));
+        }
+    }
+}
+
+/// Where a parameter ends, with its type.
+fn pattern_end(pattern: &ast::Pat) -> BytePos {
+    let ty = match pattern {
+        ast::Pat::Ident(name) => &name.type_ann,
+        ast::Pat::Array(array) => &array.type_ann,
+        ast::Pat::Object(object) => &object.type_ann,
+        ast::Pat::Rest(rest) => &rest.type_ann,
+        ast::Pat::Assign(_) | ast::Pat::Invalid(_) | ast::Pat::Expr(_) => &None,
+    };
+    let end = pattern.span().hi;
+    ty.as_ref().map_or(end, |ty| end.max(ty.span.hi))
 }
 
 /// Where a name ends: the span of a binding can reach over its type.
@@ -237,7 +289,7 @@ impl Visit for Eraser<'_> {
 
     fn visit_ts_non_null_expr(&mut self, node: &ast::TsNonNullExpr) {
         node.expr.visit_with(self);
-        self.blank_span(Span::new(node.expr.span().hi, node.span.hi));
+        self.blank_span(Span::new(node.span.hi - BytePos(1), node.span.hi));
     }
 
     fn visit_ts_type_assertion(&mut self, node: &ast::TsTypeAssertion) {
@@ -253,12 +305,25 @@ impl Visit for Eraser<'_> {
     }
 
     fn visit_object_pat(&mut self, node: &ast::ObjectPat) {
-        self.pattern_mark(node.optional, node.span, node.type_ann.as_deref());
+        if node.optional {
+            let last = node.props.last().map(|prop| prop.span().hi);
+            let inner = last.unwrap_or(node.span.lo + BytePos(1));
+            self.pattern_mark(inner, node.span, node.type_ann.as_deref());
+        }
         node.visit_children_with(self);
     }
 
     fn visit_array_pat(&mut self, node: &ast::ArrayPat) {
-        self.pattern_mark(node.optional, node.span, node.type_ann.as_deref());
+        if node.optional {
+            let last = node
+                .elems
+                .iter()
+                .flatten()
+                .last()
+                .map(|element| element.span().hi);
+            let inner = last.unwrap_or(node.span.lo + BytePos(1));
+            self.pattern_mark(inner, node.span, node.type_ann.as_deref());
+        }
         node.visit_children_with(self);
     }
 
@@ -280,17 +345,36 @@ impl Visit for Eraser<'_> {
 
     fn visit_arrow_expr(&mut self, node: &ast::ArrowExpr) {
         node.visit_children_with(self);
+        self.join_parameters(node);
         // `=>` has to stand on the line of the `)` before it.
         if let Some(ty) = &node.return_type
-            && let (Some(start), Some(end)) = (offset(ty.span.lo), offset(ty.span.hi))
-            && self
-                .source
-                .get(start..end)
-                .is_some_and(|ty| ty.contains(&b'\n'))
-            && self.word_before(start, b")").is_some()
+            && let after = node
+                .type_params
+                .as_ref()
+                .map_or(node.span.lo, |ty| ty.span.hi)
+            && let after = node.params.last().map_or(after, pattern_end)
+            && let Some(paren) = self.last_token(after, ty.span.lo, b")")
+            && let Some(end) = offset(ty.span.hi)
+            && self.breaks_line(paren.end, end)
         {
+            self.blank(paren.start, paren.end);
             self.written.push((end - 1, b')'));
         }
+    }
+
+    fn visit_return_stmt(&mut self, node: &ast::ReturnStmt) {
+        self.restricted = node.arg.as_ref().map(|value| value.span().lo);
+        node.visit_children_with(self);
+    }
+
+    fn visit_throw_stmt(&mut self, node: &ast::ThrowStmt) {
+        self.restricted = Some(node.arg.span().lo);
+        node.visit_children_with(self);
+    }
+
+    fn visit_yield_expr(&mut self, node: &ast::YieldExpr) {
+        self.restricted = node.arg.as_ref().map(|value| value.span().lo);
+        node.visit_children_with(self);
     }
 
     fn visit_decl(&mut self, node: &ast::Decl) {
@@ -312,18 +396,32 @@ impl Visit for Eraser<'_> {
 
     fn visit_class(&mut self, node: &ast::Class) {
         if node.is_abstract {
-            // The span of a statement starts at `abstract`, that of an exported
-            // class at `class`.
-            offset(node.span.lo).and_then(|start| {
-                self.word_before(start + b"abstract".len(), b"abstract")
-                    .or_else(|| self.word_before(start, b"abstract"))
+            // The span of an exported class starts at `class`.
+            let start = offset(node.span.lo).filter(|start| {
+                let text = self.source.get(*start..);
+                text.is_some_and(|text| text.starts_with(b"abstract"))
             });
+            if let Some(start) = start {
+                self.blank(start, start + b"abstract".len());
+            }
         }
         if let (Some(first), Some(last)) = (node.implements.first(), node.implements.last())
-            && let (Some(start), Some(end)) = (offset(first.span.lo), offset(last.span.hi))
-            && self.word_before(start, b"implements").is_some()
+            && let after = node
+                .type_params
+                .as_ref()
+                .map_or(node.span.lo, |ty| ty.span.hi)
+            && let after = node
+                .super_class
+                .as_ref()
+                .map_or(after, |parent| parent.span().hi)
+            && let after = node
+                .super_type_params
+                .as_ref()
+                .map_or(after, |ty| ty.span.hi)
+            && let Some(word) = self.last_token(after, first.span.lo, b"implements")
+            && let Some(end) = offset(last.span.hi)
         {
-            self.blank(start, end);
+            self.blank(word.start, end);
         }
         node.visit_children_with(self);
     }
@@ -467,6 +565,76 @@ mod tests {
         ] {
             assert_eq!(erased(source), text);
             assert_eq!(erased(source).len(), source.len());
+        }
+    }
+
+    #[test]
+    fn what_is_left_keeps_its_meaning_over_line_ends() {
+        for (source, text) in [
+            (
+                "const f = async <\nT,\n>(x: T) => x",
+                "const f = async (\n  \n  x   ) => x",
+            ),
+            (
+                "function f(){ return <\nT,\n>(x: T) => x }",
+                "function f(){ return (\n  \n  x   ) => x }",
+            ),
+            (
+                "const f = (x: number)\n: number => 1",
+                "const f = (x         \n       ) => 1",
+            ),
+            (
+                "a = {}\ntype Q = 1\n[b] = [1]",
+                "a = {}\n;         \n[b] = [1]",
+            ),
+            (
+                "class A { readonly in = 1; readonly instanceof = 2; static readonly in = 1; }",
+                "class A { ;        in = 1; ;        instanceof = 2; static          in = 1; }",
+            ),
+        ] {
+            assert_eq!(erased(source), text);
+        }
+    }
+
+    #[test]
+    fn comments_between_the_tokens_of_a_type_change_nothing() {
+        for (source, text) in [
+            (
+                r#"class C implements /* hi */ I { x: number = 1; }"#,
+                r#"class C                       { x         = 1; }"#,
+            ),
+            (
+                r#"class C<T> extends B<T> /* a */ implements // b
+ I /* c */, J<T> /* d */ { }"#,
+                r#"class C    extends B    /* a */                
+                 /* d */ { }"#,
+            ),
+            (
+                r#"function f({ b = "?" /* , */ } /* x */ ? /* y */ : any, [c, , ] /* ? */ ?: any) {}"#,
+                r#"function f({ b = "?" /* , */ } /* x */   /* y */      , [c, , ] /* ? */       ) {}"#,
+            ),
+            (
+                r#"const f = (a = ")", b: ")" /* ) */) /* ( */ : /* t */ {
+ b: 1 } => a;"#,
+                r#"const f = (a = ")", b      /* ) */  /* ( */            
+      ) => a;"#,
+            ),
+            (
+                r#"const g = async <T,>( /* none */ ) /* c */ : Promise<{
+ a: T }> => 1;"#,
+                r#"const g = async     ( /* none */   /* c */            
+       ) => 1;"#,
+            ),
+            (
+                r#"abstract /* c */ class D { private /* p */ readonly /* r */ x /* q */ ? /* s */ : number; }"#,
+                r#"         /* c */ class D {         /* p */          /* r */ x /* q */   /* s */         ; }"#,
+            ),
+            (
+                r#"let a = b /* 1 */ as /* 2 */ T /* 3 */, c = d /* 4 */ !;"#,
+                r#"let a = b                      /* 3 */, c = d /* 4 */  ;"#,
+            ),
+        ] {
+            assert_eq!(erased(source), text);
         }
     }
 
