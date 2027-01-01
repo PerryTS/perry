@@ -988,8 +988,7 @@ unsafe fn leads_with_events(obj: *const crate::object::ObjectHeader) -> bool {
     let keys = crate::object::object_keys(obj);
     keys.count() as usize > EVENT_EMITTER::SLOT_COUNT
         && keys.storage_slot(0) == 0
-        && keys.get(0).is_string()
-        && keys.get(0).as_string_ptr().cast::<u8>() == NP_ATOM_U_EVENTS.string.cast()
+        && keys.get(0).bits() == JSValue::string_ptr(NP_ATOM_U_EVENTS.string.cast_mut()).bits()
         && entry_is_plain_writable_data(keys_entry(keys.arr(), 0))
 }
 
