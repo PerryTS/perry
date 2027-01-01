@@ -125,6 +125,23 @@ pub(crate) fn listeners(handle: i64, event: &str) -> Vec<i64> {
     slot(handle).map_or_else(Vec::new, |(_, object)| listeners_of(*object, event))
 }
 
+/// Whether the object of `handle` has a listener of `event`.
+pub(crate) fn listens(handle: i64, event: &str) -> bool {
+    slot(handle).is_some_and(|(_, object)| {
+        // SAFETY: a live object, and nothing is written for no room.
+        !is_undefined(*object)
+            && unsafe {
+                js_node_stream_listeners(
+                    *object,
+                    event.as_ptr(),
+                    event.len(),
+                    std::ptr::null_mut(),
+                    0,
+                )
+            } != 0
+    })
+}
+
 /// `on` or `once` of an object, by the runtime's own emitter.
 pub(crate) fn listen(object: f64, event: &str, listener: i64, once: bool) {
     let scope = TransientRootScope::enter();

@@ -10,6 +10,7 @@ use perry_ffi::{JsThis, RawClosureHeader, TransientRootScope};
 use super::object::handle_of;
 use super::*;
 use crate::server::handle_dispatch::{server_method, server_property};
+use crate::server::request;
 
 unsafe extern "C" {
     fn js_object_define_property(object: f64, key: f64, descriptor: f64) -> f64;
@@ -394,19 +395,20 @@ fn emitter_of(this: JsThis) -> i64 {
     (this.as_f64().to_bits() & PTR_MASK) as i64
 }
 
-/// The message that a stream reads flows by the listeners of its stream.
+/// `on` of Node's `Readable` starts the flow, and the last `'readable'`
+/// listener that goes gives it back.
 fn follow(this: JsThis, event: f64, added: bool) {
     let handle = handle_of(this.as_f64());
-    let reader = match handle {
-        0 => return,
-        _ => server_stream::reader(handle),
-    };
-    for name in ["data", "end", "readable"] {
-        let all = !added && event.to_bits() == TAG_UNDEFINED;
-        if all || raw_event_name(event).as_deref() == Some(name) {
-            let listens = !object::listeners(handle, name).is_empty();
-            crate::server::request::follow_stream(reader, name, added, listens);
+    if handle == 0 {
+        return;
+    }
+    let event = raw_event_name(event).filter(|_| event.to_bits() != TAG_UNDEFINED);
+    match event.as_deref() {
+        Some(event) if added => request::listened(server_stream::reader(handle), event),
+        Some("readable") | None if !added => {
+            request::readable_removed(server_stream::reader(handle));
         }
+        _ => {}
     }
 }
 

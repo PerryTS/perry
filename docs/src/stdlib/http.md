@@ -112,6 +112,8 @@ Fastify:
   that give no warning.
 - A stream of `http2` is a `Duplex` without `_readableState` and `_writableState`. An `emit` that the
   program puts on a server, a session or a stream is not called for the events of Perry itself.
+  The prototypes of a server and of a stream have some members of their own, such as `on`, `write` and
+  `listen`, that Node.js inherits from `Duplex` and `net.Server`.
 - `http2.connect` does not call the `createConnection` of its options, and the constructors of
   servers, sessions and streams, which `node:http2` does not export, cannot be extended.
 - A connection of an `http2` server holds at most 10,000 streams at once, also with a larger

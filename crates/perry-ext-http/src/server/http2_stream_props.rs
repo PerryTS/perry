@@ -60,6 +60,7 @@ pub(crate) fn stream_property(handle: i64, name: &str) -> f64 {
             get_handle::<Http2StreamHandle>(handle).map_or(undef, |s| s.sent_info_headers)
         }
         "session" => get_handle::<Http2StreamHandle>(handle)
+            .filter(|stream| !stream.destroyed)
             .map(|s| object::value(s.session_handle))
             .unwrap_or(undef),
         "headRequest" => bool_value(server_stream::is_head_request(handle)),
