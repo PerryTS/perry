@@ -5,6 +5,7 @@
 use super::library_search::newest_mt_dir_under;
 use super::library_search::{WindowsArchiver, choose_windows_archiver};
 use super::link::{WINDOWS_APP_MANIFEST, embed_app_manifest, linker_is_msvc_link_exe};
+use super::strip_dedup::StripTmpGuard;
 use super::windows_archiver_command;
 use super::windows_default_output_extension;
 use super::windows_pe_subsystem_flag;
@@ -247,6 +248,7 @@ fn console_build_adds_no_manifest_args() {
 // /MANIFEST:EMBED argument set regardless of any Windows SDK presence.
 #[test]
 fn ui_build_embeds_manifest_via_lld_link() {
+    let _strip_tmp = StripTmpGuard;
     let mut cmd = Command::new("lld-link.exe");
     embed_app_manifest(&mut cmd, true);
     let args: Vec<String> = cmd

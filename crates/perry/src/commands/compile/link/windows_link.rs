@@ -204,10 +204,8 @@ pub(crate) fn embed_app_manifest(cmd: &mut Command, needs_ui: bool) {
         );
         return;
     }
-    let manifest_path = std::env::temp_dir().join(format!(
-        "perry_app_manifest_{}.manifest",
-        std::process::id()
-    ));
+    let manifest_path =
+        super::super::strip_dedup::strip_tmp_base().join("perry_app_manifest.manifest");
     match std::fs::write(&manifest_path, WINDOWS_APP_MANIFEST) {
         Ok(()) => {
             cmd.arg("/MANIFEST:EMBED")

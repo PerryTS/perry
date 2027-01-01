@@ -8,6 +8,7 @@ use super::*;
 #[test]
 fn sweep_removes_dead_pid_dirs_and_keeps_live_ones() {
     const ALWAYS_LIVE_PID: u32 = if cfg!(windows) { 4 } else { 1 };
+    let _mine = StripTmpGuard;
     let tmp = std::env::temp_dir();
     let dead = tmp.join(format!("perry_strip_{}", u32::MAX));
     let live = tmp.join(format!("perry_strip_{ALWAYS_LIVE_PID}"));
@@ -41,6 +42,7 @@ fn sweep_removes_dead_pid_dirs_and_keeps_live_ones() {
 /// The eight call sites must share one directory, not create eight.
 #[test]
 fn base_is_created_once_and_stable() {
+    let _mine = StripTmpGuard;
     let a = strip_tmp_base();
     assert_eq!(a, strip_tmp_base());
     assert!(a.exists());
