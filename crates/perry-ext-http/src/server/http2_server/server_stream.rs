@@ -402,18 +402,7 @@ fn is_undefined(value: f64) -> bool {
     value.to_bits() == TAG_UNDEFINED
 }
 
-pub(crate) fn throw_invalid_type(name: &str, expected: &str, value: f64) -> ! {
-    let received = crate::client_incoming_emitter::describe_received(value);
-    let kind = match name.contains('.') {
-        true => "property",
-        false => "argument",
-    };
-    throw_with_code(
-        &format!("The \"{name}\" {kind} must be {expected}. Received {received}"),
-        "ERR_INVALID_ARG_TYPE",
-        ErrorKind::TypeError,
-    )
-}
+pub(crate) use perry_ext_net::throw_invalid_type;
 
 /// Node's `validateFunction`.
 pub(crate) fn function_arg(name: &str, value: Option<f64>) -> i64 {

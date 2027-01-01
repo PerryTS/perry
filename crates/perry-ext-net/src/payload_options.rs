@@ -18,7 +18,8 @@ fn truthy(value: f64) -> bool {
     unsafe { js_is_truthy(value) != 0 }
 }
 
-fn refuse_type(name: &str, expected: &str, value: f64) -> ! {
+/// Node's `ERR_INVALID_ARG_TYPE`. A name with a dot is the option of an object.
+pub fn throw_invalid_type(name: &str, expected: &str, value: f64) -> ! {
     // SAFETY: The describer reads a live value on this agent and returns a string.
     let received = unsafe { crate::jsvalue_to_owned_string(js_runtime_describe_received(value)) };
     let kind = match name.contains('.') {
@@ -81,7 +82,7 @@ pub fn format_received_number(n: f64) -> String {
 pub(crate) fn int32(name: &str, value: f64, min: i32, max: i32) -> i32 {
     let number = match boxed(value).is_number() {
         true => boxed(value).to_number(),
-        false => refuse_type(name, "of type number", value),
+        false => throw_invalid_type(name, "of type number", value),
     };
     let expected = if number.fract() != 0.0 || !number.is_finite() {
         "an integer".to_string()
@@ -151,7 +152,7 @@ pub(crate) fn socket(options: f64) -> SocketOptions {
     };
     let list = option("blockList");
     if truthy(list) && !boxed(crate::js_net_block_list_is_block_list(list)).to_bool() {
-        refuse_type("options.blockList", "an net.BlockList", list);
+        throw_invalid_type("options.blockList", "an net.BlockList", list);
     }
     SocketOptions {
         type_of_service,
@@ -173,7 +174,7 @@ pub(crate) fn connect(options: f64) {
     }
     if truthy(path) {
         if !boxed(path).is_any_string() {
-            refuse_type("options.path", "of type string", path);
+            throw_invalid_type("options.path", "of type string", path);
         }
         return;
     }
@@ -183,7 +184,7 @@ pub(crate) fn connect(options: f64) {
     }
     let auto_select = option("autoSelectFamily");
     if !absent(auto_select) && !boxed(auto_select).is_bool() {
-        refuse_type("options.autoSelectFamily", "of type boolean", auto_select);
+        throw_invalid_type("options.autoSelectFamily", "of type boolean", auto_select);
     }
 }
 
@@ -197,7 +198,7 @@ pub(crate) fn port_or_path(port: f64) {
         );
     }
     if !boxed(port).is_number() && !boxed(port).is_any_string() {
-        refuse_type("options.port", "one of type number or string", port);
+        throw_invalid_type("options.port", "one of type number or string", port);
     }
 }
 
@@ -213,7 +214,7 @@ pub(crate) fn host(value: f64) {
             let problem = "must be a string without null bytes";
             refuse_value("options.host", problem, value)
         }
-        None => refuse_type("options.host", "of type string", value),
+        None => throw_invalid_type("options.host", "of type string", value),
     }
 }
 

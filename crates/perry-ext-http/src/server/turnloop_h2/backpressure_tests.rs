@@ -37,6 +37,7 @@ fn connection(id: i64) -> H2Conn {
         last_own: 0,
         said_goodbye: false,
         leaving: Default::default(),
+        idle: Default::default(),
         goaway_last: u32::MAX,
         allow_http1: false,
         settings: Http2SettingsState::default(),

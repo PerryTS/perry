@@ -257,6 +257,7 @@ pub(crate) struct H2Conn {
     /// The GOAWAY of a `session.close()` is sent.
     pub(crate) said_goodbye: bool,
     pub(crate) leaving: Leaving,
+    pub(crate) idle: perry_ext_net::native_transport::Inactivity,
     /// The last stream that a GOAWAY of the program named: a later one names
     /// no higher.
     pub(crate) goaway_last: u32,
@@ -666,6 +667,7 @@ pub(crate) fn connect_client(
         last_own: 0,
         said_goodbye: false,
         leaving: Default::default(),
+        idle: Default::default(),
         goaway_last: u32::MAX,
         allow_http1: false,
         // What this connection's core will actually advertise, so
@@ -1443,22 +1445,18 @@ pub(crate) fn graceful_close(id: impl Into<Target>) {
         if conn.role == Role::Server {
             conn.leaving = Leaving::Sending;
         }
+        conn.idle = Default::default();
     });
     finish_and_close(id);
 }
 
-/// The end of a server's socket left, or the client sent its own (`is_eof`):
-/// whether the socket can close.
-pub(super) fn has_left(conn: &mut H2Conn, is_eof: bool) -> bool {
-    match conn.leaving {
-        Leaving::No => !is_eof,
-        Leaving::Sending if !is_eof => {
-            conn.leaving = Leaving::Sent;
-            conn.read_eof
-        }
-        Leaving::Sending => false,
-        Leaving::Sent => conn.read_eof,
+/// The end of a server's socket left: whether the socket can close.
+pub(super) fn end_left(conn: &mut H2Conn) -> bool {
+    if conn.leaving == Leaving::No {
+        return true;
     }
+    conn.leaving = Leaving::Sent;
+    conn.read_eof
 }
 
 /// `session.destroy()`: no GOAWAY, no drain.
@@ -1505,6 +1503,7 @@ fn finish_and_close(id: impl Into<Target>) {
     let id = id.into();
     let secure = with_owned(id, |conn| {
         conn.closing = true;
+        conn.timer = Timer::None;
         conn.secure
     });
     id.cancel_timer();
@@ -1544,7 +1543,7 @@ pub(super) fn on_eof(id: impl Into<Target>) {
     let already = with_owned(id, |conn| {
         std::mem::replace(&mut conn.read_eof, true) || conn.closing
     });
-    if with_owned(id, |conn| has_left(conn, true)) == Some(true) {
+    if peek(id, |conn| conn.leaving == Leaving::Sent) == Some(true) {
         return id.fail(false);
     }
     if already != Some(false) {
@@ -1811,6 +1810,7 @@ mod prescan_tests {
             last_own: 0,
             said_goodbye: false,
             leaving: Default::default(),
+            idle: Default::default(),
             goaway_last: u32::MAX,
             allow_http1: false,
             settings: Http2SettingsState::default(),

@@ -115,12 +115,10 @@ fn check_priority(options: &perry_ffi::TransientRootedNanbox) {
             server_stream::throw_invalid_type("options.parent", "of type number", value)
         };
         if number.is_nan() || number < 0.0 {
-            let received = crate::client_incoming_emitter::describe_received(value);
-            let received = received.trim_start_matches("type number (");
             throw_with_code(
                 &format!(
                     "The value of \"options.parent\" is out of range. It must be >= 0. Received {}",
-                    received.trim_end_matches(')')
+                    perry_ext_net::format_received_number(number)
                 ),
                 "ERR_OUT_OF_RANGE",
                 ErrorKind::RangeError,
