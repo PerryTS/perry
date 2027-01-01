@@ -1612,6 +1612,10 @@ pub(super) fn mark_copy_only_scanner_bits(
     valid_ptrs: &ValidPointerSet,
     pin_discoveries: bool,
 ) -> Option<usize> {
+    // An id names no cell: its provider is told, as by every other root.
+    if super::full_trace::handle_trace_active() {
+        super::full_trace::observe_handle(bits, valid_ptrs);
+    }
     let header = nanboxed_root_header(bits, valid_ptrs)?;
     unsafe {
         super::root_words::mark_admitted_root_header(header, false);

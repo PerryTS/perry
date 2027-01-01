@@ -239,10 +239,7 @@ fn seed_word(
 /// into a buffer never changes what it keeps alive. True: the word names
 /// something.
 pub(super) fn mark_held_word(word: u64, valid_ptrs: &ValidPointerSet) -> bool {
-    if !crate::pheap::young_collecting()
-        && full_trace::handle_trace_active()
-        && full_trace::observe_handle(word, valid_ptrs)
-    {
+    if full_trace::handle_trace_active() && full_trace::observe_handle(word, valid_ptrs) {
         return true;
     }
     // An untagged word is an address only by its form: a lifetime check takes
