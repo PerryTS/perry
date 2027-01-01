@@ -499,6 +499,7 @@ pub(super) fn emit_module_artifacts(
                     opts.non_entry_module_prefixes.is_empty(),
                 ),
                 entry_in_init: super::entry::body_has_own_frame(
+                    hir,
                     cross_module,
                     matches!(opts.output_type, "dylib" | "staticlib")
                         || hir.browser_code_type.is_some(),

@@ -455,10 +455,6 @@ fn is_node_core_private_named_export(module: &str, name: &str) -> bool {
         "module" => matches!(name, "wrap" | "wrapper"),
         "worker_threads" => matches!(name, "getWorkerData" | "postMessage"),
         "https" => matches!(name, "ClientRequest" | "IncomingMessage" | "ServerResponse"),
-        "http2" => matches!(
-            name,
-            "Http2SecureServer" | "listen" | "close" | "on" | "address"
-        ),
         "child_process" => name == "Stream",
         "cluster" => matches!(name, "addListener" | "on" | "worker"),
         "stream" => matches!(name, "from" | "fromWeb" | "prototype" | "toWeb"),
@@ -675,7 +671,6 @@ mod tests {
             ("node:module", "wrapper"),
             ("node:url", "createObjectURL"),
             ("node:https", "ClientRequest"),
-            ("node:http2", "Http2SecureServer"),
             ("node:child_process", "Stream"),
             ("node:cluster", "worker"),
             ("node:stream", "fromWeb"),
@@ -1137,10 +1132,6 @@ mod tests {
             (
                 "https",
                 &["ClientRequest", "IncomingMessage", "ServerResponse"][..],
-            ),
-            (
-                "http2",
-                &["Http2SecureServer", "listen", "close", "on", "address"][..],
             ),
             ("child_process", &["Stream"][..]),
             ("cluster", &["addListener", "on", "worker"][..]),

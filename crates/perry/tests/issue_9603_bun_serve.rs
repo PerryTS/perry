@@ -126,7 +126,9 @@ console.log("stopped");
 }
 
 /// `stop()` lets a large answer to a slow reader and a handler that still runs
-/// finish, and its promise waits for both; `stop(true)` cuts them off.
+/// finish, and its promise waits for both; `stop(true)` cuts them off. Windows
+/// has taken the whole large answer from the server by then and still delivers
+/// it, under Node too, so only the handler is cut off there.
 #[test]
 fn stop_waits_for_running_answers() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -182,9 +184,12 @@ for (const force of [false, true]) {
 "#,
     );
     let (stdout, stderr) = run_with_timeout(&bin, 60);
+    let forced_big = cfg!(windows);
     assert_eq!(
         stdout,
-        "resolved early false\nbig true late true\nresolved early true\nbig false late false\n",
+        format!(
+            "resolved early false\nbig true late true\nresolved early true\nbig {forced_big} late false\n"
+        ),
         "unexpected stderr:\n{stderr}"
     );
 }

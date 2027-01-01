@@ -1432,6 +1432,7 @@ fn gc_budgeted_poll(
     };
     let opens = due.is_some();
     let guard = BudgetedGcStepGuard::enter();
+    debug_assert!(guard.is_some(), "a reentrant step has returned above");
     let report = gc_budgeted_start_or_step(due, work_units, start_progress_kind, automatic);
     drop(guard);
     // R-LIMIT-ASKED (a): a full this step opened asks its limit at the open.

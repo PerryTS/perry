@@ -1,9 +1,10 @@
-//! The `EventEmitter` members of the HTTP/2 objects that are handles: a
-//! session, a stream, and the compat request and response.
+//! The `EventEmitter` members of the HTTP/2 objects that are handles, the compat
+//! request and response. Of a server, a session or a stream these functions ask
+//! the object ([`super::object`]).
 
 use perry_ffi::{JsThis, TransientRootScope, get_handle, get_handle_mut};
 
-use super::server_stream::{self, function_arg};
+use super::server_stream::function_arg;
 use super::*;
 use crate::server::request::{self, IncomingMessage, STREAM_TIMEOUT, create_im_once_wrapper};
 use crate::server::response::{self, ServerResponse};
@@ -31,39 +32,21 @@ static METHODS: [&[u8]; 15] = [
 
 /// Which record keeps the listeners of an event.
 enum Owner {
-    Session,
-    Stream,
     Request,
     Response,
 }
 
-/// Where the listeners of `event` are. A stream's `'data'`, `'end'` and
-/// `'readable'` belong to the message it reads.
-fn home(handle: i64, event: &str) -> Option<(Owner, i64)> {
-    if get_handle::<Http2StreamHandle>(handle).is_some() {
-        let reader = server_stream::reader(handle);
-        let reads =
-            matches!(event, "data" | "end" | "readable") && request::message(reader).is_some();
-        return Some(if reads {
-            (Owner::Request, reader)
-        } else {
-            (Owner::Stream, handle)
-        });
-    }
-    if get_handle::<Http2SessionHandle>(handle).is_some() {
-        return Some((Owner::Session, handle));
-    }
+/// What `handle` is.
+fn home(handle: i64) -> Option<Owner> {
     if get_handle::<IncomingMessage>(handle).is_some_and(|im| im.http2_compat) {
-        return Some((Owner::Request, handle));
+        return Some(Owner::Request);
     }
     let response = get_handle::<ServerResponse>(handle)?;
-    response.http2_compat.then_some((Owner::Response, handle))
+    response.http2_compat.then_some(Owner::Response)
 }
 
-fn lists(owner: &Owner, home: i64) -> Option<&'static mut HashMap<String, Vec<i64>>> {
-    match owner {
-        Owner::Session => get_handle_mut::<Http2SessionHandle>(home).map(|s| &mut s.listeners),
-        Owner::Stream => get_handle_mut::<Http2StreamHandle>(home).map(|s| &mut s.listeners),
+fn lists(home: i64) -> Option<&'static mut HashMap<String, Vec<i64>>> {
+    match self::home(home)? {
         Owner::Request => request::message_mut(home).map(|im| &mut im.listeners),
         Owner::Response => get_handle_mut::<ServerResponse>(home).map(|sr| &mut sr.listeners),
     }
@@ -71,26 +54,25 @@ fn lists(owner: &Owner, home: i64) -> Option<&'static mut HashMap<String, Vec<i6
 
 /// What `setMaxListeners()` gave. Perry warns of no leak.
 fn max_listeners(handle: i64) -> Option<&'static mut f64> {
-    Some(match home(handle, "")? {
-        (Owner::Session, home) => &mut get_handle_mut::<Http2SessionHandle>(home)?.max_listeners,
-        (Owner::Stream, home) => &mut get_handle_mut::<Http2StreamHandle>(home)?.max_listeners,
-        (Owner::Request, home) => &mut get_handle_mut::<IncomingMessage>(home)?.max_listeners,
-        (Owner::Response, home) => &mut get_handle_mut::<ServerResponse>(home)?.max_listeners,
+    Some(match home(handle)? {
+        Owner::Request => &mut get_handle_mut::<IncomingMessage>(handle)?.max_listeners,
+        Owner::Response => &mut get_handle_mut::<ServerResponse>(handle)?.max_listeners,
     })
 }
 
 /// The listeners of `event` at this moment. A `once` one removes itself when it
 /// runs.
-pub(super) fn listeners_of(handle: i64, event: &str) -> Vec<i64> {
-    let lists = home(handle, event).and_then(|(owner, home)| lists(&owner, home));
-    let listeners = lists.and_then(|lists| lists.get(event).cloned());
-    listeners.unwrap_or_default()
+pub(crate) fn listeners_of(handle: i64, event: &str) -> Vec<i64> {
+    match lists(handle) {
+        Some(lists) => lists.get(event).cloned().unwrap_or_default(),
+        None => object::listeners(handle, event),
+    }
 }
 
 /// The name of the member `name` when `handle` has it.
 pub(crate) fn method(handle: i64, name: &str) -> Option<&'static [u8]> {
     let method = METHODS.iter().find(|method| **method == name.as_bytes())?;
-    home(handle, "").map(|_| *method)
+    home(handle).map(|_| *method)
 }
 
 /// `'newListener'` or `'removeListener'`, for `listener` of `event`.
@@ -104,35 +86,30 @@ fn announce(handle: i64, change: &str, event: &str, listener: i64) {
     emit_now(handle, change, &[event, listener.get()]);
 }
 
+/// Register `callback`. Of the objects only for the end, which is where Node
+/// does it too.
 pub(crate) fn add(handle: i64, event: &str, callback: i64, once: bool, first: bool) {
     let scope = TransientRootScope::enter();
     let callback = scope.root_addr(callback);
-    announce(handle, NEW, event, callback.get());
-    let Some((owner, home)) = home(handle, event) else {
-        return;
+    let Some(owner) = home(handle) else {
+        let object = object::value(handle);
+        return object::listen(object, event, callback.get(), once);
     };
+    announce(handle, NEW, event, callback.get());
     let callback = scope.root_addr(if once {
         create_im_once_wrapper(handle, event, callback.get())
     } else {
         callback.get()
     });
-    match owner {
-        Owner::Request => {
-            let name = alloc_string(event);
-            unsafe { request::js_node_http_im_on(home, name.as_raw(), callback.get()) };
+    let name = alloc_string(event);
+    // SAFETY: a live name and a live callback.
+    unsafe {
+        match owner {
+            Owner::Request => request::js_node_http_im_on(handle, name.as_raw(), callback.get()),
+            Owner::Response => response::js_node_http_res_on(handle, name.as_raw(), callback.get()),
         }
-        Owner::Response => {
-            let name = alloc_string(event);
-            unsafe { response::js_node_http_res_on(home, name.as_raw(), callback.get()) };
-        }
-        Owner::Session | Owner::Stream => {
-            if let Some(lists) = lists(&owner, home) {
-                let list = lists.entry(event.to_string()).or_default();
-                list.push(callback.get());
-            }
-        }
-    }
-    let list = lists(&owner, home).and_then(|lists| lists.get_mut(event));
+    };
+    let list = lists(handle).and_then(|lists| lists.get_mut(event));
     if let Some(list) = list.filter(|list| first && !list.is_empty()) {
         list.rotate_right(1);
     }
@@ -141,6 +118,13 @@ pub(crate) fn add(handle: i64, event: &str, callback: i64, once: bool, first: bo
 /// Remove the last listener that is `callback` or its `once`; whether it was
 /// there.
 pub(crate) fn remove(handle: i64, event: &str, callback: i64) -> bool {
+    if object::is_ours(handle) {
+        let scope = TransientRootScope::enter();
+        let callback = scope.root_nanbox(handle_to_pointer_f64(callback));
+        let event = string_value(event);
+        object::call(handle, b"removeListener", &[event, callback.get()]);
+        return true;
+    }
     // As Node does, the last listener of an event is told as the program gave
     // it, and any other as the caller names it.
     let told = match listeners_of(handle, event)[..] {
@@ -150,13 +134,10 @@ pub(crate) fn remove(handle: i64, event: &str, callback: i64) -> bool {
     };
     let scope = TransientRootScope::enter();
     let told = scope.root_addr(told);
-    let removed = match home(handle, event) {
+    let removed = match home(handle) {
         // The flow of a request follows its listeners.
-        Some((Owner::Request, home)) => request::remove_listener(home, event, callback),
-        Some((owner, home)) => {
-            lists(&owner, home).is_some_and(|lists| request::remove_from(lists, event, callback))
-        }
-        None => false,
+        Some(Owner::Request) => request::remove_listener(handle, event, callback),
+        _ => lists(handle).is_some_and(|lists| request::remove_from(lists, event, callback)),
     };
     if removed {
         announce(handle, REMOVED, event, told.get());
@@ -167,22 +148,14 @@ pub(crate) fn remove(handle: i64, event: &str, callback: i64) -> bool {
 /// The events that have a listener. Node lists them by registration, which the
 /// records do not keep, so the order here is by name.
 fn names(handle: i64) -> Vec<String> {
-    let mut names = Vec::new();
-    for event in ["", "data"] {
-        let Some(lists) = home(handle, event).and_then(|(owner, home)| lists(&owner, home)) else {
-            continue;
-        };
-        let live = lists.iter().filter(|(name, list)| {
-            !list.is_empty() && name.as_str() != STREAM_TIMEOUT && !names.contains(*name)
-        });
-        let live: Vec<String> = live.map(|(name, _)| name.clone()).collect();
-        names.extend(live);
-    }
+    let lists = lists(handle).into_iter().flatten();
+    let live = lists.filter(|(name, list)| !list.is_empty() && name.as_str() != STREAM_TIMEOUT);
+    let mut names: Vec<String> = live.map(|(name, _)| name.clone()).collect();
     names.sort();
     names
 }
 
-/// Run `method` of a session, a stream or a compat object.
+/// Run `method` of a compat request or response.
 pub(crate) fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option<f64> {
     self::method(handle, method)?;
     let this = handle_to_pointer_f64(handle);
@@ -310,8 +283,12 @@ mod tests {
         let (a, b, c) = (callback(), callback(), callback());
         let mut response = ServerResponse::new();
         response.http2_compat = true;
-        let session = perry_ffi::register_handle(test_client_session(0));
-        for handle in [session, perry_ffi::register_handle(response)] {
+        let mut request = crate::server::request::standalone_message();
+        request.http2_compat = true;
+        for handle in [
+            perry_ffi::register_handle(request),
+            perry_ffi::register_handle(response),
+        ] {
             add(handle, "finish", a.get(), false, false);
             add(handle, "finish", b.get(), true, false);
             add(handle, "finish", c.get(), true, true);

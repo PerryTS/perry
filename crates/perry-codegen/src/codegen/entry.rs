@@ -230,8 +230,9 @@ pub(super) fn compile_module_entry(
     // The same for a program that may take an uncaught error: its module
     // bodies run in a function of their own, which `js_run_entry` leaves when
     // one throws, and `main` goes on to the event loop.
-    let trapped_entry = is_entry && evaluates_under_trap(cross_module, is_dylib || browser_eval);
-    let body_frame = is_entry && body_has_own_frame(cross_module, is_dylib || browser_eval);
+    let trapped_entry =
+        is_entry && evaluates_under_trap(hir, cross_module, is_dylib || browser_eval);
+    let body_frame = is_entry && body_has_own_frame(hir, cross_module, is_dylib || browser_eval);
     let entry_in_init = is_entry
         && ((llmod.program_has_worker && !native_worker_image)
             || cross_module.program_has_tla
@@ -243,6 +244,9 @@ pub(super) fn compile_module_entry(
         body_frame && !trapped_entry && !llmod.program_has_worker && !cross_module.program_has_tla;
     // Whether `main` starts and ends the entry's evaluation, and not `__init`.
     let main_evaluates_entry = !entry_in_init || direct_body;
+    // `main` starts the evaluation through `<prefix>__entry_start`, which holds
+    // the dependencies too. The async records do this in the runtime.
+    let entry_start = !main_evaluates_entry && !cross_module.program_has_tla;
     // Image run (`PERRY_SNAP_IMAGE_RUN` set while compiling): a plain program
     // only; one with top-level await or a worker has no image.
     let snap_image = crate::stubs::snap_image_run() && !entry_in_init;
@@ -270,7 +274,7 @@ pub(super) fn compile_module_entry(
                 func_synthetic_arguments,
                 module_prefix,
                 is_entry,
-                direct_body,
+                main_only_body: direct_body || (trapped_entry && !llmod.program_has_worker),
                 module_boxed_vars,
                 closure_rest_params,
                 cross_module,
@@ -340,19 +344,6 @@ pub(super) fn compile_module_entry(
                 let _ = stub.create_block("entry");
                 stub.block_mut(0).unwrap().ret_void();
             }
-        }
-
-        if trapped_entry {
-            let evaluate = llmod.define_function(entry_evaluate_name(module_prefix), VOID, vec![]);
-            evaluate.startup = true;
-            let blk = evaluate.create_block("entry");
-            for prefix in non_entry_module_prefixes {
-                if !cross_module.deferred_module_prefixes.contains(prefix) {
-                    blk.call_void(&format!("{prefix}__init"), &[]);
-                }
-            }
-            blk.call_void(&format!("{module_prefix}__init"), &[]);
-            blk.ret_void();
         }
 
         // Two-phase realm (the default; `PERRY_REALM_TWO_PHASE=0` is off):
@@ -614,6 +605,19 @@ pub(super) fn compile_module_entry(
         } else {
             Vec::new()
         };
+        if entry_start {
+            define_entry_start(llmod, hir, cross_module, module_prefix, |blk| {
+                for (index, prefix) in non_entry_module_prefixes.iter().enumerate() {
+                    if cross_module.deferred_module_prefixes.contains(prefix) {
+                        continue;
+                    }
+                    if let Some(const_name) = debug_init_chain.get(index) {
+                        blk.call_void("puts", &[(PTR, &format!("@{const_name}"))]);
+                    }
+                    blk.call_void(&format!("{prefix}__init"), &[]);
+                }
+            });
+        }
         let dynamic_layouts = crate::layout_ordinals::dynamic_layouts();
         if dynamic_layouts {
             // No seed unit: the image names the runtime's empty program table.
@@ -1086,7 +1090,7 @@ pub(super) fn compile_module_entry(
                 );
             }
             for (index, prefix) in non_entry_module_prefixes.iter().enumerate() {
-                if trapped_entry || cross_module.deferred_module_prefixes.contains(prefix) {
+                if entry_start || cross_module.deferred_module_prefixes.contains(prefix) {
                     continue;
                 }
                 if let Some(const_name) = debug_init_chain.get(index) {
@@ -1107,7 +1111,8 @@ pub(super) fn compile_module_entry(
             // A program with top-level await evaluates its entry as an async
             // module record; the runtime opens the entry body at that
             // record's body, not here, before any module body has run.
-            if !cross_module.program_has_tla
+            if main_evaluates_entry
+                && !cross_module.program_has_tla
                 && std::env::var_os("PERRY_SNAP_CENSUS").is_some_and(|v| !v.is_empty())
             {
                 blk.call_void("js_snap_entry_body", &[]);
@@ -1639,10 +1644,8 @@ pub(super) fn compile_module_entry(
             let esm = entry_evaluates_as_esm(hir, cross_module);
             let esm_arg = if esm { "1" } else { "0" };
             if trapped_entry {
-                let evaluate = format!(
-                    "ptrtoint (ptr @{} to i64)",
-                    entry_evaluate_name(module_prefix)
-                );
+                let evaluate =
+                    format!("ptrtoint (ptr @{} to i64)", entry_start_name(module_prefix));
                 ctx.block()
                     .call_void("js_run_entry", &[(I64, &evaluate), (I32, esm_arg)]);
             } else if cross_module.program_has_tla {
@@ -1652,7 +1655,8 @@ pub(super) fn compile_module_entry(
                 let record =
                     ctx.block()
                         .call(I64, &format!("{}__async_record", module_prefix), &[]);
-                if cross_module.app_metadata.may_take_uncaught {
+                // A library has no loop that runs the jobs of a report.
+                if (esm && !is_dylib) || cross_module.app_metadata.may_take_uncaught {
                     ctx.block().call_void(
                         "js_async_module_entry_reporting",
                         &[(I64, &record), (I32, esm_arg)],
@@ -1665,8 +1669,7 @@ pub(super) fn compile_module_entry(
                 ctx.block()
                     .call_void(&format!("{module_prefix}__init_body"), &[]);
             } else {
-                ctx.block()
-                    .call_void(&format!("{}__init", module_prefix), &[]);
+                ctx.block().call_void(&entry_start_name(module_prefix), &[]);
             }
         } else {
             // ESM entry (import/export syntax or top-level await — Node's module
@@ -2037,11 +2040,15 @@ pub(super) fn compile_module_entry(
 }
 
 /// Whether `main` evaluates the program's modules under `js_run_entry`: an
-/// executable that may take an uncaught error. A program with top-level await
-/// keeps its errors in its async records (`js_async_module_entry_reporting`),
-/// and WebAssembly keeps the direct calls.
-fn evaluates_under_trap(cross_module: &CrossModuleCtx, is_library: bool) -> bool {
-    cross_module.app_metadata.may_take_uncaught
+/// executable that may take an uncaught error, or whose entry is an ES module
+/// and that can queue jobs, since those run before the error is reported. A
+/// program with top-level await keeps its errors in its async records
+/// (`js_async_module_entry_reporting`), and WebAssembly keeps the direct calls.
+fn evaluates_under_trap(hir: &HirModule, cross_module: &CrossModuleCtx, is_library: bool) -> bool {
+    let reports_by_jobs = !cross_module.program_is_synchronous
+        && entry_evaluates_as_esm(hir, cross_module)
+        && !crate::stubs::snap_image_run();
+    (cross_module.app_metadata.may_take_uncaught || reports_by_jobs)
         && !is_library
         && !cross_module.program_has_tla
         && !cross_module.target_triple.starts_with("wasm")
@@ -2051,17 +2058,53 @@ fn evaluates_under_trap(cross_module: &CrossModuleCtx, is_library: bool) -> bool
 /// collector reads the frame of `main` as long as the event loop runs, and the
 /// registers and spill slots of a body inlined there would keep what the body
 /// has given up.
-pub(super) fn body_has_own_frame(cross_module: &CrossModuleCtx, is_library: bool) -> bool {
-    evaluates_under_trap(cross_module, is_library)
+pub(super) fn body_has_own_frame(
+    hir: &HirModule,
+    cross_module: &CrossModuleCtx,
+    is_library: bool,
+) -> bool {
+    evaluates_under_trap(hir, cross_module, is_library)
         || (!is_library
             && !cross_module.program_is_synchronous
             && !cross_module.target_triple.starts_with("wasm")
             && !crate::stubs::snap_image_run())
 }
 
-/// The function `js_run_entry` runs.
-fn entry_evaluate_name(module_prefix: &str) -> String {
-    format!("{module_prefix}__entry_evaluate")
+/// The function that evaluates the program for `main`.
+fn entry_start_name(module_prefix: &str) -> String {
+    format!("{module_prefix}__entry_start")
+}
+
+/// Defines `<prefix>__entry_start`. The dependencies (`call_dependencies`)
+/// belong to the evaluation of the entry: a module that asks for the entry
+/// meanwhile finds it running, and an error of theirs is the entry's.
+/// `<prefix>__init` evaluates the same for a worker, which has no `main`.
+fn define_entry_start(
+    llmod: &mut LlModule,
+    hir: &HirModule,
+    cross_module: &CrossModuleCtx,
+    module_prefix: &str,
+    call_dependencies: impl FnOnce(&mut crate::block::LlBlock),
+) {
+    let evaluate_name = format!("{module_prefix}__entry_evaluate");
+    let evaluate = llmod.define_function(&evaluate_name, VOID, vec![]);
+    evaluate.startup = true;
+    let blk = evaluate.create_block("entry");
+    if ns_populate::before_evaluation(cross_module) {
+        let build = ns_populate::builder(hir, cross_module, module_prefix);
+        blk.call_void(&build.expect("a namespace built ahead has a builder"), &[]);
+    }
+    call_dependencies(blk);
+    if std::env::var_os("PERRY_SNAP_CENSUS").is_some_and(|v| !v.is_empty()) {
+        blk.call_void("js_snap_entry_body", &[]);
+    }
+    blk.call_void(&format!("{module_prefix}__init_evaluate"), &[]);
+    blk.ret_void();
+
+    let start = llmod.define_function(entry_start_name(module_prefix), VOID, vec![]);
+    start.startup = true;
+    let blk = start.create_block("entry");
+    module_init::emit_guarded_evaluation(blk, module_prefix, &evaluate_name);
 }
 
 const MAIN_ARGC: &str = "%argc";

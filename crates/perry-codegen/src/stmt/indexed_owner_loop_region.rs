@@ -345,6 +345,7 @@ pub(in super::super) fn lower(
         super::super::loops::emit_gc_loop_safepoint(ctx, body, &controls);
     }
     p.sums = sum::sums(&p, body);
+    p.byte_sums = sum::byte_sums(ctx, &p, body, assigned);
     let slow_idx = ctx.new_cold_block("indexed.owner.slow");
     let slow_l = ctx.block_label(slow_idx);
     let done_idx = ctx.new_block("indexed.owner.done");
@@ -364,6 +365,7 @@ pub(in super::super) fn lower(
         branch_guard(ctx, &declared, &slow_l);
     }
     let mut values = admit_inputs(ctx, &p, &integers, &slow_l);
+    sum::admit_byte_sums(ctx, &p, &values, &slow_l);
     if !p.strings.is_empty() {
         string::prove_pristine(ctx, &slow_l);
     }

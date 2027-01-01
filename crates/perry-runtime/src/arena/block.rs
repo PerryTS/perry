@@ -112,6 +112,9 @@ struct BlockPool {
 
 impl Drop for BlockPool {
     fn drop(&mut self) {
+        if super::thread_exit::windows_ends_process() {
+            return;
+        }
         let bytes = self
             .blocks
             .iter()
@@ -742,9 +745,7 @@ const _: () = {
 
 impl Drop for Arena {
     fn drop(&mut self) {
-        // Windows ends the other threads before the locals of the last one
-        // drop: a lock that one of them held is never free again.
-        if cfg!(windows) && super::thread_exit::process_ends() {
+        if super::thread_exit::windows_ends_process() {
             return;
         }
         // Runtime-owned payloads can now be in the last unsynchronized Eden

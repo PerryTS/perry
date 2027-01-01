@@ -1465,12 +1465,6 @@ js_events_native_dispatch	f64	ptr,usize,ptr,usize
 js_events_on	ptr	f64,ptr,f64
 js_events_once	ptr	f64,ptr,f64
 js_events_set_max_listeners	f64	f64,ptr
-js_ext_http2_session_dispatch_method	f64	i64,ptr,usize,ptr,usize
-js_ext_http2_session_dispatch_property	f64	i64,ptr,usize
-js_ext_http2_session_is_handle	i32s	i64
-js_ext_http2_stream_dispatch_method	f64	i64,ptr,usize,ptr,usize
-js_ext_http2_stream_dispatch_property	f64	i64,ptr,usize
-js_ext_http2_stream_is_handle	i32s	i64
 js_ext_http_agent_dispatch_method	f64	i64,ptr,usize,ptr,usize
 js_ext_http_agent_dispatch_property	f64	i64,ptr,usize
 js_ext_http_agent_dispatch_property_set	i32s	i64,ptr,usize,f64
@@ -2420,16 +2414,15 @@ js_nm_install_wasi	void
 js_nm_install_worker_threads	void	
 js_nm_install_zlib	void	
 js_node_api_static_addons	void	ptr,usize,ptr,usize
-js_node_http2_connect	i64	f64,f64,i64
-js_node_http2_create_secure_server	i64	f64,i64
-js_node_http2_create_server	i64	f64,f64
+js_node_http2_connect	f64	f64,f64,i64
+js_node_http2_create_secure_server	f64	f64,i64
+js_node_http2_create_server	f64	f64,f64
 js_node_http2_get_default_settings	f64	
 js_node_http2_get_packed_settings	ptr	i64
 js_node_http2_get_unpacked_settings	ptr	i64,i64
-js_node_http2_server_address_json	ptr	i64
-js_node_http2_server_close	void	i64,i64
-js_node_http2_server_listen	i64	i64,i64
-js_node_http2_server_on	f64	i64,ptr,i64
+js_node_http2_object_create	f64	i32u,f64
+js_node_http2_object_handle	f64	f64
+js_node_http2_socket_prototype	f64	bool
 js_node_http_create_server	i64	i64
 js_node_http_create_server_with_options	f64	f64,f64
 js_node_http_im_aborted	i32s	i64
@@ -2630,6 +2623,7 @@ js_node_stream_is_uint8_array	f64	f64
 js_node_stream_is_writable	f64	f64
 js_node_stream_legacy_subclass_init	f64	f64
 js_node_stream_listener_count_fast	i64	f64,ptr,usize
+js_node_stream_listeners	usize	f64,ptr,usize,ptr,usize
 js_node_stream_method_allow_half_open	f64	i64
 js_node_stream_method_closed	f64	i64
 js_node_stream_method_cork	f64	i64

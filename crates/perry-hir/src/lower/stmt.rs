@@ -1069,7 +1069,6 @@ fn lower_stmt_inner(
                                 // both lower to a receiver-less NativeMethodCall here, so
                                 // this arm covers both shapes.
                                 let http_class = match (mod_name.as_str(), method.as_str()) {
-                                    ("http2", "createSecureServer") => Some("Http2SecureServer"),
                                     ("tls", "createServer" | "Server") => Some("Server"),
                                     ("async_hooks", "createHook") => Some("AsyncHook"),
                                     _ => None,

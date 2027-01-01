@@ -1137,7 +1137,7 @@ pub(crate) fn has_listener(server_handle: i64, name: &str) -> bool {
         return unsafe { js_is_truthy(count) != 0 };
     }
     with_base_server(server_handle, |server| {
-        server.listeners.get(name).is_some_and(|l| !l.is_empty())
+        crate::server::http_server::server_has_event_listener(server, name)
     })
     .unwrap_or(false)
 }
@@ -1212,10 +1212,7 @@ fn finish_request(c: &mut Conn, building: Building) -> (HttpPendingRequest, Pars
         && match c.server {
             ServerOwner::Http(_) => true,
             ServerOwner::Legacy(id) => with_base_server(id, |server| {
-                server
-                    .listeners
-                    .get("checkContinue")
-                    .is_some_and(|l| !l.is_empty())
+                crate::server::http_server::server_has_event_listener(server, "checkContinue")
             })
             .unwrap_or(false),
         };

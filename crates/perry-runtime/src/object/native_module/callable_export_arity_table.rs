@@ -188,6 +188,17 @@ fn native_callable_export_arity_reference(module: &str, prop: &str) -> Option<u3
         // createServer(options,handler)=2.
         ("http2", "connect") => Some(3),
         ("http2", "createServer" | "createSecureServer") => Some(2),
+        (
+            "http2",
+            "#Http2Server"
+            | "#Http2SecureServer"
+            | "#ClientHttp2Session"
+            | "#Http2Stream"
+            | "Http2ServerResponse",
+        ) => Some(2),
+        ("http2", "#Http2Session" | "#ServerHttp2Session") => Some(3),
+        ("http2", "#ClientHttp2Stream" | "Http2ServerRequest") => Some(4),
+        ("http2", "#ServerHttp2Stream") => Some(5),
         ("http", "OutgoingMessage") => Some(1),
         // #4904: Node `.length` — Agent(options)=1, ClientRequest(input,
         // options, cb)=3, IncomingMessage(socket)=1, ServerResponse(req)=1.
@@ -482,6 +493,16 @@ fn native_callable_export_arity_reference(module: &str, prop: &str) -> Option<u3
     (
         "http2",
         &[
+            ("#ClientHttp2Session", 2),
+            ("#ClientHttp2Stream", 4),
+            ("#Http2SecureServer", 2),
+            ("#Http2Server", 2),
+            ("#Http2Session", 3),
+            ("#Http2Stream", 2),
+            ("#ServerHttp2Session", 3),
+            ("#ServerHttp2Stream", 5),
+            ("Http2ServerRequest", realm_native_http2_Http2ServerRequest_metadata!(length)),
+            ("Http2ServerResponse", realm_native_http2_Http2ServerResponse_metadata!(length)),
             ("connect", realm_native_http2_connect_metadata!(length)),
             ("createSecureServer", realm_native_http2_createSecureServer_metadata!(length)),
             ("createServer", realm_native_http2_createServer_metadata!(length)),

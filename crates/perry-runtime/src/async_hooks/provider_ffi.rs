@@ -148,7 +148,7 @@ pub extern "C" fn js_async_hooks_owned_provider_destroy(resource: f64) {
     });
     if let Err(error) = outcome {
         super::resource_state::forget(id);
-        crate::exception::exit_on_uncaught(error.value());
+        crate::exception::exit_on_hook_error(error.value());
     }
 }
 

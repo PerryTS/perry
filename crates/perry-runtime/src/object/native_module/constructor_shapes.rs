@@ -56,6 +56,7 @@ fn native_parent(module: &str, name: &str) -> Option<fn() -> f64> {
         | ("inspector", "Session")
         | ("net", "Server")
         | ("worker_threads", "Worker")
+        | ("http2", "#Http2Session")
         | ("readline", "#InterfaceConstructor") => {
             || super::static_exports::js_native_export_6576656e7473_4576656e74456d6974746572(0)
         }
@@ -70,7 +71,7 @@ fn native_parent(module: &str, name: &str) -> Option<fn() -> f64> {
         | ("http2", "Http2ServerRequest") => {
             || super::static_exports::js_native_export_73747265616d_5265616461626c65(0)
         }
-        ("stream", "Transform") | ("net", "Socket") => {
+        ("stream", "Transform") | ("net", "Socket") | ("http2", "#Http2Stream") => {
             || super::static_exports::js_native_export_73747265616d_4475706c6578(0)
         }
         ("stream", "PassThrough") | ("crypto", "#LazyTransform") | ("zlib", "#ZlibBase") => {
@@ -97,11 +98,13 @@ fn native_parent(module: &str, name: &str) -> Option<fn() -> f64> {
         ("http", "ClientRequest" | "ServerResponse") => {
             || super::static_exports::js_native_export_68747470_4f7574676f696e674d657373616765(0)
         }
-        ("http", "Server") | ("tls", "Server") => {
+        ("http", "Server") | ("tls", "Server") | ("http2", "#Http2Server") => {
             || super::static_exports::js_native_export_6e6574_536572766572(0)
         }
         ("https", "Agent") => || super::static_exports::js_native_export_68747470_4167656e74(0),
-        ("https", "Server") => || super::static_exports::js_native_export_746c73_536572766572(0),
+        ("https", "Server") | ("http2", "#Http2SecureServer") => {
+            || super::static_exports::js_native_export_746c73_536572766572(0)
+        }
         ("inspector/promises", "Session") => {
             || super::static_exports::js_native_export_696e73706563746f72_53657373696f6e(0)
         }
@@ -114,6 +117,12 @@ fn native_parent(module: &str, name: &str) -> Option<fn() -> f64> {
         ("readline", "#Interface") => || {
             private_parent_value("readline", crate::realm_decl! { native_key "#InterfaceConstructor"; realm { "node:readline/promises.Interface.<prototype>.<prototype>", receiver = "%NativeNamespace:readline%", kind = prototype, instance = "node:readline/promises.Interface.prototype.<prototype>.<prototype>", extends = "node:events.EventEmitter"; } })
         },
+        ("http2", "#ServerHttp2Session" | "#ClientHttp2Session") => {
+            || private_parent_value("http2", "#Http2Session")
+        }
+        ("http2", "#ServerHttp2Stream" | "#ClientHttp2Stream") => {
+            || private_parent_value("http2", "#Http2Stream")
+        }
         ("repl", "REPLServer") => || private_parent_value("readline", "Interface"),
         (
             "zlib",
@@ -165,6 +174,9 @@ fn private_parent_value(module: &str, name: &str) -> f64 {
             "readline" => {
                 nm_attach_readline(name, value.get_nanbox_f64(), addr);
             }
+            "http2" => {
+                nm_attach_http(name, value.get_nanbox_f64(), addr);
+            }
             _ => unreachable!("internal constructor declaration"),
         }
     }
@@ -209,7 +221,7 @@ fn prototype(constructor: f64) -> f64 {
         1,
         c"constructor".as_ptr().cast(),
         12,
-    ); realm { "node:readline/promises.Interface.prototype.<prototype>", extends = "node:readline/promises.Interface.prototype.<prototype>.<prototype>", members = { constructor = ref("node:readline/promises.Interface.<prototype>"); }; "node:readline/promises.Interface.prototype.<prototype>.<prototype>", extends = "node:events.EventEmitter.prototype", members = { constructor = ref("node:readline/promises.Interface.<prototype>.<prototype>"); }; "node:crypto.Cipheriv.prototype.<prototype>", extends = "node:stream.Transform.prototype", members = { constructor = ref("node:crypto.Cipheriv.<prototype>"); _readableState = accessor(get = "node:crypto.Cipheriv.prototype.<prototype>._readableState.<get>", set = "node:crypto.Cipheriv.prototype.<prototype>._readableState.<set>"); _writableState = accessor(get = "node:crypto.Cipheriv.prototype.<prototype>._writableState.<get>", set = "node:crypto.Cipheriv.prototype.<prototype>._writableState.<set>"); }; "node:crypto.Hash.prototype", extends = "node:crypto.Cipheriv.prototype.<prototype>", members = { constructor = ref("node:crypto.Hash.prototype.constructor"); copy, attrs = writable | enumerable | configurable; _transform, attrs = writable | enumerable | configurable; _flush, attrs = writable | enumerable | configurable; update, attrs = writable | enumerable | configurable; digest, attrs = writable | enumerable | configurable; }; "node:crypto.Hmac.prototype", extends = "node:crypto.Cipheriv.prototype.<prototype>", members = { constructor = ref("node:crypto.Hmac.prototype.constructor"); update, attrs = writable | enumerable | configurable; digest, attrs = writable | enumerable | configurable; _flush, attrs = writable | enumerable | configurable; _transform = ref("node:crypto.Hash.prototype._transform"), attrs = writable | enumerable | configurable; }; "node:zlib.BrotliCompress.prototype.<prototype>", extends = "node:zlib.Deflate.prototype.<prototype>", members = { constructor = ref("node:zlib.BrotliCompress.<prototype>"); }; "node:zlib.Deflate.prototype.<prototype>", extends = "node:zlib.Deflate.prototype.<prototype>.<prototype>", members = { constructor = ref("node:zlib.Deflate.<prototype>"); }; "node:zlib.Deflate.prototype.<prototype>.<prototype>", extends = "node:stream.Transform.prototype", members = { constructor = ref("node:zlib.Deflate.<prototype>.<prototype>"); _closed = accessor(get = "node:zlib.Deflate.prototype.<prototype>.<prototype>._closed.<get>"), attrs = enumerable | configurable; }; "node:zlib.ZstdCompress.prototype.<prototype>", extends = "node:zlib.Deflate.prototype.<prototype>.<prototype>", members = { constructor = ref("node:zlib.ZstdCompress.<prototype>"); }; "node:http2.Http2ServerRequest.prototype", extends = "node:stream.Readable.prototype", members = { constructor; }; "node:http2.Http2ServerResponse.prototype", extends = "node:stream.Stream.prototype", members = { constructor; }; } });
+    ); realm { "node:readline/promises.Interface.prototype.<prototype>", extends = "node:readline/promises.Interface.prototype.<prototype>.<prototype>", members = { constructor = ref("node:readline/promises.Interface.<prototype>"); }; "node:readline/promises.Interface.prototype.<prototype>.<prototype>", extends = "node:events.EventEmitter.prototype", members = { constructor = ref("node:readline/promises.Interface.<prototype>.<prototype>"); }; "node:crypto.Cipheriv.prototype.<prototype>", extends = "node:stream.Transform.prototype", members = { constructor = ref("node:crypto.Cipheriv.<prototype>"); _readableState = accessor(get = "node:crypto.Cipheriv.prototype.<prototype>._readableState.<get>", set = "node:crypto.Cipheriv.prototype.<prototype>._readableState.<set>"); _writableState = accessor(get = "node:crypto.Cipheriv.prototype.<prototype>._writableState.<get>", set = "node:crypto.Cipheriv.prototype.<prototype>._writableState.<set>"); }; "node:crypto.Hash.prototype", extends = "node:crypto.Cipheriv.prototype.<prototype>", members = { constructor = ref("node:crypto.Hash.prototype.constructor"); copy, attrs = writable | enumerable | configurable; _transform, attrs = writable | enumerable | configurable; _flush, attrs = writable | enumerable | configurable; update, attrs = writable | enumerable | configurable; digest, attrs = writable | enumerable | configurable; }; "node:crypto.Hmac.prototype", extends = "node:crypto.Cipheriv.prototype.<prototype>", members = { constructor = ref("node:crypto.Hmac.prototype.constructor"); update, attrs = writable | enumerable | configurable; digest, attrs = writable | enumerable | configurable; _flush, attrs = writable | enumerable | configurable; _transform = ref("node:crypto.Hash.prototype._transform"), attrs = writable | enumerable | configurable; }; "node:zlib.BrotliCompress.prototype.<prototype>", extends = "node:zlib.Deflate.prototype.<prototype>", members = { constructor = ref("node:zlib.BrotliCompress.<prototype>"); }; "node:zlib.Deflate.prototype.<prototype>", extends = "node:zlib.Deflate.prototype.<prototype>.<prototype>", members = { constructor = ref("node:zlib.Deflate.<prototype>"); }; "node:zlib.Deflate.prototype.<prototype>.<prototype>", extends = "node:stream.Transform.prototype", members = { constructor = ref("node:zlib.Deflate.<prototype>.<prototype>"); _closed = accessor(get = "node:zlib.Deflate.prototype.<prototype>.<prototype>._closed.<get>"), attrs = enumerable | configurable; }; "node:zlib.ZstdCompress.prototype.<prototype>", extends = "node:zlib.Deflate.prototype.<prototype>.<prototype>", members = { constructor = ref("node:zlib.ZstdCompress.<prototype>"); }; "node:http2.Http2ServerRequest.prototype", extends = "node:stream.Readable.prototype", members = { constructor; aborted = accessor(get = "node:http2.Http2ServerRequest.prototype.aborted.<get>"); complete = accessor(get = "node:http2.Http2ServerRequest.prototype.complete.<get>"); stream = accessor(get = "node:http2.Http2ServerRequest.prototype.stream.<get>"); headers = accessor(get = "node:http2.Http2ServerRequest.prototype.headers.<get>"); rawHeaders = accessor(get = "node:http2.Http2ServerRequest.prototype.rawHeaders.<get>"); trailers = accessor(get = "node:http2.Http2ServerRequest.prototype.trailers.<get>"); rawTrailers = accessor(get = "node:http2.Http2ServerRequest.prototype.rawTrailers.<get>"); httpVersionMajor = accessor(get = "node:http2.Http2ServerRequest.prototype.httpVersionMajor.<get>"); httpVersionMinor = accessor(get = "node:http2.Http2ServerRequest.prototype.httpVersionMinor.<get>"); httpVersion = accessor(get = "node:http2.Http2ServerRequest.prototype.httpVersion.<get>"); socket = accessor(get = "node:http2.Http2ServerRequest.prototype.socket.<get>"); connection = accessor(get = "node:http2.Http2ServerRequest.prototype.connection.<get>"); authority = accessor(get = "node:http2.Http2ServerRequest.prototype.authority.<get>"); scheme = accessor(get = "node:http2.Http2ServerRequest.prototype.scheme.<get>"); method = accessor(get = "node:http2.Http2ServerRequest.prototype.method.<get>", set = "node:http2.Http2ServerRequest.prototype.method.<set>"); url = accessor(get = "node:http2.Http2ServerRequest.prototype.url.<get>", set = "node:http2.Http2ServerRequest.prototype.url.<set>"); _read; setTimeout; }; "node:http2.Http2ServerResponse.prototype", extends = "node:stream.Stream.prototype", members = { constructor; _header = accessor(get = "node:http2.Http2ServerResponse.prototype._header.<get>"); writableEnded = accessor(get = "node:http2.Http2ServerResponse.prototype.writableEnded.<get>"); finished = accessor(get = "node:http2.Http2ServerResponse.prototype.finished.<get>"); socket = accessor(get = "node:http2.Http2ServerResponse.prototype.socket.<get>"); connection = accessor(get = "node:http2.Http2ServerResponse.prototype.connection.<get>"); stream = accessor(get = "node:http2.Http2ServerResponse.prototype.stream.<get>"); headersSent = accessor(get = "node:http2.Http2ServerResponse.prototype.headersSent.<get>"); writableCorked = accessor(get = "node:http2.Http2ServerResponse.prototype.writableCorked.<get>"); writableHighWaterMark = accessor(get = "node:http2.Http2ServerResponse.prototype.writableHighWaterMark.<get>"); writableObjectMode = accessor(get = "node:http2.Http2ServerResponse.prototype.writableObjectMode.<get>"); writableFinished = accessor(get = "node:http2.Http2ServerResponse.prototype.writableFinished.<get>"); writableLength = accessor(get = "node:http2.Http2ServerResponse.prototype.writableLength.<get>"); writableNeedDrain = accessor(get = "node:http2.Http2ServerResponse.prototype.writableNeedDrain.<get>"); sendDate = accessor(get = "node:http2.Http2ServerResponse.prototype.sendDate.<get>", set = "node:http2.Http2ServerResponse.prototype.sendDate.<set>"); statusCode = accessor(get = "node:http2.Http2ServerResponse.prototype.statusCode.<get>", set = "node:http2.Http2ServerResponse.prototype.statusCode.<set>"); statusMessage = accessor(get = "node:http2.Http2ServerResponse.prototype.statusMessage.<get>", set = "node:http2.Http2ServerResponse.prototype.statusMessage.<set>"); setTrailer; addTrailers; getHeader; getHeaderNames; getHeaders; hasHeader; removeHeader; setHeader; appendHeader; flushHeaders; writeHead; cork; uncork; write; end; destroy; setTimeout; createPushResponse; writeInformation; writeContinue; writeEarlyHints; }; } });
     proto.with_mut_ptr(|p| js_object_set_field(p, 0, JSValue::from_bits(ctor.get_nanbox_u64())));
     let value =
         proto.with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64));
@@ -305,6 +317,19 @@ pub(crate) fn link_parent(value: f64, parent: f64) -> f64 {
             let name: &[u8] =
                 if name == "Agent" { b"#Agent.prototype" } else { b"#Server.prototype" };
             dispatch(module.as_ptr(), module.len(), name.as_ptr(), name.len(), &proto.get_nanbox_f64(), 1);
+        }
+    }
+    if module == "http2" {
+        // As above: perry-ext-http installs the members it implements.
+        let proto = scope.root_nanbox_f64(prototype(ctor.get_nanbox_f64()));
+        let provider = crate::value::JS_NATIVE_HTTP_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
+        if !provider.is_null() {
+            let dispatch: unsafe extern "C" fn(*const u8, usize, *const u8, usize, *const f64, usize) -> f64
+                = std::mem::transmute(provider);
+            let target = b"#prototype";
+            let name = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+            let args = [proto.get_nanbox_f64(), crate::value::js_nanbox_string(name as i64)];
+            dispatch(module.as_ptr(), module.len(), target.as_ptr(), target.len(), args.as_ptr(), args.len());
         }
     }
     if (module, name) == ("http", "Agent") {

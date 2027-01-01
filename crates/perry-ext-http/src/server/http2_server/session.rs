@@ -3,8 +3,6 @@
 
 use super::*;
 
-use std::collections::HashMap;
-
 use perry_ffi::{
     JsValue, get_handle, get_handle_mut, iter_handle_ids_of, iter_handles_of, register_handle,
 };
@@ -219,7 +217,7 @@ pub unsafe extern "C" fn js_node_http2_connect(
     authority_f64: f64,
     options_f64: f64,
     listener: i64,
-) -> i64 {
+) -> f64 {
     unsafe {
         ensure_gc_scanner_registered();
         // node's `assertIsObject(authority, 'authority', ['string', 'Object', 'URL'])`.
@@ -267,7 +265,7 @@ pub unsafe extern "C" fn js_node_http2_connect(
         let list = (!secure).then(|| perry_ext_net::block_list::option(options.get()));
         let list = list.flatten().map(|list| roots.root_nanbox(list));
         let most_origins = super::origin_frames::most_origins(options.get());
-        let (settings, settings_error) = client_settings(options.get());
+        let (settings, settings_error) = given_settings(options.get());
         let settings_error = roots.root_nanbox(settings_error);
         let most = perry_ffi::object_field_by_name(
             JsValue::from_bits(options.get().to_bits()),
@@ -302,8 +300,7 @@ pub unsafe extern "C" fn js_node_http2_connect(
             authority: host_port,
             local_settings: advertised_settings(&settings, Role::Client),
             remote_settings: Http2SettingsState::default(),
-            listeners: HashMap::new(),
-            max_listeners: 10.0,
+            object: f64::from_bits(TAG_UNDEFINED),
             close_emitted: false,
             ping_sent: Default::default(),
             settings_sent: Default::default(),
@@ -315,6 +312,8 @@ pub unsafe extern "C" fn js_node_http2_connect(
             block_list: list.map_or(undefined, |list| list.get()),
             settings_error: settings_error.get(),
             origins,
+            goaway: [0.0; 2],
+            socket_proxy: f64::from_bits(TAG_UNDEFINED),
         });
 
         if callback.get() != 0 {
@@ -334,16 +333,16 @@ pub unsafe extern "C" fn js_node_http2_connect(
                 crate::server::turnloop_h2::connect_client(session_handle, &host, port, options)
         {
             bind_turnloop_session(session_handle, conn_id);
-            return session_handle;
+            return object::value(session_handle);
         }
 
         decline_client_session(session_handle);
-        session_handle
+        object::value(session_handle)
     }
 }
 
-/// The `settings` of `http2.connect()`, and what reading them threw or `undefined`.
-fn client_settings(options: f64) -> (Http2SettingsState, f64) {
+/// The `settings` of the options of a client or a server, and what reading them threw or `undefined`.
+pub(super) fn given_settings(options: f64) -> (Http2SettingsState, f64) {
     let mut settings = Http2SettingsState::default();
     let undefined = f64::from_bits(TAG_UNDEFINED);
     let given = perry_ffi::object_field_by_name(JsValue::from_bits(options.to_bits()), "settings");
@@ -582,8 +581,7 @@ pub(crate) mod tests {
             authority: "example.invalid:443".to_string(),
             local_settings: Http2SettingsState::default(),
             remote_settings: Http2SettingsState::default(),
-            listeners: HashMap::new(),
-            max_listeners: 10.0,
+            object: f64::from_bits(TAG_UNDEFINED),
             close_emitted: false,
             ping_sent: Default::default(),
             settings_sent: Default::default(),
@@ -595,6 +593,8 @@ pub(crate) mod tests {
             block_list: f64::from_bits(TAG_UNDEFINED),
             settings_error: f64::from_bits(TAG_UNDEFINED),
             origins: Default::default(),
+            goaway: [0.0; 2],
+            socket_proxy: f64::from_bits(TAG_UNDEFINED),
         }
     }
 
@@ -731,8 +731,8 @@ pub(crate) mod tests {
         };
         assert_eq!((calls(listener.get()), calls(once.get())), (1.0, 1.0));
         let session = get_handle::<Http2SessionHandle>(handle).expect("session");
-        assert_eq!(session.listeners["close"], vec![listener.get()]);
         assert!(session.destroyed);
+        assert_eq!(emitter::listeners_of(handle, "close"), [listener.get()]);
     }
 
     /// A failed TLS handshake reaches the session's `'error'` as Node's

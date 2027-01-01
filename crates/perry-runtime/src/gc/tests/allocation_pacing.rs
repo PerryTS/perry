@@ -335,6 +335,17 @@ fn an_unsampled_batch_is_published_by_the_question() {
     assert!(test_debt().0 >= before + (8 << 10));
 }
 
+/// Where the safepoint does not move (`PERRY_GC_MOVING_SAFEPOINT=0`) a boundary asks no
+/// burst question, and a poll that the watermark answers asks none at all: the entry of
+/// the boundary publishes the batch.
+#[test]
+fn the_entry_of_a_boundary_publishes_a_batch() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    owe_an_unsampled_batch();
+    let _boundary = allocation_pacing::BurstBoundaryGuard::enter();
+    assert_eq!(super::super::allocation_pacing::test_unpublished(), 0);
+}
+
 /// External bytes publish debt between the questions and leave the unsampled
 /// births out. What they leave out stays below one batch however often it
 /// happens, and the births do get charged.

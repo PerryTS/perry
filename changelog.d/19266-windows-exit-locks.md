@@ -1,0 +1,1 @@
+A program on Windows that ends while other threads run no longer asks for a lock in the other destructors of the main thread: the tracked malloc objects, the block pool and the event loop. Windows ended the threads that could hold such a lock.

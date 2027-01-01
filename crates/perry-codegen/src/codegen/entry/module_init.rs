@@ -18,8 +18,8 @@ pub(crate) struct InitTables<'a> {
     pub(crate) func_synthetic_arguments: &'a std::collections::HashSet<u32>,
     pub(crate) module_prefix: &'a str,
     pub(crate) is_entry: bool,
-    /// `main` calls the entry body itself, once.
-    pub(crate) direct_body: bool,
+    /// Only `main` evaluates the entry body, once.
+    pub(crate) main_only_body: bool,
     pub(crate) module_boxed_vars: &'a std::collections::HashSet<u32>,
     pub(crate) closure_rest_params: &'a HashMap<u32, usize>,
     pub(crate) cross_module: &'a CrossModuleCtx<'a>,
@@ -42,7 +42,7 @@ pub(super) fn compile_module_init(
         func_synthetic_arguments,
         module_prefix,
         is_entry,
-        direct_body,
+        main_only_body,
         module_boxed_vars,
         closure_rest_params,
         cross_module,
@@ -149,8 +149,8 @@ pub(super) fn compile_module_init(
                 if let Some(check) = &folded_owners {
                     blk.call_void(check, &[]);
                 }
-                blk.store(I8, "1", &format!("@{}", done_global));
                 if browser_eval {
+                    blk.store(I8, "1", &format!("@{}", done_global));
                     // Browser V2 evaluation returns the script completion value
                     // to the native host, which owns the exception boundary; the
                     // dependency and body calls therefore stay direct instead of
@@ -171,17 +171,7 @@ pub(super) fn compile_module_init(
                     blk.store(I8, "2", &format!("@{}", done_global));
                     blk.ret(DOUBLE, &completion);
                 } else {
-                    // The registry owns failed evaluation records. On a throw the
-                    // runtime clears this existing reentry guard before propagating it,
-                    // so the next call replays the failure instead of returning early.
-                    let evaluate_addr = format!("ptrtoint (ptr @{} to i64)", evaluate_name);
-                    let guard_addr = format!("ptrtoint (ptr @{} to i64)", done_global);
-                    blk.call_void(
-                        "js_run_module_init_guarded",
-                        &[(I64, &evaluate_addr), (I64, &guard_addr)],
-                    );
-                    blk.store(I8, "2", &format!("@{}", done_global));
-                    blk.ret_void();
+                    emit_guarded_evaluation(blk, module_prefix, &evaluate_name);
                 }
             }
         }
@@ -293,7 +283,7 @@ pub(super) fn compile_module_init(
     // Keep the body symbol available to the legacy direct-body worker path.
     // Worker programs use the guarded wrapper, whose state is per thread.
     init_fn.linkage = "external".to_string();
-    if direct_body {
+    if main_only_body {
         // Inlined into `main` the body would have no frame of its own, and it
         // runs on the main thread only.
         init_fn.no_inline = true;
@@ -1001,6 +991,28 @@ pub(super) fn compile_module_init(
         llmod.add_site_global(raw.clone());
     }
     Ok(())
+}
+
+/// Evaluates a module that has not started, as `evaluate_name` does it, and
+/// returns. The registry owns failed evaluation records. On a throw the runtime
+/// clears the guard before propagating it, so the next call of `<prefix>__init`
+/// replays the failure instead of returning early.
+pub(super) fn emit_guarded_evaluation(
+    blk: &mut crate::block::LlBlock,
+    module_prefix: &str,
+    evaluate_name: &str,
+) {
+    let guard = format!("@__perry_init_done_{module_prefix}");
+    blk.store(I8, "1", &guard);
+    blk.call_void(
+        "js_run_module_init_guarded",
+        &[
+            (I64, &format!("ptrtoint (ptr @{evaluate_name} to i64)")),
+            (I64, &format!("ptrtoint (ptr {guard} to i64)")),
+        ],
+    );
+    blk.store(I8, "2", &guard);
+    blk.ret_void();
 }
 
 /// Work that precedes dependency evaluation in a module's evaluate step,

@@ -13,7 +13,6 @@ use super::controls::{is_nullish, numeric_value};
 use super::headers::{self, ResponseHead};
 use super::server_stream::{self, stream_error, transition, truthy};
 use super::*;
-use crate::server::types::PTR_MASK;
 
 unsafe extern "C" {
     fn js_fs_fstat_callback(fd: f64, callback: f64, unused: f64) -> f64;
@@ -112,7 +111,7 @@ pub(super) fn respond(handle: i64, response: i64, from_path: bool, args: &[f64])
         return send(handle, response, head, truthy(trailers.get()), fd, range);
     }
     let answer = Answer {
-        stream: scope.root_nanbox(handle_to_pointer_f64(handle)),
+        stream: scope.root_nanbox(object::value(handle)),
         headers: scope.root_nanbox(head.sent.into_object()),
         offset,
         length,
@@ -159,7 +158,7 @@ fn captured(scope: &TransientRootScope, closure: *const RawClosureHeader) -> Ans
 }
 
 fn stream_of(answer: &Answer) -> i64 {
-    (answer.stream.get().to_bits() & PTR_MASK) as i64
+    object::handle_of(answer.stream.get())
 }
 
 fn stat(answer: &Answer) {

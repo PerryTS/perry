@@ -975,22 +975,52 @@ fn chain_fold_is_sound(ctx: &FnCtx<'_>, parts: &[&Expr]) -> bool {
         .any(|p| crate::type_analysis::string_value_is_runtime_guaranteed(ctx, p))
 }
 
-/// Is this `+` the update of an accumulator whose whole chain is proven to
-/// stay below 2^53 (#9363)?
-///
-/// Shape: `acc + <byte read>` (either operand order), where `acc` is a local
-/// the trip-count analysis admitted. The analysis proved the property over
-/// EVERY write to that local in the function, so recognizing the shape here is
-/// only selecting which `fadd` gets the flag — it is not itself the argument.
+/// The accumulator of `acc + <byte read>` (either operand order), where `acc`
+/// is a local whose chain the trip-count analysis bounds (#9363). The bound
+/// takes every byte read by its declaration, so it is not yet a licence to
+/// reorder: [`byte_sum_is_proven`], or a test of the accumulator's value.
 ///
 /// The addend must still be checked at this site: the collector's bound covers
 /// the writes it saw, and an `acc + <something else>` node inside the same
 /// function is a different expression that its bound does not license.
+pub(crate) fn byte_sum_add(ctx: &FnCtx<'_>, left: &Expr, right: &Expr) -> Option<u32> {
+    let of = |acc: &Expr, read: &Expr| match acc {
+        Expr::LocalGet(id)
+            if crate::collectors::byte_receiver(read).is_some()
+                && ctx
+                    .native_facts
+                    .reassociable_f64_accumulators()
+                    .contains_key(id) =>
+        {
+            Some(*id)
+        }
+        _ => None,
+    };
+    of(left, right).or_else(|| of(right, left))
+}
+
+/// Every byte the function adds to `acc` comes from a receiver proven to hold
+/// bytes: all its values are exact integers.
+pub(crate) fn byte_sum_is_proven(ctx: &FnCtx<'_>, acc: u32) -> bool {
+    let proven = |id: u32| {
+        (!ctx.wpfacts_off
+            && ctx
+                .wpfacts
+                .indexed_owners
+                .get(&id)
+                .is_some_and(|owner| crate::expr::typed_element::is_unsigned_byte(owner.kind)))
+            || super::ta_element_read::byte_receiver_is_proven(ctx, &Expr::LocalGet(id))
+    };
+    ctx.native_facts
+        .reassociable_f64_accumulators()
+        .get(&acc)
+        .is_some_and(|receivers| receivers.iter().all(|id| id.is_some_and(proven)))
+}
+
+/// Is this `+` the update of an accumulator whose whole chain is proven to
+/// stay exact?
 pub(super) fn reduction_add_is_reassociable(ctx: &FnCtx<'_>, left: &Expr, right: &Expr) -> bool {
-    let admitted = |e: &Expr| matches!(e, Expr::LocalGet(id) if ctx.native_facts.reassociable_f64_accumulators().contains(id));
-    let byte_read =
-        |e: &Expr| matches!(e, Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. });
-    (admitted(left) && byte_read(right)) || (admitted(right) && byte_read(left))
+    byte_sum_add(ctx, left, right).is_some_and(|acc| byte_sum_is_proven(ctx, acc))
 }
 
 fn lower_arithmetic_operand(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<(String, bool)> {

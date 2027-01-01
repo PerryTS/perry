@@ -203,6 +203,10 @@ fn http2_import_enables_http2_constants_cross_feature() {
             .any(|f| f == "perry-runtime/mod-http2-constants"),
         "http2 import should enable mod-http2-constants, got {cross_on:?}"
     );
+    assert!(
+        cross_on.iter().any(|f| f == "perry-runtime/proxy"),
+        "session.socket is a Proxy, got {cross_on:?}"
+    );
 
     let without = CompilationContext::new(dir.path().to_path_buf());
     let cross_off = auto_optimized_cross_features(&without, &empty_features, &[]);

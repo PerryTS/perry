@@ -199,6 +199,7 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
             stream.scan(visitor);
         }
         visitor.visit_i64_slot(&mut server.handler);
+        visitor.visit_nanbox_f64_slot(&mut server.object);
         visitor.visit_i64_slot(&mut server.bun_error_handler);
         for listener in server.listeners.values_mut().flatten() {
             visitor.visit_i64_slot(&mut listener.callback);
@@ -231,10 +232,10 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
     });
     iter_handles_of_mut::<Http2SecureServer, _>(|s| {
         if s.base.owner_agent == agent {
-            visitor.visit_i64_slot(&mut s.handler);
             for callback in &mut s.tls_callbacks {
                 visitor.visit_nanbox_f64_slot(callback);
             }
+            visitor.visit_nanbox_f64_slot(&mut s.settings_error);
             scan_base_server_roots(&mut s.base, visitor);
         }
     });
@@ -658,17 +659,20 @@ mod tests {
         http_server::deferred_events::register_close_callback(&mut http, http_close_callback);
         let http_handle = register_handle(http);
 
-        let h2_handler = young_gc_root();
+        let h2_settings_error = young_gc_value();
         let h2_base_handler = young_gc_root();
         let h2_listener = young_gc_root();
         let h2_tls_callbacks = [young_gc_value(), young_gc_value()];
+        let h2_object = young_gc_value();
+        let mut h2_base = http_server(h2_base_handler, "close", h2_listener);
+        h2_base.object = h2_object;
         let h2_handle = register_handle(Http2SecureServer {
-            handler: h2_handler,
             tls_config: None,
             tls_callbacks: h2_tls_callbacks,
             plaintext: false,
-            base: http_server(h2_base_handler, "close", h2_listener),
+            base: h2_base,
             settings: crate::server::http2_session_settings::Http2SettingsState::default(),
+            settings_error: h2_settings_error,
             allow_http1: false,
             budget: Default::default(),
             origins: Vec::new(),
@@ -726,9 +730,10 @@ mod tests {
             assert_kept(http_close_callback, http.deferred_close_cbs[0]);
 
             let h2 = get_handle::<Http2SecureServer>(h2_handle).expect("http2 server");
-            assert_kept(h2_handler, h2.handler);
+            assert_nanbox_kept(h2_settings_error, h2.settings_error);
+            assert_nanbox_kept(h2_object, h2.base.object);
             assert_kept(h2_base_handler, h2.base.handler);
-            assert_kept(h2_listener, h2.base.callbacks("close")[0]);
+            assert_kept(h2_listener, h2.base.listeners["close"][0].callback);
             for (before, after) in h2_tls_callbacks.into_iter().zip(h2.tls_callbacks) {
                 assert_nanbox_kept(before, after);
             }
@@ -895,12 +900,12 @@ mod tests {
             let mut base = HttpServer::with_handler(root);
             base.owner_agent = owner;
             let http2 = Http2SecureServer {
-                handler: root,
                 tls_config: None,
                 tls_callbacks: [f64::from_bits(types::TAG_UNDEFINED); 2],
                 plaintext: true,
                 base,
                 settings: http2_session_settings::Http2SettingsState::default(),
+                settings_error: f64::from_bits(types::TAG_UNDEFINED),
                 allow_http1: false,
                 budget: Default::default(),
                 origins: Vec::new(),
@@ -921,12 +926,12 @@ mod tests {
             response.listeners = listener_map("finish", root);
             let mut session = http2_server::test_client_session(0);
             session.owner_agent = owner;
-            session.listeners = listener_map("close", root);
+            session.object = request::handle_to_pointer_f64(root);
             let stream = http2_server::register_turnloop_stream_handle(0, 0, 0);
             let record = perry_ffi::get_handle_mut::<http2_server::Http2StreamHandle>(stream);
             let record = record.expect("stream");
             record.owner_agent = owner;
-            record.listeners = listener_map("data", root);
+            record.object = request::handle_to_pointer_f64(root);
             http2_server::H2_PENDING_EVENTS.lock().unwrap().push((
                 owner,
                 http2_server::Http2PendingEvent::SessionPingCallback {
@@ -973,13 +978,14 @@ mod tests {
             drop(queue);
             let session_record = get_handle::<Http2SessionHandle>(session).unwrap();
             let stream_record = get_handle::<http2_server::Http2StreamHandle>(stream).unwrap();
+            let address = |value: f64| (value.to_bits() & types::PTR_MASK) as i64;
             for now in [
                 get_handle::<HttpServer>(http).unwrap().handler,
-                get_handle::<Http2SecureServer>(http2).unwrap().handler,
+                get_handle::<Http2SecureServer>(http2).unwrap().base.handler,
                 get_handle::<IncomingMessage>(incoming).unwrap().listeners["data"][0],
                 get_handle::<ServerResponse>(response).unwrap().listeners["finish"][0],
-                session_record.listeners["close"][0],
-                stream_record.listeners["data"][0],
+                address(session_record.object),
+                address(stream_record.object),
                 queued[0],
             ] {
                 assert_eq!(perry_runtime::gc::testing::kept(now, root), owner == here);

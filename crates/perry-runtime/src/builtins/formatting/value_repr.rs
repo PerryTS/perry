@@ -19,8 +19,8 @@
 use super::colors::{special, styled};
 use crate::value::JSValue;
 
-/// `[class …]` for a resolved class id.
-pub(crate) fn class_label_for_id(class_id: u32) -> String {
+/// `[class …]` for the class function `class`, whose class id is `class_id`.
+pub(crate) fn class_label(class_id: u32, class: f64) -> String {
     // The name comes from whatever `class_name_for_id` reports — deliberately
     // NOT re-derived here. #9413 covers class `.name` leaking compiler-internal
     // spellings; when that lands, the corrected name flows straight through.
@@ -32,7 +32,7 @@ pub(crate) fn class_label_for_id(class_id: u32) -> String {
     } else {
         out.push_str(&own);
     }
-    if let Some(parent) = parent_class_name(class_id) {
+    if let Some(parent) = parent_class_name(class) {
         out.push_str(" extends ");
         out.push_str(&parent);
     }
@@ -40,15 +40,18 @@ pub(crate) fn class_label_for_id(class_id: u32) -> String {
     out
 }
 
-/// The `extends` half of the label. Node renders the heritage from the parent's
-/// `.name`, so an unnamed base contributes nothing rather than a dangling
-/// `extends`.
-fn parent_class_name(class_id: u32) -> Option<String> {
-    let parent = crate::object::get_parent_class_id(class_id)?;
-    if parent == 0 || parent == class_id {
-        return None;
-    }
-    crate::object::class_name_for_id(parent).filter(|n| !n.is_empty())
+/// The `extends` half of the label: the `name` of the class's prototype, as in
+/// Node, so it also holds for a parent that is no class of the program. An
+/// unnamed base contributes nothing rather than a dangling `extends`.
+fn parent_class_name(class: f64) -> Option<String> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let parent = scope.root_nanbox_f64(crate::object::js_object_get_prototype_of(class));
+    let key = crate::string::js_string_from_bytes(b"name".as_ptr(), 4);
+    let name = crate::object::field_get_set::ic_miss::js_object_get_field_by_name_boxed(
+        parent.get_nanbox_f64(),
+        key,
+    );
+    super::jsvalue_string_content(name).filter(|name| !name.is_empty())
 }
 
 /// True for the sparse-array hole sentinel (`TAG_HOLE`, #323).

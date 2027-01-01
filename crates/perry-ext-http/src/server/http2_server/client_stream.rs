@@ -94,7 +94,7 @@ pub(super) fn open(session_handle: i64, args: &[f64]) -> f64 {
             server_stream::destroy_later(stream, stream_error(message, code));
         }
     }
-    let stream = scope.root_nanbox(handle_to_pointer_f64(stream));
+    let stream = scope.root_nanbox(object::value(stream));
     if has_signal {
         // An aborted signal destroys the stream here.
         unsafe { js_node_stream_add_abort_signal(signal.get(), stream.get()) };
@@ -227,9 +227,9 @@ pub(crate) fn grant(handle: i64) {
 
 /// A header block, by the names of Node's `onSessionHeaders`.
 pub(super) fn on_headers(handle: i64, event: &str, block: &[(String, String)], flags: u32) {
-    let Some(stream) = get_handle::<Http2StreamHandle>(handle).filter(|s| !s.destroyed) else {
+    if get_handle::<Http2StreamHandle>(handle).is_none_or(|stream| stream.destroyed) {
         return;
-    };
+    }
     let informs = event == "headers";
     if informs
         && block
@@ -238,7 +238,7 @@ pub(super) fn on_headers(handle: i64, event: &str, block: &[(String, String)], f
     {
         server_stream::emit_own(handle, "continue");
     }
-    let listeners = stream.listeners.get(event).cloned().unwrap_or_default();
+    let listeners = object::listeners(handle, event);
     if listeners.is_empty() {
         return;
     }
@@ -247,7 +247,7 @@ pub(super) fn on_headers(handle: i64, event: &str, block: &[(String, String)], f
     let headers = scope.root_nanbox(headers::headers_object(block));
     let raw = scope.root_nanbox(headers::raw_headers(block));
     let listeners: Vec<i64> = listeners.iter().map(|listener| listener.get()).collect();
-    emit(handle_to_pointer_f64(handle), &listeners, || {
+    emit(object::value(handle), &listeners, || {
         [headers.get(), f64::from(flags), raw.get()]
     });
 }
@@ -310,12 +310,7 @@ pub(super) fn destroy_with_session(handle: i64, error: Option<f64>, code: Option
     if over && state.client && state.transport() == Transport::Done {
         return;
     }
-    let heard = || {
-        stream
-            .listeners
-            .get("error")
-            .is_some_and(|list| !list.is_empty())
-    };
+    let heard = || !object::listeners(handle, "error").is_empty();
     let error = error.filter(|_| state.client || !over || heard());
     if over && !state.client && error.is_none() {
         return server_stream::lose(handle);

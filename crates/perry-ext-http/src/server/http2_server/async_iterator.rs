@@ -17,7 +17,7 @@ use super::controls::is_nullish;
 use super::server_stream;
 use super::*;
 use crate::client_incoming_read;
-use crate::server::request::{self, handle_to_pointer_f64};
+use crate::server::request;
 use crate::server::types::{PTR_MASK, TAG_FALSE, TAG_NULL};
 
 unsafe extern "C" {
@@ -156,7 +156,7 @@ pub(crate) fn create(owner: i64, destroy_on_return: bool) -> f64 {
     for slot in 0..SLOTS {
         iterator.set(slot, undefined());
     }
-    iterator.set(OWNER, handle_to_pointer_f64(owner));
+    iterator.set(OWNER, object::value(owner));
     let flags = if destroy_on_return {
         DESTROY_ON_RETURN
     } else {
@@ -254,7 +254,12 @@ impl<'a> Iterator<'a> {
     }
 
     fn owner(&self) -> i64 {
-        address(self.get(OWNER))
+        let owner = self.get(OWNER);
+        match object::handle_of(owner) {
+            // The response of a client's request can be an object of its own.
+            0 => address(owner),
+            handle => handle,
+        }
     }
 
     fn pending(&self) -> bool {

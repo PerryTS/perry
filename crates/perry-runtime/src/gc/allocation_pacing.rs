@@ -544,7 +544,8 @@ pub(super) fn checkpoint() {
 /// born: while even that count stays under one batch, neither `published` nor
 /// the process total moves, and the births wait in the count for the next sample.
 ///
-/// The bound: after every question, `published` is less than one batch
+/// The bound: after every question that reaches [`due_arm`], and at the entry of a
+/// boundary, `published` is less than one batch
 /// (`PUBLISH_BYTES`) below all bytes this thread ever charged or gave birth to.
 /// It does not add up. External bytes that publish between two questions leave
 /// the unsampled births out, but they stay in the difference tested here, so
@@ -604,6 +605,11 @@ pub(crate) struct BurstBoundaryGuard(bool);
 
 impl BurstBoundaryGuard {
     pub(crate) fn enter() -> Self {
+        // The poll at the boundary may be answered by the trigger watermark, which
+        // only published debt retires.
+        if sample_would_publish() {
+            checkpoint();
+        }
         Self(BURST_BOUNDARY.with(|boundary| boundary.replace(true)))
     }
     /// Whether this thread is inside the outermost pump checkpoint.

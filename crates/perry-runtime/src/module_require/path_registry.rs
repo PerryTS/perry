@@ -609,6 +609,22 @@ impl PathModuleRegistry {
         forgotten
     }
 
+    /// Forget the guarded evaluation that began first on this heap, and return
+    /// its guard. `None` while it still runs, and when there is none.
+    pub(super) fn forget_first_guarded_init(&self) -> Option<usize> {
+        let mut state = self.lock();
+        let number = state.guarded.iter().position(|&r| r != NO_RECORD)?;
+        let record = state.guarded[number];
+        let entry = &state.records[record as usize];
+        if matches!(entry.status, PathModuleStatus::Initializing(_)) {
+            return None;
+        }
+        let guard = entry.guard;
+        state.guarded[number] = NO_RECORD;
+        state.release(record);
+        Some(guard)
+    }
+
     pub(super) fn begin_module_boundary(&self) -> u64 {
         let current = std::thread::current().id();
         let mut state = self.lock();
@@ -1177,6 +1193,11 @@ mod path_module_registry_tests {
         assert!(registry.require_with(again, &run).is_ok());
         assert!(registry.require_with(outside, &run).is_ok());
         assert_eq!(calls.load(Ordering::Relaxed), 3);
+        // The first record that is left evaluates again under its own number.
+        assert_eq!(registry.forget_first_guarded_init(), Some(0x3000));
+        assert!(registry.require_with(outside, &run).is_ok());
+        assert!(registry.require_with(again, &run).is_ok());
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
         // Records without a guard (path-keyed) are never touched.
         assert!(registry.register_init("route.js".into(), 47));
         assert_eq!(registry.forget_guarded_inits_in(0, usize::MAX), 2);

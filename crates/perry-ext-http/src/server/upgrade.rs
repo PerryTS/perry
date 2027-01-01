@@ -65,6 +65,7 @@ pub(crate) fn fire_upgrade_listeners(
     let listeners = scope.root_addrs(&listeners);
 
     let req_f64 = handle_to_pointer_f64(im_handle);
+    let server = scope.root_nanbox(super::http2_server::object::value(server_handle));
     let socket = scope.root_nanbox(socket);
     // Node always supplies a Buffer, including for a zero-length head. Public
     // `ws` reads `head.length` before deciding whether to call `unshift`, and
@@ -79,7 +80,7 @@ pub(crate) fn fire_upgrade_listeners(
         delivered = true;
         perry_ext_net::native_transport::call(
             f64::from_bits(perry_ffi::JsValue::from_object_ptr(cb.get() as *mut u8).bits()),
-            perry_ffi::JsThis::from_f64(handle_to_pointer_f64(server_handle)),
+            perry_ffi::JsThis::from_f64(server.get()),
             &[req_f64, socket.get(), head_arg.get()],
         );
         unsafe {
