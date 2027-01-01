@@ -1,0 +1,1 @@
+A method is read before the arguments of its call are evaluated on every receiver (ECMA-262 13.3.6.1): an argument that replaces the method of an array, a `DataView`, a typed array or an instance of a subclass of a built-in class, or that changes the receiver's prototype, no longer changes the call that is under way.
