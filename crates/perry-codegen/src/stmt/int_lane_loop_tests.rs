@@ -222,10 +222,10 @@ fn the_clone_is_integer_code_without_a_call() {
             "the clone holds {unwanted:?}\n{clone}"
         );
     }
-    // A string that is not ASCII is read by the decoder, which allocates
-    // nothing, and by no other call.
+    // A string that is not ASCII is read inline. The one call, for an index
+    // out of order and a surrogate pair, allocates nothing.
     let unit = blocks(&ir, &["unit."]);
-    let decoder = "call i32 @js_string_utf16_unit_at_cursor(";
+    let decoder = "call i64 @js_string_utf16_unit_from_place(";
     assert!(unit.contains(decoder), "{unit}");
     // The empty `asm` is the reload of the string's address from its slot.
     let calls = unit.lines().filter(|line| line.contains(" call "));
@@ -343,4 +343,44 @@ fn a_nested_loop_gets_one_clone() {
         }
     }
     assert!(seen > 0, "premise: an outer loop in two copies\n{ir}");
+}
+
+/// Each read of a string that is not ASCII has its own place. In front of the
+/// loop all are set to the place of its first index, which is found once.
+#[test]
+fn each_read_starts_where_the_loop_begins() {
+    let twice = Expr::Binary {
+        byte_offset: 0,
+        op: BinaryOp::Add,
+        left: Box::new(char_code()),
+        right: Box::new(char_code()),
+    };
+    let body = vec![set(E, BinaryOp::BitAnd, twice, Expr::Integer(65535))];
+    let ir = loop_ir(Type::Any, Vec::new(), length_of_a(), body, 0);
+    let unit = blocks(&ir, &["unit."]);
+    let reads = unit.matches("@js_string_utf16_unit_from_place(").count();
+    assert!(reads >= 2 && reads % 2 == 0, "{reads}\n{ir}");
+    let walk = blocks(&ir, &["start.walk"]);
+    let walks = walk.matches("@js_string_utf16_unit_from_place(").count();
+    assert_eq!(2 * walks, reads, "{ir}");
+    let front = blocks(&ir, &["start.done"]);
+    assert_eq!(front.matches("store i64 ").count(), 2 * reads, "{ir}");
+}
+
+/// A loop that makes no turn walks nowhere: the start is compared with what ends
+/// the loop, which can be far below the length of the string.
+#[test]
+fn only_a_loop_that_runs_looks_for_its_start() {
+    let body = vec![set(E, BinaryOp::BitAnd, char_code(), Expr::Integer(65535))];
+    let ir = loop_ir(Type::Any, Vec::new(), Expr::Integer(5), body, 0);
+    let mut seen = 0;
+    for block in ir.split("\n\n") {
+        if block.contains("label %for.int_lane.start.walk") {
+            let guards = block.lines().filter(|l| l.contains("icmp slt i64 "));
+            assert!(guards.clone().count() == 1, "{block}");
+            assert!(guards.clone().all(|l| l.ends_with(", 5")), "{block}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 0, "premise: a loop with a start to find\n{ir}");
 }
