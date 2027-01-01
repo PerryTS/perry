@@ -1,0 +1,1 @@
+What the body of a program gives up is collected while the program goes on in the event loop. The frame of the entry kept it alive until the process ended: on Windows a program that filled 500 MB and let it go stayed at 484 MB, and falls to 92 MB now.
