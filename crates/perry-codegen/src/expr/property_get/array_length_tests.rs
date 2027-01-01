@@ -298,6 +298,7 @@ fn assert_length_load(load_body: &[String], live: &str) {
 /// collecting exit.
 #[test]
 fn a_length_read_serves_a_live_plain_array_off_the_shape_compare() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let ir = emit_read("length");
     let blocks = blocks_of(&ir, "\npget.slow");
 
@@ -423,6 +424,7 @@ fn only_length_grows_the_array_arm() {
 /// receiver whose cell is unproven.
 #[test]
 fn a_length_read_serves_a_typed_array_owner_from_its_header() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let ir = emit_read("length");
     let blocks = blocks_of(&ir, "\npget.slow");
 

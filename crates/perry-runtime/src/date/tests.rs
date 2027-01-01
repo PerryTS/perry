@@ -516,3 +516,16 @@ fn date_strings_with_wide_characters_are_invalid() {
         assert!(parse_date_string(s).is_nan(), "{s}");
     }
 }
+
+/// The offset that is kept for a block of time is the platform's own at every
+/// instant, in the days around a change of the offset too.
+#[test]
+fn the_kept_zone_offset_is_the_platforms() {
+    for secs in (-2_500_000_000i64..4_200_000_000).step_by(9_973) {
+        assert_eq!(
+            timestamp_to_local_components(secs),
+            crate::calendar::timestamp_to_local_components_platform(secs),
+            "{secs}"
+        );
+    }
+}

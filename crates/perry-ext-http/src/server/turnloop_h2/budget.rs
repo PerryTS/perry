@@ -105,6 +105,28 @@ impl Default for SessionMemory {
     }
 }
 
+/// The acknowledgements of PING and SETTINGS that wait behind a write which the
+/// socket has not taken. As in nghttp2, those of that write no longer count.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct WaitingAcks(u32);
+
+impl WaitingAcks {
+    /// nghttp2's `max_outbound_ack`, which no option of Node changes.
+    const MOST: u32 = 1000;
+
+    /// One more; whether the session may have it.
+    pub(crate) fn add(&mut self) -> bool {
+        self.0 += 1;
+        self.0 <= Self::MOST
+    }
+
+    /// The socket took the write before them. The transport has one write under
+    /// way and sends all that waits as the next, so they are a write now.
+    pub(crate) fn sent(&mut self) {
+        self.0 = 0;
+    }
+}
+
 /// nghttp2's `stream_reset_rate_limit`: a peer opens and resets streams at
 /// almost no cost, and each one is a request to the program.
 #[derive(Clone, Copy, Debug)]
@@ -176,6 +198,16 @@ mod tests {
         assert_eq!(memory.open(0), Admission::Refused);
         memory.in_socket = 10_001;
         assert!(memory.is_over());
+    }
+
+    #[test]
+    fn a_thousand_acknowledgements_wait_and_a_write_starts_again() {
+        let mut acks = WaitingAcks::default();
+        for _ in 0..2 {
+            assert!((0..1000).all(|_| acks.add()));
+            assert!(!acks.add());
+            acks.sent();
+        }
     }
 
     #[test]

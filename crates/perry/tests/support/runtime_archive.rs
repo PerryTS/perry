@@ -28,10 +28,11 @@ pub fn runtime_dir() -> PathBuf {
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let target = root.join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or("target".into()));
-    let (dir, prefix, ext) = if cfg!(windows) {
-        (target.join("x86_64-pc-windows-msvc/perry-dev"), "", ".lib")
+    let dir = target.join("perry-dev");
+    let (prefix, ext) = if cfg!(windows) {
+        ("", ".lib")
     } else {
-        (target.join("perry-dev"), "lib", ".a")
+        ("lib", ".a")
     };
     std::fs::create_dir_all(&dir).expect("create the archive directory");
     let lock = std::fs::File::create(dir.join(".test-runtime-archive.lock")).expect("lock file");
@@ -51,9 +52,6 @@ pub fn runtime_dir() -> PathBuf {
         "-p",
         "perry-stdlib-static",
     ]);
-    if cfg!(windows) {
-        build.args(["--target", "x86_64-pc-windows-msvc"]);
-    }
     assert!(
         build.status().is_ok_and(|status| status.success()),
         "static runtime build failed"

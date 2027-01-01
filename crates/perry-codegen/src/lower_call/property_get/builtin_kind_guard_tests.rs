@@ -259,6 +259,7 @@ fn unproven_flatten_and_splice_methods_keep_the_dense_helpers_behind_the_guard()
 
 #[test]
 fn unproven_reduce_right_with_three_arguments_is_plain_dispatch() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     // Array.prototype.reduceRight's static lowering rejects three arguments,
     // but a user method may accept them: no guard, no compile error.
     let ir = main_ir(
@@ -469,6 +470,7 @@ fn unproven_date_setter_roots_its_argument_across_the_own_override_test() {
 
 #[test]
 fn an_argument_that_runs_code_comes_after_the_read_of_the_method() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     for method in ["setUTCHours", "toSorted"] {
         let ir = main_ir(
             "kind_guard_lookup_first.ts",

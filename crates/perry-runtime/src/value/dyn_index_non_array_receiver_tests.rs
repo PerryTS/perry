@@ -3,7 +3,7 @@
 //! ordinary [[Get]] / [[Set]] of the key, never a word of the receiver's cell
 //! or of the memory behind it.
 
-use super::{js_dyn_index_get, js_dyn_index_set};
+use super::{POINTER_MASK, js_dyn_index_get, js_dyn_index_set, may_be_index_text};
 
 const UNDEFINED: u64 = crate::value::TAG_UNDEFINED;
 
@@ -88,4 +88,33 @@ fn an_array_keeps_its_element_read() {
     assert_eq!(js_dyn_index_get(receiver, 1.0), 20.0);
     assert_eq!(js_dyn_index_get(receiver, 2.0).to_bits(), UNDEFINED);
     assert_eq!(js_dyn_index_get(receiver, 100_000.0).to_bits(), UNDEFINED);
+}
+
+/// Every text that is an array index is left to the complete store, as a
+/// short string and as a heap string; an ordinary name is not.
+#[test]
+fn an_index_text_is_left_to_the_complete_store() {
+    let short = |s: &str| {
+        crate::value::JSValue::try_short_string(s.as_bytes())
+            .unwrap()
+            .bits()
+    };
+    let heap = |s: &str| {
+        let p = crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
+        crate::value::STRING_TAG | (p as u64 & POINTER_MASK)
+    };
+    for (text, left) in [
+        ("0", true),
+        ("9", true),
+        ("42", true),
+        ("", true),
+        ("a", false),
+        ("-1", false),
+        ("id", false),
+    ] {
+        assert_eq!(may_be_index_text(short(text)), left, "short {text:?}");
+        assert_eq!(may_be_index_text(heap(text)), left, "heap {text:?}");
+    }
+    assert!(may_be_index_text(heap("4294967294")));
+    assert!(!may_be_index_text(heap("productId")));
 }

@@ -171,8 +171,6 @@ struct LiveChild {
     /// stderr before stdout for a child that closes both descriptors together.
     #[cfg(not(unix))]
     stdout_eof_pending: bool,
-    #[cfg(not(unix))]
-    extra_open: Vec<usize>,
     /// turnloop entries carrying this child's readable pipes, as
     /// `(fd, entry id)`. Empty on the thread fallback, and drained at EOF and
     /// at teardown so the driver never keeps a descriptor the child is done
@@ -509,7 +507,6 @@ pub(super) fn cp_register_live_child(
         stderr_obj,
         stdin_obj,
     }: ChildObjects,
-    #[cfg(not(unix))] extra_pipes: Vec<(usize, f64, std::fs::File)>,
     readable_sockets: u32,
     #[cfg_attr(unix, allow(unused_mut))] mut child: Child,
     ipc: Option<IpcStream>,
@@ -535,7 +532,6 @@ pub(super) fn cp_register_live_child(
             .map(|pipe| CpStdin::new(Box::new(pipe) as CpWriter)),
         stdout: child.stdout.take().map(cp_pipe_from_child_stdout),
         stderr: child.stderr.take().map(cp_pipe_from_child_stderr),
-        extra: extra_pipes,
     };
     let waiter: CpWaiter = Box::new(move || match child.wait() {
         Ok(status) => {
@@ -578,7 +574,7 @@ pub(super) fn cp_register_live_child(
 #[cfg(windows)]
 pub(super) fn cp_register_windows_live_child(
     objects: ChildObjects,
-    extra_pipes: Vec<(usize, f64, std::fs::File)>,
+    readable_sockets: u32,
     child: super::windows_fork::WindowsForkChild,
     ipc: IpcStream,
     ipc_advanced: bool,
@@ -595,6 +591,7 @@ pub(super) fn cp_register_windows_live_child(
         stdin,
         stdout,
         stderr,
+        extra: _,
         hosted,
     } = child;
     let win_proc_handle = cp_win_dup_raw_proc_handle(process.as_raw_handle());
@@ -621,9 +618,8 @@ pub(super) fn cp_register_windows_live_child(
             stdin: stdin.map(|pipe| CpStdin::new(Box::new(pipe) as CpWriter)),
             stdout: stdout.map(cp_pipe_from_file),
             stderr: stderr.map(cp_pipe_from_file),
-            extra: extra_pipes,
         },
-        0,
+        readable_sockets,
         ChildProcess {
             pid,
             waiter,
@@ -642,8 +638,6 @@ struct ChildPipes {
     stdin: Option<CpStdin>,
     stdout: Option<CpPipe>,
     stderr: Option<CpPipe>,
-    /// Each with its descriptor number and stream object.
-    extra: Vec<(usize, f64, std::fs::File)>,
 }
 
 /// The process itself and how its end is waited for.
@@ -665,7 +659,6 @@ fn cp_register_live_child_parts(
         stdin: stdin_pipe,
         stdout: stdout_pipe,
         stderr: stderr_pipe,
-        extra: extra_pipes,
     }: ChildPipes,
     readable_sockets: u32,
     ChildProcess {
@@ -694,7 +687,7 @@ fn cp_register_live_child_parts(
     #[cfg(not(unix))]
     let stderr_open = stderr_pipe.is_some();
     #[cfg(not(unix))]
-    let readers = stdout_open as u32 + stderr_open as u32 + extra_pipes.len() as u32;
+    let readers = stdout_open as u32 + stderr_open as u32;
     #[cfg(unix)]
     let readers = 0;
     let closes_needed = 1 + readable_sockets + readers + ipc.is_some() as u32;
@@ -711,9 +704,6 @@ fn cp_register_live_child_parts(
         cp_set_field(stdin_obj.get_nanbox_f64(), b"__cpHandle", handle_f);
         cp_set_field(stdout_obj.get_nanbox_f64(), b"__cpHandle", handle_f);
         cp_set_field(stderr_obj.get_nanbox_f64(), b"__cpHandle", handle_f);
-        for (_, stream, _) in &extra_pipes {
-            cp_set_field(*stream, b"__cpHandle", handle_f);
-        }
     }
     let (process_ids, pipe_ids) = cp_init_async_resources(
         cp.get_nanbox_f64(),
@@ -758,8 +748,6 @@ fn cp_register_live_child_parts(
                 #[cfg(not(unix))]
                 stdout_eof_pending: false,
                 #[cfg(not(unix))]
-                extra_open: extra_pipes.iter().map(|(fd, _, _)| *fd).collect(),
-                #[cfg(not(unix))]
                 loop_streams: Vec::new(),
                 spawned: false,
                 exited: None,
@@ -792,9 +780,6 @@ fn cp_register_live_child_parts(
         }
         if let Some(e) = stderr_pipe {
             cp_spawn_reader(handle, e, 2);
-        }
-        for (fd, _, pipe) in extra_pipes {
-            cp_spawn_reader(handle, cp_pipe_from_file(pipe), fd);
         }
     }
     cp_spawn_waiter(
@@ -1215,48 +1200,12 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
     cp_install_dispose(cp.get_nanbox_f64());
 
     #[cfg(not(unix))]
-    for (key, kind, object) in [
-        (&b"stdout"[..], stdio_kinds[1], &stdout_obj),
-        (b"stderr", stdio_kinds[2], &stderr_obj),
-        (b"stdin", stdio_kinds[0], &stdin_obj),
-    ] {
-        let value = cp_stdio_js_value(kind, object.get_nanbox_f64());
-        cp_set_field(cp.get_nanbox_f64(), key, value);
-    }
-    #[cfg(not(unix))]
-    let extra_streams = {
-        let mut stdio = crate::array::js_array_alloc(stdio_count as u32);
-        stdio = crate::array::js_array_push_f64(
-            stdio,
-            cp_stdio_js_value(stdio_kinds[0], stdin_obj.get_nanbox_f64()),
-        );
-        stdio = crate::array::js_array_push_f64(
-            stdio,
-            cp_stdio_js_value(stdio_kinds[1], stdout_obj.get_nanbox_f64()),
-        );
-        stdio = crate::array::js_array_push_f64(
-            stdio,
-            cp_stdio_js_value(stdio_kinds[2], stderr_obj.get_nanbox_f64()),
-        );
-        let mut extra_streams = Vec::new();
-        for (fd, kind) in stdio_kinds.iter().copied().enumerate().skip(3) {
-            let stream = if kind == CpStdio::Pipe {
-                cp_build_readable()
-            } else {
-                TAG_NULL_F64
-            };
-            if kind == CpStdio::Pipe {
-                extra_streams.push((fd, stream));
-            }
-            stdio = crate::array::js_array_push_f64(stdio, cp_stdio_js_value(kind, stream));
-        }
-        cp_set_field(
-            cp.get_nanbox_f64(),
-            b"stdio",
-            cp_box_ptr(stdio as *const u8),
-        );
-        extra_streams
-    };
+    cp_publish_stdio(
+        &cp,
+        &stdio_kinds,
+        [&stdin_obj, &stdout_obj, &stderr_obj],
+        None,
+    );
 
     cp_set_field(cp.get_nanbox_f64(), b"exitCode", TAG_NULL_F64);
     cp_set_field(cp.get_nanbox_f64(), b"signalCode", TAG_NULL_F64);
@@ -1325,7 +1274,12 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
             );
         }
         #[cfg(not(unix))]
-        Ok((child, extra_readers)) => {
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        Ok((mut child, _)) => {
+            #[cfg(windows)]
+            let extra = cp_attach_extra_sockets(&cp, std::mem::take(&mut child.extra));
+            #[cfg(not(windows))]
+            let extra: [usize; 0] = [];
             let handle = cp_register_live_child(
                 ChildObjects {
                     cp: cp.get_nanbox_f64(),
@@ -1333,16 +1287,7 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
                     stderr_obj: stderr_obj.get_nanbox_f64(),
                     stdin_obj: stdin_obj.get_nanbox_f64(),
                 },
-                extra_readers
-                    .into_iter()
-                    .filter_map(|(fd, pipe)| {
-                        extra_streams
-                            .iter()
-                            .find(|(stream_fd, _)| *stream_fd == fd)
-                            .map(|(_, stream)| (fd, *stream, pipe))
-                    })
-                    .collect(),
-                0,
+                extra.len() as u32,
                 child,
                 None,
                 false,
@@ -1351,6 +1296,8 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
                     kill_signal,
                 },
             );
+            #[cfg(windows)]
+            cp_watch_extra_closes(handle, &cp, &extra);
             cp_install_abort_signal(
                 handle,
                 abort_signal.as_ref().map(|signal| signal.get_nanbox_f64()),
@@ -1365,6 +1312,9 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
             // `spawn <cmd> <CODE>`.
             cp_set_field(cp.get_nanbox_f64(), b"pid", cp_undefined());
             let code = super::cp_io_error_code(&e);
+            // `command` holds the child's ends. It lives on past the sockets made
+            // below: macOS refuses options on a socket whose peer is closed.
+            let (pipes, _command) = super::cp_throw_refused_launch(&e, (pipes, command));
             let syscall = format!("spawn {cmd_str}");
             // A spawn an embedding host refused names the reason.
             let message = if code == "ENOTSUP" {
@@ -1635,10 +1585,7 @@ fn cp_reactor_pump_inner() {
                                 end_fds.push(1);
                             }
                         }
-                        _ => {
-                            lc.extra_open.retain(|extra_fd| *extra_fd != fd);
-                            end_fds.push(fd);
-                        }
+                        _ => {}
                     }
                 }
                 for fd in &end_fds {
@@ -2076,8 +2023,6 @@ pub fn cp_register_idle_live_child_for_test(cp: f64) -> u64 {
             stderr_open: false,
             #[cfg(not(unix))]
             stdout_eof_pending: false,
-            #[cfg(not(unix))]
-            extra_open: Vec::new(),
             #[cfg(not(unix))]
             loop_streams: Vec::new(),
             spawned: true,

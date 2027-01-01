@@ -297,9 +297,14 @@ pub(super) fn synthetic_module_dirs(cache_dir: &Path) -> Vec<Vec<u8>> {
     }
     dirs.push(dir);
     dirs.dedup();
-    dirs.iter()
-        .map(|d| d.to_string_lossy().into_owned().into_bytes())
-        .collect()
+    let mut names: Vec<String> = dirs
+        .iter()
+        .map(|d| d.to_string_lossy().into_owned())
+        .collect();
+    // A JSON line of the dump writes `\` twice.
+    names.extend(names.clone().iter().map(|d| d.replace('\\', r"\\")));
+    names.dedup();
+    names.into_iter().map(String::into_bytes).collect()
 }
 
 /// A synthetic module's name is its file under the cache dir, so the same

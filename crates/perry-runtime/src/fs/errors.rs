@@ -106,6 +106,8 @@ pub(crate) unsafe fn fs_callback_read_error(path_value: f64, syscall: &'static s
     let path = decode_path_value(path_value)?;
     match fs::metadata(&path) {
         Ok(_) => None,
+        #[cfg(windows)]
+        Err(err) if super::stats::is_null_device_path(&path, &err) => None,
         Err(err) => Some(build_fs_error_value(&err, syscall, &path)),
     }
 }
@@ -118,6 +120,8 @@ pub(crate) unsafe fn fs_callback_lstat_error(
     let path = decode_path_value(path_value)?;
     match fs::symlink_metadata(&path) {
         Ok(_) => None,
+        #[cfg(windows)]
+        Err(err) if super::stats::is_null_device_path(&path, &err) => None,
         Err(err) => Some(build_fs_error_value(&err, syscall, &path)),
     }
 }
