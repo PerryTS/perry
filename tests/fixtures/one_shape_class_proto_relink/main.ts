@@ -102,14 +102,16 @@ function loopK(o: any, n: number, at: number, relink: () => void): string {
 }
 // 8. a constructor function's prototype (not a class) relinked
 {
+  const top: any = { k: 1 };
   function F(this: any) {}
-  (Object.prototype as any).k = 1;
+  Object.setPrototypeOf(F.prototype, top);
   const o: any = new (F as any)();
   show("ctor-before", o.k);
   Object.setPrototypeOf(F.prototype, { k: 5 });
   show("ctor-other-site", o.k);
   function G(this: any) {}
+  Object.setPrototypeOf(G.prototype, top);
   show("ctor-same-site", loopK(new (G as any)(), N, H, () => Object.setPrototypeOf(G.prototype, { k: 6 })));
-  delete (Object.prototype as any).k;
+  delete top.k;
   show("ctor-after-delete", o.k);
 }

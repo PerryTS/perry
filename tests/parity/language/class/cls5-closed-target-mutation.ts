@@ -97,7 +97,7 @@ class Tagged extends Dot {
 }
 const mixed: Shape[] = [new Dot(), new Tagged(), new Shape()];
 let out = "";
-for (let i = 0; i < 3; i++) {
+for (let i = 0; i < mixed.length; i++) {
   const o = mixed[i];
   out += o.describe() + ";";
 }

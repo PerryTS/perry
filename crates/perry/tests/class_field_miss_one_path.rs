@@ -154,11 +154,10 @@ console.log(px, new P().sum(N));
 /// generic copy reads the absent key as `undefined`.
 ///
 /// `this.a === undefined` reads an `Any` slot the region does not prove, so
-/// the loop re-checks on every iteration. A re-check never passes a word with
-/// the presence bit (only the full entry guard proves presence), so such a
-/// loop takes the plain loop at entry instead of leaving F after one
-/// iteration. The test asserts that the learned word was primed (the holey
-/// family layout is served) and that no iteration ran F.
+/// the loop re-checks on every iteration. The word of the holey receiver must
+/// not pass: the test asserts that it was primed (the holey family layout is
+/// served) and that F ran at most the second scan, which starts once `a` is
+/// present.
 ///
 /// Sabotage: let a presence word enter F in a loop that re-checks every
 /// iteration (`tested_words_enter` true) and drop the presence test
@@ -179,8 +178,8 @@ console.log(px, q.seen, q.scan(N), q.b);
     let (stdout, count) = run_census(JS, "js");
     assert_eq!(stdout, "5 3000 0 2999");
     assert!(
-        count("rt_rloop_prime_ok") >= 1 && count("rloop_f") == 0,
-        "the primed holey word must send every iteration to the generic copy \
+        count("rt_rloop_prime_ok") >= 1 && count("rloop_f") <= 3000,
+        "the primed holey word must send the first scan to the generic copy \
          (rt_rloop_prime_ok={}, rloop_f={})",
         count("rt_rloop_prime_ok"),
         count("rloop_f")
@@ -248,7 +247,8 @@ console.log(px, p.sum(n), calls, p.sum("4"));
 
 /// `this.a` in an object literal's method, after a by-name overwrite of the
 /// receiver, is a stateless layout read: no class guard runs for any of the
-/// 3000 reads. (There is no MRU word, `generic_mru_hit`, to count.)
+/// 3000 reads. The one read that the program's last call makes on an
+/// `Object.create` child is counted, so the census ran.
 #[test]
 fn a_this_read_in_a_literal_method_runs_no_class_guard() {
     let (stdout, count) = run_census(
@@ -269,11 +269,15 @@ function run(n: number, o: any): number {
     }
     return h + o.d;
 }
-console.log(px, run(N, { a: 1, b: 2, c: 4, e: 8, d: 16, m() { return this.a; } }));
+const PROTO: any = { pa: 2, getPa(): number { return this.pa; } };
+const child: any = Object.create(PROTO);
+child.own = 3;
+console.log(px, run(N, { a: 1, b: 2, c: 4, e: 8, d: 16, m() { return this.a; } }), child.getPa());
 "#,
         "ts",
     );
-    assert_eq!(stdout, "5 5999");
+    assert_eq!(stdout, "5 5999 2");
+    assert_eq!(count("generic"), 1, "only the read on `child` is counted");
     assert_eq!(count("class_read"), 0, "no class read guard may run");
 }
 

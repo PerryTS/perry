@@ -510,14 +510,14 @@ console.log("bad:", badPayload.issues.length, badPayload.issues[0].path.join("/"
 #[test]
 fn unsupported_construct_diagnostic_end_to_end() {
     let fixture = r##"
-const src: string = ["return class", " {}"].join("");
+const src: string = ["return 1", "n"].join("");
 try {
   const f: any = new Function(src);
   f();
   console.log("NO_THROW");
 } catch (e: any) {
   const msg: string = String(e.message);
-  console.log("caught:", msg.indexOf("unsupported construct") !== -1, msg.indexOf("class") !== -1);
+  console.log("caught:", msg.indexOf("unsupported construct") !== -1, msg.indexOf("bigint") !== -1);
 }
 "##;
     let (stdout, _stderr) = compile_and_run(fixture);

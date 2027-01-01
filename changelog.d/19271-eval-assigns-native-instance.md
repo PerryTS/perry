@@ -1,0 +1,1 @@
+A variable that a direct `eval` of a constant text assigns no longer keeps the methods of the built-in class it was first given: `let s = new FormData(); eval("s = map"); s.get("a")` reads the map. A text with an `eval` or an escape inside counts as unknown text.

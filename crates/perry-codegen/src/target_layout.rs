@@ -561,17 +561,33 @@ mod tests {
 
     /// With the feature, a wasm32 WASI module compiles end to end and its
     /// runtime calls come out adapted: the array allocation below passes 64-bit
-    /// sizes, a link-time signature mismatch without the pass.
+    /// sizes, a link-time signature mismatch without the pass. It stands in a
+    /// function because module init builds its arrays out of line.
     #[cfg(feature = "target-wasi")]
     #[test]
     fn compile_module_lowers_a_wasm32_wasi_module() {
         let mut module = perry_hir::Module::new("wasi_smoke");
-        module
-            .init
-            .push(perry_hir::Stmt::Throw(perry_hir::Expr::Array(
-                vec![perry_hir::Expr::DateNow],
-                None,
-            )));
+        module.functions.push(perry_hir::Function {
+            byte_offset: 0,
+            id: 0,
+            name: "dates".into(),
+            type_params: Vec::new(),
+            params: Vec::new(),
+            return_type: perry_hir::types::Type::Any,
+            body: vec![perry_hir::Stmt::Return(
+                Some(perry_hir::Expr::Array(vec![perry_hir::Expr::DateNow], None)),
+                0,
+            )],
+            is_async: false,
+            is_generator: false,
+            is_strict: true,
+            is_exported: false,
+            captures: Vec::new(),
+            decorators: Vec::new(),
+            was_plain_async: false,
+            was_unrolled: false,
+            construct_only: false,
+        });
         let opts = crate::CompileOptions {
             target: Some("wasm32-unknown-wasip2".into()),
             emit_ir_only: true,
