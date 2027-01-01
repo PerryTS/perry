@@ -26,6 +26,7 @@ fn compile(dir: &Path, source: &str, retain_artifacts: bool) -> (PathBuf, String
         .env("PERRY_NO_CACHE", "1");
     if retain_artifacts {
         cmd.env("PERRY_LLVM_KEEP_IR", "1")
+            .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, dir)))
             .env("PERRY_NATIVE_REPS", "1")
             .env("PERRY_NATIVE_REPS_DIR", dir.join("native-reps"));
     }

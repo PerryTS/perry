@@ -64,7 +64,8 @@ fn compile(dir: &Path) -> (PathBuf, String) {
         .env("PERRY_NO_AUTO_OPTIMIZE", "1")
         .env("PERRY_GC_INSTRUMENTS", "1")
         .env("PERRY_FULL_OUTLINE_IC", "1")
-        .env("PERRY_LLVM_KEEP_IR", "1");
+        .env("PERRY_LLVM_KEEP_IR", "1")
+        .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, dir)));
     for key in GC_ENV {
         cmd.env_remove(key);
     }

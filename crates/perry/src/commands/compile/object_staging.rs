@@ -35,6 +35,10 @@
 //! unobservable to a concurrent compile. That is a structural property of the
 //! name, not a timing argument.
 //!
+//! `compile_line::exit` runs no `Drop` and calls [`remove_current`]. A killed compile
+//! runs neither: the next one removes the directories of processes
+//! that are gone (`strip_dedup::sweep_dead_temp_dirs`).
+//!
 //! # Failure policy
 //!
 //! * `--no-link`: a failed compile keeps every object it managed to write, at
@@ -50,9 +54,26 @@
 //!   nobody has verified (CLAUDE.md's GC knob kill-policy, generalised).
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result};
+
+/// The rest of the name is `<pid>-<nanos>`.
+pub(super) const STAGING_PREFIX: &str = "perry-objs-";
+/// A name of its own, so that the sweep of dead compiles passes these by.
+const KEPT_PREFIX: &str = "perry-kept-objs-";
+
+/// The directory of the compile that runs, for an exit that runs no `Drop`.
+static CURRENT: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Removes the staging directory of this process before it ends with
+/// [`std::process::exit`].
+pub(crate) fn remove_current() {
+    if let Some(path) = CURRENT.lock().unwrap().take() {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
 
 /// A per-invocation object staging directory, removed when this value drops.
 ///
@@ -70,9 +91,19 @@ pub(super) struct StagingDir {
 }
 
 impl StagingDir {
-    /// Create the staging directory under the system temp directory.
-    pub(super) fn create() -> Result<Self> {
-        Self::create_in(&std::env::temp_dir())
+    /// Create the staging directory under the system temp directory. `keep` is
+    /// `--keep-intermediates`.
+    pub(super) fn create(keep: bool) -> Result<Self> {
+        // A killed compile runs no `Drop`.
+        super::strip_dedup::sweep_dead_temp_dirs_once();
+        let prefix = if keep { KEPT_PREFIX } else { STAGING_PREFIX };
+        let staging = Self::create_in(&std::env::temp_dir(), prefix)?;
+        if keep {
+            staging.keep();
+        } else {
+            *CURRENT.lock().unwrap() = Some(staging.path.clone());
+        }
+        Ok(staging)
     }
 
     /// Create the staging directory under `parent`.
@@ -80,7 +111,7 @@ impl StagingDir {
     /// Split out so the tests can exercise the real create/drop cycle without
     /// writing into the shared system temp directory — which is exactly the
     /// place this module exists to keep clean.
-    pub(super) fn create_in(parent: &Path) -> Result<Self> {
+    fn create_in(parent: &Path, prefix: &str) -> Result<Self> {
         // #4266 (2026-07-02 audit fleet P0): objects at CWD-relative name-only paths would let
         // two concurrent compiles sharing a working directory overwrite each other's `<module>.o`
         // mid-link.
@@ -90,7 +121,7 @@ impl StagingDir {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let path = parent.join(format!("perry-objs-{}-{}", std::process::id(), nanos));
+        let path = parent.join(format!("{prefix}{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&path)
             .with_context(|| format!("failed to create object staging dir {}", path.display()))?;
         Ok(Self {
@@ -106,8 +137,8 @@ impl StagingDir {
     /// Keep the directory instead of removing it on drop, and report the path
     /// so the caller can name it.
     ///
-    /// The one caller is `--keep-intermediates`; the failure paths use it to
-    /// name the directory in the error they are about to return.
+    /// Only [`StagingDir::create`] calls it: under [`STAGING_PREFIX`] the next
+    /// compile would still delete a kept directory.
     pub(super) fn keep(&self) -> &Path {
         self.remove_on_drop.store(false, Ordering::Relaxed);
         &self.path
@@ -219,6 +250,14 @@ mod tests {
         dir
     }
 
+    #[test]
+    fn an_exit_without_drop_removes_the_directory() {
+        let staging = StagingDir::create(false).unwrap();
+        std::fs::write(staging.path().join("a.o"), b"object").unwrap();
+        remove_current();
+        assert!(!staging.path().exists());
+    }
+
     /// The #7167 property, at the unit level: a staging directory that has been
     /// used and dropped leaves *nothing* behind — not the objects, and not the
     /// directory either.
@@ -231,7 +270,7 @@ mod tests {
     fn dropping_a_staging_dir_leaves_nothing_behind() {
         let root = tmp_root("drop");
         {
-            let staging = StagingDir::create_in(&root).unwrap();
+            let staging = StagingDir::create_in(&root, STAGING_PREFIX).unwrap();
             std::fs::write(staging.path().join("mod_a.o"), b"objectbytes").unwrap();
             std::fs::write(staging.path().join("mod_b.o"), b"objectbytes").unwrap();
             assert!(staging.path().is_dir());
@@ -251,7 +290,7 @@ mod tests {
     fn an_unexpected_file_does_not_defeat_cleanup() {
         let root = tmp_root("stray");
         {
-            let staging = StagingDir::create_in(&root).unwrap();
+            let staging = StagingDir::create_in(&root, STAGING_PREFIX).unwrap();
             std::fs::create_dir_all(staging.path().join("nested")).unwrap();
             std::fs::write(staging.path().join("nested/surprise.txt"), b"x").unwrap();
         }
@@ -267,15 +306,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// `--keep-intermediates` (and the failure paths, which use the same call)
-    /// must actually keep the directory, and must report the path so the caller
+    /// `--keep-intermediates` must actually keep the directory, and must report the path so the caller
     /// can name it. A retention hatch that silently deletes is worse than none.
     #[test]
     fn keep_retains_the_directory_and_reports_its_path() {
         let root = tmp_root("keep");
         let kept: PathBuf;
         {
-            let staging = StagingDir::create_in(&root).unwrap();
+            let staging = StagingDir::create_in(&root, STAGING_PREFIX).unwrap();
             std::fs::write(staging.path().join("mod_a.o"), b"objectbytes").unwrap();
             kept = staging.keep().to_path_buf();
         }
@@ -290,8 +328,8 @@ mod tests {
     #[test]
     fn staging_dirs_are_unique_per_call() {
         let root = tmp_root("unique");
-        let a = StagingDir::create_in(&root).unwrap();
-        let b = StagingDir::create_in(&root).unwrap();
+        let a = StagingDir::create_in(&root, STAGING_PREFIX).unwrap();
+        let b = StagingDir::create_in(&root, STAGING_PREFIX).unwrap();
         assert_ne!(a.path(), b.path());
         let _ = std::fs::remove_dir_all(&root);
     }

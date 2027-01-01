@@ -6,20 +6,17 @@
 //! select it.
 #![cfg(target_os = "linux")]
 
-use std::path::{Path, PathBuf};
 use std::process::Command;
+use tempfile::TempDir;
 
-fn compile_and_run(name: &str, source: &str) -> (PathBuf, String) {
-    let dir = std::env::temp_dir().join(format!(
-        "perry-crypto-member-link-{name}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+/// The folder that holds the program `main`, and what it printed.
+fn compile_and_run(source: &str) -> (TempDir, String) {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path();
     std::fs::write(dir.join("main.ts"), source).unwrap();
     let output = dir.join("main");
     let compile = Command::new(env!("CARGO_BIN_EXE_perry"))
-        .current_dir(&dir)
+        .current_dir(dir)
         .env("PERRY_KEEP_SYMBOLS", "1")
         .arg("compile")
         .arg(dir.join("main.ts"))
@@ -41,13 +38,13 @@ fn compile_and_run(name: &str, source: &str) -> (PathBuf, String) {
         "binary failed: {}",
         String::from_utf8_lossy(&run.stderr)
     );
-    (output, String::from_utf8_lossy(&run.stdout).into_owned())
+    (folder, String::from_utf8_lossy(&run.stdout).into_owned())
 }
 
-fn defines(binary: &Path, needle: &str) -> bool {
+fn defines(folder: &TempDir, needle: &str) -> bool {
     let nm = Command::new("nm")
         .arg("--defined-only")
-        .arg(binary)
+        .arg(folder.path().join("main"))
         .output()
         .expect("run nm");
     assert!(nm.status.success());
@@ -84,35 +81,32 @@ const ABC_SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff
 
 #[test]
 fn members_called_by_name_link_no_crypto_router() {
-    let (binary, out) = compile_and_run("hash", HASH_ONLY);
+    let (folder, out) = compile_and_run(HASH_ONLY);
     assert_eq!(out, format!("8\n{ABC_SHA256}\n"));
-    assert!(!defines(&binary, "js_crypto_native_dispatch"));
-    assert!(!defines(&binary, "js_webcrypto_native_dispatch"));
+    assert!(!defines(&folder, "js_crypto_native_dispatch"));
+    assert!(!defines(&folder, "js_webcrypto_native_dispatch"));
 }
 
 #[test]
 fn a_computed_member_links_the_crypto_router() {
-    let (binary, out) = compile_and_run("computed", COMPUTED_MEMBER);
+    let (folder, out) = compile_and_run(COMPUTED_MEMBER);
     assert_eq!(out, format!("{ABC_SHA256}\n"));
-    assert!(defines(&binary, "js_crypto_native_dispatch"));
+    assert!(defines(&folder, "js_crypto_native_dispatch"));
 }
 
 #[test]
 fn a_sign_handle_installs_its_arms_at_birth() {
-    let (_, out) = compile_and_run("sign", SIGN_BY_NAME);
+    let (_, out) = compile_and_run(SIGN_BY_NAME);
     assert_eq!(out, "true\n");
 }
 
 #[test]
 fn compression_codecs_follow_their_constructor() {
-    let (binary, out) = compile_and_run(
-        "response",
-        "new Response(\"hello\").text().then((t) => console.log(t));\n",
-    );
+    let (folder, out) =
+        compile_and_run("new Response(\"hello\").text().then((t) => console.log(t));\n");
     assert_eq!(out, "hello\n");
-    assert!(!defines(&binary, "CompressorReader"));
-    let (binary, out) = compile_and_run(
-        "compression",
+    assert!(!defines(&folder, "CompressorReader"));
+    let (folder, out) = compile_and_run(
         r#"
 async function roundTrip(input: Uint8Array): Promise<string> {
   const packer = new CompressionStream("brotli");
@@ -134,5 +128,5 @@ roundTrip(new TextEncoder().encode("hello hello hello")).then((t) => console.log
 "#,
     );
     assert_eq!(out, "hello hello hello\n");
-    assert!(defines(&binary, "CompressorReader"));
+    assert!(defines(&folder, "CompressorReader"));
 }

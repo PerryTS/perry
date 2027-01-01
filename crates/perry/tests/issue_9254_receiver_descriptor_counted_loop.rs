@@ -30,6 +30,7 @@ fn compile(dir: &Path, source: &str) -> (PathBuf, String) {
         .env("PERRY_NO_CACHE", "1")
         .env("PERRY_NO_AUTO_OPTIMIZE", "1")
         .env("PERRY_LLVM_KEEP_IR", "1")
+        .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, dir)))
         .env_remove("PERRY_GC_MOVING_LOOP_POLLS")
         .output()
         .expect("run perry compile");

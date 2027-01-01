@@ -18,7 +18,6 @@ const source = path.join(work, 'source.ts');
 fs.copyFileSync(path.join(root, 'tests/parity/language/function/retained-source-pool.ts'), source);
 const env = { ...process.env, PERRY_LL_OPT_LEVEL: 'z' };
 for (const key of ['PERRY_WORKSPACE_ROOT', 'PERRY_LIB_DIR', 'PERRY_FULL_OUTLINE_IC', 'PERRY_SAVE_LL']) delete env[key];
-const report = { work, results: [] };
 function run(label, executable, args, cwd, overrides = {}, timeout = 15000) {
   const result = spawnSync(executable, args, { cwd, env: { ...env, ...overrides },
     encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024 });
@@ -34,7 +33,6 @@ function llvmFiles(dir) {
     return entry.isDirectory() ? llvmFiles(file) : entry.name.endsWith('.ll') ? [file] : [];
   });
 }
-console.log('Evidence: ' + work);
 try {
   const oracle = run('node', process.execPath, ['--expose-gc', source], work).stdout;
   for (const mode of ['default', 'compact']) {
@@ -72,12 +70,8 @@ try {
       sourceInfos: sourceInfos.length,
       executableBytes: fs.statSync(output).size,
       ...counts };
-    report.results.push(row);
     console.log('PASS ' + JSON.stringify(row));
   }
-  report.passed = true;
-} catch (error) {
-  report.passed = false; report.error = String(error); process.exitCode = 1; console.error(error);
 } finally {
-  fs.writeFileSync(path.join(work, 'result.json'), JSON.stringify(report, null, 2) + '\n');
+  fs.rmSync(work, { recursive: true, force: true });
 }
