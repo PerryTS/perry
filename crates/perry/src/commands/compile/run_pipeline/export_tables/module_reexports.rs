@@ -60,6 +60,10 @@ pub(super) fn propagate(
             module.exports.iter().filter_map(name).collect()
         })
         .collect();
+    let unstarred: HashMap<&str, &str> = modules
+        .iter()
+        .filter_map(|module| Some((module.path.as_str(), module.unstarred.as_deref()?)))
+        .collect();
     loop {
         let mut new_exports: Vec<NewExport> = Vec::new();
         for (module, explicit) in modules.iter().zip(&explicit_exports) {
@@ -82,7 +86,9 @@ pub(super) fn propagate(
                         // which breaks the #4872 has-default probe that decides
                         // whether a default import can bind to
                         // `perry_fn_<src>__default`.
-                        if name == "default" {
+                        if name == "default"
+                            || unstarred.get(source.as_str()) == Some(&name.as_str())
+                        {
                             continue;
                         }
                         let current = current_exports.and_then(|e| e.get(name));

@@ -270,6 +270,16 @@ impl<'a> ExportTable<'a> {
             let mut star: Option<Option<(usize, &'a str)>> = None;
             for target in &declared.stars {
                 let found = match target {
+                    // The record binding of a wrapped CommonJS module is no
+                    // export of the module.
+                    Some(target)
+                        if perry_hir::is_cjs_record_export(name)
+                            && self.nodes[*target]
+                                .module
+                                .is_some_and(|module| module.is_commonjs_wrap()) =>
+                    {
+                        Availability::Absent
+                    }
                     Some(target) => self.resolve_in(*target, name, space, Some(&mut *request)),
                     None => Availability::Unknown,
                 };

@@ -20,6 +20,9 @@ pub(crate) struct Declared {
 pub(super) struct ModuleEdges {
     pub(super) path: String,
     pub(super) exports: Vec<Edge>,
+    /// The export no `export *` of this module carries: the record binding
+    /// of a wrapped CommonJS module.
+    pub(super) unstarred: Option<String>,
 }
 
 /// One export row. A `target` is the path the row's source resolves to;
@@ -79,6 +82,14 @@ pub(super) fn of_program(
             ModuleEdges {
                 path: path.to_string_lossy().into_owned(),
                 exports: of_module(module, target),
+                unstarred: module.exports.iter().find_map(|export| match export {
+                    perry_hir::Export::Named { exported, .. }
+                        if module.is_cjs_record_export(exported) =>
+                    {
+                        Some(exported.clone())
+                    }
+                    _ => None,
+                }),
             }
         })
         .collect()

@@ -3022,6 +3022,12 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=nsdefaultname`): the name of
     /// a declaration exported under another name is a namespace key.
     pub ns_default_name_sabotage: bool,
+    /// `PERRY_FACTS_NS_RECORD=0`: rule R-NS-RECORD off; a wrapped CommonJS
+    /// module's record binding is a member of its namespace.
+    pub ns_record_off: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=nsrecord`): any export with the
+    /// record binding's name is no namespace member, whoever wrote it.
+    pub ns_record_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=errproto`): the prototype
     /// of an error object is `%Error.prototype%` whatever constructor made it.
     pub err_proto_sabotage: bool,

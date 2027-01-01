@@ -282,6 +282,7 @@ row: the test that reads one says what it does.
 | `PERRY_FACTS_NATIVE_EXTERN` | `0` | Knows that a native function with number arguments touches no object. |
 | `PERRY_FACTS_NEWTFN` | `0` | Knows the `new.target` that `Reflect.construct` passes. |
 | `PERRY_FACTS_NOT_INSTANCE` | `0` | Uses a failed `instanceof`. |
+| `PERRY_FACTS_NS_RECORD` | `0` | Knows that a CommonJS module's internal record is no member of its namespace object. |
 | `PERRY_FACTS_OBS_ALL` | `0` | Lets shared code see every object that can reach it; off is wrong. |
 | `PERRY_FACTS_OBS_BIRTH` | `0` | Lets shared code see an object after it was created; off is wrong. |
 | `PERRY_FACTS_OFFERED` | `0` | Remembers sets of objects already passed on, which saves work. |

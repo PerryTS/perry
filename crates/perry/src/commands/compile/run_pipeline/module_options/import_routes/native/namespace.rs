@@ -195,7 +195,7 @@ pub(super) fn register(
     // Register all exports from the source module
     if let Some(exports) = all_module_exports.get(resolved_path_str) {
         for (export_name, origin_path) in exports {
-            if perry_hir::is_cjs_record_export(export_name) {
+            if is_cjs_record_of(ctx, origin_path, export_name) {
                 continue;
             }
             let origin_prefix =

@@ -636,3 +636,35 @@ fn modules_on_a_star_cycle_export_the_same_names() {
         assert!(error.contains("does not provide an export"), "{error}");
     }
 }
+
+/// `export *` of a wrapped CommonJS module does not carry the wrap's record
+/// binding: an importer finds no such name, and beside an ES module that
+/// exports the same name nothing is ambiguous.
+#[test]
+fn a_star_does_not_carry_the_record_of_a_wrapped_module() {
+    let record = perry_hir::CJS_RECORD_EXPORT;
+    let run = |stars: &[&str]| {
+        let mut ctx = fixture("./target.ts", record);
+        for name in ["cjs", "esm"] {
+            let own = Export::Named {
+                local: record.into(),
+                exported: record.into(),
+            };
+            add_module(&mut ctx, name, vec![own]);
+        }
+        let wrap = "import { cache as __perry_cjs_cache } from 'perry:cjs';";
+        let ast = perry_parser::parse_typescript(wrap, "cjs.ts").unwrap();
+        let wrapped = perry_hir::lower_module(&ast, "cjs", "cjs.ts").unwrap();
+        let cjs = ctx.native_modules.get_mut(Path::new("/repo/cjs.ts"));
+        cjs.unwrap().imports = wrapped.imports;
+        let star = |name: &&str| Export::ExportAll {
+            source: format!("./{name}.ts"),
+        };
+        add_module(&mut ctx, "target", stars.iter().map(star).collect());
+        link(&mut ctx).map_err(|error| error.to_string())
+    };
+    run(&["esm"]).unwrap();
+    run(&["cjs", "esm"]).unwrap();
+    let error = run(&["cjs"]).unwrap_err();
+    assert!(error.contains(record), "{error}");
+}

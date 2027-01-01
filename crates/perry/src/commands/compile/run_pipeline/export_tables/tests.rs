@@ -209,3 +209,20 @@ fn a_build_that_keeps_nothing_finds_the_same() {
     let tables = propagated(None, program.declared()).unwrap();
     assert_eq!(*tables, program.propagated());
 }
+
+/// `export *` of a wrapped CommonJS module leaves the wrap's record binding
+/// out, and takes the same name of an ES module.
+#[test]
+fn a_star_leaves_the_record_of_a_wrapped_module_out() {
+    let wrapped = "import { cache as __perry_cjs_cache } from 'perry:cjs'; \
+                   export var __perry_cjs_record: any; export const v = 1;";
+    let plain = "export const __perry_cjs_record = 1;";
+    let name = "__perry_cjs_record";
+    let star = |sources: &str| chain(&[("w", wrapped), ("p", plain), ("s", sources)]).propagated();
+    let tables = star("export * from './w';");
+    assert_eq!(origin(&tables, "/w.ts", name), Some(("/w.ts", name)));
+    assert_eq!(origin(&tables, "/s.ts", "v"), Some(("/w.ts", "v")));
+    assert_eq!(origin(&tables, "/s.ts", name), None);
+    let tables = star("export * from './w'; export * from './p';");
+    assert_eq!(origin(&tables, "/s.ts", name), Some(("/p.ts", name)));
+}

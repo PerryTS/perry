@@ -361,7 +361,8 @@ pub const DECLARED_KEYS_OBJECT_CLASS_PREFIX: &str = "__PerryDeclaredKeysObject_"
 /// A CommonJS-wrapped module's record binding (`export let
 /// __perry_cjs_record`): the channel a literal `require` of the module reads
 /// (design CJS_LINK §2.1). It is compiler plumbing, never a member of the
-/// module's namespace object.
+/// module's namespace object. The name alone does not tell: ask
+/// `Module::is_cjs_record_export`.
 pub const CJS_RECORD_EXPORT: &str = "__perry_cjs_record";
 
 pub fn is_cjs_record_export(name: &str) -> bool {
