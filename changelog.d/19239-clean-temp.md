@@ -1,0 +1,1 @@
+A `perry compile` that ends early deletes the object files it had made: on a refused link at once, and after a kill with the next compile. On Windows it also deletes the manifest of a UI program, the program that evaluates compile-time values, and the lock file of a web build. The tests of the repository delete their temporary folders.
