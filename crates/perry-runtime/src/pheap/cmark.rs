@@ -1258,7 +1258,7 @@ fn out_since_base(h: &Heap) -> usize {
 
 /// What the reading grows by until a cycle started now is marked. Since the
 /// baseline `grown` bytes entered it by births (old cells, external bytes), while
-/// `out` bytes were handed out ([`out_since_base`]), so it is `room * grown / out`. Promoted bytes are
+/// `out` bytes were handed out, so it is `room * grown / out`. Promoted bytes are
 /// no part of it: they enter in a young collection, and the one that starts the
 /// cycle has just emptied the window.
 fn meanwhile(h: &Heap, grown: usize, out: usize) -> usize {
