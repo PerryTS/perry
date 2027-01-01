@@ -250,10 +250,11 @@ pub(crate) fn js_array_alloc_named_props_reserved(
 }
 
 /// A fresh array whose element layout is born tag-scanned
-/// (`GC_LAYOUT_UNKNOWN`, the zero layout state of a fresh header): the caller
-/// writes value words of any kind into `[0, n)` with nothing allocating in
-/// between, then publishes `length = n`. No layout rebuild, no raw-f64 flag
-/// to revoke. Slack holds the hole.
+/// (`GC_LAYOUT_UNKNOWN`, the zero layout state of a fresh header): value words
+/// of any kind go into `[0, n)`, each with the barrier of a newborn's slot when
+/// something may allocate in between. Every slot holds the hole until then, so
+/// `length = n` may be published before or after. No layout rebuild, no raw-f64
+/// flag to revoke.
 pub(crate) fn js_array_alloc_tag_scanned(capacity: u32) -> *mut ArrayHeader {
     let actual_capacity = array_capacity_or_throw(capacity.max(MIN_ARRAY_CAPACITY));
     let ptr = arena_alloc_gc(
