@@ -218,7 +218,10 @@ fn format_function_for_console(
         if inspect_settings().show_hidden {
             return format_function_show_hidden(
                 closure_ptr,
-                value_repr::class_label_for_id(class_id),
+                value_repr::class_label(
+                    class_id,
+                    f64::from_bits(crate::value::POINTER_TAG | closure_ptr as u64),
+                ),
                 depth,
             );
         }
@@ -581,10 +584,10 @@ fn format_class_for_console(
     class_id: u32,
     closure_ptr: *const crate::closure::ClosureHeader,
 ) -> String {
-    let label = value_repr::class_label_for_id(class_id);
     // The class function object is pinned: `closure_ptr` stays valid across
     // the allocations below.
     let value = f64::from_bits(crate::value::POINTER_TAG | closure_ptr as u64);
+    let label = value_repr::class_label(class_id, value);
     let names = own_enumerable_names(value);
     if names.is_empty() {
         return special(label);

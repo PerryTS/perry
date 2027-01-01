@@ -4,7 +4,9 @@ The order in which modules run, and how `import()` and `require()` fit in. For c
 initializers and to top-level `await`.
 
 **Without top-level `await`** in the program, each module has a plain initializer, and they run one
-after the other.
+after the other. The dependencies of the entry run inside its own guarded evaluation
+(`<entry>__entry_start`): a module that asks for the entry meanwhile finds it running, and an error
+of theirs is the error of the entry.
 
 **With it**, each module has an evaluation record beside its globals, which follows [the algorithm
 of the
@@ -26,6 +28,11 @@ module runs, so an `import()` inside the body stays reachable.
 
 **`import()`** queues the evaluation and resolves when the whole cycle of the target has finished.
 Importing again gives the same record and the same namespace object, also while it is still running.
+The evaluation is the fifth promise job after the call, and the promise settles two jobs after it, or
+five for the first import of a module. These are the turns of Node's loader: a program can count them.
+
+**An error of an ES module entry** is reported by a promise job too, so jobs that were queued before it
+still run, and the `import()` of that entry fails after the report. A CommonJS entry reports at once.
 
 **`require()`** of a program part with top-level `await` throws `ERR_REQUIRE_ASYNC_MODULE`.
 

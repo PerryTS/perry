@@ -478,8 +478,15 @@ pub fn run_host_callback<R>(callback: impl FnOnce() -> R) -> Option<R> {
 }
 
 /// End this thread's JS for an uncaught exception: a worker's base trap
-/// takes it, and anywhere else it is printed and the process exits with 1.
+/// takes it, and anywhere else the process ends as [`exit_uncaught`] ends it.
 pub(crate) fn exit_on_uncaught(value: f64) -> ! {
+    hand_to_worker_base(value);
+    exit_uncaught(value)
+}
+
+/// The end for an error that an async hook threw: Node prints it first and then
+/// calls `process.exit(1)`, so the `exit` listeners run after the report.
+pub(crate) fn exit_on_hook_error(value: f64) -> ! {
     hand_to_worker_base(value);
     print_uncaught(value);
     crate::process::exit_after_current_thread_collection_teardown(1)

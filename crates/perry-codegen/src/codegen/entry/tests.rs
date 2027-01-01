@@ -1190,8 +1190,18 @@ fn a_program_that_may_take_an_uncaught_error_evaluates_under_a_trap() {
     let main = function(&ir, "main");
     assert!(main.contains("call void @js_run_entry("), "{main}");
     assert!(!main.contains("call void @dep__init()"), "{main}");
-    let evaluate = ir.find("__entry_evaluate()").expect("defined");
-    let evaluate = &ir[evaluate..evaluate + ir[evaluate..].find("\n}").unwrap()];
+    // The dependencies are part of the entry's own guarded evaluation.
+    let body = |name: &str| {
+        let start = ir.find(&format!("{name}()")).expect(name);
+        &ir[start..start + ir[start..].find("\n}").unwrap()]
+    };
+    let start = body("__entry_start");
+    let started = start
+        .find("store i8 1, ptr @__perry_init_done_")
+        .expect(start);
+    let evaluated = start.find("call void @js_run_module_init_guarded(");
+    assert!(started < evaluated.expect(start), "{start}");
+    let evaluate = body("__entry_evaluate");
     assert!(evaluate.contains("call void @dep__init()"), "{evaluate}");
     // The report is a queued job: a synchronous program needs the loop for it.
     for (takes, loops) in [(false, false), (true, true)] {
@@ -1201,6 +1211,18 @@ fn a_program_that_may_take_an_uncaught_error_evaluates_under_a_trap() {
         });
         let main = function(&ir, "main");
         assert_eq!(main.contains("event_loop"), loops, "{main}");
+    }
+    // The jobs an ES module entry has queued run before its error is reported.
+    for (esm, synchronous, trapped) in [
+        (true, false, true),
+        (true, true, false),
+        (false, false, false),
+    ] {
+        let ir = entry_ir("executable", |opts| {
+            opts.app_metadata.entry_declared_esm = Some(esm);
+            opts.program_is_synchronous = synchronous;
+        });
+        assert_eq!(ir.contains("call void @js_run_entry("), trapped, "{ir}");
     }
     // The async records of a top-level-await program hold its errors.
     for (takes, run) in [

@@ -8,7 +8,8 @@ mod data_import;
 mod file_address;
 
 use crate::closure::{
-    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_get_capture_ptr,
+    js_closure_set_capture_f64, js_closure_set_capture_ptr,
 };
 use crate::object::{js_object_alloc, js_object_get_field_by_name, js_object_set_field_by_name};
 use crate::string::js_string_from_bytes;
@@ -1804,22 +1805,53 @@ static KEEP_JS_MODULE_DYNAMIC_IMPORT_NOT_FOUND: extern "C" fn(f64) -> f64 =
     js_module_dynamic_import_not_found;
 
 /// Codegen entry for the match arm of an `import()` of a compiled module in a
-/// program without top-level await: runs the target's `__init` and settles the
-/// promise with its namespace, or rejects it with the evaluation error (the
-/// init guard caches that error, so a later import rejects with the same
-/// value). `import()` never throws synchronously.
+/// program without top-level await. The evaluation is a promise job, as in
+/// `async_module::js_async_module_import`: the code after the call runs first,
+/// and a module that imports itself is done before its importer hears of it.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_module_dynamic_import_evaluate(init: i64, namespace: i64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let result = scope.root_nanbox_f64(js_nanbox_pointer(crate::promise::js_promise_new() as i64));
+    let job = js_closure_alloc(&IMPORT_JOB, 3);
+    js_closure_set_capture_ptr(job, 0, init);
+    js_closure_set_capture_ptr(job, 1, namespace);
+    js_closure_set_capture_f64(job, 2, result.get_nanbox_f64());
+    crate::async_module::queue_import_evaluation(job);
+    result.get_nanbox_f64()
+}
+
+static IMPORT_JOB: crate::closure::JsFunctionInfo = crate::closure::JsFunctionInfo::of(
+    dynamic_import_job as crate::codegen_abi::JsBody1<ClosureHeader>,
+)
+.with_declared(1)
+.with_flags(crate::closure::FN_NON_CONSTRUCTOR);
+
+/// Runs the target's `__init` and settles the promise with its namespace, or
+/// rejects it with the evaluation error (the init guard caches that error, so a
+/// later import rejects with the same value).
+extern "C" fn dynamic_import_job(
+    job: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    _value: f64,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let result = scope.root_nanbox_f64(js_closure_get_capture_f64(job, 2));
+    let namespace = js_closure_get_capture_ptr(job, 1) as *const f64;
     // NOT-A-JS-BODY: the compiler's own `void ()` module initializer, which
     // takes no callee and no receiver.
     #[cfg(feature = "pheap-audit")]
     crate::pheap::audit::held::entering();
-    let init: extern "C" fn() = unsafe { std::mem::transmute(init as usize) };
-    let promise = match crate::exception::catch_thrown(init) {
-        Ok(()) => crate::promise::js_promise_resolved(unsafe { *(namespace as *const f64) }),
-        Err(caught) => crate::promise::js_promise_rejected(caught.value()),
-    };
-    js_nanbox_pointer(promise as i64)
+    let target = js_closure_get_capture_ptr(job, 0);
+    let init: extern "C" fn() = unsafe { std::mem::transmute(target as usize) };
+    // Each module gets its number when it first runs.
+    let started = || MODULE_INIT_SEQUENCE.load(std::sync::atomic::Ordering::Relaxed);
+    let before = started();
+    let outcome = crate::exception::catch_thrown(init)
+        .map(|()| unsafe { *namespace })
+        .map_err(|caught| caught.value());
+    let jobs = crate::async_module::import_settle_jobs(target, started() != before);
+    crate::async_module::settle_import_after(jobs, target, result.get_nanbox_f64(), outcome);
+    undefined()
 }
 
 /// Keepalive anchor (same pattern as the ambient-require anchors above).

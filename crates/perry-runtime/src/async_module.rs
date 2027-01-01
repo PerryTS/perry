@@ -433,13 +433,20 @@ extern "C" fn import_job(c: *const ClosureHeader, _this: JsThis, _value: f64) ->
         let result = scope.root_nanbox_f64(js_closure_get_capture_f64(c, 1));
         #[cfg(perry_gc_instruments)]
         let _walk = crate::snap_census::walk_scope(crate::snap_census::WALK_IMPORT, m as usize);
+        let first = (*m).status == NEW;
         let root = evaluate(m);
-        let fulfilled = scope.root_nanbox_f64(js_nanbox_pointer(handler(
-            &IMPORT_FULFILLED,
-            m,
-            result.get_nanbox_f64(),
-        ) as i64));
-        let rejected = handler(&IMPORT_REJECTED, m, result.get_nanbox_f64());
+        let jobs = import_settle_jobs(m as i64, first);
+        let on_settled = |info| {
+            let closure = js_closure_alloc(info, 3);
+            js_closure_set_capture_ptr(closure, 0, m as i64);
+            js_closure_set_capture_f64(closure, 1, result.get_nanbox_f64());
+            // One job less: the reaction itself is one.
+            js_closure_set_capture_f64(closure, 2, f64::from(jobs - 1));
+            closure
+        };
+        let fulfilled =
+            scope.root_nanbox_f64(js_nanbox_pointer(on_settled(&IMPORT_FULFILLED) as i64));
+        let rejected = on_settled(&IMPORT_REJECTED);
         promise::then::js_promise_attach_handlers(
             promise_ptr((*root).capability),
             js_nanbox_get_pointer(fulfilled.get_nanbox_f64()) as *const ClosureHeader,
@@ -451,22 +458,115 @@ extern "C" fn import_job(c: *const ClosureHeader, _this: JsThis, _value: f64) ->
 extern "C" fn import_fulfilled(c: *const ClosureHeader, _this: JsThis, _value: f64) -> f64 {
     unsafe {
         let m = js_closure_get_capture_ptr(c, 0) as *mut AsyncModule;
-        let result = js_closure_get_capture_f64(c, 1);
         let namespace = if (*m).namespace.is_null() {
             UNDEFINED
         } else {
             *(*m).namespace
         };
-        // ECMA-262 13.3.10.1.1 ContinueDynamicImport step 6.d calls the
-        // capability's resolve function on the namespace: a module that
-        // exports a callable `then` is a thenable (27.2.1.3.2 steps 9-13).
-        promise::assimilate::promise_resolve_assimilating(promise_ptr(result), namespace);
+        settle_import(c, Ok(namespace));
     }
     UNDEFINED
 }
 extern "C" fn import_rejected(c: *const ClosureHeader, _this: JsThis, value: f64) -> f64 {
+    settle_import(c, Err(value));
+    UNDEFINED
+}
+fn settle_import(c: *const ClosureHeader, outcome: Result<f64, f64>) {
     let result = js_closure_get_capture_f64(c, 1);
-    promise::js_promise_reject(promise_ptr(result), value);
+    let target = js_closure_get_capture_ptr(c, 0);
+    settle_import_after(
+        js_closure_get_capture_f64(c, 2) as u8,
+        target,
+        result,
+        outcome,
+    );
+}
+
+/// The promise job, counted from the `import()`, that evaluates its target.
+/// This and [`import_settle_jobs`] are the turns of Node's ES module loader: a
+/// program sees them in the order of its own jobs, and in an entry's error
+/// being reported before the `import()` of that entry fails.
+const IMPORT_EVALUATION_JOB: u8 = 5;
+
+crate::perry_thread_local! {
+    /// The targets whose first `import()` has not settled.
+    static FIRST_IMPORTS: std::cell::RefCell<Vec<i64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The promise jobs between the end of an evaluation and the settling of the
+/// `import()`. The first import of a module has more of them in Node, and
+/// another one made meanwhile settles after it.
+pub(crate) fn import_settle_jobs(target: i64, first: bool) -> u8 {
+    FIRST_IMPORTS.with(|open| {
+        let mut open = open.borrow_mut();
+        if first {
+            open.push(target);
+        }
+        if open.contains(&target) { 5 } else { 2 }
+    })
+}
+
+/// Queue `job`, the evaluation of an `import()` target.
+pub(crate) fn queue_import_evaluation(job: *const ClosureHeader) {
+    run_after_jobs(IMPORT_EVALUATION_JOB, job);
+}
+
+/// Settle the promise `result` of an `import()` of `target` in the `jobs`th job
+/// from now.
+pub(crate) fn settle_import_after(jobs: u8, target: i64, result: f64, outcome: Result<f64, f64>) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let result = scope.root_nanbox_f64(result);
+    let (info, value) = match outcome {
+        Ok(namespace) => (&IMPORT_RESOLVE, namespace),
+        Err(error) => (&IMPORT_REJECT, error),
+    };
+    let value = scope.root_nanbox_f64(value);
+    let job = js_closure_alloc(info, 3);
+    js_closure_set_capture_f64(job, 0, value.get_nanbox_f64());
+    js_closure_set_capture_f64(job, 1, result.get_nanbox_f64());
+    js_closure_set_capture_ptr(job, 2, target);
+    run_after_jobs(jobs, job);
+}
+fn first_import_settles(c: *const ClosureHeader) {
+    let target = js_closure_get_capture_ptr(c, 2);
+    FIRST_IMPORTS.with(|open| open.borrow_mut().retain(|&t| t != target));
+}
+extern "C" fn import_resolve(c: *const ClosureHeader, _this: JsThis, _value: f64) -> f64 {
+    first_import_settles(c);
+    // ECMA-262 13.3.10.1.1 ContinueDynamicImport step 6.d calls the
+    // capability's resolve function on the namespace: a module that
+    // exports a callable `then` is a thenable (27.2.1.3.2 steps 9-13).
+    promise::assimilate::promise_resolve_assimilating(
+        promise_ptr(js_closure_get_capture_f64(c, 1)),
+        js_closure_get_capture_f64(c, 0),
+    );
+    UNDEFINED
+}
+extern "C" fn import_reject(c: *const ClosureHeader, _this: JsThis, _value: f64) -> f64 {
+    first_import_settles(c);
+    promise::js_promise_reject(
+        promise_ptr(js_closure_get_capture_f64(c, 1)),
+        js_closure_get_capture_f64(c, 0),
+    );
+    UNDEFINED
+}
+
+/// Run `job` as the `jobs`th promise job from now.
+fn run_after_jobs(jobs: u8, job: *const ClosureHeader) {
+    if jobs <= 1 {
+        crate::builtins::js_queue_microtask(job as i64);
+        return;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let job = scope.root_nanbox_f64(js_nanbox_pointer(job as i64));
+    let wait = js_closure_alloc(&WAIT_JOB, 2);
+    js_closure_set_capture_f64(wait, 0, f64::from(jobs - 1));
+    js_closure_set_capture_f64(wait, 1, job.get_nanbox_f64());
+    crate::builtins::js_queue_microtask(wait as i64);
+}
+extern "C" fn wait_job(c: *const ClosureHeader, _this: JsThis, _value: f64) -> f64 {
+    let job = js_nanbox_get_pointer(js_closure_get_capture_f64(c, 1)) as *const ClosureHeader;
+    run_after_jobs(js_closure_get_capture_f64(c, 0) as u8, job);
     UNDEFINED
 }
 extern "C" fn import_defer_job(c: *const ClosureHeader, _this: JsThis, _value: f64) -> f64 {
@@ -498,7 +598,7 @@ extern "C" fn import_defer_job(c: *const ClosureHeader, _this: JsThis, _value: f
         js_closure_set_capture_f64(counter, 2, namespace.get_nanbox_f64());
         let counter = scope.root_nanbox_f64(js_nanbox_pointer(counter as i64));
         for root in roots {
-            let rejected = handler(&IMPORT_REJECTED, m, result.get_nanbox_f64());
+            let rejected = handler(&IMPORT_DEFER_REJECTED, m, result.get_nanbox_f64());
             promise::then::js_promise_attach_handlers(
                 promise_ptr((*root).capability),
                 js_nanbox_get_pointer(counter.get_nanbox_f64()) as *const ClosureHeader,
@@ -506,6 +606,10 @@ extern "C" fn import_defer_job(c: *const ClosureHeader, _this: JsThis, _value: f
             );
         }
     }
+    UNDEFINED
+}
+extern "C" fn import_defer_rejected(c: *const ClosureHeader, _this: JsThis, value: f64) -> f64 {
+    promise::js_promise_reject(promise_ptr(js_closure_get_capture_f64(c, 1)), value);
     UNDEFINED
 }
 extern "C" fn import_defer_fulfilled(c: *const ClosureHeader, _this: JsThis, _value: f64) -> f64 {
@@ -533,8 +637,12 @@ callback_info!(REJECTED, rejected);
 callback_info!(IMPORT_JOB, import_job);
 callback_info!(IMPORT_FULFILLED, import_fulfilled);
 callback_info!(IMPORT_REJECTED, import_rejected);
+callback_info!(IMPORT_RESOLVE, import_resolve);
+callback_info!(IMPORT_REJECT, import_reject);
+callback_info!(WAIT_JOB, wait_job);
 callback_info!(IMPORT_DEFER_JOB, import_defer_job);
 callback_info!(IMPORT_DEFER_FULFILLED, import_defer_fulfilled);
+callback_info!(IMPORT_DEFER_REJECTED, import_defer_rejected);
 callback_info!(ENTRY_REJECTED, entry_rejected);
 callback_info!(ENTRY_ERROR_JOB, entry_error_job);
 
@@ -546,19 +654,12 @@ callback_info!(ENTRY_ERROR_JOB, entry_error_job);
 pub(crate) fn report_entry_error(error: f64, jobs: u8) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let error = scope.root_nanbox_f64(error);
-    let job = js_closure_alloc(&ENTRY_ERROR_JOB, 2);
-    js_closure_set_capture_f64(job, 0, f64::from(jobs));
-    js_closure_set_capture_f64(job, 1, error.get_nanbox_f64());
-    crate::builtins::js_queue_microtask(job as i64);
+    let job = js_closure_alloc(&ENTRY_ERROR_JOB, 1);
+    js_closure_set_capture_f64(job, 0, error.get_nanbox_f64());
+    run_after_jobs(jobs, job);
 }
 extern "C" fn entry_error_job(c: *const ClosureHeader, _this: JsThis, _value: f64) -> f64 {
-    let jobs = js_closure_get_capture_f64(c, 0) as u8;
-    let error = js_closure_get_capture_f64(c, 1);
-    if jobs > 1 {
-        report_entry_error(error, jobs - 1);
-    } else {
-        crate::os_hook_slots::emit_esm_entry_error(error);
-    }
+    crate::os_hook_slots::emit_esm_entry_error(js_closure_get_capture_f64(c, 0));
     UNDEFINED
 }
 /// The first of the four jobs, for a rejected evaluation capability.
@@ -578,7 +679,7 @@ pub unsafe extern "C" fn js_async_module_import(addr: i64) -> f64 {
         addr as *mut AsyncModule,
         result.get_nanbox_f64(),
     );
-    crate::builtins::js_queue_microtask(job as i64);
+    queue_import_evaluation(job);
     result.get_nanbox_f64()
 }
 
