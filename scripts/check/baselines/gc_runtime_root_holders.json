@@ -42,6 +42,12 @@
       "why": "cfg(test) thread-local Cell<u8>: bits that leave out one event of the published answer, so that its test can fail. No address, absent from release builds."
     },
     {
+      "file": "crates/perry-runtime/src/async_module.rs",
+      "name": "FIRST_IMPORTS",
+      "verdict": "not_a_gc_pointer",
+      "why": "The import() targets whose first import has not settled, compared by identity only: the address of a module's AsyncModule record (a global that codegen emits) or of its compiled initializer. Both are in the program image, never in the heap."
+    },
+    {
       "file": "crates/perry-runtime/src/promise/host_rejections.rs",
       "name": "HOST",
       "verdict": "not_a_gc_pointer",
