@@ -118,7 +118,7 @@ pub(super) fn lower(
             ctx,
             object,
             Key::Name(property),
-            Args::List(args),
+            Args::List(&args.iter().collect::<Vec<_>>()),
             |ctx, p| {
                 let (name_global, name_len) = method_name_bytes(ctx, property);
                 crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);

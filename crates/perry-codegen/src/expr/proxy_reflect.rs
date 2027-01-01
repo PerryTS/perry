@@ -238,7 +238,7 @@ pub(crate) fn try_lower_proxy_method_call(
             ctx,
             proxy,
             Key::Name(method_name),
-            Args::List(args),
+            Args::List(&args.iter().collect::<Vec<_>>()),
             |ctx, p| {
                 let method_idx = ctx.strings.intern(method_name);
                 let entry = ctx.strings.entry(method_idx);

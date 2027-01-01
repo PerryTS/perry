@@ -1040,7 +1040,7 @@ unsafe fn own_getter_value(addr: usize, recv: f64, name: &[u8]) -> Option<f64> {
 }
 
 /// Can the native cell `recv` (an array, a buffer, a collection) hold a named
-/// property of its own? So may an object with a native payload. `false` for any
+/// property or a [[Prototype]] of its own? So may an object with a native payload. `false` for any
 /// other object, a function, a Proxy and a primitive.
 #[inline]
 unsafe fn cell_may_hold_names(recv: f64) -> bool {
@@ -1050,10 +1050,15 @@ unsafe fn cell_may_hold_names(recv: f64) -> bool {
     };
     if crate::gc_type_is_array!(header.obj_type) {
         let array = crate::array::clean_arr_ptr(addr_of(recv) as *const crate::array::ArrayHeader);
-        return !array.is_null() && crate::array::array_has_named_properties_resolved(array);
+        return !array.is_null()
+            && (crate::array::array_has_named_properties_resolved(array)
+                || crate::value::addr_class::honest_header(array as usize)._reserved
+                    & crate::gc::GC_ARRAY_CUSTOM_PROTO
+                    != 0);
     }
     if crate::buffer::header::ByteCell::admit(addr_of(recv)).is_some() {
-        return !crate::buffer::store::bag(addr_of(recv)).is_null();
+        return !crate::buffer::store::bag(addr_of(recv)).is_null()
+            || view_hands_over(addr_of(recv));
     }
     (super::own_override::cells_may_hold_names() && cell_kind(recv)) || has_native_payload(recv)
 }
@@ -1074,25 +1079,87 @@ unsafe fn own_and_inherited(recv: f64, name: &[u8]) -> (bool, f64) {
     (true, spec_get(proto, name))
 }
 
-/// [`prepare`] for a native cell that can hold names: a method it holds itself
-/// is the value to call. The builtin it would inherit, held as its own, keeps
-/// the by-name dispatch.
+/// Is the byte cell at `addr` one whose prototype alone does not say, after the
+/// arguments, which function was read before them: a DataView, whose prototype a
+/// program can write at any time, or a Node Buffer whose prototype is written?
+/// A typed array's chain is `typed_array_chain::written`'s.
+unsafe fn view_hands_over(addr: usize) -> bool {
+    use super::builtin_proto::{BuiltinProto, prototype_unwritten};
+    crate::buffer::is_data_view(addr)
+        || (!prototype_unwritten(BuiltinProto::Buffer) && crate::buffer::is_node_buffer(addr))
+}
+
+/// The realm's prototype of `recv`'s kind, whatever its [[Prototype]] is now:
+/// the holder of the method that a by-name answer stands for. `None` for a
+/// value whose methods another dispatcher answers.
+unsafe fn kind_prototype(recv: f64) -> Option<f64> {
+    use crate::typedarray_hook_slots::{lookup_typed_array_kind, name_for_kind};
+    let addr = addr_of(recv);
+    let header = crate::value::addr_class::pointer_value_header(recv.to_bits())?;
+    let name = if crate::gc::is_byte_family_type(header.obj_type) {
+        if crate::buffer::is_node_buffer(addr) {
+            "Buffer"
+        } else if crate::buffer::is_data_view(addr) {
+            "DataView"
+        } else if crate::buffer::is_array_buffer(addr) {
+            "ArrayBuffer"
+        } else if crate::buffer::is_shared_array_buffer(addr) {
+            "SharedArrayBuffer"
+        } else {
+            name_for_kind(lookup_typed_array_kind(addr)?)
+        }
+    } else {
+        match crate::object::weak_wrapper_class_id(recv) {
+            Some(crate::weakref::CLASS_ID_WEAKMAP) => "WeakMap",
+            Some(crate::weakref::CLASS_ID_WEAKSET) => "WeakSet",
+            Some(_) => return None,
+            None => {
+                let family = super::layout_probe::family_of(recv)?;
+                super::builtin_proto::BuiltinProto::ALL[family as usize].1
+            }
+        }
+    };
+    let proto = crate::object::builtin_prototype_value(name);
+    crate::value::JSValue::from_bits(proto.to_bits())
+        .is_pointer()
+        .then_some(proto)
+}
+
+/// [`prepare`] for a native cell that can hold names or a [[Prototype]]: a
+/// method that is not its kind's builtin is the value to call. The builtin,
+/// held or inherited, keeps the by-name dispatch.
 #[cold]
 unsafe fn own_method_of_cell(recv: f64, name: &[u8]) -> f64 {
     let direct = f64::from_bits(METHOD_SITE_BY_NAME_DIRECT);
     let scope = crate::gc::RuntimeHandleScope::new();
     let recv = scope.root_nanbox_f64(recv);
     let name = crate::string::OwnedStringBytes::copy_from_slice(name);
-    let (held, inherited) = own_and_inherited(recv.get_nanbox_f64(), name.as_bytes());
-    if !held {
-        return direct;
+    let bits = recv.get_nanbox_u64();
+    if crate::value::addr_class::pointer_value_header(bits)
+        .is_some_and(|header| crate::gc::is_byte_family_type(header.obj_type))
+        && view_hands_over((bits & crate::value::POINTER_MASK) as usize)
+    {
+        let method = spec_get(recv.get_nanbox_f64(), name.as_bytes());
+        return if method.to_bits() == crate::value::TAG_UNDEFINED {
+            direct
+        } else {
+            method
+        };
     }
-    let inherited = scope.root_nanbox_f64(inherited);
-    let own = spec_get(recv.get_nanbox_f64(), name.as_bytes());
-    if own.to_bits() == inherited.get_nanbox_f64().to_bits() {
+    let (held, inherited) = own_and_inherited(recv.get_nanbox_f64(), name.as_bytes());
+    let builtin = match kind_prototype(recv.get_nanbox_f64()) {
+        Some(proto) => spec_get(proto, name.as_bytes()),
+        None if held => inherited,
+        None => return direct,
+    };
+    let builtin = scope.root_nanbox_f64(builtin);
+    let method = spec_get(recv.get_nanbox_f64(), name.as_bytes());
+    if method.to_bits() == builtin.get_nanbox_f64().to_bits()
+        || (!held && method.to_bits() == crate::value::TAG_UNDEFINED)
+    {
         direct
     } else {
-        own
+        method
     }
 }
 
@@ -1123,9 +1190,10 @@ unsafe fn object_holds_name(recv: f64, name: &[u8]) -> bool {
 }
 
 /// The call of a method that was read by name before its arguments, on a
-/// receiver that holds the name itself now: an argument put it there
-/// ([`prepare`] answered one that was there before), so the inherited method is
-/// the one that was read, and a missing one throws. `None`: nothing changed.
+/// receiver that holds the name itself or has another [[Prototype]] now: an
+/// argument did that ([`prepare`] answers a method that is not the builtin), so
+/// the builtin of its kind is the one that was read, and a missing one throws.
+/// `None`: nothing changed.
 ///
 /// # Safety
 /// `args` are live at the call; `callee_text` is null or NUL-terminated.
@@ -1139,7 +1207,10 @@ pub(super) unsafe fn call_replaced_method(
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     let name = crate::string::perry_string_ref_from_dispatch_id(method_id, &mut scratch)?;
     let name = std::slice::from_raw_parts(name.ptr, name.len);
-    if !cell_may_hold_names(recv) && !object_holds_name(recv, name) {
+    if !cell_may_hold_names(recv)
+        && !object_holds_name(recv, name)
+        && crate::object::weak_wrapper_class_id(recv).is_none()
+    {
         return None;
     }
     call_inherited_method(recv, name, args, callee_text)
@@ -1161,10 +1232,20 @@ unsafe fn call_inherited_method(
     let recv = scope.root_nanbox_f64(recv);
     let args = scope.root_args(args);
     let name = crate::string::OwnedStringBytes::copy_from_slice(name);
-    let (held, method) = own_and_inherited(recv.get_nanbox_f64(), name.as_bytes());
-    if !held {
-        return None;
-    }
+    let (held, inherited) = own_and_inherited(recv.get_nanbox_f64(), name.as_bytes());
+    let inherited = scope.root_nanbox_f64(inherited);
+    let method = match kind_prototype(recv.get_nanbox_f64()) {
+        Some(proto) => {
+            let proto = scope.root_nanbox_f64(proto);
+            let linked = super::object_ops::get_prototype_of_resolved(recv.get_nanbox_f64());
+            if !held && linked.to_bits() == proto.get_nanbox_f64().to_bits() {
+                return None;
+            }
+            spec_get(proto.get_nanbox_f64(), name.as_bytes())
+        }
+        None if held => inherited.get_nanbox_f64(),
+        None => return None,
+    };
     let args = args.to_vec();
     Some(js_method_call_value_text(
         method,

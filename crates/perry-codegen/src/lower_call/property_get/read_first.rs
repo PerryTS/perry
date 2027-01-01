@@ -19,13 +19,26 @@ pub(crate) struct Call<'a> {
     pub(crate) byte_offset: u32,
 }
 
-/// Does the direct entry need its member read before the arguments? Creating a
-/// callback runs none of its code.
-pub(crate) fn needed(ctx: &FnCtx<'_>, args: &[Expr]) -> bool {
+/// Does the direct entry need its member `property` read before the arguments?
+/// An argument that calls code or stores to such a member can replace it.
+/// Creating a callback runs none of its code.
+pub(crate) fn needed(ctx: &FnCtx<'_>, property: &str, args: &[Expr]) -> bool {
     args.iter().any(|arg| {
         crate::expr::method_site::may_run_user_code(ctx, arg)
-            && crate::collectors::expr_contains_call(arg)
+            && (crate::collectors::expr_contains_call(arg) || stores_member(arg, property))
     })
+}
+
+/// Does `e` itself store to a member that may be named `property`?
+fn stores_member(e: &Expr, property: &str) -> bool {
+    let mut found = match e {
+        Expr::PropertySet { property: name, .. } => name == property,
+        Expr::IndexSet { .. } => true,
+        Expr::Closure { .. } => return false,
+        _ => false,
+    };
+    perry_hir::walker::walk_expr_children(e, &mut |child| found |= stores_member(child, property));
+    found
 }
 
 /// `i1`: `recv` is a cell of the GC type `kind`, no array, and its member is the
@@ -92,9 +105,9 @@ pub(super) fn emit_or_builtin_array(ctx: &mut FnCtx<'_>, recv: &str, skip: Optio
     )
 }
 
-/// `builtin` answers an `i1`: the receiver's member is the builtin. Before the
-/// arguments nothing has to be read then; after them `direct`, the entry on the
-/// evaluated operands, runs if an argument did not change that.
+/// `builtin` answers an `i1`, before the arguments: the receiver's member is the
+/// builtin, which was read then. `direct`, its entry on the evaluated operands,
+/// runs whatever an argument did to the member. Any other member is looked up.
 pub(crate) fn lower(
     ctx: &mut FnCtx<'_>,
     Call {
@@ -103,15 +116,15 @@ pub(crate) fn lower(
         args,
         byte_offset,
     }: Call<'_>,
-    builtin: impl Fn(&mut FnCtx<'_>, &str) -> String,
+    builtin: impl FnOnce(&mut FnCtx<'_>, &str) -> String,
     direct: impl FnOnce(&mut FnCtx<'_>, &str, &[String]) -> String,
 ) -> Result<String> {
     let mut group = open_rooted_group(args.len() + 2);
     let recv = lower_expr(ctx, object)?;
     let rooted_recv = group.adopt_emitted(ctx, Repr::Boxed, &recv, true);
     crate::expr::calls::emit_call_location_at(ctx, byte_offset);
-    let skip = builtin(ctx, &recv);
-    let looked = emit_lookup_first(ctx, &mut group, property, &recv, args, Some(&skip));
+    let is_builtin = builtin(ctx, &recv);
+    let looked = emit_lookup_first(ctx, &mut group, property, &recv, args, Some(&is_builtin));
     for (i, arg) in args.iter().enumerate() {
         let collects = any_operand_may_collect(ctx, args[i + 1..].iter());
         group.lower(ctx, arg, collects)?;
@@ -120,21 +133,13 @@ pub(crate) fn lower(
     let arg_vals = group.reread_all(ctx)?;
     let looked = looked.reread(ctx, &group);
 
-    let named_idx = ctx.new_block("readfirst.named");
     let direct_idx = ctx.new_block("readfirst.direct");
     let looked_idx = ctx.new_cold_block("readfirst.looked");
     let merge_idx = ctx.new_block("readfirst.merge");
-    let named_l = ctx.block_label(named_idx);
     let direct_l = ctx.block_label(direct_idx);
     let looked_l = ctx.block_label(looked_idx);
     let merge_l = ctx.block_label(merge_idx);
-    let blk = ctx.block();
-    let bits = blk.bitcast_double_to_i64(&looked.value);
-    let named = crate::expr::method_site::emit_by_name_test(blk, &bits);
-    blk.cond_br(&named, &named_l, &looked_l);
-    ctx.current_block = named_idx;
-    let still = builtin(ctx, &recv);
-    ctx.block().cond_br(&still, &direct_l, &looked_l);
+    ctx.block().cond_br(&is_builtin, &direct_l, &looked_l);
 
     ctx.current_block = direct_idx;
     let direct_v = direct(ctx, &recv, &arg_vals);

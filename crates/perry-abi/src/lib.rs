@@ -1289,6 +1289,9 @@ const _: () = assert!(METHOD_SITE_BY_NAME | 2 == METHOD_SITE_BY_NAME_DIRECT);
 /// spread call, whose method was read before the
 /// arguments. Neither a site number nor a dispatch id has it.
 pub const METHOD_SITE_LOOKED_UP: u64 = 1 << 63;
+/// Set in the argument count of a DataView accessor's direct entry whose
+/// member was read before the arguments, and was the builtin.
+pub const DATA_VIEW_LOOKED_UP: i32 = 1 << 8;
 /// What a native handle's method dispatcher returns when it ran no method: the
 /// receiver has none of that name, or is no handle it knows. A method that ran
 /// may return `undefined`. In the same never-a-value namespace.

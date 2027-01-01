@@ -300,7 +300,7 @@ pub(super) fn try_emit_data_view_accessor(
         None
     };
     let inline = admission.and_then(|a| inline_width(kind_code).map(|w| (w, a)));
-    let access = |ctx: &mut FnCtx<'_>, recv: &str, lowered: &[String]| {
+    let access = |ctx: &mut FnCtx<'_>, recv: &str, lowered: &[String], argc: usize| {
         let little_index = if is_set { 2 } else { 1 };
         match inline {
             Some((width, admission)) => {
@@ -323,7 +323,7 @@ pub(super) fn try_emit_data_view_accessor(
                         width,
                         admission,
                         little,
-                        argc: args.len(),
+                        argc,
                         call_byte_offset,
                     },
                 )
@@ -334,21 +334,27 @@ pub(super) fn try_emit_data_view_accessor(
                 lowered,
                 is_set,
                 kind_code,
-                args.len(),
+                argc,
                 call_byte_offset,
             ),
         }
     };
     // The entries read the member after the arguments. A facts-proven member
     // is never replaced.
-    if read_first::needed(ctx, args) && !crate::builtin_proto::native_member_proven(ctx, callee) {
+    if read_first::needed(ctx, property, args)
+        && !crate::builtin_proto::native_member_proven(ctx, callee)
+    {
         let call = read_first::Call {
             object,
             property,
             args,
             byte_offset: call_byte_offset,
         };
-        return read_first::lower(ctx, call, emit_builtin_view, access).map(Some);
+        let argc = args.len() | crate::runtime_abi::DATA_VIEW_LOOKED_UP as usize;
+        return read_first::lower(ctx, call, emit_builtin_view, |ctx, recv, lowered| {
+            access(ctx, recv, lowered, argc)
+        })
+        .map(Some);
     }
     // #11789 sweep: the receiver is held across every argument and each
     // argument across the ones after it. A nullish receiver throws before an
@@ -366,7 +372,7 @@ pub(super) fn try_emit_data_view_accessor(
     if crate::builtin_proto::native_member_proven(ctx, callee) {
         crate::verify_facts::builtin_method(ctx, &recv, property);
     }
-    let result = access(ctx, &recv, &lowered);
+    let result = access(ctx, &recv, &lowered, args.len());
     group.release(ctx);
     Ok(Some(result))
 }
