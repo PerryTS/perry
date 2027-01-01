@@ -239,6 +239,7 @@ row: the test that reads one says what it does.
 | `PERRY_FACTS_FILTER_DEMAND` | `0` | Carries the wish for an integer through tests. |
 | `PERRY_FACTS_FNBIRTH` | `0` | Keeps the closures of different calls apart. |
 | `PERRY_FACTS_FNPROTO` | `0` | Knows names that `Function.prototype` does not have. |
+| `PERRY_FACTS_FORIN_ENUM` | `0` | Knows that a `for...in` names only enumerable properties. |
 | `PERRY_FACTS_FOR_ASSIGN` | `0` | Narrows a counter that the `for` head assigns. |
 | `PERRY_FACTS_FORIN_HEADKEY` | `0` | Knows the key of a `for...in` whose head assigns a variable. |
 | `PERRY_FACTS_FORIN_NARROW` | `0` | Keeps what is known about the type of an outer variable inside a `for...in`. |

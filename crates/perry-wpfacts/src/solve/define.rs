@@ -1098,6 +1098,7 @@ impl Model {
                 _ => vec![None],
             };
             for a in keys {
+                self.enum_member_defined(t, a);
                 if let Some(&h) = self.define_any_host.get(&(d.id(), a)) {
                     self.add_tok(h, t);
                     continue;

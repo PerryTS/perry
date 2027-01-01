@@ -697,6 +697,7 @@ impl Model {
         }
         let n = self.field_r(t, key);
         self.enum_key_mark(n, t, key);
+        self.enum_member_defined(t, Some(key));
     }
 
     /// Once the worklist is empty: a definition whose `enumerable` may be
