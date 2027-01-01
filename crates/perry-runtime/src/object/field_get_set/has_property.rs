@@ -578,6 +578,9 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
             if let Some(present) = symbol_in_prototype_chain(prototype, key) {
                 return present;
             }
+            if crate::date::is_date_value(obj) {
+                return nanbox_false;
+            }
         }
         // Class statics the own-symbol tables do not hold.
         let v = unsafe { crate::symbol::js_object_get_symbol_property(obj, key) };

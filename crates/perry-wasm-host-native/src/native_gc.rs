@@ -210,48 +210,6 @@ pub(super) fn reset_accounting() {
     });
 }
 
-/// Deferred instance table operations must acquire their typed root custody
-/// BEFORE returning to JS, not only later when the pending mutation is applied.
-pub(super) fn retain_pending_table_input(
-    instance: &WasmInstanceHandle,
-    name: &str,
-    bits: u64,
-    is_null: i32,
-    external: *mut c_void,
-) -> bool {
-    if !installed() {
-        return true;
-    }
-    super::host_runtime::with_generation(instance.inner.generation, |runtime| {
-        let Some(table) = instance.inner.instance.get_table(&runtime.store, name) else {
-            return false;
-        };
-        if is_null != 0 {
-            return true;
-        }
-        match table.ty(&runtime.store).element() {
-            ValType::ExternRef => {
-                publish_js(bits);
-                true
-            }
-            ValType::FuncRef => match extern_in(external, instance.inner.generation) {
-                Some(Extern::Func(function)) => {
-                    match snapshot(&runtime.store, Resource::Func(function)) {
-                        Ok(words) => {
-                            publish(&words);
-                            true
-                        }
-                        Err(_) => false,
-                    }
-                }
-                _ => false,
-            },
-            _ => false,
-        }
-    })
-    .unwrap_or(false)
-}
-
 unsafe extern "C" fn note_physical(allocated: usize, freed: usize) {
     ACCOUNTED_BYTES.with(|bytes| {
         bytes.set(
