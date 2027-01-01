@@ -1932,6 +1932,19 @@ pub(crate) fn class_static_entries(class_id: u32) -> Vec<(String, f64)> {
     unsafe { crate::closure::props::bag_snapshot(ptr) }
 }
 
+/// Class `class_id`'s own enumerable string keys, data and accessor alike, in
+/// creation order: a key redefined as the other kind keeps its place.
+pub(crate) fn class_static_enumerable_names(class_id: u32) -> Vec<String> {
+    let ptr = class_value_ptr(class_id) as usize;
+    // SAFETY: as above.
+    let mut names = unsafe { crate::closure::props::bag_own_key_names(ptr) };
+    names.retain(|name| match class_static_own_accessor(class_id, name) {
+        Some((_, enumerable, _)) => enumerable,
+        None => !super::class_registry::class_static_key_is_non_enumerable(class_id, name),
+    });
+    names
+}
+
 #[cfg(test)]
 #[path = "class_value/tests.rs"]
 mod tests;

@@ -28,6 +28,13 @@ pub extern "C" fn js_fs_read_file_callback(path_value: f64, encoding: f64, callb
     } else {
         crate::fs::validate::validate_string_or_object_options("options", encoding)
     };
+    let [path_value, _, encoding, cb_value] = with_checked_flag([
+        path_value,
+        f64::from_bits(TAG_UNDEFINED),
+        encoding,
+        crate::value::js_nanbox_pointer(cb_ptr as i64),
+    ]);
+    let cb_ptr = extract_closure_ptr(cb_value);
     let text_encoding = read_file_encoding(encoding);
     // One read decides both arms. The old pre-flight `stat` probe only saw a
     // missing path, so a directory reached the reader, whose failure became
@@ -183,6 +190,21 @@ pub(crate) unsafe fn call_cb_err1(callback: *const ClosureHeader, err_val: f64) 
     defer_fs_callback(callback, &[err_val]);
 }
 
+/// Node opens a path, and so refuses an unknown flag, before `readFile`,
+/// `writeFile` and `appendFile` return. `args` are the path, the data, the options and the
+/// callback; the answer is them at their addresses after the options were read.
+pub(crate) fn with_checked_flag(args: [f64; 4]) -> [f64; 4] {
+    if crate::fs::numeric_fd_value(args[0]).is_some() {
+        return args;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = args.map(|arg| scope.root_nanbox_f64(arg));
+    if let Some(flag) = crate::fs::given_flag(args[2].get_nanbox_f64()) {
+        crate::fs::require_open_flag(flag);
+    }
+    args.map(|arg| arg.get_nanbox_f64())
+}
+
 /// `fs.writeFile(path, data, callback)` — the write is parked on a later
 /// event-loop turn (#9442), then the callback is delivered.
 #[unsafe(no_mangle)]
@@ -198,8 +220,11 @@ pub extern "C" fn js_fs_write_file_callback(
     } else {
         f64::from_bits(TAG_UNDEFINED)
     };
-    let cb = callback_from_options_arg(arg2, arg3);
+    let cb_value = crate::value::js_nanbox_pointer(callback_from_options_arg(arg2, arg3) as i64);
     validate_write_file_source(content_value);
+    let [path_value, content_value, options, cb_value] =
+        with_checked_flag([path_value, content_value, options, cb_value]);
+    let cb = extract_closure_ptr(cb_value);
     if let Some(err_val) = unsafe { fs_callback_write_parent_error(path_value, "open") } {
         call_request_cb(cb, err_val);
         return f64::from_bits(TAG_UNDEFINED);
@@ -226,8 +251,11 @@ pub extern "C" fn js_fs_append_file_callback(
     } else {
         f64::from_bits(TAG_UNDEFINED)
     };
-    let cb = callback_from_options_arg(arg2, arg3);
+    let cb_value = crate::value::js_nanbox_pointer(callback_from_options_arg(arg2, arg3) as i64);
     validate_direct_write_data(content_value);
+    let [path_value, content_value, options, cb_value] =
+        with_checked_flag([path_value, content_value, options, cb_value]);
+    let cb = extract_closure_ptr(cb_value);
     if let Some(err_val) = unsafe { fs_callback_write_parent_error(path_value, "open") } {
         call_request_cb(cb, err_val);
         return f64::from_bits(TAG_UNDEFINED);

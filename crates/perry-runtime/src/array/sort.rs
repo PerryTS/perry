@@ -550,9 +550,12 @@ unsafe fn sort_spec_set(
                     value_handle.get_nanbox_f64(),
                 );
             } else {
-                crate::collection_iter::throw_type_error(&format!(
-                    "Cannot set property {index} which has only a getter"
-                ));
+                arr_handle.with_mut_ptr::<ArrayHeader, _>(|array| {
+                    crate::error::throw_getter_only(
+                        crate::value::js_nanbox_pointer(array as i64),
+                        &index.to_string(),
+                    )
+                });
             }
             return;
         }
