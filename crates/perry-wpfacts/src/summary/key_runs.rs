@@ -108,8 +108,11 @@ impl Model {
         }
         let s = self.sum.of.get(&f)?;
         let (j, labels) = s.switch.as_ref()?;
-        (labels.is_empty() && s.called.is_none() && self.sum.key_params.contains(&(f, *j)))
-            .then_some(*j)
+        (labels.is_empty()
+            && s.called.is_none()
+            && !s.ret_key
+            && self.sum.key_params.contains(&(f, *j)))
+        .then_some(*j)
     }
 
     /// May a run of `key` take a key object (see the module comment)?

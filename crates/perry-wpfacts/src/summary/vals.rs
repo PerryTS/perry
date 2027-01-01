@@ -2,6 +2,38 @@
 //! parameter, and the settling of calls that wait for it.
 use super::*;
 
+/// Negative controls of rule R-KEY-RESULT (`PERRY_FACTS_SABOTAGE`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RetKeySabotage {
+    #[default]
+    None,
+    /// `keyresult`: the rule is off.
+    Off,
+    /// `keyresult-nodefault`: a parameter with a default is not followed.
+    NoDefault,
+    /// `keyresult-first`, a wrong fact: an argument of several constants
+    /// runs the run of one of them only.
+    First,
+    /// `keyresult-late`, a wrong fact: a value that arrives after the call
+    /// is bound runs no run.
+    Late,
+    /// `keyresult-undef`, a wrong fact: `undefined` counts as the empty text.
+    Undef,
+}
+
+impl RetKeySabotage {
+    pub(crate) fn of(name: Option<&str>) -> Self {
+        match name {
+            Some("keyresult") => Self::Off,
+            Some("keyresult-nodefault") => Self::NoDefault,
+            Some("keyresult-first") => Self::First,
+            Some("keyresult-late") => Self::Late,
+            Some("keyresult-undef") => Self::Undef,
+            _ => Self::None,
+        }
+    }
+}
+
 impl Model {
     /// The one String constant of `strs` a run is keyed by. A switch compares
     /// constants; a keyed run (`keyed`: no labels) reads and writes by a
@@ -38,6 +70,9 @@ impl Model {
         let Some(j) = s.called.or(s.switch.as_ref().map(|w| w.0)).or(s.numkey) else {
             return RunVal::Any;
         };
+        if s.ret_key {
+            return self.ret_val(call, f, j);
+        }
         let c = &self.calls[call as usize];
         let Some(&a) = c.args.get(j as usize).filter(|_| c.spread.is_empty()) else {
             return RunVal::Any;
@@ -91,6 +126,57 @@ impl Model {
         let t = n.pts.to_sorted()[0];
         match self.toks[t as usize] {
             TokKind::Func(..) => RunVal::Func(t),
+            _ => RunVal::Any,
+        }
+    }
+
+    /// Rule R-KEY-RESULT: the run of `f` (`Summary::ret_key`) for argument
+    /// `j` of `call`: one String constant, or `undefined` alone. An absent
+    /// argument is `undefined` (ECMA-262 10.2.11 binds the formals
+    /// by 8.6.3, which gives a formal past the end of the list
+    /// `undefined`); a spread may fill any position and takes the shared
+    /// run, as does every other value. In the run of `undefined` the
+    /// parameter holds `undefined`, so a default value enters by its own
+    /// rule (8.6.3: the initializer runs for `undefined` and nothing else),
+    /// and in the run of a constant that rule never fires.
+    ///
+    /// These runs end as those of rules M1 and M3 do: the constants are
+    /// texts older than the solve (`run_text`; `ret_sum_param` asks for a
+    /// sum, so `f` is no leaf), and `undefined` adds one run per context.
+    fn ret_val(&self, call: CallId, f: FnIdx, j: u32) -> RunVal {
+        use crate::model::prim::{STR, UNDEF};
+        let c = &self.calls[call as usize];
+        if !c.spread.is_empty() {
+            return RunVal::Any;
+        }
+        let undef = match self.ret_key_sabotage {
+            // Wrong fact: `undefined` is taken for the empty text.
+            RetKeySabotage::Undef => match self.atom_index.get("") {
+                Some(&x) => RunVal::Atom(x),
+                None => RunVal::Any,
+            },
+            _ => RunVal::Prim(UNDEF),
+        };
+        let Some(&a) = c.args.get(j as usize) else {
+            return undef;
+        };
+        let n = &self.nodes[a as usize];
+        if !n.pts.is_empty() {
+            return RunVal::Any;
+        }
+        match n.prim {
+            UNDEF => undef,
+            STR => {
+                if self.ret_key_sabotage == RetKeySabotage::First
+                    && n.strs >= crate::model::STRS_SET0
+                    && let &[x, _, ..] = self.str_atoms(n.strs)
+                {
+                    return RunVal::Atom(x);
+                }
+                self.key_const(n.strs, false)
+                    .filter(|&x| self.run_text(call, f, x))
+                    .map_or(RunVal::Any, RunVal::Atom)
+            }
             _ => RunVal::Any,
         }
     }
@@ -342,7 +428,7 @@ impl Model {
                     now != RunVal::Any || !self.switch_vals(call, self.tok_fn(ft)).is_empty();
                 self.bind_layout_run(call, ft, x, prim, by_val);
                 more = true;
-            } else if now == val {
+            } else if now == val || self.ret_key_sabotage == RetKeySabotage::Late {
                 keep.push(r);
             } else if done.insert((call, ft, x, prim)) {
                 self.bind_layout_run(call, ft, x, prim, false);

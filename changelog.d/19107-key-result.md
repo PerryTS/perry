@@ -1,0 +1,1 @@
+Program facts: a function that builds its result from a string parameter (`return prefix + "_" + name`) is analysed once per string constant passed there, and once for an absent or `undefined` argument, also when the parameter has a default value. A key made by such a helper stays a known name although another caller passes an unknown string.
