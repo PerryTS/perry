@@ -3298,6 +3298,56 @@
       "name": "SKIP_FINALIZE_PAGE",
       "verdict": "test_only",
       "why": "#[cfg(test)] thread_local! Cell<bool> that lets a test make for_each_finalize_cell pass over one page. It stores only true/false and is absent from shipped builds."
+    },
+    {
+      "file": "crates/perry-ui-android/src/media_playback.rs",
+      "name": "PLAYERS",
+      "verdict": "covered_elsewhere",
+      "why": "The backend gc.rs invokes media_player!'s scan_gc_roots, which visits both callback slots on each player.",
+      "scanner": "scan_roots"
+    },
+    {
+      "file": "crates/perry-ui-gtk4/src/media_playback.rs",
+      "name": "PLAYERS",
+      "verdict": "covered_elsewhere",
+      "why": "The backend gc.rs invokes media_player!'s scan_gc_roots, which visits both callback slots on each player.",
+      "scanner": "scan_gtk4_gc_roots"
+    },
+    {
+      "file": "crates/perry-ui-windows/src/tray.rs",
+      "name": "TRAYS",
+      "verdict": "not_a_gc_pointer",
+      "why": "Callback stores an Rc slot ID. UiRoots scans and rewrites the closure word in callback::HELD, outside this trays table."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/telemetry.rs",
+      "name": "GC_LOG_TEST_LINES",
+      "verdict": "test_only",
+      "why": "cfg(test) Cell<usize> count of the collection lines log_collection reached on this thread. It stores neither a heap pointer nor a NaN-boxed value and is absent from release builds."
+    },
+    {
+      "file": "crates/perry-runtime/src/node_v8/serde_prototypes.rs",
+      "name": "SUBCLASS_STATE",
+      "verdict": "not_a_gc_pointer",
+      "why": "Per-thread RuntimePrivateElement naming the hidden __perry_v8_serde__ element, the twin of FETCH_SUBCLASS_HANDLE_ELEMENT. It wraps a PrivateStorageKey: a Rust-owned String spelling and a cached layout word with slot numbers. The receiver is an argument of get/set and is not kept; the value, a registry id, lives in the receiver."
+    },
+    {
+      "file": "crates/perry-ui-android/src/window.rs",
+      "name": "WINDOWS",
+      "verdict": "not_a_gc_pointer",
+      "why": "Window id to a Rust String title, two sizes, a widget handle (an id of the widget registry) and a JNI GlobalRef. No JavaScript value is stored."
+    },
+    {
+      "file": "crates/perry-ui-windows/src/window.rs",
+      "name": "WINDOW_ROOTS",
+      "verdict": "not_a_gc_pointer",
+      "why": "Window id to the handle of its root widget, an id that widgets::get_hwnd resolves in the widget registry. No JavaScript value is stored."
+    },
+    {
+      "file": "crates/perry-ui-windows/src/window.rs",
+      "name": "HWND_TO_WINDOW",
+      "verdict": "not_a_gc_pointer",
+      "why": "Native HWND to window id. No JavaScript value is stored."
     }
   ],
   "_FRONTIER_README": "Identity-pinned debt ratchet over new perry-ui* candidates and otherwise-unclassified core raw/Perry TLS declarations (see the census docstring, “The identity-pinned frontier”). A new uncovered holder fails until it is scanned, receives a researched holders verdict, or is deliberately pinned as debt. Moving a researched false positive to holders graduates it from this list. A fixed or classified holder makes its old frontier pin stale, so the receipt must be deleted.",
