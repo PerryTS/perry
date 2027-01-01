@@ -63,6 +63,7 @@ use perry_hir::Expr;
 
 use crate::expr::FnCtx;
 use crate::expr::byte_cell::Owners;
+use crate::lower_call::property_get::read_first;
 use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64};
 
 /// The offset of a BigInt's first limb (`BigIntHeader::limbs[0]`, after the
@@ -287,13 +288,6 @@ pub(super) fn try_emit_data_view_accessor(
     if args.len() < min_args || args.len() > max_args {
         return Ok(None);
     }
-    // The member is read before an argument that calls code; the entry below
-    // reads it after them. A facts-proven member is never replaced.
-    if args.iter().any(crate::collectors::expr_contains_call)
-        && !crate::builtin_proto::native_member_proven(ctx, callee)
-    {
-        return Ok(None);
-    }
     // Decided before any operand is emitted: the inline arm and the runtime
     // entry share the one evaluation of the operands below.
     let admission = if ctx.disable_buffer_fast_path || inline_width(kind_code).is_none() {
@@ -306,6 +300,56 @@ pub(super) fn try_emit_data_view_accessor(
         None
     };
     let inline = admission.and_then(|a| inline_width(kind_code).map(|w| (w, a)));
+    let access = |ctx: &mut FnCtx<'_>, recv: &str, lowered: &[String]| {
+        let little_index = if is_set { 2 } else { 1 };
+        match inline {
+            Some((width, admission)) => {
+                let little = static_little(args, little_index);
+                let proof = crate::expr::u8_buffer_read::byte_view_param_for(
+                    ctx,
+                    object,
+                    recv,
+                    &[DATA_VIEW_BRAND],
+                    Owners::Unshared,
+                );
+                emit_inline(
+                    ctx,
+                    proof.as_ref(),
+                    recv,
+                    lowered,
+                    DataViewOp {
+                        is_set,
+                        kind_code,
+                        width,
+                        admission,
+                        little,
+                        argc: args.len(),
+                        call_byte_offset,
+                    },
+                )
+            }
+            None => emit_direct_call(
+                ctx,
+                recv,
+                lowered,
+                is_set,
+                kind_code,
+                args.len(),
+                call_byte_offset,
+            ),
+        }
+    };
+    // The entries read the member after the arguments. A facts-proven member
+    // is never replaced.
+    if read_first::needed(args) && !crate::builtin_proto::native_member_proven(ctx, callee) {
+        let call = read_first::Call {
+            object,
+            property,
+            args,
+            byte_offset: call_byte_offset,
+        };
+        return read_first::lower(ctx, call, emit_builtin_view, access).map(Some);
+    }
     // #11789 sweep: the receiver is held across every argument and each
     // argument across the ones after it. A nullish receiver throws before an
     // argument that can run code (module docs, "Order").
@@ -322,45 +366,54 @@ pub(super) fn try_emit_data_view_accessor(
     if crate::builtin_proto::native_member_proven(ctx, callee) {
         crate::verify_facts::builtin_method(ctx, &recv, property);
     }
-    let little_index = if is_set { 2 } else { 1 };
-    let result = match inline {
-        Some((width, admission)) => {
-            let little = static_little(args, little_index);
-            let proof = crate::expr::u8_buffer_read::byte_view_param_for(
-                ctx,
-                object,
-                &recv,
-                &[DATA_VIEW_BRAND],
-                Owners::Unshared,
-            );
-            emit_inline(
-                ctx,
-                proof.as_ref(),
-                &recv,
-                &lowered,
-                DataViewOp {
-                    is_set,
-                    kind_code,
-                    width,
-                    admission,
-                    little,
-                    argc: args.len(),
-                    call_byte_offset,
-                },
-            )
-        }
-        None => emit_direct_call(
-            ctx,
-            &recv,
-            &lowered,
-            is_set,
-            kind_code,
-            args.len(),
-            call_byte_offset,
-        ),
-    };
+    let result = access(ctx, &recv, &lowered);
     group.release(ctx);
     Ok(Some(result))
+}
+
+/// `i1`: `recv` is a DataView with no property bag (its own properties and its
+/// `[[Prototype]]` live there) and `DataView.prototype` is as it was born.
+fn emit_builtin_view(ctx: &mut FnCtx<'_>, recv: &str) -> String {
+    use crate::expr::receiver_range::{emit_field_ptr, emit_fused_receiver_test};
+    let word = crate::expr::agent_ptr::emit_intrinsic_shadow_word(
+        ctx,
+        crate::runtime_abi::INTRINSIC_DATA_VIEW_PROTO,
+    );
+    let blk = ctx.block();
+    let pristine = crate::proto_constants::emit_word_unshadowed(blk, &word);
+    let bits = blk.bitcast_double_to_i64(recv);
+    let fused = emit_fused_receiver_test(blk, &bits);
+    let ask = blk.and(I1, &fused.is_object_pointer, &pristine);
+    let [kind_idx, link_idx, join_idx] =
+        ["dv.kind", "dv.link", "dv.builtin"].map(|name| ctx.new_block(name));
+    let [kind_l, link_l, join_l] = [kind_idx, link_idx, join_idx].map(|i| ctx.block_label(i));
+    let start = ctx.block().label.clone();
+    ctx.block().cond_br(&ask, &kind_l, &join_l);
+    ctx.current_block = kind_idx;
+    let blk = ctx.block();
+    let kind_ptr = emit_field_ptr(blk, &fused.biased, -8);
+    let kind = blk.load(I8, &kind_ptr);
+    let brand = DATA_VIEW_BRAND | crate::runtime_abi::BYTES_TYPE_VIEW;
+    let view = blk.icmp_eq(I8, &kind, &brand.to_string());
+    blk.cond_br(&view, &link_l, &join_l);
+    ctx.current_block = link_idx;
+    let blk = ctx.block();
+    let link_ptr = emit_field_ptr(blk, &fused.biased, crate::runtime_abi::BYTES_LINK as i64);
+    let link = blk.load(I64, &link_ptr);
+    let linked = crate::expr::byte_cell::header_word(blk, &link);
+    let linked_type = blk.and(I64, &linked, "255");
+    let bagged = crate::target_layout::emit_object_has_meta_word(blk, I64, &linked_type);
+    let unbagged = blk.xor(I1, &bagged, "true");
+    blk.br(&join_l);
+    ctx.current_block = join_idx;
+    ctx.block().phi(
+        I1,
+        &[
+            ("false", start.as_str()),
+            ("false", kind_l.as_str()),
+            (&unbagged, &link_l),
+        ],
+    )
 }
 
 /// An operand whose evaluation runs no code and cannot throw, so evaluating

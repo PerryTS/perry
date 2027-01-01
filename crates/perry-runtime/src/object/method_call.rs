@@ -262,6 +262,8 @@ unsafe fn cell_kind(recv: f64) -> bool {
         .is_some_and(|header| is_cell_type(header.obj_type))
 }
 
+const _: () = assert!(crate::gc::GC_TYPE_DATE_CELL == crate::codegen_abi::GC_TYPE_DATE_CELL);
+
 fn is_cell_type(obj_type: u8) -> bool {
     crate::gc_type_is_not_object!(obj_type)
         && obj_type != crate::gc::GC_TYPE_CLOSURE
@@ -356,6 +358,18 @@ unsafe fn prepare(recv: f64, method_id: i64) -> f64 {
         Some(crate::gc::GC_TYPE_OBJECT) => prepare_ordinary(recv, addr, name),
         // A function method is read before its arguments can change it.
         Some(crate::gc::GC_TYPE_CLOSURE) => spec_get(recv, name),
+        // No such cell holds a name or a chain of its own, and no builtin
+        // prototype was written. An array answers from its own header, a byte
+        // cell from its bag, and a Symbol has the accessor `description`.
+        Some(t)
+            if cell
+                && crate::gc_type_is_not_array!(t)
+                && t != crate::gc::GC_TYPE_SYMBOL
+                && !crate::gc::is_byte_family_type(t)
+                && !super::own_override::cells_may_hold_names() =>
+        {
+            direct
+        }
         _ if cell => {
             // An array owns properties beyond its elements only in its named
             // layout (`ArrayHeader.named`, carried by growth; a pre-growth
@@ -1082,12 +1096,13 @@ unsafe fn own_method_of_cell(recv: f64, name: &[u8]) -> f64 {
     }
 }
 
-/// Is `recv` a native handle (a Blob) or an object whose methods its native
-/// payload answers (a database)? The names that a program put on it are found
-/// as a cell's are.
+/// Is `recv` a native handle (a Blob) that holds names, or an object whose
+/// methods its native payload answers (a database)? The names that a program
+/// put on it are found as a cell's are.
 unsafe fn has_native_payload(recv: f64) -> bool {
-    if recv.to_bits() & crate::value::TAG_MASK == crate::value::HANDLE_TAG {
-        return true;
+    let value = crate::value::JSValue::from_bits(recv.to_bits());
+    if value.is_handle() {
+        return super::handle_expando::handle_expando_has_any(value.as_handle() as i64);
     }
     crate::value::addr_class::pointer_value_header(recv.to_bits())
         .is_some_and(|header| crate::gc_type_is_object!(header.obj_type))

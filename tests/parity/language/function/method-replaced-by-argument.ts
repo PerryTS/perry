@@ -52,3 +52,12 @@ t("missing buf", () => { const o: any = Buffer.alloc(1); return o.foo(o.foo = ()
 t("missing fn", () => { const o: any = () => 1; return o.foo(o.foo = () => "added"); });
 t("missing date", () => { const o: any = new Date(0); return o.foo(o.foo = () => "added"); });
 t("symbol", () => { const s: any = Symbol("q"); return s.toString(1, (() => 2)()); });
+t("date", () => { const o: any = new Date(0); return o.setTime(replace(o, "setTime", 5)); });
+t("date subclass", () => { class D extends Date {} const o: any = new D(0); return o.setTime(replace(o, "setTime", 5)); });
+t("date proto", () => { const o: any = new Date(0); Object.setPrototypeOf(o, { setTime: () => "proto" }); return o.setTime(replace(o, "setTime", 5)); });
+t("buf text", () => { const o: any = Buffer.from("ab"); return o.toString(replace(o, "toString", "hex")); });
+t("typed text", () => { const o: any = new Uint8Array([1, 2]); return o.toString(replace(o, "toString", 1)); });
+t("view again", () => { const o: any = new DataView(new ArrayBuffer(4)); replace(o, "getInt8", 0); return o.getInt8((() => 0)()); });
+t("object view", () => { const o: any = { getInt8: (a: any) => "own " + a }; return o.getInt8(replace(o, "getInt8", 1)); });
+t("object date", () => { const o: any = { setTime: (a: any) => "own " + a }; return o.setTime(replace(o, "setTime", 1)); });
+t("object text", () => { const o: any = { toString: (a: any) => "own " + a }; return o.toString(replace(o, "toString", 1)); });

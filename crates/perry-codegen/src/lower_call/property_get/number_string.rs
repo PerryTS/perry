@@ -22,6 +22,7 @@ pub(crate) fn try_lower_number_string_methods(
     object: &Expr,
     property: &str,
     args: &[Expr],
+    call_byte_offset: u32,
 ) -> Result<Option<String>> {
     // Number.prototype.toFixed(decimals) — call js_number_to_fixed.
     // #10476: only for a proven number. decimal.js / bignumber.js and any
@@ -70,10 +71,14 @@ pub(crate) fn try_lower_number_string_methods(
         );
         return Ok(Some(nanbox_string_result(blk, &handle)));
     }
-    // The entries below read `toString` after the argument: an argument that
-    // calls code goes to the ordinary method call, which reads it first.
-    let reads_method_first =
-        args.iter().any(crate::collectors::expr_contains_call) && !is_numeric_expr(ctx, object);
+    // The entries of `toString(x)` read it after the argument.
+    let read_first =
+        (read_first::needed(args) && !is_numeric_expr(ctx, object)).then_some(read_first::Call {
+            object,
+            property,
+            args,
+            byte_offset: call_byte_offset,
+        });
     // Buffer.prototype.toString(encoding) — handled BEFORE the radix
     // path because the encoding arg is a STRING ('utf8'/'hex'/'base64'),
     // not a number. Routing a string arg through `fptosi` produces
@@ -87,7 +92,6 @@ pub(crate) fn try_lower_number_string_methods(
         && !is_string_expr(ctx, object)
         && !is_array_expr(ctx, object)
         && !is_date_receiver(ctx, object)
-        && !reads_method_first
         && is_string_expr(ctx, &args[0])
     {
         let has_user_to_string = receiver_class_name(ctx, object)
@@ -110,31 +114,35 @@ pub(crate) fn try_lower_number_string_methods(
             // the string is the radix (ToNumber-coerced at runtime, #2864), not
             // an encoding. Disambiguation is by receiver type at runtime.
             // #11789 sweep: the receiver is held across the argument.
-            let (v, arg_vals, enc_group) = lower_receiver_and_argument(ctx, object, &args[..1])?;
-            let arg_box = arg_vals[0].clone();
-            let enc_tag_i32 = if let Expr::String(s) = &args[0] {
-                let lower = s.to_ascii_lowercase();
-                let tag: i32 = match lower.as_str() {
-                    "utf8" | "utf-8" => 0,
-                    "hex" => 1,
-                    "base64" => 2,
-                    "base64url" => 3,
-                    "latin1" | "binary" => 4,
-                    "ascii" => 5,
-                    "utf16le" | "utf-16le" | "ucs2" | "ucs-2" => 6,
-                    _ => 0,
+            let entry = |ctx: &mut FnCtx<'_>, v: &str, arg_box: &str| {
+                let enc_tag_i32 = if let Expr::String(s) = &args[0] {
+                    let lower = s.to_ascii_lowercase();
+                    let tag: i32 = match lower.as_str() {
+                        "utf8" | "utf-8" => 0,
+                        "hex" => 1,
+                        "base64" => 2,
+                        "base64url" => 3,
+                        "latin1" | "binary" => 4,
+                        "ascii" => 5,
+                        "utf16le" | "utf-16le" | "ucs2" | "ucs-2" => 6,
+                        _ => 0,
+                    };
+                    tag.to_string()
+                } else {
+                    let blk = ctx.block();
+                    blk.call(I32, "js_encoding_tag_from_value", &[(DOUBLE, arg_box)])
                 };
-                tag.to_string()
-            } else {
-                let blk = ctx.block();
-                blk.call(I32, "js_encoding_tag_from_value", &[(DOUBLE, &arg_box)])
+                ctx.block().call(
+                    DOUBLE,
+                    "js_value_to_string_with_encoding_or_radix",
+                    &[(DOUBLE, v), (I32, &enc_tag_i32), (DOUBLE, arg_box)],
+                )
             };
-            let blk = ctx.block();
-            let boxed = blk.call(
-                DOUBLE,
-                "js_value_to_string_with_encoding_or_radix",
-                &[(DOUBLE, &v), (I32, &enc_tag_i32), (DOUBLE, &arg_box)],
-            );
+            if let Some(call) = read_first {
+                return lower_to_string_read_first(ctx, call, entry).map(Some);
+            }
+            let (v, arg_vals, enc_group) = lower_receiver_and_argument(ctx, object, &args[..1])?;
+            let boxed = entry(ctx, &v, &arg_vals[0]);
             enc_group.release(ctx);
             return Ok(Some(boxed));
         }
@@ -149,7 +157,6 @@ pub(crate) fn try_lower_number_string_methods(
         && !is_string_expr(ctx, object)
         && !is_array_expr(ctx, object)
         && !is_date_receiver(ctx, object)
-        && !reads_method_first
         && !is_url_search_params_subclass_expr(ctx, object)
     {
         // Only treat as radix call if class doesn't have toString.
@@ -174,15 +181,19 @@ pub(crate) fn try_lower_number_string_methods(
             // `RangeError` validation on it (#2864); an `fptosi` here would
             // silently collapse NaN/Infinity/string radices to 0 or garbage.
             // #11789 sweep: the receiver is held across the radix expression.
+            let entry = |ctx: &mut FnCtx<'_>, v: &str, radix: &str| {
+                ctx.block().call(
+                    DOUBLE,
+                    "js_value_to_string_method_arg",
+                    &[(DOUBLE, v), (DOUBLE, radix)],
+                )
+            };
+            if let Some(call) = read_first {
+                return lower_to_string_read_first(ctx, call, entry).map(Some);
+            }
             let (v, radix_vals, radix_group) =
                 lower_receiver_and_argument(ctx, object, &args[..1])?;
-            let radix_v = radix_vals[0].clone();
-            let blk = ctx.block();
-            let boxed = blk.call(
-                DOUBLE,
-                "js_value_to_string_method_arg",
-                &[(DOUBLE, &v), (DOUBLE, &radix_v)],
-            );
+            let boxed = entry(ctx, &v, &radix_vals[0]);
             radix_group.release(ctx);
             return Ok(Some(boxed));
         }
@@ -201,6 +212,17 @@ pub(crate) fn try_lower_number_string_methods(
         return Ok(Some(text));
     }
     Ok(None)
+}
+
+/// `receiver.toString(arg)` whose argument calls code.
+fn lower_to_string_read_first(
+    ctx: &mut FnCtx<'_>,
+    call: read_first::Call<'_>,
+    entry: impl FnOnce(&mut FnCtx<'_>, &str, &str) -> String,
+) -> Result<String> {
+    read_first::lower(ctx, call, read_first::emit_builtin_text, |ctx, v, args| {
+        entry(ctx, v, &args[0])
+    })
 }
 
 /// The receiver and the argument of `receiver.toString(arg)`. The runtime

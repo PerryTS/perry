@@ -40,6 +40,7 @@ mod number_string;
 pub(crate) mod own_override_guard;
 pub(crate) mod patched_proto;
 mod promise_chain;
+pub(crate) mod read_first;
 mod static_dispatch;
 
 // Re-export the moved predicate / resolution helpers so the sibling modules
@@ -189,7 +190,7 @@ fn try_lower_tag_guarded_string_method(
     }
     let generic_recv = group.reread_emitted(ctx, rooted_recv);
     let generic_args = group.reread_all(ctx)?;
-    let looked = looked.map(|looked| looked.reread(ctx, &mut group));
+    let looked = looked.map(|looked| looked.reread(ctx, &group));
     let generic_value = emit_tag_guarded_generic(
         ctx,
         property,
@@ -240,13 +241,37 @@ pub(crate) struct LookedUp {
 }
 
 impl LookupFirst {
-    fn reread(self, ctx: &mut FnCtx<'_>, group: &mut crate::rooting::RootedGroup<'_>) -> LookedUp {
+    fn reread(self, ctx: &mut FnCtx<'_>, group: &crate::rooting::RootedGroup<'_>) -> LookedUp {
         let value = group.reread_emitted(ctx, self.root);
         LookedUp {
             site: self.site,
             method_id: self.method_id,
             value,
         }
+    }
+}
+
+impl LookedUp {
+    fn call(
+        &self,
+        ctx: &mut FnCtx<'_>,
+        property: &str,
+        call_byte_offset: u32,
+        recv: &str,
+        args: &[String],
+    ) -> String {
+        super::console_promise::emit_split_call_half(
+            ctx,
+            &self.site,
+            super::console_promise::SplitCallOperands {
+                recv_box: recv,
+                value: &self.value,
+                lowered_args: args,
+            },
+            property,
+            call_byte_offset,
+            &self.method_id,
+        )
     }
 }
 
@@ -264,7 +289,13 @@ fn emit_lookup_first(
     let key_idx = ctx.strings.intern(property);
     let dispatch_global = ctx.strings.static_dispatch_global(key_idx);
     let method_id = crate::strings::emit_static_dispatch_id(ctx.block(), &dispatch_global);
-    let site = match skip {
+    let families = crate::builtin_proto::builtin_method_families(property);
+    let skip = if families & crate::builtin_proto::ARRAY_FAMILY != 0 {
+        Some(read_first::emit_or_builtin_array(ctx, recv, skip))
+    } else {
+        skip.map(str::to_string)
+    };
+    let site = match skip.as_deref() {
         Some(skip) => emit_method_site_lookup_unless(ctx, property, recv, &method_id, &[], skip),
         None => emit_method_site_lookup(ctx, property, recv, &method_id, &[]),
     };
@@ -290,18 +321,7 @@ fn emit_tag_guarded_generic(
     looked: Option<&LookedUp>,
 ) -> String {
     if let Some(looked) = looked {
-        return super::console_promise::emit_split_call_half(
-            ctx,
-            &looked.site,
-            super::console_promise::SplitCallOperands {
-                recv_box: generic_recv,
-                value: &looked.value,
-                lowered_args: generic_args,
-            },
-            property,
-            call_byte_offset,
-            &looked.method_id,
-        );
+        return looked.call(ctx, property, call_byte_offset, generic_recv, generic_args);
     }
     // The receiver tag already selected the guarded builtin arm. Its miss
     // uses the same dispatcher-only fallback as the other builtin guards;
@@ -391,7 +411,7 @@ fn lower_tag_guarded_string_entry(
     }
     let recv = group.reread_emitted(ctx, rooted_recv);
     let arg_vals = group.reread_all(ctx)?;
-    let looked = looked.map(|looked| looked.reread(ctx, &mut group));
+    let looked = looked.map(|looked| looked.reread(ctx, &group));
     let value = emit_tag_guarded_string_call(
         ctx,
         StringMethodCall {
@@ -610,9 +630,13 @@ fn lower_method_call_chain(
 
     // Number `.toFixed`/`.toPrecision`/`.toExponential`, Buffer/Number
     // `.toString(encoding|radix)`, and numeric `.toString()`.
-    if let Some(value) =
-        number_string::try_lower_number_string_methods(ctx, object, property, args)?
-    {
+    if let Some(value) = number_string::try_lower_number_string_methods(
+        ctx,
+        object,
+        property,
+        args,
+        call_byte_offset,
+    )? {
         return Ok(Some(value));
     }
 
