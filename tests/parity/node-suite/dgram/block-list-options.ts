@@ -7,8 +7,9 @@ const loopback = new net.BlockList();
 loopback.addSubnet("127.0.0.0", 8);
 const open = async (options: any = {}) => {
   const socket = dgram.createSocket({ type: "udp4", ...options });
+  const listening = once(socket, "listening");
   socket.bind(0, "127.0.0.1");
-  await once(socket, "listening");
+  await listening;
   return socket;
 };
 const show = (error: any) => (error ? `${error.name} ${error.code} ${error.message}` : "sent");
