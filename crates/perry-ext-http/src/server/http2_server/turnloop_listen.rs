@@ -171,7 +171,7 @@ pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, PeerBudget
         let value = perry_ffi::JsValue::from_bits(opts.get().to_bits());
         let most = perry_ffi::object_field_by_name(value, "maxSessionInvalidFrames");
         let most = f64::from_bits(most.bits());
-        if let Some(most) = server_stream::uint32("options.maxSessionInvalidFrames", most) {
+        if let Some(most) = super::server_stream::uint32("options.maxSessionInvalidFrames", most) {
             budget.invalid = InvalidFrames::new(most);
         }
     }
