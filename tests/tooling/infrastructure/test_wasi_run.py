@@ -1,5 +1,8 @@
 """Regression tests for the WASI gate's failure detection, without a toolchain."""
 
+import contextlib
+import io
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -151,6 +154,35 @@ class RunnerTests(CaseFixture):
         with patch("wasi_run.subprocess.run", side_effect=execute) as run:
             self.assertTrue(self.run_case()["passed"])
         self.assertNotIn("input", run.call_args_list[1].kwargs)
+
+    def test_a_missed_time_limit_is_a_failure_unless_it_is_only_reported(self):
+        self.source.with_suffix(".json").write_text('{"time_limit": "in time"}')
+        self.source.with_suffix(".out").write_bytes(b"intact true\nin time true\nexit 0\n")
+        for stdout, report, passed in [
+                (b"intact true\nin time true\n", False, True), (b"intact true\nin time false\n", False, False),
+                (b"intact true\nin time false\n", True, True), (b"intact false\nin time false\n", True, False),
+                (b"intact true\n", True, False)]:
+            def execute(command, **kwargs):
+                return (subprocess.CompletedProcess(command, 0, stdout, b"best batch 9 ms")
+                        if command[0] == "wasmtime" else self.compile_ok(command, **kwargs))
+            with self.subTest(stdout=stdout, report=report), \
+                    patch("wasi_run.subprocess.run", side_effect=execute), \
+                    contextlib.redirect_stdout(io.StringIO()) as log:
+                result = wasi_run.run_case(self.root / "perry.exe", "wasmtime", self.source, self.output, 1,
+                                           report_time_limits=report)
+                self.assertEqual(result["passed"], passed)
+                self.assertEqual("missed its time limit" in log.getvalue(), report and b"time false" in stdout)
+                self.assertEqual((self.output / "fixture.stdout").read_bytes(), stdout + b"exit 0\n")
+
+    def test_only_the_release_check_reports_the_time_limits(self):
+        fixtures = wasi_run.ROOT / "tests/integration/wasi/acceptance"
+        for name in ("tcp_rtt", "dgram_rtt"):
+            limit = json.loads((fixtures / f"{name}.json").read_text())["time_limit"]
+            self.assertIn(f"\n{limit} true\n", (fixtures / f"{name}.out").read_text())
+        flag = '"--report-time-limits"'
+        self.assertIn(flag, (wasi_run.ROOT / "scripts/wasi/wasi_release_check.py").read_text())
+        for workflow in (wasi_run.ROOT / ".github/workflows").glob("*.yml"):
+            self.assertNotIn("--report-time-limits", workflow.read_text(encoding="utf-8"), workflow.name)
 
 
 class FlavourTests(CaseFixture):

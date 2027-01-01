@@ -188,6 +188,8 @@ where.exe() { :; }
                     self.assertEqual(Path(f'{archive}.sha256').read_text().replace('*', '').split(),
                                      [hashlib.sha256(archive.read_bytes()).hexdigest(), archive.name])
                     with tarfile.open(archive) as tar:
+                        if os.name != 'nt':
+                            self.assertEqual(tar.getmember('.').mode, 0o755)
                         files = {Path(m.name).name: tar.extractfile(m).read() for m in tar if m.isfile()}
                     manifest = json.loads(files.pop('manifest.json'))
                     self.assertEqual(manifest, {

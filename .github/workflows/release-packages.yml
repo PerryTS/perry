@@ -2206,9 +2206,9 @@ jobs:
 
       # --- Per-runner toolchain wiring --------------------------------------
       # Each of these blocks installs what the cross target needs that's NOT
-      # already on the runner image. Apple runners get Xcode for free; Linux
-      # runners get GTK/audio dev headers for the host build, but we don't
-      # need those here because we're cross-compiling.
+      # already on the runner image. Linux runners get GTK/audio dev headers
+      # for the host build, but we don't need those here because we're
+      # cross-compiling.
 
       - name: Wire Android NDK (Linux runner, android targets)
         if: startsWith(matrix.target, 'aarch64-linux-android') || startsWith(matrix.target, 'x86_64-linux-android')
@@ -2349,12 +2349,10 @@ jobs:
 
       # --- Package + manifest ----------------------------------------------
       # Manifest schema (per issue #1083):
-      #   { "perry_version": "<x.y.z>", "target_triple": "<triple>",
+      #   { "schema_version": 1, "perry_version": "<x.y.z>",
+      #     "source_revision": "<commit>", "target_triple": "<triple>",
       #     "files": [{"path": "...", "sha256": "...", "size": N}, ...] }
-      # Computed on the runner (sha256sum on Linux, shasum on macOS,
-      # PowerShell Get-FileHash on Windows). We write the manifest with a
-      # plain shell here-doc + jq concatenation; jq is on every GHA runner
-      # so we don't pull in a separate scripting dep.
+      # The Windows step writes the same schema as stage_cross_bundle.sh.
       - name: Stage cross artifacts + manifest (Unix)
         if: runner.os != 'Windows'
         shell: bash

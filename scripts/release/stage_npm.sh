@@ -354,7 +354,7 @@ for triple in "${TARGET_TRIPLES[@]}"; do
       continue
     fi
     # Never ship the wrapper without its targets: a missing bundle (a red
-    # build-cross or build-wasi leg) fails the npm leg before any publish.
+    # build, build-cross or build-wasi leg) fails the npm leg before any publish.
     echo "  error: no $bundle_name.tar.gz in $ARTIFACT_DIR (set SKIP_MISSING=1 to ignore)" >&2
     exit 1
   fi

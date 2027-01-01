@@ -58,11 +58,12 @@ def main():
     wasi_release.install(args.bundle, installed / args.target / "release", args.revision, version,
                          args.target)
     # `--flavour p1` also checks that every module built from the installed
-    # runtime imports nothing but `wasi_snapshot_preview1`.
+    # runtime imports nothing but `wasi_snapshot_preview1`. A loaded release
+    # machine misses the time limits of the round-trip fixtures; test.yml holds them.
     for suite in ["smoke", "acceptance", "gap"]:
         subprocess.run([sys.executable, str(root / "scripts/wasi/wasi_run.py"), str(compiler),
             "--flavour", flavour, "--suite", suite, "--output", str(output / suite),
-            "--keep-intermediates"], cwd=output, env=env, check=True)
+            "--keep-intermediates", "--report-time-limits"], cwd=output, env=env, check=True)
 
 
 if __name__ == "__main__":

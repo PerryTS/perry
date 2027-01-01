@@ -15,6 +15,8 @@ ui_lib="${2:?usage: stage_cross_bundle.sh <triple> <ui-lib>}"
 version=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
 archive="perry-cross-$target.tar.gz"
 staging=$(mktemp -d)
+# mktemp makes it 0700, and GNU tar gives that mode to the directory a bundle is extracted into.
+chmod 755 "$staging"
 trap 'rm -rf "$staging"' EXIT
 
 # macOS ships `shasum`, Linux `sha256sum`.
@@ -37,6 +39,7 @@ jq -n --arg v "$version" --arg t "$target" --arg r "$SOURCE_REVISION" --argjson 
   '{schema_version: 1, perry_version: $v, source_revision: $r, target_triple: $t, files: $files}' \
   > "$staging/manifest.json"
 cat "$staging/manifest.json"
-tar czf "$archive" -C "$staging" .
+# Without it the tar of macOS adds a ._ file for each file that has extended attributes.
+COPYFILE_DISABLE=1 tar czf "$archive" -C "$staging" .
 sha256 "$archive" > "$archive.sha256"
 cat "$archive.sha256"
