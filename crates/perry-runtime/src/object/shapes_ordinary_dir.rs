@@ -158,6 +158,10 @@ impl PositionalKeys {
     /// asked, never `+8`.
     #[inline(always)]
     pub(crate) unsafe fn words(&self) -> *const u64 {
+        debug_assert!(
+            !self.0.is_null(),
+            "words() of a record without a keys array"
+        );
         crate::array::array_elements_ptr(self.0) as *const u64
     }
 }

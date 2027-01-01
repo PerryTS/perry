@@ -114,6 +114,10 @@ pub(crate) unsafe fn positional_slot_answer(
         if bound >= super::KEYS_INDEX_THRESHOLD as usize {
             return wide_positional_slot_answer(obj, key_bits);
         }
+        // A record of no keys may have no keys array to take words of.
+        if bound == 0 {
+            return None;
+        }
         let words = keys.words();
         for i in 0..bound {
             if *words.add(i) == key_bits {

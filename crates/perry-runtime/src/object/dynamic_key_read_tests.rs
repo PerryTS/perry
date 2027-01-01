@@ -48,6 +48,26 @@ fn set(obj: &RuntimeHandle<'_>, key: &RuntimeHandle<'_>, v: f64) {
     });
 }
 
+/// A record of no keys has no keys array, so the positional answer must not
+/// take its words. The debug assertion in `words` makes that visible.
+#[test]
+fn an_empty_object_has_no_positional_answer() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let key = scope.root_string_ptr(atom(b"dkr_empty_absent"));
+    let obj = scope.root_raw_mut_ptr(literal_object());
+    obj.with_mut_ptr(|o: *mut ObjectHeader| unsafe {
+        let bound = crate::object::shapes::plain_positional_key_words(
+            crate::object::shapes::ordinary_dir_addr(),
+            LayoutWord((*o).shape_word()),
+        )
+        .map(|(_, bound)| bound);
+        assert_eq!(bound, Some(0), "premise: a positional record of no keys");
+    });
+    assert_eq!(answer(&obj, &key), None);
+    assert_eq!(read(&obj, &key), crate::value::TAG_UNDEFINED);
+}
+
 /// A pooled key is its text's atom, and so is the word the receiver's
 /// canonical key list holds: the shape answers with one word compare per
 /// position. A different string of the same text is not the list's word, so
