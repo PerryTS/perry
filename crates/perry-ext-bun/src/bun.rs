@@ -40,7 +40,9 @@ use swc_ecma_codegen::{Config as CodegenConfig, Emitter, text_writer::JsWriter};
 use swc_ecma_loader::resolve::Resolution;
 use swc_ecma_parser::{EsSyntax, Parser, StringInput, Syntax, TsSyntax, lexer::Lexer};
 use swc_ecma_transforms_base::{helpers::Helpers, resolver};
-use swc_ecma_transforms_react::{Options as ReactOptions, Runtime as ReactRuntime, react};
+use swc_ecma_transforms_react::{
+    JsxDirectives, Options as ReactOptions, Runtime as ReactRuntime, react,
+};
 use swc_ecma_transforms_typescript::{Config as TypeScriptConfig, TsxConfig, tsx, typescript};
 use swc_ecma_visit::{Visit, VisitWith};
 
@@ -235,9 +237,13 @@ fn lower_bun_syntax(
     module: Module,
     loader: BunLoader,
 ) -> Module {
-    let mut program = Program::Module(module);
     let unresolved_mark = Mark::new();
     let top_level_mark = Mark::new();
+    // Stripping types can erase the statement that carries the JSX comments.
+    let directives = loader
+        .has_jsx()
+        .then(|| JsxDirectives::from_module(cm, comments, &module, top_level_mark));
+    let mut program = Program::Module(module);
     resolver(unresolved_mark, top_level_mark, true).process(&mut program);
     if loader.is_typescript() {
         if loader.has_jsx() {
@@ -246,6 +252,7 @@ fn lower_bun_syntax(
                 TypeScriptConfig::default(),
                 TsxConfig::default(),
                 comments.clone(),
+                directives.clone(),
                 unresolved_mark,
                 top_level_mark,
             )
@@ -265,6 +272,7 @@ fn lower_bun_syntax(
             cm.clone(),
             Some(comments.clone()),
             options,
+            directives,
             top_level_mark,
             unresolved_mark,
         )
@@ -1525,6 +1533,23 @@ mod tests {
         assert!(!output.contains(": number"));
         assert!(output.contains("const n = 1"));
         assert!(output.contains("export { n }"));
+    }
+
+    #[test]
+    fn transpiler_keeps_the_bindings_that_lowered_jsx_calls() {
+        let transform = |source| {
+            transform_bun_source(source, "fixture.tsx", BunLoader::Tsx, false)
+                .expect("transpile TSX")
+        };
+        let react = transform("import React from 'react'; export const a = <b />;");
+        assert!(react.contains("import React from 'react'"), "{react}");
+        assert!(react.contains("React.createElement(\"b\""), "{react}");
+
+        let pragma = transform(
+            "'use client';\n/** @jsx h */ import type { T } from 't';\nimport { h } from 'preact'; export const a = <b />;",
+        );
+        assert!(pragma.contains("import { h } from 'preact'"), "{pragma}");
+        assert!(pragma.contains("h(\"b\""), "{pragma}");
     }
 
     #[test]

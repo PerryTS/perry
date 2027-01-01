@@ -355,11 +355,8 @@ fn windows_memory() -> Option<windows_sys::Win32::System::SystemInformation::MEM
 pub extern "C" fn js_os_freemem() -> f64 {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
-        // #855: libc::mach_host_self is deprecated upstream — call
-        // `mach2::mach_init::mach_host_self()` instead. The rest of
-        // the host-statistics surface (host_statistics64,
-        // vm_statistics64, HOST_VM_INFO64) is still libc-provided
-        // because mach2 hasn't surfaced it yet (as of mach2 0.6).
+        // The host port comes from mach2: libc deprecates its own. The flavor
+        // HOST_VM_INFO64 exists only in libc.
         unsafe {
             let mut vm_info: libc::vm_statistics64 = std::mem::zeroed();
             let mut count = (std::mem::size_of::<libc::vm_statistics64>()

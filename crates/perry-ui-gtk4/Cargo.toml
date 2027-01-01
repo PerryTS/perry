@@ -29,10 +29,9 @@ dirs.workspace = true
 gstreamer = "0.25"
 # CameraView: appsink frame pull for the v4l2 preview pipeline.
 gstreamer-app = "0.25"
-# RUSTSEC-2026-0724. The owner-approved one-time soak exception covers
-# zbus 6.9.0, ksni 0.4 and their required transitive dependencies.
+# zbus 6.10 is the first version without RUSTSEC-2026-0740.
 # zbus defaults enable tracing, which pulls Tokio into Cargo.lock.
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "service", "proxy"] }
+zbus = { version = "6.10", default-features = false, features = ["default-rt", "service", "proxy"] }
 ksni = { version = "0.4", default-features = false, features = ["zruntime"] }
 async-executor = "1"
 futures-lite = "2"
