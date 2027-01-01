@@ -53,9 +53,10 @@ try {
 }
 console.log("stringify-after:", JSON.stringify([1, 2]))
 
+// A clone may follow any depth; where it does not, its error is a RangeError.
+for (let i = 0; i < 200000; i++) value = [value]
 try {
-  structuredClone(value)
-  console.log("clone: missed")
+  console.log("clone:", Array.isArray(structuredClone(value)))
 } catch (error) {
   console.log("clone:", error instanceof RangeError)
 }

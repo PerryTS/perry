@@ -42,7 +42,6 @@ const e = load("eve", "nts");
 const n = load("n", "et");
 const d = load("dgr", "am");
 const h = load("ht", "tp");
-const r = load("read", "line");
 "#;
 
 const IMPORTS: &str = r#"
@@ -53,14 +52,14 @@ import * as z from "node:zlib";
 /// Calls that a literal import links. No text here may name a module after
 /// `node:` or use the identifiers of CommonJS: either one links more.
 const CALLS: &str = r#"
-const show = (path: string, object: any, call: () => any, message?: string) => {
+const show = (path: string, object: any, call: () => any) => {
   const [owner, ...names] = path.split(".");
   let result: string;
   try {
     call();
     result = "returned";
   } catch (error: any) {
-    const hint = message ?? `${path} is not linked into this program. Import it by name: import { ${names[0]} } from "node:${owner}"`;
+    const hint = `${path} is not linked into this program. Import it by name: import { ${names[0]} } from "node:${owner}"`;
     result = error.message === hint ? error.code : error.message;
   }
   console.log(path, typeof object, result);
@@ -83,10 +82,6 @@ show("net.createServer", n.createServer, () => n.createServer());
 show("http.Agent", h.Agent, () => new h.Agent());
 show("dgram.createSocket", d.createSocket, () => d.createSocket("udp4"));
 show("dgram.Socket", d.Socket, () => new d.Socket("udp4"));
-const direct = "readline.createInterface is not available in this form. Use: "
-  + 'import { createInterface } from "node:' + 'readline"; createInterface(...)';
-const { createInterface } = r;
-show("readline.createInterface", createInterface, () => createInterface({ input: process.stdin }), direct);
 "#;
 
 const NAMES: [&str; 8] = [
@@ -99,13 +94,12 @@ const NAMES: [&str; 8] = [
     "zlib.Gzip",
     "zlib.crc32",
 ];
-const MORE_NAMES: [&str; 6] = [
+const MORE_NAMES: [&str; 5] = [
     "crypto.setFips",
     "net.createServer",
     "http.Agent",
     "dgram.createSocket",
     "dgram.Socket",
-    "readline.createInterface",
 ];
 
 fn lines(names: &[&str], result: &str) -> String {

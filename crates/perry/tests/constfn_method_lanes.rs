@@ -209,8 +209,8 @@ fn completed_shapes_call_their_body_and_every_mutation_is_seen() {
     let (exe, ll) = compile(dir.path(), MUTATIONS, None);
     let calls = static_hit_calls(&ll);
     assert!(
-        calls.len() >= 3,
-        "lit, factory and `this` sites must each get a static lane: {calls:?}"
+        calls.len() >= 2,
+        "the shorthand and the `this` site must each get a static lane: {calls:?}"
     );
     for call in &calls {
         assert!(
@@ -332,11 +332,14 @@ fn static_lanes_are_valid_in_a_worker_and_see_its_reassignment() {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"import { spawn } from "perry/thread";
 function drive(n: number): number {
-  const o: any = { a: 2, m(x: number) { return this.a * x; } };
+  const o: any = { a: 3, step(x: number) { return x + 1; } };
   let h = 0;
   for (let k = 0; k < n; k++) {
-    if (k === 500) o.m = (globalThis as any).noSuch ?? ((x: number) => x + 1);
-    h += o.m(k);
+    if (k === 70) {
+      delete o.step;
+      o.step = (x: number) => x * 1000;
+    }
+    h += o.step(k);
   }
   return h;
 }

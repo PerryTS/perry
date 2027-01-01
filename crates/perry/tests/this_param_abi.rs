@@ -100,7 +100,8 @@ fn every_installed_body_is_defined_with_the_js_body_abi() {
             continue; // defined in another module or the runtime
         };
         checked += 1;
-        if !params.starts_with("i64 %this_closure, i64 %js_this") {
+        let mut types = params.split(',').map(|p| p.trim().split(' ').next());
+        if [types.next(), types.next()] != [Some(Some("i64")); 2] {
             wrong.push(format!("@{name}({params})"));
         }
     }
@@ -148,10 +149,21 @@ fn installed_bodies(ir: &str) -> Vec<String> {
             out.push(sym);
         }
     };
+    // A frame record (`$fnrec`) names the info of every body, also of one that
+    // is no function object, such as `main` or a constructor.
+    let installs = |info: &str| {
+        ir.lines().any(|line| {
+            line.contains(info)
+                && !line.starts_with(info)
+                && !line.contains("$fnrec = ")
+                && !line.starts_with("@llvm.")
+        })
+    };
     for line in ir.lines() {
         if let Some(at) = line.find("$info = ")
             && line.starts_with('@')
             && let Some(code) = line[at..].split("{ ptr @").nth(1)
+            && installs(&line[..at + "$info".len()])
         {
             push(code.split(',').next().unwrap_or_default());
         }

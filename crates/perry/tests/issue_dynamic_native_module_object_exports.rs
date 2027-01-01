@@ -56,7 +56,7 @@ const ph: any = req("perf_hooks");
 console.log("performance:", typeof ph.performance);
 console.log("perf.mark:", typeof ph.performance?.mark);
 console.log("constants:", typeof ph.constants);
-console.log("now:", typeof ph.now, "PerformanceObserver:", typeof ph.PerformanceObserver);
+console.log("eventLoopUtilization:", typeof ph.eventLoopUtilization, "PerformanceObserver:", typeof ph.PerformanceObserver);
 
 // A real call through the object-valued export must not throw.
 ph.performance.mark("test-mark");
@@ -80,7 +80,7 @@ console.log("DONE");
         "performance: object",
         "perf.mark: function",
         "constants: object",
-        "now: function PerformanceObserver: function",
+        "eventLoopUtilization: function PerformanceObserver: function",
         "mark-called: ok",
         "identity: true",
         "node-prefix performance: object",

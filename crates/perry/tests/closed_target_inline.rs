@@ -144,7 +144,7 @@ fn definition<'a>(ir: &'a str, class: &str, method: &str) -> &'a str {
 
 #[test]
 fn facts_closed_targets_enter_the_early_inliner() {
-    let built = build_and_run("language/class/cls5-closed-target-inline.ts");
+    let built = build_and_run("cls5-closed-target-inline.ts");
     assert_eq!(built.perry_stdout, built.node_stdout);
     // The closed site calls `scaled`'s signature entry, the body it inlines.
     let line = definition(&built.ir, "Shape", "scaled$sig");
@@ -183,7 +183,7 @@ fn facts_closed_targets_enter_the_early_inliner() {
 
 #[test]
 fn an_unproven_site_admits_nothing_and_mutation_stays_correct() {
-    let built = build_and_run("language/class/cls5-closed-target-mutation.ts");
+    let built = build_and_run("cls5-closed-target-mutation.ts");
     assert_eq!(built.perry_stdout, built.node_stdout);
     // The program rewrites `twice` and `show` on the prototype, shadows `show`
     // on an instance and adds subclasses late: no site of theirs is proven.
