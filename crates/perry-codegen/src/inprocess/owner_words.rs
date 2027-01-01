@@ -492,9 +492,15 @@ impl Function {
     }
 
     fn word(&self, value: LLVMValueRef) -> Word {
+        self.seen(value).clone()
+    }
+
+    /// [`Self::word`] where it is only looked at: a sum of calls has as many
+    /// roots as calls, and a copy for each of them makes the pass cubic.
+    fn seen(&self, value: LLVMValueRef) -> &Word {
         match self.number.get(&value) {
-            Some(&n) => self.words[n as usize].clone(),
-            None => Word::Number,
+            Some(&n) => &self.words[n as usize],
+            None => &Word::Number,
         }
     }
 
@@ -972,7 +978,7 @@ impl Function {
             let mut uses: HashMap<Root, HashMap<u32, u32>> = HashMap::new();
             let mut spots: HashMap<Root, HashSet<Spot>> = HashMap::new();
             let mut need = |value: LLVMValueRef, b: u32, at: u32, over: Option<Spot>| {
-                for &root in self.word(value).roots() {
+                for &root in self.seen(value).roots() {
                     let owner = self.nearest(value, root);
                     let mut note = |owner: Root, b: u32, at: u32| {
                         let last = uses.entry(owner).or_default().entry(b).or_insert(at);
@@ -995,7 +1001,7 @@ impl Function {
                         // A phi reads on the way into its block.
                         for n in 0..LLVMCountIncoming(inst) {
                             let value = LLVMGetIncomingValue(inst, n);
-                            if self.word(value).doubtful() {
+                            if self.seen(value).doubtful() {
                                 let from = self.place[&LLVMGetIncomingBlock(inst, n)];
                                 let end = self.insts[from as usize].len() as u32 - 1;
                                 let over = calls[from as usize].last() == Some(&end);
@@ -1004,11 +1010,11 @@ impl Function {
                         }
                         continue;
                     }
-                    let own = self.word(inst);
+                    let own = self.seen(inst);
                     let collects = calls[b as usize].binary_search(&i).is_ok();
                     for o in 0..LLVMGetNumOperands(inst) as u32 {
                         let value = LLVMGetOperand(inst, o);
-                        let read = self.word(value);
+                        let read = self.seen(value);
                         // Address arithmetic: the uses of its result count.
                         if !read.doubtful() || (own.doubtful() && own.roots() == read.roots()) {
                             continue;
@@ -1041,8 +1047,8 @@ impl Function {
         }
     }
 
-    /// Adds the places behind every call that can collect on a way from
-    /// `owner` to one of `uses`. `owner` is made ahead of every way to a use,
+    /// Adds the places behind the calls that can collect on a way from `owner`
+    /// to one of `uses`, the last one of each block. `owner` is made ahead of every way to a use,
     /// so it is ahead of each of these places too.
     unsafe fn behind_calls(
         &self,
@@ -1054,11 +1060,15 @@ impl Function {
     ) {
         let (Root::Value(n) | Root::Join(n, _)) = owner;
         let (home, made) = self.at[n as usize];
+        // The last call of a stretch: `last` drops every mark ahead of another
+        // in one block.
         let mut within = |b: u32, low: i32, high: u32| {
-            for &c in &calls[b as usize] {
-                if i64::from(c) > i64::from(low) && c < high {
-                    spots.insert(Spot::Before(b, c + 1));
-                }
+            let calls = &calls[b as usize];
+            let behind = calls.partition_point(|&c| c < high);
+            if let Some(&c) = calls[..behind].last()
+                && i64::from(c) > i64::from(low)
+            {
+                spots.insert(Spot::Before(b, c + 1));
             }
         };
         // Blocks the owner is needed at the start of.
@@ -1127,7 +1137,7 @@ impl Function {
             if at == start {
                 return found.unwrap_or(root);
             }
-            let names = match self.word(at) {
+            let names = match self.seen(at) {
                 word @ Word::Derived { .. } if word.roots() == [root] => !word.doubtful(),
                 _ => return root,
             };
@@ -1138,7 +1148,7 @@ impl Function {
                 let next = match LLVMGetInstructionOpcode(at) {
                     LLVMBitCast | LLVMFreeze | LLVMIntToPtr | LLVMPtrToInt | LLVMGetElementPtr => 0,
                     LLVMAdd | LLVMSub | LLVMAnd | LLVMOr | LLVMXor => {
-                        u32::from(!self.word(LLVMGetOperand(at, 0)).roots().contains(&root))
+                        u32::from(!self.seen(LLVMGetOperand(at, 0)).roots().contains(&root))
                     }
                     _ => return root,
                 };
