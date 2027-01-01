@@ -142,6 +142,11 @@ pub(crate) use alloc::{
 /// `js_closure_call*`, which runs the apply trap, and read no field of it.
 pub fn extract_closure_ptr(v: f64) -> *const ClosureHeader {
     let bits = v.to_bits();
+    // The header of a `POINTER_TAG` value answers for most callbacks without a
+    // search for the address.
+    if is_closure_bits(bits) {
+        return (bits & crate::value::POINTER_MASK) as *const ClosureHeader;
+    }
     let top16 = bits >> 48;
     // An inline SSO string (0x7FF9) carries characters, not an address: its
     // masked bits used to reach `is_closure_ptr` as a pointer (#11519).
