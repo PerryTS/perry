@@ -314,8 +314,10 @@ unsafe fn define_own_property_decoded_ordinary(
         }
         _ => {}
     }
-    if crate::object::arguments::arguments_define_element(receiver, key, descriptor) {
-        return true;
+    if let Some(done) =
+        crate::object::arguments::arguments_define_element(receiver, key, descriptor)
+    {
+        return done;
     }
     if crate::proxy_hooks::proxy_is_proxy(f64::from_bits(receiver.get_nanbox_u64())) != 0 {
         return crate::proxy_hooks::proxy_define_own_property_decoded(

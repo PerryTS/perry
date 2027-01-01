@@ -1659,36 +1659,46 @@ unsafe fn arguments_iterator_is_intrinsic(obj: *const ObjectHeader) -> bool {
 /// the define is done (`true`). Any other define first applies the value to a
 /// mapped cell (Set(map, P, V)), then moves the element out of the inline
 /// elements into an ordinary own data property `index` (W E C, unmapped) that
-/// the caller's define then edits (`false`). Not an element: `false`.
+/// the caller's define then edits (`None`). Not an element: `None`. An element
+/// of a sealed or frozen object is not configurable (and not writable when
+/// frozen): `Some(false)` rejects a define that would change that.
 pub(crate) unsafe fn arguments_define_element(
     receiver: &crate::gc::RuntimeHandle<'_>,
     key: &crate::gc::RuntimeHandle<'_>,
     descriptor: &super::object_ops::DescView<'_>,
-) -> bool {
+) -> Option<bool> {
     let bits = receiver.get_nanbox_u64();
     if !JSValue::from_bits(bits).is_pointer() {
-        return false;
+        return None;
     }
     let obj = crate::value::js_nanbox_get_pointer(f64::from_bits(bits)) as *mut ObjectHeader;
-    let Some(state) = arguments_state(obj) else {
-        return false;
-    };
+    let state = arguments_state(obj)?;
     // The key is decoded only for an arguments receiver (its birth flag).
-    let Some(crate::array::subclass_elements::ElementsKey::Index(index)) =
-        crate::array::subclass_elements::key_of_value(key.get_nanbox_f64())
+    let crate::array::subclass_elements::ElementsKey::Index(index) =
+        crate::array::subclass_elements::key_of_value(key.get_nanbox_f64())?
     else {
-        return false;
+        return None;
     };
-    let Some(slot) = state.element_slot(index) else {
-        return false;
-    };
-    let word = *slot;
-    let gc = crate::gc::header_from_trusted_user_ptr(obj.cast());
-    if word == crate::value::TAG_HOLE
-        || (*gc)._reserved & (crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_SEALED) != 0
-    {
-        return false;
+    let current = present_element(state, index)?;
+    let flags = (*crate::gc::header_from_trusted_user_ptr(obj.cast()))._reserved;
+    let frozen = flags & crate::gc::OBJ_FLAG_FROZEN != 0;
+    let sealed = frozen || flags & crate::gc::OBJ_FLAG_SEALED != 0;
+    if sealed {
+        let allowed = super::object_ops::nonconfigurable_redefine_allowed(
+            PropertyAttrs::new(!frozen, true, false),
+            None,
+            current,
+            descriptor,
+        );
+        if !allowed || frozen {
+            return Some(allowed);
+        }
     }
+    // The comparison above can collect.
+    let obj = crate::value::js_nanbox_get_pointer(f64::from_bits(receiver.get_nanbox_u64()))
+        as *mut ObjectHeader;
+    let slot = arguments_state(obj)?.element_slot(index)?;
+    let word = *slot;
     let value = descriptor
         .has_named(b"value")
         .then(|| f64::from_bits(descriptor.read_named(b"value").bits()));
@@ -1698,8 +1708,9 @@ pub(crate) unsafe fn arguments_define_element(
     let plain = !descriptor.has_named(b"get")
         && !descriptor.has_named(b"set")
         && descriptor.flag(b"writable") != Some(false)
-        && descriptor.flag(b"enumerable") != Some(false)
-        && descriptor.flag(b"configurable") != Some(false);
+        && (sealed
+            || descriptor.flag(b"enumerable") != Some(false)
+                && descriptor.flag(b"configurable") != Some(false));
     let cell = box_of_word(word);
     if plain {
         if let Some(value) = value {
@@ -1708,7 +1719,7 @@ pub(crate) unsafe fn arguments_define_element(
                 None => store_element_word(obj, slot, value.to_bits()),
             }
         }
-        return true;
+        return Some(true);
     }
     let current = match cell {
         Some(cell) => {
@@ -1736,6 +1747,7 @@ pub(crate) unsafe fn arguments_define_element(
     let key = intern_key(&index.to_string());
     let obj = crate::value::js_nanbox_get_pointer(f64::from_bits(receiver.get_nanbox_u64()))
         as *mut ObjectHeader;
-    js_object_set_field_by_name(obj, key, key_value.get_nanbox_f64());
-    false
+    // A sealed object takes no new key by a store.
+    super::object_ops::define_property_force_store_value(obj, key, key_value.get_nanbox_f64());
+    None
 }
