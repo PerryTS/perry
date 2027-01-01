@@ -943,8 +943,9 @@ unsafe fn prepare_ordinary(recv: f64, addr: usize, name: &[u8]) -> f64 {
     // Anything else (an inherited intrinsic, a missing method) is answered
     // by name after the arguments, with the dispatcher's own TypeError for a
     // missing one. That re-reads the key, so a read that ran code keeps the
-    // value it produced.
-    if lookup_is_observable(recv, name) {
+    // value it produced. So does a weak collection: its by-name answer stands
+    // for the builtin.
+    if lookup_is_observable(recv, name) || crate::object::weak_wrapper_class_id(recv).is_some() {
         value
     } else {
         by_name
@@ -1040,8 +1041,8 @@ unsafe fn own_getter_value(addr: usize, recv: f64, name: &[u8]) -> Option<f64> {
 }
 
 /// Can the native cell `recv` (an array, a buffer, a collection) hold a named
-/// property or a [[Prototype]] of its own? So may an object with a native payload. `false` for any
-/// other object, a function, a Proxy and a primitive.
+/// property or a [[Prototype]] of its own? So may an object with a native
+/// payload. `false` for any other object, a function, a Proxy and a primitive.
 #[inline]
 unsafe fn cell_may_hold_names(recv: f64) -> bool {
     let bits = recv.to_bits();

@@ -38,3 +38,16 @@ each("buf", buf, "toString", (x, a) => x.toString((a(), "hex")));
 each("buf", buf, "readInt8", (x, a) => x.readInt8(a()));
 each("wm", () => new WeakMap(), "get", (x, a) => x.get(a()));
 each("obj", () => ({ q() { return 1; } }), "q", (x, a) => x.q(a()));
+each("ws", () => new WeakSet(), "has", (x, a) => x.has(a()));
+// A method that the prototype lacks is missing: the builtin of the kind does not answer.
+const key: any = {};
+const missing = (tag: string, x: any, proto: any, call: (x: any, arg: F) => any) => {
+  show(tag + " missing", () => { Object.setPrototypeOf(x, proto); return call(x, () => key); });
+};
+for (const proto of [null, {}]) {
+  missing("wm", new WeakMap([[key, 1]]), proto, (x, a) => x.get(a()));
+  missing("wm, plain argument", new WeakMap([[key, 1]]), proto, (x) => x.get(key));
+  missing("ws", new WeakSet([key]), proto, (x, a) => x.has(a()));
+  missing("map", new Map([[key, 1]]), proto, (x, a) => x.get(a()));
+  missing("set", new Set([key]), proto, (x, a) => x.has(a()));
+}
