@@ -478,16 +478,18 @@ fn a_bounded_byte_sum_is_reassociable_in_the_region() {
                 }),
             ],
         );
-        fast_blocks(&text).concat()
+        (fast_blocks(&text).concat(), text)
     };
     let byte = || Expr::Uint8ArrayGet {
         element_offset: 0,
         array: Box::new(get(1)),
         index: Box::new(get(20)),
     };
-    let bytes = sum("Uint8Array", byte());
+    let (bytes, text) = sum("Uint8Array", byte());
     assert!(bytes.contains("fadd reassoc double"), "{bytes}");
-    for other in [
+    // A parameter's declaration proves no bytes: the entry tests the sum.
+    assert!(text.contains("call double @llvm.floor.f64"), "{text}");
+    for (other, _) in [
         sum("Float64Array", index(1, get(20))),
         sum("Float64Array", byte()),
     ] {
