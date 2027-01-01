@@ -593,9 +593,18 @@ impl Plan {
         true
     }
 
-    fn expand(&self, e: &Expr) -> Expr {
+    /// The index `e` with its constants put in, and `i | 0` of the loop
+    /// counter as `i`: the region counts only where every value of `i` is an
+    /// int32, so ToInt32 returns it unchanged. No other operand has that proof:
+    /// `(i + 1) | 0` is negative at the last int32.
+    fn expand(&self, ctx: &FnCtx<'_>, e: &Expr) -> Expr {
+        if let Some(operand) = to_int32_operand(ctx, e)
+            && matches!(self.expand(ctx, operand), Expr::LocalGet(id) if id == self.counter)
+        {
+            return Expr::LocalGet(self.counter);
+        }
         match e {
-            Expr::LocalGet(id) if self.defs.contains_key(id) => self.expand(&self.defs[id]),
+            Expr::LocalGet(id) if self.defs.contains_key(id) => self.expand(ctx, &self.defs[id]),
             Expr::Binary {
                 op,
                 left,
@@ -604,8 +613,8 @@ impl Plan {
             } => Expr::Binary {
                 byte_offset: *byte_offset,
                 op: *op,
-                left: Box::new(self.expand(left)),
-                right: Box::new(self.expand(right)),
+                left: Box::new(self.expand(ctx, left)),
+                right: Box::new(self.expand(ctx, right)),
             },
             _ => e.clone(),
         }
@@ -737,6 +746,31 @@ fn numeric_function<'a>(
         crate::facts_consumed::used();
     }
     f
+}
+
+/// `x` of `x | 0`, or of a call of a function that only returns `x | 0` of its
+/// parameter.
+fn to_int32_operand<'a>(ctx: &FnCtx<'_>, e: &'a Expr) -> Option<&'a Expr> {
+    use crate::codegen::FactsNumericExpr as Body;
+    match e {
+        Expr::Binary {
+            op: BinaryOp::BitOr,
+            left,
+            right,
+            ..
+        } if matches!(right.as_ref(), Expr::Integer(0)) => Some(left),
+        Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
+            let f = numeric_function(ctx, callee)?;
+            let Body::Binary(BinaryOp::BitOr, x, zero) = &f.expression else {
+                return None;
+            };
+            let (Body::Param(x), Body::Integer(0)) = (x.as_ref(), zero.as_ref()) else {
+                return None;
+            };
+            args.get(f.params.iter().position(|p| p == x)?)
+        }
+        _ => None,
+    }
 }
 
 /// The owner fact for `id` at `kind`, read without recording a consumption.

@@ -55,7 +55,7 @@ pub(in crate::stmt) fn lower(
     let done_l = ctx.block_label(done);
     let mut integers = BTreeSet::new();
     for (_, index, _) in &p.indices {
-        index_locals(&p.expand(index), &mut integers);
+        index_locals(&p.expand(ctx, index), &mut integers);
     }
     let mut values = admit_inputs(ctx, &p, &integers, &slow_l);
     let lo = match integer_input(ctx, lo_id, &slow_l) {
@@ -107,7 +107,7 @@ pub(in crate::stmt) fn lower(
     };
     let mut native_indices = BTreeSet::new();
     for (id, index, reach) in &p.indices {
-        windows.guard(ctx, &p, &p.expand(index), *reach, &storage[id].len);
+        windows.guard(ctx, &p, &p.expand(ctx, index), *reach, &storage[id].len);
         index_locals(index, &mut native_indices);
     }
 
@@ -252,6 +252,6 @@ fn admit<'a>(
         && !p.inputs.contains(&shape.hi)
         && p.indices
             .iter()
-            .all(|(_, e, _)| p.window(&p.expand(e)).is_some());
+            .all(|(_, e, _)| p.window(&p.expand(ctx, e)).is_some());
     admitted.then_some((p, condition, lets))
 }

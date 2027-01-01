@@ -269,7 +269,7 @@ pub(in super::super) fn lower(
     let indices: Vec<_> = p
         .indices
         .iter()
-        .map(|(root, e, reach)| (*root, p.expand(e), *reach))
+        .map(|(root, e, reach)| (*root, p.expand(ctx, e), *reach))
         .collect();
     if indices.iter().any(|(_, e, _)| p.window(e).is_none()) {
         return Ok(false);
@@ -673,6 +673,11 @@ pub(in super::super) fn lower(
         let idx = ctx.new_block("indexed.owner.shared");
         copies.push((idx, ctx.block_label(idx), LaneMem::Unordered));
     }
+    // A named loop is named on the copies the region runs, and not on the
+    // original loop behind its entry tests (below).
+    let region_name = crate::stmt::take_loop_labels(ctx, ordinary)
+        .last()
+        .map(|label| ctx.region_id_for_label(label));
     for (copy_idx, copy_l, mem) in &copies {
         for s in storage.values_mut() {
             s.mem = if s.shared.is_some() {
@@ -728,7 +733,8 @@ pub(in super::super) fn lower(
             (true, false) => ctx.block().icmp_sgt(I64, &next, &down_bound),
             (true, true) => ctx.block().icmp_sge(I64, &next, &down_bound),
         };
-        ctx.block().cond_br(&more, copy_l, &exit_l);
+        let tag = crate::inst::LoopTag::for_loop(region_name.clone(), false);
+        ctx.block().cond_br_latch(&more, copy_l, &exit_l, tag);
     }
     ctx.current_block = exit_idx;
     for id in p.writes.iter().chain(std::iter::once(&counter)) {
@@ -828,6 +834,7 @@ pub(in super::super) fn lower(
     ctx.current_block = slow_idx;
     crate::expr::ta_hold::sink_entry(ctx);
     let made = ctx.func.num_blocks();
+    let label = safe.then(|| ctx.region_only_label.take()).flatten();
     super::super::loops::lower_for_after_init(
         ctx,
         init,
@@ -836,6 +843,9 @@ pub(in super::super) fn lower(
         ordinary,
         "for.indexed_owner_slow",
     )?;
+    if label.is_some() {
+        ctx.region_only_label = label;
+    }
     let made = made..ctx.func.num_blocks();
     ctx.func.region_miss_paths.push((slow_idx, made));
     if !ctx.block().is_terminated() {

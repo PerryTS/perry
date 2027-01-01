@@ -543,6 +543,117 @@ fn certified_numeric_leaf_calls_are_emitted_without_a_call_in_the_region() {
     assert!(!fast.contains("call "));
 }
 
+/// The loop counter through `| 0`, in a local or by a helper that returns it,
+/// is the counter: one entry window, no second test. Anything else ToInt32
+/// may change, or the body changes afterwards, keeps the original loop.
+#[test]
+fn the_counter_through_to_int32_is_an_index_of_the_region() {
+    let or = |e, n| bin(BinaryOp::BitOr, e, Expr::Integer(n));
+    let helper = |id, n| {
+        let expression = crate::codegen::FactsNumericExpr::from_hir(&or(get(10), n)).unwrap();
+        let params = vec![10];
+        (
+            id,
+            crate::codegen::FactsNumericFunction { params, expression },
+        )
+    };
+    let call = |id, arg| Expr::Call {
+        byte_end: 0,
+        callee: Box::new(Expr::FuncRef(id)),
+        args: vec![arg],
+        type_args: vec![],
+        byte_offset: 0,
+        callee_text: None,
+    };
+    let copy = |i: Expr| {
+        Stmt::Expr(Expr::Uint8ArraySet {
+            element_offset: 0,
+            array: Box::new(get(1)),
+            index: Box::new(i.clone()),
+            value: Box::new(Expr::Uint8ArrayGet {
+                element_offset: 0,
+                array: Box::new(get(7)),
+                index: Box::new(i),
+            }),
+        })
+    };
+    let region = |body: Vec<Stmt>| {
+        let mut facts = crate::codegen::ElisionFacts::default();
+        for (id, f) in [helper(90, 0), helper(91, 1)] {
+            facts.numeric_functions.insert(id, f);
+        }
+        fast_blocks(&ir_with_facts("Uint8Array", body, facts)).concat()
+    };
+    let j = |init, mutable| lexical(let_(5, init, mutable));
+    for body in [
+        vec![copy(or(get(3), 0))],
+        vec![j(or(get(3), 0), false), copy(get(5))],
+        vec![copy(call(90, get(3)))],
+        vec![j(call(90, or(get(3), 0)), false), copy(or(get(5), 0))],
+    ] {
+        let fast = region(body.clone());
+        assert!(fast.contains("store i8"), "{body:?}\n{fast}");
+        assert!(!fast.contains("call "), "{body:?}\n{fast}");
+    }
+    let step = bin(BinaryOp::Add, get(5), Expr::Integer(1));
+    for body in [
+        vec![copy(or(bin(BinaryOp::Add, get(3), Expr::Integer(1)), 0))],
+        vec![copy(or(get(2), 0))],
+        vec![copy(or(get(3), 1))],
+        vec![copy(call(91, get(3)))],
+        vec![
+            j(or(get(3), 0), true),
+            Stmt::Expr(Expr::LocalSet(5, Box::new(step))),
+            copy(get(5)),
+        ],
+    ] {
+        assert_eq!(region(body.clone()), "", "{body:?}");
+    }
+}
+
+/// A named loop names the copy the region runs, and not the original loop
+/// behind its entry tests.
+#[test]
+fn the_region_of_a_named_loop_carries_its_name() {
+    let store = Stmt::Expr(Expr::IndexSet {
+        object: Box::new(get(1)),
+        index: Box::new(get(20)),
+        value: Box::new(get(2)),
+        element_offset: 0,
+        byte_offset: 0,
+        byte_end: 0,
+    });
+    let named = Stmt::Labeled {
+        label: "named".into(),
+        body: Box::new(Stmt::For {
+            init: Some(Box::new(lexical(let_(20, Expr::Integer(0), true)))),
+            condition: Some(Expr::Compare {
+                byte_offset: 0,
+                op: CompareOp::Lt,
+                left: Box::new(get(20)),
+                right: Box::new(get(9)),
+            }),
+            update: Some(Expr::Update {
+                id: 20,
+                op: UpdateOp::Increment,
+                prefix: false,
+            }),
+            body: vec![store],
+        }),
+    };
+    let text = ir("Float64Array", vec![named]);
+    assert!(text.contains(".operate.named\"}"), "{text}");
+    let fast = fast_blocks(&text);
+    assert!(!fast.is_empty(), "{text}");
+    let tags = |s: &str| s.matches("!llvm.loop").count();
+    assert!(fast.iter().all(|f| tags(f) >= 1), "{text}");
+    assert_eq!(
+        fast.iter().map(|f| tags(f)).sum::<usize>(),
+        tags(&text),
+        "{text}"
+    );
+}
+
 #[test]
 fn specialized_byte_stores_inside_transparent_hir_blocks_use_the_same_region() {
     let text = ir(
