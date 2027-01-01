@@ -109,6 +109,11 @@ pub(crate) fn type_kind(ty: &HirType) -> Option<u8> {
     }
 }
 
+/// The kinds whose elements are integers in `[0, 255]`.
+pub(crate) fn is_unsigned_byte(kind: u8) -> bool {
+    matches!(kind, KIND_UINT8 | KIND_UINT8_CLAMPED)
+}
+
 pub(crate) fn is_bigint(kind: u8) -> bool {
     matches!(kind, KIND_BIGINT64 | KIND_BIGUINT64)
 }

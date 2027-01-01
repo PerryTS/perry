@@ -167,6 +167,16 @@ impl BufferAccessSpec {
         }
     }
 
+    /// The view's elements are the ones this access names. The HIR spells an
+    /// access by the declaration of its receiver, and the view has the kind of
+    /// the array that was constructed: `const f: Uint8Array = new
+    /// Float64Array(8) as any`.
+    fn fits(&self, view: &crate::native_value::BufferViewSlot) -> bool {
+        self.element_width_bytes == view.element_width_bytes
+            && (view.elem != BufferElem::I8
+                || (self.signed && matches!(self.index_unit, BufferIndexUnit::Element)))
+    }
+
     pub(crate) fn bounds_width_units(&self) -> u32 {
         match self.index_unit {
             BufferIndexUnit::Byte => self.width_bytes.max(1),
@@ -332,7 +342,7 @@ pub(crate) fn can_lower_buffer_access_without_calls(
         },
         _ => return false,
     };
-    if !view.pointer_state.is_stable() {
+    if !view.pointer_state.is_stable() || !spec.fits(view) {
         return false;
     }
     if !view.storage_inline_proven && rooting::operand_may_collect(ctx, index_expr) {
@@ -372,7 +382,7 @@ pub(crate) fn lower_buffer_access_proof(
         },
         _ => return Ok(None),
     };
-    if !view.pointer_state.is_stable() {
+    if !view.pointer_state.is_stable() || !spec.fits(&view) {
         return Ok(None);
     }
 
@@ -684,18 +694,21 @@ pub(crate) fn lower_buffer_store(
     value_expr: &Expr,
     spec: BufferAccessSpec,
 ) -> Result<Option<StoreResult>> {
+    let view = match buffer_expr {
+        Expr::LocalGet(id) => ctx.receiver_descriptors.buffer_view(id),
+        _ => None,
+    };
+    // This store truncates, and a clamped array's does not.
+    if view.is_some_and(|view| view.elem != BufferElem::U8) {
+        return Ok(None);
+    }
     // Same cached-view rule as `lower_buffer_access_proof`, applied before the
     // index is lowered: returning `None` afterward would make the caller's
     // fallback evaluate the index twice. Inline-owned storage is non-movable;
     // view storage must use the dynamic path when the RHS can collect.
-    let value_crosses_cached_view = match buffer_expr {
-        Expr::LocalGet(id) => ctx
-            .receiver_descriptors
-            .buffer_view(id)
-            .is_some_and(|view| !view.storage_inline_proven),
-        _ => false,
-    } && rooting::operand_may_collect(ctx, value_expr);
-    if value_crosses_cached_view {
+    if view.is_some_and(|view| !view.storage_inline_proven)
+        && rooting::operand_may_collect(ctx, value_expr)
+    {
         return Ok(None);
     }
     // The inline store takes the value as a native int32: a value that needs
