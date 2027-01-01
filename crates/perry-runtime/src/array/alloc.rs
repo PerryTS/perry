@@ -229,7 +229,7 @@ pub(crate) fn js_array_alloc_named_props_reserved(
     set: crate::array::NamedPropertyKeys,
 ) -> *mut ArrayHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let array = scope.root_raw_mut_ptr(js_array_alloc(capacity));
+    let array = scope.root_raw_mut_ptr(js_array_alloc_tag_scanned(capacity));
     unsafe {
         let (named, array) = array.across_mut::<ArrayHeader, _>(|| {
             crate::object::layout_desc::perry_alloc_layout(match set {
