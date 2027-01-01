@@ -211,13 +211,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/worker_threads/worker-lifecycle/process-env-descriptors": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/worker_threads/worker-lifecycle/process-restrictions": {
       "status": "parity_fail",
       "issue": null,
