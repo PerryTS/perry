@@ -1224,8 +1224,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // Issue #680: prefer the per-namespace map so
                 // `random.make` and `tracer.make` resolve to their
                 // own sources even when both modules export `make`.
-                // Falls back to the flat `import_function_prefixes`
-                // for namespaces with no overlapping conflicts.
+                // Every export of a compiled module is filed there. The flat
+                // `import_function_prefixes` answers for other namespaces: of a
+                // compiled one it would give another import that has this name.
                 if let Some(exports) = cjs_interop_exports_receiver(ctx, name, property) {
                     let member = Expr::PropertyGet {
                         byte_end: *byte_end,
@@ -1247,7 +1248,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             .get(&(ns.clone(), property.clone()))
                             .cloned()
                     })
-                    .or_else(|| ctx.import_function_prefixes.get(property).cloned());
+                    .or_else(|| {
+                        (!ctx.namespace_source_prefixes.contains_key(name))
+                            .then(|| ctx.import_function_prefixes.get(property).cloned())
+                            .flatten()
+                    });
                 if let Some(source_prefix) = source_prefix_opt {
                     // Issue #678 followup: V8-fallback namespace member
                     // read as a value (e.g. `let r = ns.render`) — there

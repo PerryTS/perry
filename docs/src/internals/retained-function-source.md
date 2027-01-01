@@ -7,6 +7,10 @@ A program contains the source of a function only when it may be asked for. The c
 values that reach a call which can read it: `toString` on a function, `String(value)`, a conversion
 to a string.
 
+The text has no types. `erased_source.rs` in `perry-hir` overwrites them in the source of the module
+with blanks of the same length, as Node's type stripping does, so the program holds one copy and the
+spans stay valid. The compiler keeps the original beside it until the module is lowered. Enums and parameter properties have a meaning at run time and remain as written.
+
 ## Two forms
 
 **Small functions**, up to 512 bytes (`RETAINED_SOURCE_RAW_MAX_BYTES`), are stored as raw text.

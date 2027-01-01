@@ -1270,10 +1270,28 @@ pub(crate) fn lower_class_evaluation_object(ctx: &mut FnCtx<'_>, expr: &Expr) ->
             // initializer, preserving class-body order. Hidden own slots
             // carry the resulting PropertyKeys for both the static phase
             // below and later instance construction.
-            for (name, key_expr) in computed_keys {
-                let key_value = lower_expr(ctx, key_expr)?;
+            // The definition step stored each key on the template. Reading it
+            // there as a property would ask the newest class object first, which
+            // is this one: still without the key, so its parent would answer.
+            for (name, _) in computed_keys {
                 let key_idx = ctx.strings.intern(name);
-                let key_handle_global = format!("@{}", ctx.strings.entry(key_idx).handle_global);
+                let entry = ctx.strings.entry(key_idx);
+                let key_handle_global = format!("@{}", entry.handle_global);
+                let (key_bytes, key_len) = (
+                    format!("@{}", entry.bytes_global),
+                    entry.byte_len.to_string(),
+                );
+                let undefined = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                let key_value = ctx.block().call(
+                    DOUBLE,
+                    "js_class_computed_field_key",
+                    &[
+                        (DOUBLE, &undefined),
+                        (I32, &tcid_str),
+                        (PTR, &key_bytes),
+                        (I64, &key_len),
+                    ],
+                );
                 let obj = group.reread_emitted(ctx, rooted);
                 let blk = ctx.block();
                 let storage_key = blk.load(DOUBLE, &key_handle_global);

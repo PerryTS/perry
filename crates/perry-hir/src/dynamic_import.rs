@@ -120,7 +120,8 @@ pub struct FlatExport {
 /// `export { x } from`, `export * as ns from`) always win; an `export *`
 /// contributes every name of its source except `default` that no explicit
 /// export of the module names; a name two `export *` sources provide with
-/// different bindings is ambiguous and is not exported at all.
+/// different bindings is ambiguous and is not exported at all. An export that
+/// is only a type, in whatever module of the chain, is none at run time.
 ///
 /// Cycle-safe: a `visited` set (the spec's exportStarSet) tracks modules
 /// already descended into, so an `export * from` cycle terminates.
@@ -194,7 +195,11 @@ where
                         source_local: local.clone(),
                         namespace_of: None,
                         namespace_deferred: false,
+                        type_only: false,
                     });
+                if origin.type_only {
+                    continue;
+                }
                 explicit.push(FlatExport {
                     name: exported.clone(),
                     source_module: origin.source_module,
@@ -223,8 +228,12 @@ where
                             source_local: imported.clone(),
                             namespace_of: None,
                             namespace_deferred: false,
+                            type_only: false,
                         }
                     });
+                if origin.type_only {
+                    continue;
+                }
                 explicit.push(FlatExport {
                     name: exported.clone(),
                     source_module: origin.source_module,

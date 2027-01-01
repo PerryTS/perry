@@ -482,16 +482,37 @@ fn lower_declarator(
                 &decl.name
             } else if let ast::Pat::Object(obj) = &decl.name {
                 let mut obj = obj.clone();
-                obj.props.retain(|prop| match prop {
-                    ast::ObjectPatProp::Assign(a) => {
-                        !skip_local_bindings.contains(&a.key.sym.to_string())
-                    }
-                    ast::ObjectPatProp::KeyValue(kv) => match kv.value.as_ref() {
-                        ast::Pat::Ident(b) => !skip_local_bindings.contains(&b.id.sym.to_string()),
-                        _ => true,
-                    },
-                    _ => true,
-                });
+                let has_rest = matches!(obj.props.last(), Some(ast::ObjectPatProp::Rest(_)));
+                obj.props = std::mem::take(&mut obj.props)
+                    .into_iter()
+                    .filter_map(|prop| {
+                        let (key, name) = match &prop {
+                            ast::ObjectPatProp::Assign(a) => {
+                                (ast::PropName::Ident(a.key.id.clone().into()), &a.key.id.sym)
+                            }
+                            ast::ObjectPatProp::KeyValue(kv) => match kv.value.as_ref() {
+                                ast::Pat::Ident(b) => (kv.key.clone(), &b.id.sym),
+                                _ => return Some(prop),
+                            },
+                            ast::ObjectPatProp::Rest(_) => return Some(prop),
+                        };
+                        if !skip_local_bindings.iter().any(|skip| *skip == **name) {
+                            return Some(prop);
+                        }
+                        // `...rest` leaves out the keys the pattern names: an
+                        // aliased one stays, bound to a name no code can write.
+                        let unused = ast::Ident::new_no_ctxt(
+                            format!("%{name}").into(),
+                            swc_common::DUMMY_SP,
+                        );
+                        has_rest.then(|| {
+                            ast::ObjectPatProp::KeyValue(ast::KeyValuePatProp {
+                                key,
+                                value: Box::new(ast::Pat::Ident(unused.into())),
+                            })
+                        })
+                    })
+                    .collect();
                 if obj.props.is_empty() {
                     // Every binding became a native alias; nothing left to
                     // bind at runtime (require of a builtin module has no

@@ -59,13 +59,17 @@ impl ImportedCallee {
     ///
     /// The per-namespace maps come first (#680, #5922, #5924): two namespaces
     /// of one file can export the same bare name, and the flat maps then hold
-    /// only one of them. They remain the fallback for a member the import
-    /// routes did not file under its namespace.
+    /// only one of them. They remain the fallback for a namespace that is no
+    /// compiled module: a compiled one files every member it has.
     pub(crate) fn namespace_member(ctx: &FnCtx<'_>, namespace: &str, member: &str) -> Option<Self> {
         let source_prefix = ctx
             .namespace_member_prefixes
             .get(&(namespace.to_string(), member.to_string()))
-            .or_else(|| ctx.import_function_prefixes.get(member))?;
+            .or_else(|| {
+                (!ctx.namespace_source_prefixes.contains_key(namespace))
+                    .then(|| ctx.import_function_prefixes.get(member))
+                    .flatten()
+            })?;
         let origin_suffix = crate::expr::import_origin_suffix_ns(
             ctx.import_function_origin_names,
             ctx.namespace_member_origin_names,

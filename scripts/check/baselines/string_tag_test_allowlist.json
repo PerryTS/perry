@@ -43,10 +43,6 @@
     "count": 2,
     "reason": "emits the inline test of a hot path"
   },
-  "crates/perry-codegen/src/expr/index_set.rs": {
-    "count": 2,
-    "reason": "emits the inline test of a hot path"
-  },
   "crates/perry-codegen/src/expr/inline_birth/fixed_alloc.rs": {
     "count": 1,
     "reason": "checks a constant word while compiling; emits nothing"

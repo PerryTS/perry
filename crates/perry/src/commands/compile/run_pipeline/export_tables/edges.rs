@@ -76,15 +76,27 @@ pub(super) fn of_program(
             let target = |source: &str| {
                 resolve(source, path).map(|target| target.to_string_lossy().into_owned())
             };
+            let only_type = |exported: &str| {
+                perry_hir::module_exports_only_type(
+                    path,
+                    exported,
+                    &|path: &PathBuf| native_modules.get(path),
+                    &|path: &PathBuf, source: &str| resolve(source, path),
+                )
+            };
             ModuleEdges {
                 path: path.to_string_lossy().into_owned(),
-                exports: of_module(module, target),
+                exports: of_module(module, target, only_type),
             }
         })
         .collect()
 }
 
-fn of_module(module: &perry_hir::Module, target: impl Fn(&str) -> Option<String>) -> Vec<Edge> {
+fn of_module(
+    module: &perry_hir::Module,
+    target: impl Fn(&str) -> Option<String>,
+    only_type: impl Fn(&str) -> bool,
+) -> Vec<Edge> {
     let imported = imported_locals(module);
     module
         .exports
@@ -104,7 +116,8 @@ fn of_module(module: &perry_hir::Module, target: impl Fn(&str) -> Option<String>
             },
             perry_hir::Export::Named { local, exported } => Edge::Named {
                 exported: exported.clone(),
-                type_only: module.is_type_only_export_binding(local),
+                type_only: module.is_type_only_export_binding(local)
+                    || imported.contains_key(local.as_str()) && only_type(exported),
                 imports: imported
                     .get(local.as_str())
                     .into_iter()

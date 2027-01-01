@@ -6,10 +6,9 @@
 //!
 //! Counted, not assumed. Over the whole `gc-root-dominance` curated corpus (129
 //! sources, 149 modules) `js_array_set_length_strict` is **called zero times**,
-//! and the two arms that are reached — `js_typed_feedback_array_set_string_key`
-//! and `js_typed_feedback_object_set_index_polymorphic` — are reached once each,
-//! by a source whose operands provably cannot collect, so the emitted IR is
-//! identical with and without the repair.
+//! and `js_typed_feedback_array_set_string_key` is reached once, by a source
+//! whose operands provably cannot collect, so the emitted IR is identical with
+//! and without the repair.
 //!
 //! Hand-written probes did not close the gap either, and the reason is
 //! structural rather than a failure of imagination: an ordinary
@@ -362,7 +361,7 @@ fn array_string_key_store_roots_both_operands_across_an_allocating_rhs() {
 fn polymorphic_index_store_roots_both_operands_across_an_allocating_rhs() {
     assert_operands_rooted_only_when_the_window_collects(
         "polymorphic_index",
-        "js_typed_feedback_object_set_index_polymorphic",
+        "js_dyn_index_set_strict",
         |value| {
             vec![
                 Stmt::Let {
