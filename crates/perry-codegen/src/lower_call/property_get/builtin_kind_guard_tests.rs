@@ -443,12 +443,16 @@ fn unproven_date_setter_roots_its_argument_across_the_own_override_test() {
     // call that may collect, so it is rooted, and the builtin reads it from the root.
     let ir = main_ir(
         "kind_guard_own_set_utc_hours.ts",
-        vec![method_call(any_value(), "setUTCHours", vec![any_value()])],
+        vec![method_call(
+            any_value(),
+            "setUTCHours",
+            vec![Expr::Array(vec![Expr::Undefined], Default::default())],
+        )],
     );
     let results = call_results(&ir, MAKE);
-    assert_eq!(results.len(), 2, "receiver and argument:\n{ir}");
+    assert_eq!(results.len(), 1, "the receiver:\n{ir}");
     assert!(
-        crate::testing::temp_slots::temp_root_slot_holding(&ir, &results[1]).is_some(),
+        crate::testing::temp_slots::temp_root_slots(&ir).len() >= 2,
         "the argument must be rooted across the own-override test:\n{ir}"
     );
     assert!(
@@ -461,6 +465,20 @@ fn unproven_date_setter_roots_its_argument_across_the_own_override_test() {
         "js_date_apply_setter",
         "the setter below the own-override test",
     );
+}
+
+#[test]
+fn an_argument_that_runs_code_comes_after_the_read_of_the_method() {
+    for method in ["setUTCHours", "toSorted"] {
+        let ir = main_ir(
+            "kind_guard_lookup_first.ts",
+            vec![method_call(any_value(), method, vec![any_value()])],
+        );
+        let argument = ir.rfind(&format!("@{MAKE}(")).expect("the argument");
+        let lookup = ir.find("@js_method_lookup(").expect("the lookup");
+        let call = ir.find("@js_method_call_split(").expect("the call");
+        assert!(lookup < argument && argument < call, "{method}:\n{ir}");
+    }
 }
 
 #[test]

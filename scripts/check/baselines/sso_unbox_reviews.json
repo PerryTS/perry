@@ -4,16 +4,16 @@
     {
       "path": "crates/perry-runtime/src/object/builtin_method.rs",
       "function": "slow",
-      "body_sha256": "afd473d03ddc07fb171ac54629ef6e00b9a137e6a2856aa42871fbe20818145e",
-      "claim": "Reviewed 2026-12-29: the header is read only for a key tagged exactly STRING_TAG. Any other key, an inline string included, goes to the dispatcher, which reads the method by its dispatch id.",
+      "body_sha256": "c5ff449a12a74101011ffaeb283865cd0f248f3032a683e0fc280c9fad95af2d",
+      "claim": "Reviewed 2027-01-01: the header is read only for a key tagged exactly STRING_TAG. Any other key, an inline string included, goes to the dispatcher, which reads the method by its dispatch id, as the call of a replaced method does.",
       "rule": "mask-cast",
       "support_files": []
     },
     {
       "path": "crates/perry-runtime/src/object/builtin_method.rs",
       "function": "slow",
-      "body_sha256": "afd473d03ddc07fb171ac54629ef6e00b9a137e6a2856aa42871fbe20818145e",
-      "claim": "Reviewed 2026-12-29: the header is read only for a key tagged exactly STRING_TAG. Any other key, an inline string included, goes to the dispatcher, which reads the method by its dispatch id.",
+      "body_sha256": "c5ff449a12a74101011ffaeb283865cd0f248f3032a683e0fc280c9fad95af2d",
+      "claim": "Reviewed 2027-01-01: the header is read only for a key tagged exactly STRING_TAG. Any other key, an inline string included, goes to the dispatcher, which reads the method by its dispatch id, as the call of a replaced method does.",
       "rule": "heap-tag-only",
       "support_files": []
     },
