@@ -1374,30 +1374,31 @@ extern "C" fn run_finalization_cleanup_job(
         let record_ptr = js_nanbox_get_pointer(record) as *mut ObjectHeader;
         // One handle per cell, released before the next: the removed record
         // no longer holds the value the callback receives.
-        let cell_scope = crate::gc::RuntimeHandleScope::new();
-        let held = cell_scope.root_nanbox_f64(f64::from_bits(unsafe {
-            object_field_bits(record_ptr, FINREG_RECORD_HELD_FIELD)
-        }));
-        remove_finreg_cell(record_ptr);
-        let reg_ptr = js_nanbox_get_pointer(registry.get_nanbox_f64()) as *mut ObjectHeader;
-        let callback = unsafe { object_field_bits(reg_ptr, FINREG_CALLBACK_FIELD) };
-        let callback_ptr = (callback & POINTER_MASK) as usize;
-        if callback_ptr < 0x1000 || !crate::closure::is_closure_ptr(callback_ptr) {
-            continue;
-        }
-        // The job can be drained while the scope of the timer or immediate that
-        // collected is still open; a cleanup callback runs in none (ids 0/0).
-        crate::async_hook_slots::enter_id_zero(undefined);
-        let returned = crate::exception::trap(|| {
-            crate::promise::host_calls::call1(
-                callback_ptr as *const crate::closure::ClosureHeader,
-                crate::closure::plain_call_receiver(),
-                held.get_nanbox_f64(),
-            )
-        });
-        crate::async_hook_slots::unwind_execution_scope();
-        drop(held);
-        drop(cell_scope);
+        let returned = {
+            let cell_scope = crate::gc::RuntimeHandleScope::new();
+            let held = cell_scope.root_nanbox_f64(f64::from_bits(unsafe {
+                object_field_bits(record_ptr, FINREG_RECORD_HELD_FIELD)
+            }));
+            remove_finreg_cell(record_ptr);
+            let reg_ptr = js_nanbox_get_pointer(registry.get_nanbox_f64()) as *mut ObjectHeader;
+            let callback = unsafe { object_field_bits(reg_ptr, FINREG_CALLBACK_FIELD) };
+            let callback_ptr = (callback & POINTER_MASK) as usize;
+            if callback_ptr < 0x1000 || !crate::closure::is_closure_ptr(callback_ptr) {
+                continue;
+            }
+            // The job can be drained while the scope of the timer or immediate that
+            // collected is still open; a cleanup callback runs in none (ids 0/0).
+            crate::async_hook_slots::enter_id_zero(undefined);
+            let returned = crate::exception::trap(|| {
+                crate::promise::host_calls::call1(
+                    callback_ptr as *const crate::closure::ClosureHeader,
+                    crate::closure::plain_call_receiver(),
+                    held.get_nanbox_f64(),
+                )
+            });
+            crate::async_hook_slots::unwind_execution_scope();
+            returned
+        };
         if returned.is_none() {
             let mut domain = crate::async_context::job_domain::current();
             crate::async_context::job_domain::prepare_enqueue(&mut domain);

@@ -71,9 +71,19 @@ class MeasurementRuntimeTests(unittest.TestCase):
                     (self.probes / "compiles.jsonl").read_text().splitlines()]
         self.assertEqual(len(compiles), 1, "the counted pass runs the timed binary")
 
+    def test_an_empty_heap_may_have_no_mapped_region(self):
+        self.config["metrics"]["heap_total_bytes"] = 0
+        metrics = self.run_measure()["probes"]["01_empty"]["metrics"]
+        self.assertEqual(metrics["heap_total_bytes"]["samples"], [0, 0, 0])
+
+    def test_a_heap_total_below_the_used_bytes_fails(self):
+        self.config["metrics"].update(heap_used_bytes=640, heap_total_bytes=0)
+        with self.assertRaisesRegex(RatchetError, "heap total below"):
+            self.run_measure()
+
     def test_missing_or_invalid_memory_measurements_still_fail(self):
         for metric, value in (("heap_used_bytes", None), ("heap_used_bytes", -1),
-                              ("heap_total_bytes", 0), ("rss_bytes", 0)):
+                              ("heap_total_bytes", None), ("heap_total_bytes", -1), ("rss_bytes", 0)):
             with self.subTest(metric=metric, value=value):
                 old = self.config["metrics"].pop(metric)
                 if value is not None:
