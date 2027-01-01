@@ -23,7 +23,7 @@ const check = (name: string, options: any, x: any = 1) => {
   try {
     console.log(name, new Box(options).run(x));
   } catch (e: any) {
-    console.log(name, e.name, e.message);
+    console.log(name, e.name);
   }
 };
 check("method", { f: o.m });
