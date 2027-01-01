@@ -52,12 +52,16 @@ use crate::native_payload::{self as np, OwnerLink};
 
 pub(super) mod accept_retry;
 mod attempt;
+#[cfg(unix)]
+mod listen_descriptor;
 #[cfg(all(test, windows))]
 mod pipe_ref_tests;
 use attempt::{
     attempt_next_address, connect_addr, connect_failed, disarm_attempt_timer,
     dispatch_attempt_timer,
 };
+#[cfg(unix)]
+pub use listen_descriptor::listen_descriptor;
 
 /// Bits 63..62 set: a link token. The id route's op classes are 1..=10, the
 /// process, pool and posted-job spaces sit at 0x10..=0x3F in the top byte and

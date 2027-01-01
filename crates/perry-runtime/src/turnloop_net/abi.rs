@@ -1104,6 +1104,38 @@ pub unsafe extern "C" fn js_perry_net_link_adopt_stream(
     }
 }
 
+/// `server.listen({ fd })` (see [`transport::listen_descriptor`]). Windows has
+/// no listener behind a descriptor: `EINVAL`, as in Node.
+///
+/// # Safety
+/// As [`js_perry_net_link_tcp_listen`]; nothing else may use or close `fd`
+/// after a successful call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_perry_net_link_listen_descriptor(
+    core: *mut c_void,
+    link: usize,
+    fd: i32,
+    backlog: u32,
+    err: *mut PerryNetError,
+) -> i32 {
+    #[cfg(unix)]
+    {
+        finish(
+            unsafe { transport::listen_descriptor(core.cast(), link_arg(link), fd, backlog) },
+            err,
+        )
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (core, link, fd, backlog);
+        #[cfg(windows)]
+        let refused = transport::bad("listen");
+        #[cfg(not(windows))]
+        let refused = super::errors::unsupported("listen");
+        finish(Err(refused), err)
+    }
+}
+
 /// `new net.Socket({ fd })`: the socket takes ownership of the program's
 /// descriptor `fd` (see [`transport::adopt_descriptor`]).
 ///

@@ -50,8 +50,8 @@ pub use ffi::{
 
 // Listener storage / emit (used by trunk SOCKET_METHODS thunks + FFI siblings).
 pub(crate) use listeners::{
-    add_listener, emit_event, emit_event_then, emit_event_value, event_names_impl,
-    listener_snapshot, remove_listener,
+    add_listener, emit_event, emit_event_value, emit_on_tick, event_names_impl, listener_snapshot,
+    remove_listener,
 };
 
 // Networking helpers + `dgram_emit_message` (the latter is called from
@@ -93,6 +93,7 @@ pub(crate) const KEY_ADDRESS: Slot = Slot::Address;
 pub(crate) const KEY_FAMILY: Slot = Slot::Family;
 pub(crate) const KEY_PORT: Slot = Slot::Port;
 pub(crate) const KEY_CONNECTED: Slot = Slot::Connected;
+pub(crate) const KEY_CONNECTING: Slot = Slot::Connecting;
 pub(crate) const KEY_REMOTE_ADDRESS: Slot = Slot::RemoteAddress;
 pub(crate) const KEY_REMOTE_FAMILY: Slot = Slot::RemoteFamily;
 pub(crate) const KEY_REMOTE_PORT: Slot = Slot::RemotePort;
@@ -559,9 +560,26 @@ extern "C" fn dgram_async_dispose(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    close_impl(this_value(closure, this), &[]);
-    let promise = crate::promise::js_promise_resolved(undefined_value());
-    boxed_pointer(promise as *const u8)
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let socket = scope.root_nanbox_f64(this_value(closure, this));
+    if is_truthy_hidden(socket.get_nanbox_f64(), KEY_CLOSED) {
+        let promise = crate::promise::js_promise_resolved(undefined_value());
+        return boxed_pointer(promise as *const u8);
+    }
+    let promise = crate::promise::js_promise_new();
+    let promise = scope.root_nanbox_f64(boxed_pointer(promise as *const u8));
+    let closed = js_closure_alloc(crate::fn_info!(dgram_disposed, 0; with_declared(0)), 1);
+    js_closure_set_capture_f64(closed, 0, promise.get_nanbox_f64());
+    let closed = boxed_pointer(closed as *const u8);
+    close_impl(socket.get_nanbox_f64(), &[closed]);
+    promise.get_nanbox_f64()
+}
+
+extern "C" fn dgram_disposed(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
+    let promise = js_closure_get_capture_f64(closure, 0);
+    let promise = crate::value::js_nanbox_get_pointer(promise) as *mut crate::promise::Promise;
+    crate::promise::js_promise_resolve(promise, undefined_value());
+    undefined_value()
 }
 
 fn async_dispose_method(socket: f64) -> f64 {

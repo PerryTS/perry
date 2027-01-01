@@ -278,6 +278,18 @@ pub(crate) fn queue_turnloop_session_error(
     });
 }
 
+/// Each address of the peer's name failed.
+pub(crate) fn queue_turnloop_session_unreachable(
+    session_handle: i64,
+    attempts: Vec<(String, perry_ffi::turnloop_net::Endpoint)>,
+) {
+    mark_failed(session_handle);
+    push_h2_event(Http2PendingEvent::SessionUnreachable {
+        session_handle,
+        attempts,
+    });
+}
+
 /// The `blockList` of the client session refused its connect.
 pub(crate) fn queue_turnloop_session_blocked(session_handle: i64, message: String) {
     mark_failed(session_handle);

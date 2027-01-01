@@ -219,6 +219,8 @@ pub(crate) struct ClientTls {
 #[derive(Default)]
 pub(crate) struct ClientOptions {
     pub(crate) tls: Option<ClientTls>,
+    /// [`perry_ext_net::single_family`] of the options.
+    pub(crate) single_family: Option<u8>,
     pub(crate) settings: Http2SettingsState,
     pub(crate) entries: SettingsEntries,
 }
@@ -253,6 +255,11 @@ pub(crate) struct H2Conn {
     /// What the session's `blockList` said of the first address it was asked
     /// about: `Err` has the address that it refused.
     pub(crate) first_address: Option<Result<(), String>>,
+    /// The addresses of the peer's name that failed, with the code of each.
+    pub(crate) failed_attempts: Vec<(String, tl::Endpoint)>,
+    /// Of `failed_attempts`, the error tells only the first of this family (0
+    /// for any) when the options ask for one address.
+    pub(crate) single_family: Option<u8>,
     pub(crate) timer: Timer,
     pub(crate) draining: bool,
     pub(crate) closing: bool,
@@ -463,6 +470,19 @@ pub(crate) fn intercept(c: &tl::NetCompletion) -> bool {
             if address_refused(c.id, &address) {
                 tl::refuse_attempt();
             }
+        }
+        tl::NET_ATTEMPT if c.user == tl::NET_ATTEMPT_FAILED => {
+            // SAFETY: as for the data; the code is a `'static` string.
+            let (bytes, code) = unsafe { (c.bytes(), c.code()) };
+            let address = String::from_utf8_lossy(bytes).into_owned();
+            let family = if address.contains(':') { 6 } else { 4 };
+            let target = tl::Endpoint {
+                address,
+                port: c.conn as u16,
+                family,
+            };
+            let code = code.unwrap_or("ECONNREFUSED").to_string();
+            with_owned(c.id, |conn| conn.failed_attempts.push((code, target)));
         }
         // SAFETY: valid for the duration of this sink call.
         tl::NET_DATA => on_data(c.id, unsafe { c.bytes() }),
@@ -678,6 +698,8 @@ pub(crate) fn connect_client(
         peer_address: host.to_string(),
         peer_port: port,
         first_address: None,
+        failed_attempts: Vec::new(),
+        single_family: options.single_family,
         // Node's `maxSessionMemory` default, in bytes.
         timer: Timer::None,
         draining: false,
@@ -1900,9 +1922,26 @@ pub(super) fn on_error(id: impl Into<Target>, code: Option<&str>, syscall: Optio
             crate::server::http2_server::queue_turnloop_session_blocked(session, message);
             return destroy_connection(id);
         }
-        let target = match id {
-            Target::Client(client) if syscall == "connect" => connect_target(client),
-            _ => None,
+        let (mut attempts, single) = peek(id, |conn| {
+            (conn.failed_attempts.clone(), conn.single_family)
+        })
+        .unwrap_or_default();
+        if let Some(family) = single {
+            attempts.retain(|(_, target)| family == 0 || target.family == i32::from(family));
+            attempts.truncate(1);
+        }
+        if syscall == "connect" && attempts.len() > 1 {
+            cancel_requests(id, Some(""));
+            crate::server::http2_server::queue_turnloop_session_unreachable(session, attempts);
+            return destroy_connection(id);
+        }
+        let attempt = attempts.pop().filter(|_| syscall == "connect");
+        let (code, target) = match (&attempt, id) {
+            (Some((code, target)), _) => (code.as_str(), Some(target.clone())),
+            (None, Target::Client(client)) if syscall == "connect" => {
+                (code, connect_target(client))
+            }
+            _ => (code, None),
         };
         cancel_requests(
             id,
@@ -1968,6 +2007,8 @@ mod prescan_tests {
             peer_address: String::new(),
             peer_port: 0,
             first_address: None,
+            failed_attempts: Vec::new(),
+            single_family: None,
             timer: Timer::None,
             draining: false,
             closing: false,

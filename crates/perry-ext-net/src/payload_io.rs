@@ -436,6 +436,7 @@ pub fn socket_error_value(syscall: &str, code: &str, target: Option<&tl::Endpoin
 fn listen_error_description(code: &str) -> &'static str {
     match code {
         "EADDRINUSE" => "address already in use",
+        "EEXIST" => "file already exists",
         "EACCES" => "permission denied",
         "EADDRNOTAVAIL" => "address not available",
         "EINVAL" => "invalid argument",
