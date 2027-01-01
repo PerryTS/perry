@@ -172,7 +172,7 @@ class RunnerTests(CaseFixture):
                                            report_time_limits=report)
                 self.assertEqual(result["passed"], passed)
                 self.assertEqual("missed its time limit" in log.getvalue(), report and b"time false" in stdout)
-                self.assertEqual((self.output / "fixture.stdout").read_bytes(), stdout + b"exit 0\n")
+                self.assertEqual((self.output / "fixture.stdout").read_text(), stdout.decode() + "exit 0\n")
 
     def test_only_the_release_check_reports_the_time_limits(self):
         fixtures = wasi_run.ROOT / "tests/integration/wasi/acceptance"
@@ -180,7 +180,7 @@ class RunnerTests(CaseFixture):
             limit = json.loads((fixtures / f"{name}.json").read_text())["time_limit"]
             self.assertIn(f"\n{limit} true\n", (fixtures / f"{name}.out").read_text())
         flag = '"--report-time-limits"'
-        self.assertIn(flag, (wasi_run.ROOT / "scripts/wasi/wasi_release_check.py").read_text())
+        self.assertIn(flag, (wasi_run.ROOT / "scripts/wasi/wasi_release_check.py").read_text(encoding="utf-8"))
         for workflow in (wasi_run.ROOT / ".github/workflows").glob("*.yml"):
             self.assertNotIn("--report-time-limits", workflow.read_text(encoding="utf-8"), workflow.name)
 
