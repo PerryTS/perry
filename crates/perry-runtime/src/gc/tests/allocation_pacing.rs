@@ -335,6 +335,17 @@ fn an_unsampled_batch_is_published_by_the_question() {
     assert!(test_debt().0 >= before + (8 << 10));
 }
 
+/// Where the safepoint does not move (`PERRY_GC_MOVING_SAFEPOINT=0`) a boundary asks no
+/// burst question, and a poll that the watermark answers asks none at all: the entry of
+/// the boundary publishes the batch.
+#[test]
+fn the_entry_of_a_boundary_publishes_a_batch() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    owe_an_unsampled_batch();
+    let _boundary = allocation_pacing::BurstBoundaryGuard::enter();
+    assert_eq!(super::super::allocation_pacing::test_unpublished(), 0);
+}
+
 /// External bytes publish debt between the questions and leave the unsampled
 /// births out. What they leave out stays below one batch however often it
 /// happens, and the births do get charged.
@@ -364,4 +375,36 @@ fn the_verifier_reports_a_left_out_sample() {
     crate::pheap::test_verify_pacing(true);
     owe_an_unsampled_batch();
     super::super::allocation_pacing::due(0, false);
+}
+
+/// A burst 512 KiB short of its band, then 600 KiB born in cells of `size`: less than one
+/// batch, so only the bound of the burst arms can ask for the sample. True when the
+/// boundary owes a full.
+fn a_burst_ends_in_births(size: usize) -> bool {
+    finish_full(0, 0, Some(0), 0);
+    note_allocation((32 << 20) - (512 << 10), true);
+    assert!(!due(40 << 20, true), "premise: the burst is below its band");
+    for _ in 0..(600 << 10) / size {
+        bear(size);
+    }
+    due(40 << 20, true)
+}
+
+#[test]
+fn a_boundary_counts_the_births_that_complete_a_burst() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    assert!(a_burst_ends_in_births(600 << 10), "large births");
+    // Small births complete the debt of total allocation, which also waits for the
+    // other heaps: the verifier says whether the boundary counted them.
+    crate::pheap::test_verify_pacing(false);
+    a_burst_ends_in_births(1 << 10);
+}
+
+/// Sabotage: with a bound that reads no birth the boundary misses the burst.
+#[test]
+#[should_panic(expected = "would have owed a burst")]
+fn the_verifier_reports_a_left_out_burst() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    crate::pheap::test_verify_pacing(true);
+    a_burst_ends_in_births(1 << 10);
 }

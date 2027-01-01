@@ -1251,13 +1251,17 @@ pub(super) fn next_room(h: &Heap, rise: usize) -> usize {
     cycle_room(h.old_bytes.saturating_add(rise), crate::gc::cmark_band())
 }
 
+/// Bytes handed out since the snapshot the baseline is of.
+fn out_since_base(h: &Heap) -> usize {
+    handed_out(h).saturating_sub(h.cm.out_base).max(1)
+}
+
 /// What the reading grows by until a cycle started now is marked. Since the
 /// baseline `grown` bytes entered it by births (old cells, external bytes), while
 /// `out` bytes were handed out, so it is `room * grown / out`. Promoted bytes are
 /// no part of it: they enter in a young collection, and the one that starts the
 /// cycle has just emptied the window.
-fn meanwhile(h: &Heap, grown: usize) -> usize {
-    let out = handed_out(h).saturating_sub(h.cm.out_base).max(1);
+fn meanwhile(h: &Heap, grown: usize, out: usize) -> usize {
     (next_room(h, 0) as u128 * grown as u128 / out as u128) as usize
 }
 
@@ -1281,7 +1285,8 @@ pub fn start_due(grown: usize, expected: usize, band: usize) -> bool {
         h.cm.promoted.saturating_add(expected)
     };
     let births = grown.saturating_sub(promoted);
-    h.cm.phase == Phase::Idle && grown.saturating_add(meanwhile(h, births)) >= band
+    h.cm.phase == Phase::Idle
+        && grown.saturating_add(meanwhile(h, births, out_since_base(h))) >= band
 }
 
 /// R-OLD-ROOM: `start_due(grown, 0, band)` has just said no. How many bytes may be born into
@@ -1299,9 +1304,10 @@ pub fn start_room(grown: usize, band: usize) -> usize {
     } else {
         grown.saturating_sub(h.cm.promoted)
     };
-    let ahead = grown.saturating_add(meanwhile(h, births));
+    let out = out_since_base(h);
+    let ahead = grown.saturating_add(meanwhile(h, births, out));
     let left = band.saturating_sub(ahead).saturating_sub(1);
-    let out = handed_out(h).saturating_sub(h.cm.out_base).max(1) as u128;
+    let out = out as u128;
     (left as u128 * out / (out + births as u128 + (band / 3) as u128)) as usize
 }
 
