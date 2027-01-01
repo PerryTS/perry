@@ -232,7 +232,8 @@ public:
 char *message(const std::string &text) { return strdup(text.c_str()); }
 
 // The pass manager `addPassesToEmitFile` fills, seen from outside: every
-// pass goes on to `To` unchanged, the passes of `dead_words.cpp` go in ahead
+// pass goes on to `To` unchanged, but for LLVM's local stack slot allocation,
+// which `dead_words.cpp` runs only in functions without a mark; the passes of `dead_words.cpp` go in ahead
 // of and behind frame lowering (they touch only functions that hold a mark),
 // and the target's assembly printer is remembered on its way. A printer is known by its pass ID (`Printer`, the ID
 // of a printer this target creates): the ID names the class.
@@ -252,6 +253,10 @@ public:
       : To(To), Printer(Printer), Names(Names) {}
 
   void add(Pass *P) override {
+    if (P->getPassID() == &LocalStackSlotAllocationID) {
+      delete P;
+      P = perryLocalSlots();
+    }
     // Read first: a pass manager deletes an analysis it already holds.
     if (P->getPassID() == Printer) {
       Found = static_cast<AsmPrinter *>(P);

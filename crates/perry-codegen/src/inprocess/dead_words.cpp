@@ -20,7 +20,8 @@
 // activation: at the mark, or, for a mark in a loop, in front of the outermost
 // loop around it. (A callee-saved register not written yet holds the caller's
 // value and is no word of this function.) A local object is emptied only where
-// no path has touched it: behind that anyone may know its address.
+// no path has touched it: behind that anyone may know its address. Every
+// instruction that touches an object names it: `LocalSlots` sees to that.
 
 #include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/DenseMap.h"
@@ -28,9 +29,11 @@
 #include "llvm/ADT/SCCIterator.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/CodeGen/LivePhysRegs.h"
+#include "llvm/CodeGen/LocalStackSlotAllocation.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
+#include "llvm/CodeGen/MachinePassManager.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
 #include "llvm/CodeGen/TargetFrameLowering.h"
 #include "llvm/CodeGen/TargetInstrInfo.h"
@@ -52,6 +55,33 @@ bool isMarkText(const MachineInstr &instr) {
   return instr.isInlineAsm() &&
          StringRef(instr.getOperand(InlineAsm::MIOp_AsmString).getSymbolName()).contains(MARK);
 }
+
+// LLVM's local stack slot allocation, left out of a function that holds a mark.
+// For a target with short displacements (AArch64) it reaches an object through
+// a register made from the address of another one. The instructions then no
+// longer name the object they touch, and `DeadWalkWords` would take a written
+// object for an untouched one and empty it. Without it frame lowering forms
+// each address itself.
+class LocalSlots : public MachineFunctionPass {
+public:
+  static char ID;
+  LocalSlots() : MachineFunctionPass(ID) {}
+  StringRef getPassName() const override { return "Perry local stack slots"; }
+  void getAnalysisUsage(AnalysisUsage &usage) const override {
+    usage.setPreservesCFG();
+    MachineFunctionPass::getAnalysisUsage(usage);
+  }
+
+  bool runOnMachineFunction(MachineFunction &MF) override {
+    for (const MachineBasicBlock &block : MF)
+      if (any_of(block, isMarkText))
+        return false;
+    MachineFunctionAnalysisManager none;
+    return !LocalStackSlotAllocationPass().run(MF, none).areAllPreserved();
+  }
+};
+
+char LocalSlots::ID = 0;
 
 // The marks behind which the frame is still seen by a collection: a call is
 // reached before the next mark. A frame that only returns takes its words
@@ -216,6 +246,8 @@ public:
     const auto &TII = *MF.getSubtarget().getInstrInfo();
     const MachineRegisterInfo &MRI = MF.getRegInfo();
     MachineFrameInfo &frame = MF.getFrameInfo();
+    if (frame.getUseLocalStackAllocationBlock())
+      report_fatal_error("a marked function reaches one stack object through another");
 
     // The words: whole callee-saved registers this function writes, then the
     // spill slots. Then the local objects. Each of them owns whole words, so no
@@ -244,8 +276,6 @@ public:
       const int64_t size = frame.getObjectSize(index);
       const Align align = frame.getObjectAlign(index);
       if (size % pointer || align < pointer) {
-        if (frame.isObjectPreAllocated(index))
-          continue;
         frame.setObjectSize(index, alignTo(size, pointer));
         frame.setObjectAlignment(index, std::max(align, Align(pointer)));
       }
@@ -696,5 +726,6 @@ char DeadFrameGaps::ID = 0;
 
 } // namespace
 
+llvm::Pass *perryLocalSlots() { return new LocalSlots(); }
 llvm::Pass *perryDeadWalkWords() { return new DeadWalkWords(); }
 llvm::Pass *perryDeadFrameGaps() { return new DeadFrameGaps(); }
