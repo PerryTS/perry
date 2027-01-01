@@ -231,7 +231,7 @@ fn reject_nullish_receiver(receiver: f64, method: &'static str) {
 /// `radix_value` is the *raw* NaN-boxed radix argument (number/string/bool/
 /// undefined); it is ToNumber/ToInteger-coerced and validated to `2..=36`
 /// here, throwing `RangeError` for out-of-range values (#2864). The receiver
-/// is a Number, a BigInt or a boxed Number; an arbitrary receiver is
+/// is a Number, a BigInt or a box of one; an arbitrary receiver is
 /// [`js_value_to_string_method_arg`]'s.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_jsvalue_to_string_radix(
@@ -269,10 +269,15 @@ pub(crate) fn number_object_to_radix(
     radix_value: f64,
 ) -> *mut crate::string::StringHeader {
     const CLASS_ID_BOXED_NUMBER: u32 = 0xFFFF_00D0;
+    const CLASS_ID_BOXED_BIGINT: u32 = 0xFFFF_00D3;
     if let Some((cid, payload)) = crate::builtins::boxed_primitive_payload(value)
         && cid == CLASS_ID_BOXED_NUMBER
     {
         return number_to_radix_string(payload, checked_radix(radix_value));
+    }
+    if let Some((CLASS_ID_BOXED_BIGINT, payload)) = crate::builtins::boxed_primitive_payload(value)
+    {
+        return js_jsvalue_to_string_radix(payload, radix_value);
     }
     if value.to_bits() == crate::object::builtin_prototype_value("Number").to_bits() {
         return number_to_radix_string(0.0, checked_radix(radix_value));
