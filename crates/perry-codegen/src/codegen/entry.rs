@@ -231,10 +231,16 @@ pub(super) fn compile_module_entry(
     // bodies run in a function of their own, which `js_run_entry` leaves when
     // one throws, and `main` goes on to the event loop.
     let trapped_entry = is_entry && evaluates_under_trap(cross_module, is_dylib || browser_eval);
+    let body_frame = is_entry && body_has_own_frame(cross_module, is_dylib || browser_eval);
     let entry_in_init = is_entry
         && ((llmod.program_has_worker && !native_worker_image)
             || cross_module.program_has_tla
-            || trapped_entry);
+            || body_frame);
+    // `main` does everything around such a body itself, in the same order as
+    // around an inlined one: a dependency that reaches the entry's `__init`
+    // finds the entry started.
+    let direct_body =
+        body_frame && !trapped_entry && !llmod.program_has_worker && !cross_module.program_has_tla;
     // Image run (`PERRY_SNAP_IMAGE_RUN` set while compiling): a plain program
     // only; one with top-level await or a worker has no image.
     let snap_image = crate::stubs::snap_image_run() && !entry_in_init;
@@ -243,7 +249,7 @@ pub(super) fn compile_module_entry(
     // traps each module body and exits before `js_run_entry`, so an error at
     // build time reaches no listener of the program.
     let cteval = super::cteval::active().is_some()
-        && (!entry_in_init || (trapped_entry && !llmod.program_has_worker));
+        && (!entry_in_init || direct_body || (trapped_entry && !llmod.program_has_worker));
     if !is_entry || entry_in_init {
         module_init::compile_module_init(
             llmod,
@@ -1043,7 +1049,7 @@ pub(super) fn compile_module_entry(
             // factory without ever reaching that module's __init wrapper. All
             // eager literal pools must be ready before ANY eager body runs.
             // Deferred pools remain lazy and prepare in their own wrapper.
-            if !entry_in_init {
+            if !entry_in_init || direct_body {
                 blk.store(I8, "1", &format!("@__perry_init_done_{module_prefix}"));
             }
             for prefix in non_entry_module_prefixes {
@@ -1054,7 +1060,7 @@ pub(super) fn compile_module_entry(
                     format!("ptrtoint (ptr @__perry_prepare_literals_{} to i64)", prefix);
                 blk.call_void("js_run_module_init_catching", &[(I64, &prepare_addr)]);
             }
-            if !entry_in_init && ns_populate::before_evaluation(cross_module) {
+            if (!entry_in_init || direct_body) && ns_populate::before_evaluation(cross_module) {
                 let build = ns_populate::builder(hir, cross_module, module_prefix);
                 blk.call_void(&build.expect("a namespace built ahead has a builder"), &[]);
             }
@@ -1652,6 +1658,9 @@ pub(super) fn compile_module_entry(
                     ctx.block()
                         .call_void("js_async_module_entry", &[(I64, &record)]);
                 }
+            } else if direct_body {
+                ctx.block()
+                    .call_void(&format!("{module_prefix}__init_body"), &[]);
             } else {
                 ctx.block()
                     .call_void(&format!("{}__init", module_prefix), &[]);
@@ -1790,7 +1799,7 @@ pub(super) fn compile_module_entry(
         }
 
         if !ctx.block().is_terminated() {
-            if !entry_in_init {
+            if !entry_in_init || direct_body {
                 ctx.block()
                     .store(I8, "2", &format!("@__perry_init_done_{module_prefix}"));
             }
@@ -2027,11 +2036,23 @@ pub(super) fn compile_module_entry(
 /// executable that may take an uncaught error. A program with top-level await
 /// keeps its errors in its async records (`js_async_module_entry_reporting`),
 /// and WebAssembly keeps the direct calls.
-pub(super) fn evaluates_under_trap(cross_module: &CrossModuleCtx, is_library: bool) -> bool {
+fn evaluates_under_trap(cross_module: &CrossModuleCtx, is_library: bool) -> bool {
     cross_module.app_metadata.may_take_uncaught
         && !is_library
         && !cross_module.program_has_tla
         && !cross_module.target_triple.starts_with("wasm")
+}
+
+/// Whether the entry body is a function of its own and not part of `main`. The
+/// collector reads the frame of `main` as long as the event loop runs, and the
+/// registers and spill slots of a body inlined there would keep what the body
+/// has given up.
+pub(super) fn body_has_own_frame(cross_module: &CrossModuleCtx, is_library: bool) -> bool {
+    evaluates_under_trap(cross_module, is_library)
+        || (!is_library
+            && !cross_module.program_is_synchronous
+            && !cross_module.target_triple.starts_with("wasm")
+            && !crate::stubs::snap_image_run())
 }
 
 /// The function `js_run_entry` runs.
