@@ -19,9 +19,13 @@ pub(crate) struct Call<'a> {
     pub(crate) byte_offset: u32,
 }
 
-/// Does the direct entry need its member read before the arguments?
-pub(crate) fn needed(args: &[Expr]) -> bool {
-    args.iter().any(crate::collectors::expr_contains_call)
+/// Does the direct entry need its member read before the arguments? Creating a
+/// callback runs none of its code.
+pub(crate) fn needed(ctx: &FnCtx<'_>, args: &[Expr]) -> bool {
+    args.iter().any(|arg| {
+        crate::expr::method_site::may_run_user_code(ctx, arg)
+            && crate::collectors::expr_contains_call(arg)
+    })
 }
 
 /// `i1`: `recv` is a cell of the GC type `kind`, no array, and its member is the

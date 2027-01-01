@@ -481,6 +481,45 @@ fn an_argument_that_runs_code_comes_after_the_read_of_the_method() {
     }
 }
 
+fn closure(body: Vec<Stmt>) -> Expr {
+    Expr::Closure {
+        type_params: Vec::new(),
+        byte_offset: 0,
+        func_id: 0,
+        params: vec![],
+        return_type: Type::Any,
+        body,
+        captures: vec![],
+        mutable_captures: vec![],
+        captures_this: false,
+        captures_new_target: false,
+        construct_only: false,
+        enclosing_class: None,
+        is_arrow: false,
+        is_async: false,
+        is_generator: false,
+        is_strict: false,
+    }
+}
+
+/// Creating a callback runs none of its code: a known array keeps its entry. An
+/// argument that is a call comes after the read.
+#[test]
+fn a_callback_keeps_the_entry_of_a_known_array() {
+    let map = |arg: Expr| {
+        let array = Expr::Array(vec![Expr::Number(1.0)], Default::default());
+        main_ir(
+            "known_array_map.ts",
+            vec![method_call(array, "map", vec![arg])],
+        )
+    };
+    let callback = map(closure(vec![Stmt::Expr(any_value())]));
+    assert!(callback.contains("@js_array_map("), "{callback}");
+    assert!(!callback.contains("@js_method_lookup("), "{callback}");
+    let call = map(any_value());
+    assert!(call.contains("@js_method_lookup("), "{call}");
+}
+
 #[test]
 fn unproven_array_receiver_asks_the_own_override_test_from_its_header() {
     let ir = main_ir(
