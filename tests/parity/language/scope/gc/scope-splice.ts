@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=41 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=0
+// parity-gc: stress
 // Scope-backed array bindings must update the scope slot after splice changes
 // the array head. Exercise both the specialized and generic method paths.
 function typed() {

@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import sys
 
+import gc_stress
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -80,13 +82,12 @@ def main():
             run("moving", [host, fixture / "world.wit", component, "--moving"])
             log = (out / "moving.log").read_text()
             assert marker in log
-            copied = sum(int(n) for n in re.findall(r"\[gc-copy-minor\][^\n]*\bcopied_objects=(\d+)", log))
-            assert copied > 0 and "evacuation_ok" in log, "resource cancellation moving GC did not execute"
+            assert gc_stress.guest_quarantined(log), "the resource cancellation stress run did not collect"
             states = re.search(r"RESOURCE_CANCEL_STATES=([^\r\n]+)", log)
             assert states and sum(json.loads(states.group(1)).values()) == 8
             unclaimed = re.search(r"RESOURCE_UNCLAIMED_CANCEL_STATES=([^\r\n]+)", log)
             assert unclaimed and json.loads(unclaimed.group(1)) == {"4": 8}, "unclaimed-result cancellation did not execute"
-            (out / "moving.json").write_text(json.dumps(dict(copiedObjects=copied, evacuationVerified=True,
+            (out / "moving.json").write_text(json.dumps(dict(guestQuarantined=True,
                                                              returnedResultRaceStates=json.loads(states.group(1)),
                                                              unclaimedResultCancelStates=json.loads(unclaimed.group(1))), indent=2) + "\n")
     paths = [generator, host, *peers, *components, *fixture.iterdir()]

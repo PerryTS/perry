@@ -1,15 +1,23 @@
-//! Link a vm.Script instance to its constructor's actual prototype.
+//! Link an instance of a `node:vm` class to its constructor's actual prototype.
 
 use super::*;
 
 pub(crate) fn brand_vm_script_instance(value: f64) -> f64 {
+    brand_vm_instance(value, "Script")
+}
+
+pub(crate) fn brand_vm_instance(value: f64, class: &str) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
     let constructor = scope.root_nanbox_f64(
-        crate::object::native_module::bound_native_callable_export_value("vm", "Script"),
+        crate::object::native_module::bound_native_callable_export_value("vm", class),
     );
     let _ = ordinary_function_prototype_value_for_read(constructor.get_nanbox_f64());
-    crate::node_vm::install_script_prototypes(constructor.get_nanbox_f64());
+    if class == "Script" {
+        crate::node_vm::install_script_prototypes(constructor.get_nanbox_f64());
+    } else {
+        crate::node_vm::install_module_prototypes();
+    }
     let result = value.get_nanbox_f64();
     let result_value = JSValue::from_bits(result.to_bits());
     if result_value.is_pointer() {

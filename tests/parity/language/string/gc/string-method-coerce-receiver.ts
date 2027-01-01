@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_SCHEDULE_SEED=1 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=4 PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_VERIFY_EVACUATION=1
+// parity-gc: stress
 // A string method coerces its arguments while its receiver is held. Every
 // receiver below is a fresh (young) heap string and every argument an object
 // whose valueOf/toString runs a polling loop, so a collection happens INSIDE

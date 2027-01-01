@@ -49,6 +49,7 @@ mod slots {
     pub(crate) static RUNTIME_ATOMS: Hook<fn() -> &'static [AtomRef]> = Hook::empty();
     pub(crate) static SHAPE_SEED: Hook<fn()> = Hook::empty();
     pub(crate) static SETTLE_SHAPES: Hook<fn(bool)> = Hook::empty();
+    /// The rows only a table of spread copies names (`pheap::cmark::begin_end`).
     pub(crate) static SHRINK_SHAPES: Hook<fn()> = Hook::empty();
     pub(crate) static REPORT_SHAPES: Hook<fn(&str)> = Hook::empty();
     pub(crate) static PRUNE_WEAK_HOLDERS: Hook<fn(&dyn Fn(usize) -> bool)> = Hook::empty();

@@ -4,7 +4,7 @@ use super::{
     BROADCAST_CHANNELS, CLOSING_PORTS, MESSAGE_PORTS, SerializedValue, call_callback1,
     call_message_callback1, event_object,
 };
-use perry_runtime::gc::{RuntimeHandle, RuntimeHandleScope};
+use perry_runtime::gc::RuntimeHandleScope;
 
 /// While a port dispatches, only its own queue drains; otherwise a port is due
 /// if it has messages to deliver or its peer's close to observe.
@@ -21,8 +21,11 @@ fn deliverable(
 
 /// Only a decoded `message` consumes global one-shot listeners. Root them
 /// before removing them from the port and before calling back into JS.
-fn global_callbacks<'s>(scope: &'s RuntimeHandleScope, name: &str) -> Vec<RuntimeHandle<'s>> {
-    let mut callbacks = Vec::new();
+fn global_callbacks<'s>(
+    scope: &'s RuntimeHandleScope,
+    name: &str,
+) -> perry_runtime::gc::RootedSlice<'s> {
+    let mut callbacks = perry_runtime::gc::RootedSlice::new();
     let handler = if name == "message" {
         MESSAGE_PORTS.with(|ports| {
             if let Some(state) = ports.borrow_mut().get_mut(&super::parent_port::id()) {
@@ -121,7 +124,7 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
                 let callbacks = if dispatch.port_id == super::parent_port::id() {
                     global_callbacks(&scope, name)
                 } else {
-                    Vec::new()
+                    perry_runtime::gc::RootedSlice::new()
                 };
                 if !callbacks.is_empty() {
                     let global = scope.root_nanbox_f64(perry_runtime::object::js_get_global_this());
@@ -132,7 +135,7 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
                             ports.get_nanbox_f64(),
                         ),
                     );
-                    for callback in callbacks {
+                    for callback in callbacks.iter() {
                         call_message_callback1(
                             callback.get_nanbox_u64(),
                             global.get_nanbox_u64(),
@@ -239,7 +242,7 @@ pub extern "C" fn js_worker_threads_channels_process_pending() -> i32 {
         let event_cbs = event_cbs
             .into_iter()
             .map(|listener| scope.root_nanbox_f64(f64::from_bits(listener.callback_bits)))
-            .collect::<Vec<_>>();
+            .collect::<perry_runtime::gc::RootedSlice<'_>>();
         // A destroy hook runs JavaScript, which can collect: the port and its
         // listeners, `once` ones already out of the port table, are rooted first.
         if let Some(ids) = async_ids {
@@ -277,7 +280,7 @@ pub extern "C" fn js_worker_threads_channels_process_pending() -> i32 {
         if !event_cbs.is_empty() {
             let close_event = event_object("close", target.get_nanbox_f64().to_bits(), None);
             let close_event = scope.root_nanbox_f64(close_event);
-            for callback in event_cbs {
+            for callback in event_cbs.iter() {
                 call_callback1(
                     callback.get_nanbox_f64().to_bits(),
                     target.get_nanbox_f64().to_bits(),

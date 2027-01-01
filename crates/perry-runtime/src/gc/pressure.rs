@@ -81,6 +81,13 @@ pub extern "C" fn js_gc_memory_pressure(level: u32) -> u32 {
         || gc_blocked_by_unsafe_zone()
         || GC_ROOT_LOCK_DEPTH.with(|depth| depth.get() != 0)
         || gc_budgeted_cycle_active();
+    // Where committed bytes ask for nothing, the clamp above is read by nobody:
+    // a request that cannot run here owes the collection that returns memory.
+    if (blocked || roots::shadow_stack_has_active_frame())
+        && policy::committed_trigger_base().is_none()
+    {
+        GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+    }
     if blocked {
         return 1;
     }
@@ -106,12 +113,17 @@ pub extern "C" fn js_gc_memory_pressure(level: u32) -> u32 {
     // No generated frame is live on this thread: the precise root set is
     // complete, so NO `force_full_scan`. `conservative_stack_scan_decision()`
     // stays `SkipDisabled` and the copying minor remains eligible.
+    // The entry of a host memory-pressure collection.
     if level >= 2 {
-        let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
-            GcTriggerKind::Emergency,
-        ));
+        let _ = crate::pheap::scan::from_entry(|| {
+            gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+                GcTriggerKind::Emergency,
+            ))
+        });
     } else {
-        let _ = gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+        let _ = crate::pheap::scan::from_entry(|| {
+            gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct))
+        });
     }
     record_safepoint_drain(SafepointDrainKind::HostPressure);
     2

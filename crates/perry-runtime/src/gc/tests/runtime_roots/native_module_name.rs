@@ -1,22 +1,18 @@
 //! Moving-GC regression for short native-module names used while binding an
 //! exported callable (#8403).
 
-use super::super::super::*;
 use super::super::support::*;
-use crate::arena::FromSpaceProtection;
 
 #[test]
 fn dynamic_native_module_get_owns_names_across_collection() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
-    let _protect = crate::arena::ProtectionModeGuard::set(FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     let namespace = crate::object::js_create_native_module_namespace(b"net".as_ptr(), 3);
     crate::object::test_collect_native_export_after_alloc();
-    let cycles_before = copying_minor_cycles();
+    let cycles_before = crate::gc::collections_run();
     let callable = unsafe {
         crate::value::js_dynamic_object_get_property(
             namespace,
@@ -26,7 +22,7 @@ fn dynamic_native_module_get_owns_names_across_collection() {
     };
 
     assert!(
-        copying_minor_cycles() > cycles_before,
+        crate::gc::collections_run() > cycles_before,
         "the test hook must collect after callable allocation"
     );
     let addr = crate::value::js_nanbox_get_pointer(callable) as usize;

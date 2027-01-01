@@ -332,7 +332,6 @@ mod tests {
     fn literal_descriptor_preserves_shape_freshness_and_traced_children() {
         let _guard = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         let _verification = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         const RAW: &[u64] = &[1];
@@ -411,11 +410,14 @@ mod tests {
         );
         assert!(crate::object::js_object_get_field(a_ptr, 1).is_string());
         crate::object::js_object_set_field(a_ptr as *mut _, 0, JSValue::number(99.0));
-        let cycles = crate::gc::copying_minor_cycles();
+        let cycles = crate::gc::collections_run();
         crate::gc::gc_collect_minor();
-        assert!(crate::gc::copying_minor_cycles() > cycles);
+        assert!(crate::gc::collections_run() > cycles);
         assert_eq!(keys & crate::value::TAG_MASK, crate::value::POINTER_TAG);
-        assert_ne!(object(&a), a_ptr, "the rooted record must actually move");
+        assert!(
+            crate::gc::kept_in_place(object(&a), a_ptr),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(
             crate::object::js_object_get_field(object(&a), 0).as_number(),
             99.0

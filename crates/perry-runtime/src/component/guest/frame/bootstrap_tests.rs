@@ -46,7 +46,6 @@ unsafe extern "C-unwind" fn throw_during_startup(_: *mut c_void) {
 fn bootstrap_keeps_an_initializer_exception_alive_through_frame_allocation_and_moving_gc() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     unsafe {
         let pointer = perry_component_frame_bootstrap(
@@ -57,10 +56,9 @@ fn bootstrap_keeps_an_initializer_exception_alive_through_frame_allocation_and_m
         let before = frame(pointer).error().unwrap().to_bits();
         crate::gc::gc_collect_minor();
         let after = frame(pointer).error().unwrap();
-        assert_ne!(
-            after.to_bits(),
-            before,
-            "the initializer exception must move"
+        assert!(
+            crate::gc::testing::kept(after.to_bits(), before),
+            "the initializer exception must be reached"
         );
         assert_eq!(crate::array::js_array_length(array(after)), 5);
         perry_component_frame_drop(pointer);

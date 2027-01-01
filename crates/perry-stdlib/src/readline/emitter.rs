@@ -26,7 +26,7 @@ unsafe extern "C" fn construct(args: *const f64, len: usize) -> f64 {
         unsafe { std::slice::from_raw_parts(args, len) }
     };
     let scope = RuntimeHandleScope::new();
-    let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox_f64(*arg)).collect();
+    let args = scope.root_nanbox_f64_slice(args);
     let arg = |i: usize| args.get(i).map_or_else(undefined, |a| a.get_nanbox_f64());
     let input = object_field(arg(0), b"input").unwrap_or_else(undefined);
     if perry_runtime::value::js_is_truthy(input) != 0 {
@@ -104,7 +104,8 @@ unsafe fn method(handle: i64, name: &str, args: &[f64]) -> Option<f64> {
         return None;
     }
     let scope = RuntimeHandleScope::new();
-    let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox_f64(*arg)).collect();
+    let args: perry_runtime::gc::RootedSlice<'_> =
+        args.iter().map(|arg| scope.root_nanbox_f64(*arg)).collect();
     let arg = |i: usize| {
         args.get(i)
             .map_or_else(undefined, |arg| arg.get_nanbox_f64())
@@ -128,7 +129,7 @@ unsafe fn method(handle: i64, name: &str, args: &[f64]) -> Option<f64> {
         "eventNames" => js_readline_event_names(handle),
         "emit" => {
             let event = value_to_string(arg(0));
-            let rest: Vec<f64> = (1..args.len()).map(arg).collect();
+            let rest: perry_runtime::gc::HeldValues = (1..args.len()).map(arg).collect();
             bool_to_f64(emit_values(handle, &event, &rest))
         }
         "setMaxListeners" => handle_value(js_readline_set_max_listeners(handle, arg(0))),
@@ -197,13 +198,18 @@ unsafe fn property(handle: i64, name: &str) -> Option<f64> {
 /// Calls the listeners of `event` with `args`, and says whether there were any.
 fn emit_values(handle: i64, event: &str, args: &[f64]) -> bool {
     let scope = RuntimeHandleScope::new();
-    let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox_f64(*arg)).collect();
+    let args: perry_runtime::gc::RootedSlice<'_> =
+        args.iter().map(|arg| scope.root_nanbox_f64(*arg)).collect();
+    // A listener may remove those after it: each is rooted until the end.
+    let mut callbacks = perry_runtime::gc::RootedSlice::new();
     let listeners: Vec<_> = with_interface(handle, |state| {
         let listeners = state.listeners.iter().filter(|l| l.event == event);
         listeners
             .map(|l| {
                 (
-                    scope.root_raw_const_ptr(l.callback as *const ClosureHeader),
+                    scope
+                        .root_raw_const_ptr(l.callback as *const ClosureHeader)
+                        .held(&mut callbacks),
                     l.once,
                 )
             })
@@ -253,7 +259,7 @@ pub extern "C" fn js_readline_emit(
 ) -> f64 {
     let event = string_header_to_string(event);
     let len = perry_runtime::array::js_array_length(args);
-    let args: Vec<f64> = (0..len)
+    let args: perry_runtime::gc::HeldValues = (0..len)
         .map(|i| perry_runtime::array::js_array_get_f64(args, i))
         .collect();
     bool_to_f64(emit_values(handle, &event, &args))
@@ -275,12 +281,18 @@ pub extern "C" fn js_readline_listeners(handle: i64, event: *const StringHeader)
 pub extern "C" fn js_readline_raw_listeners(handle: i64, event: *const StringHeader) -> f64 {
     let name = string_header_to_string(event);
     let scope = RuntimeHandleScope::new();
+    let mut callbacks = perry_runtime::gc::RootedSlice::new();
     let listeners: Vec<_> = with_interface(handle, |state| {
         let listeners = state.listeners.iter().filter(|l| l.event == name.as_str());
-        let root = |l: &events::Listener| scope.root_raw_const_ptr(l.callback as *const u8);
+        let mut root = |l: &events::Listener| {
+            scope
+                .root_raw_const_ptr(l.callback as *const u8)
+                .held(&mut callbacks)
+        };
         listeners.map(|l| (root(l), l.once)).collect()
     })
     .unwrap_or_default();
+    let mut wrappers = perry_runtime::gc::RootedSlice::new();
     for (listener, _) in listeners.iter().filter(|(_, once)| *once) {
         let event = scope.root_nanbox_f64(boxed_str(name.as_bytes()));
         let wrapper = js_closure_alloc(perry_runtime::fn_info!(once_wrapper, 1; with_rest(0)), 3);
@@ -288,7 +300,9 @@ pub extern "C" fn js_readline_raw_listeners(handle: i64, event: *const StringHea
         js_closure_set_capture_f64(wrapper, 0, handle_value(handle));
         js_closure_set_capture_f64(wrapper, WRAPPED, own);
         js_closure_set_capture_f64(wrapper, 2, event.get_nanbox_f64());
-        let wrapper = scope.root_raw_const_ptr(wrapper as *const u8);
+        let wrapper = scope
+            .root_raw_const_ptr(wrapper as *const u8)
+            .held(&mut wrappers);
         let addr = wrapper.get_raw_const_ptr::<u8>() as usize;
         perry_runtime::closure::closure_set_dynamic_prop(addr, "listener", own);
         listener.set_raw_const_ptr(wrapper.get_raw_const_ptr::<u8>());
@@ -328,7 +342,7 @@ extern "C" fn once_wrapper(
     events::remove_listener(captured_handle(closure), &event, callback, true);
     let rest = raw_ptr_from_value(rest.get_nanbox_f64()).unwrap_or_default();
     let rest = rest as *const perry_runtime::array::ArrayHeader;
-    let args: Vec<f64> = (0..perry_runtime::array::js_array_length(rest))
+    let args: perry_runtime::gc::HeldValues = (0..perry_runtime::array::js_array_length(rest))
         .map(|i| perry_runtime::array::js_array_get_f64(rest, i))
         .collect();
     // SAFETY: `args` outlives the call.

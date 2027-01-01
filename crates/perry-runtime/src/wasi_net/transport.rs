@@ -21,6 +21,10 @@ pub struct TransportPayload<E> {
     pub core: TransportCore,
     pub ext: E,
 }
+/// A transport: a descriptor, TLS state and the driver's records.
+impl<E: 'static> crate::native_payload::Payload for TransportPayload<E> {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Foreign;
+}
 
 pub const HANDLE_SNAPSHOT_WORDS: usize = 4;
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,7 +67,8 @@ unsafe fn bind<'a>(
     link: OwnerLink,
     syscall: &'static str,
 ) -> NetResult<&'a mut TransportCore> {
-    if core.is_null() || link.0 == 0 || np::link_open_payload(link) != core.cast::<c_void>() {
+    if core.is_null() || link.as_raw() == 0 || np::link_open_payload(link) != core.cast::<c_void>()
+    {
         return Err(bad(syscall));
     }
     let core = &mut *core;
@@ -266,6 +271,8 @@ pub unsafe fn has_pending_read(core: *mut TransportCore, link: OwnerLink) -> boo
             .is_some_and(|h| !h.listener && !h.connecting && read_ready(h.fd))
     })
 }
+/// Only Windows turns a close with unread bytes into a reset.
+pub unsafe fn discard_unread(_: *mut TransportCore, _: OwnerLink) {}
 pub unsafe fn retained_bytes(core: *mut TransportCore, link: OwnerLink) -> usize {
     let Some(id) = bind(core, link, "memory").ok().and_then(|c| c.id) else {
         return 0;
@@ -341,9 +348,9 @@ pub unsafe fn dispatch_plaintext(
     let route = bind(core, link, "plaintext")?.route;
     let pin = Pin::new(link);
     let mut event = if eof {
-        NetCompletion::eof(link.0 as i64)
+        NetCompletion::eof(link.as_raw() as i64)
     } else {
-        NetCompletion::data(link.0 as i64, bytes)
+        NetCompletion::data(link.as_raw() as i64, bytes)
     }
     .linked();
     event.flags |= sink::NET_FLAG_PLAINTEXT;
@@ -378,7 +385,7 @@ pub(super) fn emit(route: u8, mut event: NetCompletion, pin: Option<&Pin>) {
             return;
         }
     }
-    event.id = pin.0.0 as i64;
+    event.id = pin.0.as_raw() as i64;
     event = event.linked();
     let parts = parts(id);
     if event.kind == sink::NET_CLOSED {
@@ -402,8 +409,12 @@ pub(super) fn accepted(_route: u8, id: i64, handle: Handle, pin: &Pin) {
     }
     let route = core.route;
     let mut slot = AcceptSlot(Some(handle));
-    let event =
-        NetCompletion::accept(pin.0.0 as i64, &mut slot as *mut AcceptSlot as i64, None).linked();
+    let event = NetCompletion::accept(
+        pin.0.as_raw() as i64,
+        &mut slot as *mut AcceptSlot as i64,
+        None,
+    )
+    .linked();
     sink::emit(route, event); // An unclaimed Handle is closed by Drop.
 }
 pub(super) unsafe fn accepted_addr(slot: i64, peer: bool) -> Option<SocketAddr> {

@@ -231,6 +231,7 @@ fn a_prototype_mark_is_a_step_from_the_family_and_from_a_sibling() {
 /// own; a full collection must not cut the walk.
 #[test]
 fn a_full_collection_keeps_the_steps_of_a_live_object() {
+    crate::pheap::scan::test_force_scan();
     const CLASS: u32 = 60_317;
     check_mode(CLASS);
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -286,7 +287,7 @@ fn an_accessor_beside_an_index_key_moves_no_slot() {
 /// sibling of a family with other slots, and one that got the keys one by
 /// one. Each has an index key or a symbol too, the steps the walk takes by
 /// comparing records.
-unsafe fn foreign(scope: &crate::gc::RuntimeHandleScope) -> Vec<crate::gc::RuntimeHandle<'_>> {
+unsafe fn foreign(scope: &crate::gc::RuntimeHandleScope) -> crate::gc::RootedSlice<'_> {
     let permuted = born(HOLEY_PERMUTED::desc(), scope);
     let plain = scope.root_raw_mut_ptr(js_object_alloc(0, 4));
     for object in [&permuted, &plain] {
@@ -297,7 +298,7 @@ unsafe fn foreign(scope: &crate::gc::RuntimeHandleScope) -> Vec<crate::gc::Runti
         add_symbol(object);
         add_index(object);
     }
-    vec![permuted, plain]
+    [permuted, plain].into_iter().collect()
 }
 
 #[test]

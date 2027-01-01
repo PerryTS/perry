@@ -14,6 +14,9 @@
 //! `C.prototype.__proto__ = X` was compiled as a prototype-method install
 //! named `__proto__` (#11765).
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -85,8 +88,7 @@ fn super_and_instanceof_follow_the_live_prototype_chain() {
         let run = Command::new(&output)
             .arg(n)
             .current_dir(dir.path())
-            .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_POISON_FROMSPACE", "1")
+            .envs(gc_stress::ENV)
             .output()
             .expect("run compiled binary");
         let stdout = String::from_utf8_lossy(&run.stdout);

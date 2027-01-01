@@ -1166,6 +1166,14 @@ pub fn scan_singleton_closure_roots_mut(visitor: &mut crate::gc::RuntimeRootVisi
     });
 }
 
+/// A full collection starts: forget the cached closures with captures. The cache is a root, so an
+/// entry kept its captures alive for as long as the program ran: the step closure of an async call
+/// holds that activation's cells, and with them the last value it awaited. A closure still in use
+/// has its own references; the next evaluation of a forgotten literal makes a fresh one.
+pub(crate) fn forget_captured_singletons() {
+    SINGLETON_CAPTURED_CLOSURES.with(|s| s.borrow_mut().clear());
+}
+
 #[cfg(test)]
 pub(crate) fn test_clear_singleton_closure_caches() {
     perry_closure_forget_singletons_v1();
@@ -1304,7 +1312,7 @@ pub extern "C" fn js_closure_alloc_with_captures_singleton(
     if streak == CAPTURED_DISABLED_SENTINEL {
         crate::promise::bump(&CLOSURE_CAP_SINGLETON_MISS);
         let capture_scope = crate::gc::RuntimeHandleScope::new();
-        let capture_handles: Vec<_> = captures_slice
+        let capture_handles: crate::gc::RootedSlice<'_> = captures_slice
             .iter()
             .map(|bits| capture_scope.root_nanbox_u64(*bits))
             .collect();
@@ -1347,7 +1355,7 @@ pub extern "C" fn js_closure_alloc_with_captures_singleton(
     // Slow path: allocate, populate captures, and insert with a fresh usage
     // timestamp. If the entry list is full, replace its oldest timestamp.
     let capture_scope = crate::gc::RuntimeHandleScope::new();
-    let capture_handles: Vec<_> = captures_slice
+    let capture_handles: crate::gc::RootedSlice<'_> = captures_slice
         .iter()
         .map(|bits| capture_scope.root_nanbox_u64(*bits))
         .collect();

@@ -385,7 +385,8 @@ fn boxed_closure(c: *mut ClosureHeader) -> f64 {
 /// A tick closure carrying `values` (rooted across its allocation).
 fn destroy_tick(info: *const crate::closure::JsFunctionInfo, values: &[f64]) -> *mut ClosureHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let rooted: Vec<_> = values.iter().map(|v| scope.root_nanbox_f64(*v)).collect();
+    let rooted: crate::gc::RootedSlice<'_> =
+        values.iter().map(|v| scope.root_nanbox_f64(*v)).collect();
     let tick = js_closure_alloc(info, rooted.len() as u32);
     for (i, v) in rooted.iter().enumerate() {
         js_closure_set_capture_f64(tick, i as u32, v.get_nanbox_f64());

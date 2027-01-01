@@ -21,98 +21,98 @@ pub(super) fn scan_http_roots(visitor: &mut GcRootVisitor<'_>) {
             if let PendingHttpEvent::Upgrade { socket_handle, .. } = event {
                 visitor.visit_i64_slot(socket_handle);
             }
-            if full_mark {
-                named.push(client_payloads::handle_word(pending_request_handle(event)));
-                if let PendingHttpEvent::IncomingDrain { incoming, .. } = event {
-                    named.push(client_payloads::handle_word(*incoming));
-                }
+            visit_name(visitor, pending_request_handle(event), &mut named);
+            if let PendingHttpEvent::IncomingDrain { incoming, .. } = event {
+                visit_name(visitor, *incoming, &mut named);
             }
         }
     }
-    if full_mark && let Ok(inflight) = CLIENT_REQUESTS_INFLIGHT.lock() {
-        named.extend(
-            inflight
-                .iter()
-                .filter(|(owner, _)| *owner == agent)
-                .map(|&(_, request)| client_payloads::handle_word(request)),
-        );
+    if (full_mark || visitor.is_cycle_start())
+        && let Ok(inflight) = CLIENT_REQUESTS_INFLIGHT.lock()
+    {
+        for &(_, request) in inflight.iter().filter(|(owner, _)| *owner == agent) {
+            visit_name(visitor, request, &mut named);
+        }
     }
-    let skipped = |id| full_mark && !perry_ffi::handle_lifecycle::payload_edges_are_rooted(id);
     iter_handle_entries_of_mut::<ClientRequestHandle, _>(|id, req| {
-        if req.owner_agent != agent || skipped(id) {
+        if req.owner_agent != agent {
             return;
         }
-        visitor.visit_i64_slot(&mut req.socket_handle);
-        visit_value(visitor, full_mark, &mut req.abort_signal_bits, &mut named);
-        visit_value(visitor, full_mark, &mut req.abort_listener_bits, &mut named);
-        visit_value(visitor, full_mark, &mut req.agent_bits, &mut named);
-        visit_value(visitor, full_mark, &mut req.pool_agent_bits, &mut named);
-        visit_value(
-            visitor,
-            full_mark,
-            &mut req.connect_options_bits,
-            &mut named,
-        );
-        visit_value(visitor, full_mark, &mut req.queued_options_bits, &mut named);
-        visit_value(visitor, full_mark, &mut req.program_error_bits, &mut named);
-        visit_value(visitor, full_mark, req.out.failure_mut(), &mut named);
-        for value in req.headers.values_mut() {
-            visit_value(visitor, full_mark, value, &mut named);
-        }
-        if !req.out.sent() {
-            for cb in req.out.callbacks_mut() {
-                visitor.visit_i64_slot(cb);
+        visitor.payload(id, |visitor| {
+            visitor.visit_i64_slot(&mut req.socket_handle);
+            visit_value(visitor, full_mark, &mut req.abort_signal_bits, &mut named);
+            visit_value(visitor, full_mark, &mut req.abort_listener_bits, &mut named);
+            visit_value(visitor, full_mark, &mut req.agent_bits, &mut named);
+            visit_value(visitor, full_mark, &mut req.pool_agent_bits, &mut named);
+            visit_value(
+                visitor,
+                full_mark,
+                &mut req.connect_options_bits,
+                &mut named,
+            );
+            visit_value(visitor, full_mark, &mut req.queued_options_bits, &mut named);
+            visit_value(visitor, full_mark, &mut req.program_error_bits, &mut named);
+            visit_value(visitor, full_mark, req.out.failure_mut(), &mut named);
+            for value in req.headers.values_mut() {
+                visit_value(visitor, full_mark, value, &mut named);
             }
-        }
-        for listeners in req.listeners.values_mut() {
-            for listener in listeners {
-                let shared_wrapper = listener.raw_wrapper == listener.callback;
-                visitor.visit_i64_slot(&mut listener.callback);
-                if shared_wrapper {
-                    listener.raw_wrapper = listener.callback;
-                } else {
-                    visitor.visit_i64_slot(&mut listener.raw_wrapper);
+            if !req.out.sent() {
+                for cb in req.out.callbacks_mut() {
+                    visitor.visit_i64_slot(cb);
                 }
             }
-        }
-        if req.tls.check_server_identity_callback != 0 {
-            visitor.visit_i64_slot(&mut req.tls.check_server_identity_callback);
-        }
-        if full_mark && req.incoming_handle != 0 {
-            named.push(client_payloads::handle_word(req.incoming_handle));
-        }
+            for listeners in req.listeners.values_mut() {
+                for listener in listeners {
+                    let shared_wrapper = listener.raw_wrapper == listener.callback;
+                    visitor.visit_i64_slot(&mut listener.callback);
+                    if shared_wrapper {
+                        listener.raw_wrapper = listener.callback;
+                    } else {
+                        visitor.visit_i64_slot(&mut listener.raw_wrapper);
+                    }
+                }
+            }
+            if req.tls.check_server_identity_callback != 0 {
+                visitor.visit_i64_slot(&mut req.tls.check_server_identity_callback);
+            }
+            if req.incoming_handle != 0 {
+                visit_name(visitor, req.incoming_handle, &mut named);
+            }
+        });
     });
 
     iter_handle_entries_of_mut::<IncomingMessageHandle, _>(|id, msg| {
-        if msg.owner_agent != agent || skipped(id) {
+        if msg.owner_agent != agent {
             return;
         }
-        visitor.visit_i64_slot(&mut msg.socket_handle);
-        for cbs in msg.listeners.values_mut() {
-            for cb in cbs {
-                visitor.visit_i64_slot(cb);
+        visitor.payload(id, |visitor| {
+            visitor.visit_i64_slot(&mut msg.socket_handle);
+            for cbs in msg.listeners.values_mut() {
+                for cb in cbs {
+                    visitor.visit_i64_slot(cb);
+                }
             }
-        }
-        // `.pipe(dest)` destinations stay live until their body streams.
-        for dest in &mut msg.pipes {
-            visit_value(visitor, full_mark, dest, &mut named);
-        }
-        visit_value(visitor, full_mark, &mut msg.read.pending_error, &mut named);
-        visit_value(
-            visitor,
-            full_mark,
-            &mut msg.read.destroy_callback,
-            &mut named,
-        );
-        visit_value(visitor, full_mark, &mut msg.read.errored, &mut named);
-        for (wrapper, original) in &mut msg.read.once_targets {
-            visitor.visit_i64_slot(wrapper);
-            visitor.visit_i64_slot(original);
-        }
-        visitor.visit_i64_slot(&mut msg.read.response_on_end_fn);
-        if full_mark && msg.request_handle != 0 {
-            named.push(client_payloads::handle_word(msg.request_handle));
-        }
+            // `.pipe(dest)` destinations stay live until their body streams.
+            for dest in &mut msg.pipes {
+                visit_value(visitor, full_mark, dest, &mut named);
+            }
+            visit_value(visitor, full_mark, &mut msg.read.pending_error, &mut named);
+            visit_value(
+                visitor,
+                full_mark,
+                &mut msg.read.destroy_callback,
+                &mut named,
+            );
+            visit_value(visitor, full_mark, &mut msg.read.errored, &mut named);
+            for (wrapper, original) in &mut msg.read.once_targets {
+                visitor.visit_i64_slot(wrapper);
+                visitor.visit_i64_slot(original);
+            }
+            visitor.visit_i64_slot(&mut msg.read.response_on_end_fn);
+            if msg.request_handle != 0 {
+                visit_name(visitor, msg.request_handle, &mut named);
+            }
+        });
     });
 
     agent::scan_agent_roots(visitor, &mut named);
@@ -120,6 +120,17 @@ pub(super) fn scan_http_roots(visitor: &mut GcRootVisitor<'_>) {
         for mut word in named {
             visitor.visit_nanbox_u64_slot(&mut word);
         }
+    }
+}
+
+/// A client id native code names. A full mark visits it after the walk, as in
+/// [`visit_value`]; the start of a marking cycle notes it here, which reads no payload.
+fn visit_name(visitor: &mut GcRootVisitor<'_>, id: Handle, named: &mut Vec<u64>) {
+    let mut word = client_payloads::handle_word(id);
+    if visitor.is_full_mark() {
+        named.push(word);
+    } else if visitor.is_cycle_start() {
+        visitor.visit_nanbox_u64_slot(&mut word);
     }
 }
 

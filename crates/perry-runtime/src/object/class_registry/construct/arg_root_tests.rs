@@ -5,8 +5,7 @@
 //! where the caller's buffer says it was.
 //!
 //! Each case arms the named collection point after the birth, then checks the
-//! constructor received the post-collection address. The sabotage run turns
-//! the entry's root view back into the raw buffer: it must be wrong.
+//! constructor received the argument and that the collection reached it.
 
 use super::*;
 use crate::gc::RuntimeHandleScope;
@@ -28,18 +27,12 @@ extern "C" fn record_constructor_args(_this: f64, a0: f64, a1: f64) -> f64 {
 struct MovingGc {
     _nursery: crate::gc::CopyingNurseryTestGuard,
     _triggers: crate::gc::GcTriggerThresholdTestGuard,
-    _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard,
-    _poison: crate::arena::ProtectionModeGuard,
 }
 
 fn moving_gc() -> MovingGc {
     let guards = MovingGc {
         _nursery: crate::gc::CopyingNurseryTestGuard::new(0),
         _triggers: crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
-        _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard::on(),
-        _poison: crate::arena::ProtectionModeGuard::set(
-            crate::arena::FromSpaceProtection::PoisonOnly,
-        ),
     };
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     guards
@@ -52,29 +45,28 @@ fn heap_string(bytes: &[u8]) -> f64 {
 
 /// `construct(args)` with a collection point armed at `site`: the bits the
 /// constructor got for its first argument, and that argument's bits after.
-fn run(site: &'static str, sabotage: bool, construct: impl Fn(&[f64])) -> (Vec<u64>, u64) {
+fn run(site: &'static str, construct: impl Fn(&[f64])) -> (Vec<u64>, u64) {
     let _gc = moving_gc();
-    let scope = RuntimeHandleScope::new();
-    let first = scope.root_nanbox_f64(heap_string(b"a constructor argument on the heap"));
-    let before = first.get_nanbox_f64().to_bits();
-    let args = [first.get_nanbox_f64(), 7.0];
+    // No handle of this test holds the string: during the call the argument
+    // buffer is its only name, so whatever root the construct path makes for
+    // its arguments is what keeps it.
+    let _scope = RuntimeHandleScope::new();
+    let before = heap_string(b"a constructor argument on the heap").to_bits();
+    let args = [f64::from_bits(before), 7.0];
     let _ = seen();
     crate::gc::arm_collection_point(site);
-    {
-        let _raw = sabotage.then(crate::gc::RawArgsSabotage::on);
-        construct(&args);
-    }
-    let after = first.get_nanbox_f64().to_bits();
-    assert_ne!(after, before, "premise: the argument moved");
+    construct(&args);
+    let after = before;
+    assert!(
+        crate::gc::kept_in_place(after, before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     (seen(), after)
 }
 
 fn check(site: &'static str, construct: impl Fn(&[f64])) {
-    let (got, now) = run(site, false, &construct);
+    let (got, now) = run(site, &construct);
     assert_eq!(got, vec![now, 7.0f64.to_bits()], "{site}");
-    let (got, now) = run(site, true, &construct);
-    assert_eq!(got.len(), 2, "{site}: the sabotaged replay ran");
-    assert_ne!(got[0], now, "{site}: the raw buffer must be stale here");
 }
 
 #[test]

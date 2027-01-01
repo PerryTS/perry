@@ -30,6 +30,16 @@
 //!    reproducer is worthless, so the seed is also printed on startup and again
 //!    on any crash, abort or panic.
 //!
+//! # Scan targets
+//!
+//! Where the collector scans the stack (`pheap::scan`), compiled code holds no
+//! poll and the heap does not move. The schedule then considers every evaluated
+//! allocation slow path and every handle registration
+//! (`policy::scheduled_at_allocation_point`): while a seed is resolved no
+//! "nothing is due" watermark is published, so rate 1 collects at each of them.
+//! What is said of loop polls and of moving minors below is about the precise
+//! targets.
+//!
 //! # What the knobs actually gate
 //!
 //! Per CLAUDE.md's GC-knob policy, precisely:
@@ -300,6 +310,16 @@ pub(crate) fn gc_schedule_enabled() -> bool {
     resolved().is_some()
 }
 
+/// Allocation slow paths the schedule considered (scan targets).
+static SCHEDULE_ALLOCATION_POINTS: AtomicU64 = AtomicU64::new(0);
+
+/// [`schedule_tick`] at an evaluated allocation slow path. The point needs no
+/// byte pacing: it is reached once per allocation window, not per iteration.
+pub(crate) fn schedule_allocation_point_tick() -> bool {
+    SCHEDULE_ALLOCATION_POINTS.fetch_add(1, Ordering::Relaxed);
+    schedule_tick()
+}
+
 /// Advance this thread's safepoint ordinal and report whether the schedule
 /// selects it. Called **once per handled safepoint** from
 /// `gc_safepoint_moving_minor`, after its entry guards.
@@ -357,12 +377,48 @@ pub fn schedule_liveness_report() -> Option<Result<String, String>> {
     if threshold < rate_threshold(1.0) {
         return None;
     }
+    if crate::pheap::scan::scanning() {
+        // Where the schedule is asked inside a loop body: at every evaluated
+        // allocation slow path, or (wasm) at the compiled loop polls.
+        let loop_points = if crate::pheap::scan::any_point() {
+            SCHEDULE_ALLOCATION_POINTS.load(Ordering::Relaxed)
+        } else {
+            super::instruments::loop_polls_reached()
+        };
+        return Some(scan_schedule_verdict(
+            gc_schedule_forced_collections(),
+            loop_points,
+        ));
+    }
     Some(schedule_verdict(
         gc_schedule_forced_collections(),
         super::instruments::copying_minor_cycles(),
         super::instruments::moved_objects_total(),
         super::instruments::loop_polls_reached(),
         super::policy::gc_moving_loop_polls_enabled(),
+    ))
+}
+
+/// The verdict of a scan target. Its heap does not move and its compiled code
+/// holds no poll, so neither copying minors nor loop polls can be asked for.
+/// What stands in for both is that the points a loop body does reach, the
+/// allocation slow paths, were considered, and that a collection was forced.
+pub(crate) fn scan_schedule_verdict(forced: u64, allocation_points: u64) -> Result<String, String> {
+    let summary =
+        format!("[gc-schedule] forced_collections={forced} allocation_points={allocation_points}");
+    let cause = if forced == 0 {
+        "no safepoint ever forced a collection"
+    } else if allocation_points == 0 {
+        "NOT ONE allocation slow path was reached, so every collection came from an event-loop \
+         boundary and no loop body was covered"
+    } else {
+        return Ok(summary);
+    };
+    Err(format!(
+        "{summary}\n\
+         [gc-schedule] THIS RUN EXERCISED NOTHING WORTH TRUSTING. \
+         PERRY_GC_SCHEDULE_RATE=1 was set and {cause}. Any \"clean at rate 1\" \
+         conclusion from this run is vacuous."
     ))
 }
 
@@ -509,41 +565,11 @@ pub(crate) fn parse_schedule_alloc_kb(raw: Option<&str>) -> usize {
 
 /// Bytes of new nursery material required between poll-arm candidates.
 pub(crate) fn schedule_poll_stride_bytes() -> usize {
-    #[cfg(test)]
-    if let Some(stride) = SCHEDULE_STRIDE_OVERRIDE.with(std::cell::Cell::get) {
-        return stride;
-    }
     use std::sync::OnceLock;
     static CACHED: OnceLock<usize> = OnceLock::new();
     *crate::once_init::get_or_init(&CACHED, || {
         parse_schedule_alloc_kb(std::env::var("PERRY_GC_SCHEDULE_ALLOC_KB").ok().as_deref())
     })
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Test-only stride override, thread-local for the same reason
-    /// `SCHEDULE_OVERRIDE` is.
-    static SCHEDULE_STRIDE_OVERRIDE: std::cell::Cell<Option<usize>> =
-        const { std::cell::Cell::new(None) };
-}
-
-/// RAII test override for the pacing stride.
-#[cfg(test)]
-pub(crate) struct ScheduleStrideGuard(Option<usize>);
-
-#[cfg(test)]
-impl ScheduleStrideGuard {
-    pub(crate) fn set(stride_bytes: usize) -> Self {
-        Self(SCHEDULE_STRIDE_OVERRIDE.with(|cell| cell.replace(Some(stride_bytes))))
-    }
-}
-
-#[cfg(test)]
-impl Drop for ScheduleStrideGuard {
-    fn drop(&mut self) {
-        SCHEDULE_STRIDE_OVERRIDE.with(|cell| cell.set(self.0));
-    }
 }
 
 crate::perry_thread_local! {
@@ -589,11 +615,6 @@ pub(crate) fn note_schedule_poll_paced() {
 /// from a safepoint count that looks lower than it "should" be.
 pub fn schedule_polls_paced() -> u64 {
     SCHEDULE_POLLS_PACED.load(Ordering::Relaxed)
-}
-
-#[cfg(test)]
-pub(crate) fn reset_schedule_pacing_for_test() {
-    SCHEDULE_NEXT_CANDIDATE_BYTES.with(|cell| cell.set(0));
 }
 
 // ---------------------------------------------------------------------------
@@ -737,28 +758,6 @@ fn report_to_stderr(cause: &str) {
 
 #[cfg(not(unix))]
 fn install_signal_reporter() {}
-
-/// Re-layer the schedule reporter on top of a handler installed after it.
-///
-/// The from-space quarantine installs its own SIGSEGV/SIGBUS reporter lazily, on
-/// the first page-set retirement — i.e. always *after* this mode resolved, which
-/// happens at the first safepoint. Without this hook the quarantine's install
-/// would silently drop the seed line from precisely the pairing an investigator
-/// reaches for (`PERRY_GC_SCHEDULE_SEED=… PERRY_GC_PROTECT_FROMSPACE=1`). Called
-/// from `arena::quarantine::install_fault_reporter`; a no-op when this mode is
-/// off, so a quarantine-only run keeps exactly today's signal disposition.
-///
-/// Unix-only, and so is its single caller: on Windows the quarantine's
-/// `ProtectPages` mode has already degraded to poison-only because `mprotect` /
-/// `sigaction` are not exposed there, so there is no reporter to install and
-/// nothing to re-layer.
-#[cfg(unix)]
-pub(crate) fn reinstall_signal_reporter() {
-    if !REPORTER_INSTALLED.load(Ordering::SeqCst) {
-        return;
-    }
-    install_signal_reporter_inner();
-}
 
 #[cfg(unix)]
 fn install_signal_reporter() {
@@ -946,6 +945,13 @@ fn publish_seed(_seed: u64) {}
 #[cfg(test)]
 mod verdict_tests {
     use super::*;
+
+    #[test]
+    fn the_scan_verdict_asks_for_a_forced_collection_and_an_allocation_point() {
+        assert!(scan_schedule_verdict(0, 9).is_err());
+        assert!(scan_schedule_verdict(9, 0).is_err());
+        assert!(scan_schedule_verdict(1, 1).is_ok());
+    }
 
     /// The verdict must be able to say NO. Every counter combination that means
     /// "the instrument did not fire" is asserted individually, because they have

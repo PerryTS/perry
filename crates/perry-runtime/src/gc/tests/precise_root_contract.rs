@@ -13,7 +13,7 @@ fn numeric_address_bits_are_not_precise_roots() {
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let target = young_leaf();
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     for kind in [
         MutableRootSlotKind::GlobalRoot,
         MutableRootSlotKind::NativeStack,
@@ -73,12 +73,7 @@ fn global_liveness_witness(mistype: bool) {
         ptr_bits(user as usize)
     };
     js_gc_register_global_root(&mut root as *mut u64 as i64);
-    GC_NEXT_MALLOC_TRIGGER.with(|v| v.set(malloc_object_count().saturating_sub(1)));
-    gc_check_trigger();
-    assert_eq!(
-        complete_budgeted_gc_cycle().status,
-        JS_GC_STEP_STATUS_COMPLETED
-    );
+    js_gc_collect();
     assert_eq!(
         tracked_malloc_headers_matching(&dead),
         0,
@@ -112,39 +107,10 @@ fn mistyped_nonpointer_sabotage_fails_the_liveness_witness() {
 }
 
 #[test]
-fn stale_typed_root_sabotage_fails_evacuation_verification() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _scan = ConservativeScanDisabledGuard::new();
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let old = young_leaf();
-    let moved = crate::arena::arena_alloc_gc_old(40, 8, GC_TYPE_OBJECT) as usize;
-    let valid = build_valid_pointer_set();
-    unsafe {
-        set_forwarding_address(header_from_user_ptr(old as *const u8), moved as *mut u8);
-    }
-    let mut root = ptr_bits(old);
-    js_gc_register_global_root(&mut root as *mut u64 as i64);
-    let verifier = EvacuationVerifier::all_forwarded(&valid);
-    let stale = crate::test_support::child_unwind(std::panic::AssertUnwindSafe(|| {
-        verify_mutable_root_slots(verifier);
-    }));
-    assert!(
-        stale.is_err(),
-        "an omitted typed-root rewrite must be caught"
-    );
-    rewrite_mutable_root_slots(&valid, None);
-    assert_eq!(root, ptr_bits(moved));
-    verify_mutable_root_slots(verifier);
-    unsafe {
-        (*header_from_user_ptr(old as *const u8)).gc_flags &= !GC_FLAG_FORWARDED;
-    }
-}
-
-#[test]
 fn immortal_leaf_header_is_authoritative_without_a_census_entry() {
     let _guard = GcTestIsolationGuard::new();
     let symbol = crate::symbol::well_known_symbol("iterator") as usize;
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     assert!(
         !valid.contains(&symbol),
         "the witness must be outside the census"
@@ -164,7 +130,7 @@ fn immortal_leaf_header_is_authoritative_without_a_census_entry() {
 #[test]
 fn empty_pointer_payloads_are_not_root_edges() {
     let _guard = GcTestIsolationGuard::new();
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     assert!(!mark_precise_root(PreciseRoot::GcPointer(0), &valid));
     for tag in [POINTER_TAG, STRING_TAG, BIGINT_TAG] {
         assert_eq!(decode_nanboxed_root_word(tag), None);
@@ -173,48 +139,5 @@ fn empty_pointer_payloads_are_not_root_edges() {
         let mut visitor = RuntimeRootVisitor::for_mark(&valid);
         visitor.visit_nanbox_u64_slot(&mut root);
         assert_eq!(root, tag);
-    }
-}
-
-#[test]
-fn source_encoding_controls_forwarding_and_verification() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _scan = ConservativeScanDisabledGuard::new();
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let old = young_leaf();
-    let moved = crate::arena::arena_alloc_gc_old(40, 8, GC_TYPE_OBJECT) as usize;
-    let valid = build_valid_pointer_set();
-    unsafe {
-        set_forwarding_address(header_from_user_ptr(old as *const u8), moved as *mut u8);
-    }
-    let verifier = EvacuationVerifier::all_forwarded(&valid);
-    for kind in [
-        MutableRootSlotKind::NativeStack,
-        MutableRootSlotKind::GlobalRoot,
-    ] {
-        let mut numeric = old as u64;
-        let slot = MutableRootSlot {
-            kind,
-            ptr: &mut numeric,
-        };
-        assert_eq!(slot.pointer_word(numeric), None);
-        assert_eq!(try_rewrite_nanboxed_value(numeric, &valid), None);
-        assert_eq!(verifier.stale_nanboxed_value(numeric), None);
-        assert!(slot.pointer_word(ptr_bits(old)).is_some());
-    }
-    assert_eq!(
-        try_rewrite_nanboxed_value(ptr_bits(old), &valid),
-        Some(ptr_bits(moved))
-    );
-    assert_eq!(
-        verifier.stale_nanboxed_value(ptr_bits(old)),
-        Some(ptr_bits(moved))
-    );
-    let handle = POINTER_TAG | crate::value::addr_class::FETCH_HANDLE_BAND_START as u64;
-    assert_eq!(decode_nanboxed_root_word(handle), None);
-    assert_eq!(try_rewrite_nanboxed_value(handle, &valid), None);
-    assert_eq!(verifier.stale_nanboxed_value(handle), None);
-    unsafe {
-        (*header_from_user_ptr(old as *const u8)).gc_flags &= !GC_FLAG_FORWARDED;
     }
 }

@@ -383,3 +383,60 @@ fn the_programs_compared_with_node_run_copies() {
         }
     }
 }
+
+/// `err.stack` names a copied helper that only the inline-frame records reach,
+/// whichever codegen unit defines it. GNU ld dropped the function records of
+/// five of these helpers from four units: their frames were missing.
+#[test]
+fn a_copied_helper_keeps_its_frame_in_every_split() {
+    const COUNT: usize = 12;
+    let mut source = String::new();
+    for i in 1..=COUNT {
+        source.push_str(&format!(
+            "function sum{i}(a: Uint8Array, n: number): number {{ let s = 0; for (let i = 0; i < n; i++) s = s + a[i]; return s; }}\n"
+        ));
+    }
+    for i in 1..=COUNT {
+        source.push_str(&format!(
+            "function call{i}(a: Uint8Array, n: number): number {{ let r = 0; for (let j = 0; j < 2; j++) r = r + sum{i}(a, n); return r; }}\n"
+        ));
+    }
+    let calls: Vec<String> = (1..=COUNT).map(|i| format!("call{i}")).collect();
+    source.push_str(&format!(
+        r#"const bad: any = {{ valueOf(): number {{ throw new RangeError("no"); }} }};
+const u = new Uint8Array([1, 2, 3, 4]);
+const calls = [{}];
+for (let i = 0; i < calls.length; i++) {{
+  try {{ calls[i](u, bad); }} catch (e) {{
+    const names = String((e as Error).stack).split("\n").slice(1).map((l) => l.trim().split(" ")[1].split(".").pop());
+    console.log(names.slice(0, 3).join());
+  }}
+}}
+export {{}};
+"#,
+        calls.join(", ")
+    ));
+    let want: String = (1..=COUNT)
+        .map(|i| format!("valueOf,sum{i},call{i}\n"))
+        .collect();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let entry = dir.path().join("main.ts");
+    std::fs::write(&entry, source).expect("write entry");
+    for units in ["1", "2", "4"] {
+        let bin = dir.path().join(format!("out{units}"));
+        let compile = Command::new(env!("CARGO_BIN_EXE_perry"))
+            .arg("compile")
+            .arg(&entry)
+            .args(["--no-cache", "-o"])
+            .arg(&bin)
+            .env("PERRY_INLINE_LOOP_HELPER", "unlimited")
+            .env("PERRY_CODEGEN_UNITS", units)
+            .output()
+            .expect("run perry compile");
+        let text = String::from_utf8_lossy(&compile.stderr);
+        assert!(compile.status.success(), "compile failed\n{text}");
+        let run = Command::new(&bin).output().expect("run the program");
+        let got = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success() && got == want, "{units} units:\n{got}");
+    }
+}

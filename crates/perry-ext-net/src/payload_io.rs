@@ -299,9 +299,21 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
                                 && !fields.shutdown_done
                         })
                 };
+            // The reset of a peer that closed first overtakes the shutdown on
+            // Windows. Both sides are done, and the shutdown's end closes.
+            // SAFETY: as above.
+            let reset_after_end = cfg!(windows)
+                && unsafe {
+                    event.code() == Some("ECONNRESET")
+                        && event.syscall() == Some("read")
+                        && p::socket_ptr(link).is_ok_and(|payload| {
+                            let fields = &(*payload).ext;
+                            fields.read_end_emitted && fields.write_ended && !fields.shutdown_done
+                        })
+                };
             if ended_peer {
                 shutdown(owner.get(), event.user);
-            } else {
+            } else if !reset_after_end {
                 let target = connect_target(link, event);
                 let error = scope.root_nanbox(socket_error_value(
                     // SAFETY: The runtime keeps the completion and its spans valid until this sink

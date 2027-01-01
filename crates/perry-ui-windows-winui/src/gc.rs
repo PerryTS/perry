@@ -35,8 +35,9 @@ thread_local! {
 
 /// Register this crate's mutable root scanner once per thread.
 ///
-/// Called from the two funnels through which a JavaScript callback can first
-/// reach this backend: `app::app_create` and `widgets::register`.
+/// Called wherever a JavaScript callback can first reach this backend:
+/// `app::app_create`, `widgets::register`, and the stores a program may make
+/// before either (`app::set_timer`, `app::on_activate`, `app::on_terminate`).
 pub(crate) fn ensure_registered() {
     perry_ui_windows::gc::ensure_gc_scanner_registered();
     GC_REGISTERED.with(|registered| {

@@ -170,6 +170,8 @@ fn a_call_ends_the_region_and_the_suffix_starts_after_it() {
 
 #[test]
 fn a_loop_in_the_suffix_is_served_and_installs_nothing() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let text = ir(FactsRep::Arr(GROWABLE));
     let f = method(&text, "outer");
     assert!(f.contains("abase.follow"), "{f}");

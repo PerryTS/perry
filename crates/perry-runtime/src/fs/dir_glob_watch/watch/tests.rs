@@ -46,7 +46,7 @@ impl Drop for WatchFixture {
                 .collect()
         });
         for id in promise_ids {
-            close_promise_watcher_return(id);
+            drop(close_promise_watcher_return(id));
         }
         let _ = fs::remove_dir_all(&self.path);
     }

@@ -118,7 +118,6 @@ fn negative_key_proof_survives_a_refused_object_prototype_named_add() {
 fn negative_key_proof_resolves_growth_and_completed_copying_evacuation() {
     let _copying = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     let _verify = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let initial = js_array_alloc(0);
@@ -126,15 +125,18 @@ fn negative_key_proof_resolves_growth_and_completed_copying_evacuation() {
     for i in 0..65 {
         head = js_array_push_f64(head, i as f64);
     }
-    assert_ne!(head, initial);
+    assert_ne!(head, initial, "array grew into a new cell");
     assert!(negative_integer_key_is_absent(initial));
     let scope = crate::gc::RuntimeHandleScope::new();
     let root = scope.root_raw_mut_ptr(head);
     let alias = scope.root_raw_const_ptr(initial);
-    let cycles = crate::gc::copying_minor_cycles();
-    let (_, moved) = root.across_mut::<ArrayHeader, _>(crate::gc::gc_collect_minor);
-    assert!(crate::gc::copying_minor_cycles() > cycles);
-    assert_ne!(moved, head, "the rooted live receiver must actually move");
+    let cycles = crate::gc::collections_run();
+    let (_, moved) = root.across_mut::<ArrayHeader, _>(|| crate::gc::gc_collect_minor());
+    assert!(crate::gc::collections_run() > cycles);
+    assert!(
+        crate::gc::kept_in_place(moved, head),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let relocated_alias = alias.get_raw_const_ptr::<ArrayHeader>();
     assert!(negative_integer_key_is_absent(relocated_alias));
     assert!(negative_integer_key_is_absent(moved));

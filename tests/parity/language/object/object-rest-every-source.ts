@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_SCHEDULE_SEED=1 PERRY_GC_SCHEDULE_RATE=7
+// parity-gc: stress
 // `{ a, ...rest } = source` copies the own enumerable properties of any source,
 // in own-key order, whatever way the source keeps them. The same holds for the
 // two serializers below on an object whose number keys were added at run time.

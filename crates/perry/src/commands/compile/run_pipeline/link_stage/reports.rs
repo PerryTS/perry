@@ -1,5 +1,5 @@
 //! Reports written once codegen is done: typed feedback, explain-lowering, the
-//! optimization report and the statepoint report.
+//! optimization report.
 
 use super::super::*;
 
@@ -8,7 +8,6 @@ pub(super) fn emit(
     explain_lowering: &Option<super::super::super::lowering_report::ExplainLoweringRun>,
     format: OutputFormat,
     opt_report_format: Option<OptReportFormat>,
-    statepoint_report_format: Option<StatepointReportFormat>,
     typed_feedback: &Option<perry_codegen::typed_feedback_profile::Session>,
     ctx: &CompilationContext,
 ) -> Result<()> {
@@ -64,14 +63,6 @@ pub(super) fn emit(
         write_emitted_types(dir, &ctx.project_root, &sources, &inputs, &modules)?;
     }
 
-    if let Some(fmt) = statepoint_report_format {
-        let records = perry_codegen::statepoint_report::take_records();
-        let rendered = match fmt {
-            StatepointReportFormat::Json => perry_codegen::statepoint_report::render_json(&records),
-            StatepointReportFormat::Text => perry_codegen::statepoint_report::render_text(&records),
-        };
-        eprintln!("{rendered}");
-    }
     Ok(())
 }
 

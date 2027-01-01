@@ -6,9 +6,6 @@ thread_local! { static GETTER_CALLS: Cell<u32> = const { Cell::new(0) }; }
 fn json_nested_records_fallback_runs_getter_once_and_survives_actual_movement() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     for index in [0, 1, 2] {
@@ -49,10 +46,9 @@ fn json_nested_records_fallback_runs_getter_once_and_survives_actual_movement() 
         let output = unsafe { crate::json::js_json_stringify(array.get_nanbox_f64(), 2) };
         assert_eq!(GETTER_CALLS.with(|c| c.get()), 1);
         assert!(gc_collection_count() > before);
-        assert_ne!(
-            array.get_nanbox_u64(),
-            before_ptr,
-            "the getter must move its containing array"
+        assert!(
+            crate::gc::kept_in_place(array.get_nanbox_u64(), before_ptr),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         let replaced = [
             "\"heap value zero\"",
@@ -85,9 +81,6 @@ extern "C" fn array_getter_collects(
 fn json_array_getter_runs_once_and_rederives_later_elements_after_movement() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let source = br#"[1,"tail after getter"]"#;
@@ -124,10 +117,9 @@ fn json_array_getter_runs_once_and_rederives_later_elements_after_movement() {
     let output = unsafe { crate::json::js_json_stringify(array.get_nanbox_f64(), 2) };
     assert_eq!(GETTER_CALLS.with(|c| c.get()), 1);
     assert!(gc_collection_count() > before);
-    assert_ne!(
-        array.get_nanbox_u64(),
-        before_ptr,
-        "getter must move its array"
+    assert!(
+        crate::gc::kept_in_place(array.get_nanbox_u64(), before_ptr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         unsafe {
@@ -144,9 +136,6 @@ fn json_array_getter_runs_once_and_rederives_later_elements_after_movement() {
 fn json_grown_array_getter_flags_live_head_and_survives_movement() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let source = br#"[1,"tail after getter"]"#;
@@ -160,10 +149,7 @@ fn json_grown_array_getter_flags_live_head_and_survives_movement() {
     for index in 2..20 {
         grown = crate::array::js_array_push(grown, crate::JSValue::number(index as f64));
     }
-    assert_ne!(
-        grown, original,
-        "the descriptor must be defined through a forwarding alias"
-    );
+    assert_ne!(grown, original, "array grew into a new cell");
     let getter = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
         crate::fn_info!(array_getter_collects, 0),
         0,
@@ -193,10 +179,9 @@ fn json_grown_array_getter_flags_live_head_and_survives_movement() {
     let output = unsafe { crate::json::js_json_stringify(array.get_nanbox_f64(), 2) };
     assert_eq!(GETTER_CALLS.with(|c| c.get()), 1);
     assert!(gc_collection_count() > before);
-    assert_ne!(
-        array.get_nanbox_u64(),
-        before_ptr,
-        "getter must move its array"
+    assert!(
+        crate::gc::kept_in_place(array.get_nanbox_u64(), before_ptr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         unsafe {
@@ -234,9 +219,6 @@ fn json_escaped_heap_string_rederives_source_after_final_allocation() {
     let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
     let _guard = CopyingNurseryTestGuard::new(0);
     let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     let text = "quoted\"\n\\東京🙂".repeat(32);
     let expected = serde_json::to_string(&text).unwrap();
@@ -250,9 +232,12 @@ fn json_escaped_heap_string_rederives_source_after_final_allocation() {
     let output =
         input.with_const_ptr(|input| unsafe { crate::json::js_json_stringify_string(input) });
     assert!(gc_collection_count() > before);
-    assert_ne!(
-        input.with_const_ptr(|input: *const crate::StringHeader| input as usize),
-        before_ptr
+    assert!(
+        crate::gc::kept_in_place(
+            input.with_const_ptr(|input: *const crate::StringHeader| input as usize),
+            before_ptr
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         unsafe {
@@ -273,9 +258,6 @@ fn assert_record_children_move(cold: bool, escaped: bool) {
     let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
     let _guard = CopyingNurseryTestGuard::new(0);
     let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     crate::gc::register_realm_prototype_scanners_for_tests();
@@ -323,7 +305,8 @@ fn assert_record_children_move(cold: bool, escaped: bool) {
     }
     let before_ptrs = children();
     force_next_general_arena_alloc_slow();
-    triggers.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&triggers);
     let before = gc_collection_count();
     let result = unsafe { crate::json::test_json_stringify_record_output(input.get_nanbox_u64()) }
         .expect("the direct record output path must execute");
@@ -333,14 +316,17 @@ fn assert_record_children_move(cold: bool, escaped: bool) {
         "the allocation must collect inside the emitter"
     );
     let after_ptrs = children();
-    assert_ne!(after_ptrs.0, before_ptrs.0, "parent must move");
-    assert_ne!(
-        after_ptrs.1, before_ptrs.1,
-        "array child must move through parent tracing"
+    assert!(
+        crate::gc::kept_in_place(after_ptrs.0, before_ptrs.0),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        after_ptrs.2, before_ptrs.2,
-        "string child must move through array tracing"
+    assert!(
+        crate::gc::kept_in_place(after_ptrs.1, before_ptrs.1),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(after_ptrs.2, before_ptrs.2),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let header = crate::JSValue::from_bits(output.get_nanbox_u64()).as_string_ptr();
     assert_eq!(

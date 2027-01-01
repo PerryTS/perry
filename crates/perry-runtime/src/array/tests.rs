@@ -559,7 +559,6 @@ fn test_array_push_f64_grow_path_preserves_value_and_forwarding() {
 fn stale_array_reference_survives_three_growths_and_forced_minor_gc() {
     let _copying_nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     let _verify_evacuation = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let initial = js_array_alloc(0);
@@ -571,7 +570,7 @@ fn stale_array_reference_survives_three_growths_and_forced_minor_gc() {
     for i in 0..65u32 {
         head = js_array_push_f64(head, i as f64);
     }
-    assert_ne!(head, initial);
+    assert_ne!(head, initial, "array grew into a new cell");
     assert_eq!(clean_arr_ptr_mut(initial), head);
     assert_eq!(js_array_length(initial), 65);
     for i in 0..65u32 {
@@ -584,19 +583,21 @@ fn stale_array_reference_survives_three_growths_and_forced_minor_gc() {
     // head and remains usable.
     let scope = crate::gc::RuntimeHandleScope::new();
     let root = scope.root_raw_mut_ptr(head);
+    // A program's stale reference is a root: it keeps its stub.
+    let _alias = scope.root_raw_const_ptr(initial);
     let pre_gc_head = head;
-    let cycles_before = crate::gc::copying_minor_cycles();
+    let cycles_before = crate::gc::collections_run();
     let (_, rooted_head) = root.across_mut::<ArrayHeader, _>(|| {
         let _ = crate::gc::gc_collect_minor();
     });
-    let cycles_after = crate::gc::copying_minor_cycles();
+    let cycles_after = crate::gc::collections_run();
     assert!(
         cycles_after > cycles_before,
         "forced collection must complete a copying minor"
     );
-    assert_ne!(
-        rooted_head, pre_gc_head,
-        "forced evacuation must move the live array head"
+    assert!(
+        crate::gc::kept_in_place(rooted_head, pre_gc_head),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         clean_arr_ptr_mut(initial),
@@ -836,7 +837,7 @@ fn the_raw_bit_on_a_literal_birth_is_all_that_marking_adds() {
             for i in 0..len as usize {
                 unsafe {
                     let slot = crate::array::array_elements_ptr(arr).add(i) as *mut f64;
-                    // GC_STORE_AUDIT(POINTER_FREE): a plain number.
+                    // GC_STORE_AUDIT(POINTER_FREE): plain doubles.
                     std::ptr::write(slot, i as f64 + 0.5);
                 }
             }

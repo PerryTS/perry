@@ -27,6 +27,7 @@ struct Resource {
 static VTABLE: crate::native_payload::PayloadVTable = crate::native_payload::PayloadVTable {
     drop: drop_resource,
     stream: None,
+    release: crate::native_payload::ReleaseKind::Foreign,
 };
 unsafe extern "C" fn drop_resource(resource: *mut c_void, _: *mut c_void) {
     let resource = Box::from_raw(resource.cast::<Resource>());
@@ -127,7 +128,7 @@ pub(crate) unsafe fn adopt(cell: *mut NativeHandleHeader, kind: Kind, handle: *m
 pub(crate) unsafe fn publish_snapshot(cell: *mut NativeHandleHeader, words: &[RootWord]) {
     let scope = RuntimeHandleScope::new();
     let cell = scope.root_raw_mut_ptr(cell);
-    let roots: Vec<_> = words
+    let roots: crate::gc::RootedSlice = words
         .iter()
         .map(|word| {
             assert_eq!(word.reserved, 0);

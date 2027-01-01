@@ -1031,10 +1031,11 @@ impl Appended {
             Appended::Slot(value) if value.is_string() => value.as_string_ptr(),
             _ => return,
         };
-        if !key.is_null() && crate::arena::pointer_in_nursery(key as usize) {
-            let header = crate::gc::header_from_trusted_user_ptr(key.cast()).cast_mut();
-            (*header).gc_flags |= crate::gc::GC_FLAG_TENURED;
-        }
+        // No request. Nothing is evacuated, so there is
+        // no "first evacuation" to tenure at, and `GC_FLAG_TENURED` on a
+        // page-heap cell means exactly "old" (the store gate and the verifier
+        // read it so). The key ages in place like every other cell.
+        let _ = key;
     }
 
     /// The same slot, spelled with its text's ATOM when one exists — the one
@@ -1131,10 +1132,18 @@ use perry_abi::facts::{edge_entry, edge_hash_with_entry};
 /// its node. Outside a cycle this is one predictable branch.
 #[inline(always)]
 fn weak_hit(addr: usize, len: u32, node: u32) -> CanonicalKeys {
-    if !crate::gc::incremental_mark_barrier_globally_idle() {
+    weak_list_read(addr);
+    CanonicalKeys::new(addr as *mut ArrayHeader, len, node)
+}
+
+/// A key list leaves a table that holds it weakly (the trie, the class memo).
+/// Between the young collections of a full marking cycle no collection's
+/// barrier is up, so the log's byte is asked too.
+#[inline(always)]
+pub(crate) fn weak_list_read(addr: usize) {
+    if !crate::gc::incremental_mark_barrier_globally_idle() || crate::gc::satb_marking() {
         shade_weak_hit(addr);
     }
-    CanonicalKeys::new(addr as *mut ArrayHeader, len, node)
 }
 
 /// [`weak_hit`]'s barrier once a cycle may be marking. An image list is not

@@ -45,7 +45,7 @@ tests/parity/
 - **Every program in a subject is a case**, except below `fixtures/` and `node_modules/`. Its
   extension selects the module type, as in Node.
 - **A case in `gc/` or `representation/` runs in every mode of the collector**
-  (`scripts/gc/gc_repsel_matrix.sh`). Putting it there is enough.
+  (`scripts/gc/gc_repsel_matrix.py`). Putting it there is enough.
 - **A comment at the top can set arguments, variables or a reason to skip.** See
   [tests/parity/README.md](https://github.com/PerryTS/perry/blob/main/tests/parity/README.md#case-headers).
 - **Listen on port 0.** If a constant must hold a fixed port, put `port` in its name: the runner

@@ -374,7 +374,8 @@ pub(crate) fn send_impl(socket: f64, args: &[f64]) -> f64 {
         );
     }
     if !deterministic() {
-        return real_send_bytes(socket, args, bytes, port, address);
+        let target = send_target(socket, args, port);
+        return real_send_bytes(socket, args, bytes, port, address, target);
     }
     ensure_bound(socket);
     let source_address =
@@ -416,6 +417,26 @@ pub(crate) fn sendto_impl(socket: f64, args: &[f64]) -> f64 {
         throw_invalid_arg_type("address", "string", address);
     }
     send_impl(socket, args)
+}
+
+/// What the error of a failed `send()` names: the call's own arguments, so not
+/// the loopback address that stands in for a missing one.
+fn send_target(socket: f64, args: &[f64], port: u16) -> SendTarget {
+    if is_truthy_hidden(socket, KEY_CONNECTED) {
+        return SendTarget {
+            address: None,
+            port: 0,
+        };
+    }
+    let at = if send_uses_offset_length(socket, args) {
+        4
+    } else {
+        2
+    };
+    SendTarget {
+        address: args.get(at).and_then(|value| string_to_rust(*value)),
+        port,
+    }
 }
 
 fn send_address(socket: f64, value: Option<f64>) -> String {

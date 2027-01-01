@@ -1068,28 +1068,24 @@ pub fn scan_node_submodule_singleton_roots_mut(visitor: &mut crate::gc::RuntimeR
             err.scan_roots(visitor);
         }
     });
-    // Symbol keys duplicate the structurally rooted DIAG_CHANNELS names.
-    // This is a rewrite-only identity index and can exist independently of
-    // the export/namespace singleton caches guarded below.
-    diagnostics::scan_diagnostics_channel_key_roots_mut(visitor);
-    if ANY_SINGLETON_ALLOCATED.load(Ordering::Acquire) == 0 {
-        return;
+    // Only the export tables: the tables below are filled on paths that make no singleton.
+    if ANY_SINGLETON_ALLOCATED.load(Ordering::Acquire) != 0 {
+        SUBMOD_SINGLETONS.with(|m| {
+            for slots in m.borrow_mut().iter_mut().flat_map(|all| all.iter_mut()) {
+                for closure_ptr in slots.exports.iter_mut().flat_map(|e| e.iter_mut()) {
+                    if closure_ptr.is_null() {
+                        continue;
+                    }
+                    visitor.visit_raw_mut_ptr_slot(closure_ptr);
+                }
+                for obj_ptr in [&mut slots.namespace, &mut slots.default_object] {
+                    if !obj_ptr.is_null() {
+                        visitor.visit_raw_mut_ptr_slot(obj_ptr);
+                    }
+                }
+            }
+        });
     }
-    SUBMOD_SINGLETONS.with(|m| {
-        for slots in m.borrow_mut().iter_mut().flat_map(|all| all.iter_mut()) {
-            for closure_ptr in slots.exports.iter_mut().flat_map(|e| e.iter_mut()) {
-                if closure_ptr.is_null() {
-                    continue;
-                }
-                visitor.visit_raw_mut_ptr_slot(closure_ptr);
-            }
-            for obj_ptr in [&mut slots.namespace, &mut slots.default_object] {
-                if !obj_ptr.is_null() {
-                    visitor.visit_raw_mut_ptr_slot(obj_ptr);
-                }
-            }
-        }
-    });
     TIMERS_PROMISES_SCHEDULER_OBJECT.with(|slot| {
         if let Some(ptr) = slot.borrow_mut().as_mut() {
             visitor.visit_raw_mut_ptr_slot(ptr);
@@ -1157,22 +1153,6 @@ pub(crate) fn test_seed_node_submodule_roots(
         ));
     });
     ANY_SINGLETON_ALLOCATED.store(1, Ordering::Release);
-}
-
-#[cfg(test)]
-pub(crate) fn test_node_submodule_roots() -> (usize, usize, usize, u64) {
-    let closure = export_singleton(0, 0).map_or(0, |ptr| ptr as usize);
-    let namespace = with_submod_slots(|slots| slots.map_or(0, |s| s[0].namespace as usize));
-    let diag =
-        DIAG_NOOP_CLOSURE.with(|slot| slot.borrow().as_ref().map(|ptr| *ptr as usize).unwrap_or(0));
-    let pending = DIAG_PENDING_UNCAUGHT.with(|pending| {
-        pending
-            .borrow_mut()
-            .pop()
-            .map(|(value, _)| value.value().to_bits())
-            .unwrap_or(0)
-    });
-    (closure, namespace, diag, pending)
 }
 
 // ----- FFI entry points -----

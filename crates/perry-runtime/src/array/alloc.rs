@@ -141,6 +141,49 @@ pub(super) unsafe fn install_birth_layout(arr: *mut ArrayHeader, layout: u16) {
     (*header)._reserved |= layout;
 }
 
+/// The elements of an array born with room for exactly `capacity` elements
+/// (`array_byte_size(capacity)`): with no front reserve the payload ends where
+/// the capacity does, so they start right behind the header.
+/// [`crate::array::array_elements_ptr`] gives the same address from the size
+/// word of the header, which the birth has only just stored: every element
+/// store would wait for that load.
+///
+/// # Safety
+/// `ptr` is a just-born, unpublished array whose size and `capacity` are set
+/// and whose storage was requested without a front reserve.
+#[inline(always)]
+unsafe fn newborn_elements(ptr: *mut ArrayHeader) -> *mut u64 {
+    debug_assert_eq!(crate::array::array_front_offset(ptr), 0);
+    ptr.add(1).cast()
+}
+
+/// Write the hole into all `n` slots of a just-born array; `n` is at least
+/// [`MIN_ARRAY_CAPACITY`]. The first and the last block are written whatever
+/// `n` is (they overlap below two blocks), then the blocks between them. A
+/// loop over the slots ends at a different branch for every length; here
+/// lengths up to two blocks take no loop at all.
+///
+/// # Safety
+/// `elements` are the `n` slots of an array nothing references yet.
+#[inline(always)]
+unsafe fn fill_newborn_with_holes(elements: *mut u64, n: usize) {
+    const BLOCK: usize = MIN_ARRAY_CAPACITY as usize;
+    debug_assert!(n >= BLOCK);
+    // GC_STORE_AUDIT(INIT): a just-allocated array nothing references yet,
+    // written with a non-pointer sentinel: no old value, no edge, no barrier.
+    let block = |at: usize| {
+        let to = elements.add(at).cast::<[u64; BLOCK]>();
+        to.write([crate::value::TAG_HOLE; BLOCK]);
+    };
+    block(0);
+    block(n - BLOCK);
+    let mut at = BLOCK;
+    while at + BLOCK < n {
+        block(at);
+        at += BLOCK;
+    }
+}
+
 crate::cteval!(pure);
 /// Allocate a new array with the given initial capacity
 #[unsafe(no_mangle)]
@@ -163,14 +206,8 @@ pub extern "C" fn js_array_alloc(capacity: u32) -> *mut ArrayHeader {
         // HOLE-initialize the whole capacity so the unused [length, capacity)
         // slack never holds stale arena bits that the whole-heap from-space
         // scan misreads as live from-space pointers.
-        let elements_ptr = crate::array::array_elements_ptr(ptr as *const ArrayHeader);
-        for i in 0..actual_capacity as usize {
-            // GC_STORE_AUDIT(INIT): initialization of a just-allocated array
-            // that is not yet reachable from any root, and TAG_HOLE is a
-            // non-pointer sentinel — there is no old value to remember and no
-            // new edge to record, so no write barrier.
-            std::ptr::write(elements_ptr.add(i), crate::value::TAG_HOLE);
-        }
+        // No front reserve: the size is `array_byte_size(actual_capacity)`.
+        fill_newborn_with_holes(newborn_elements(ptr), actual_capacity as usize);
         initialize_fresh_array_layout(ptr, true, false);
     }
 
@@ -267,7 +304,10 @@ pub(crate) fn js_array_try_alloc_tag_scanned_unfilled(capacity: u32) -> *mut Arr
 /// `ptr` is a fresh array nothing else references yet.
 #[inline(always)]
 pub(crate) unsafe fn fill_capacity_with_holes_from(ptr: *mut ArrayHeader, from: u32) {
-    let elements = crate::array::array_elements_ptr(ptr as *const ArrayHeader);
+    // No front reserve: every caller's array comes from
+    // `js_array_try_alloc_tag_scanned_unfilled` or `js_array_alloc_tag_scanned`,
+    // which ask for `array_byte_size(capacity)`.
+    let elements = newborn_elements(ptr);
     for i in from as usize..(*ptr).capacity as usize {
         // GC_STORE_AUDIT(INIT): a just-allocated array nothing references yet,
         // written with a non-pointer sentinel: no old value, no edge, no barrier.
@@ -501,13 +541,10 @@ pub extern "C" fn js_array_alloc_with_length(capacity: u32) -> *mut ArrayHeader 
         (*ptr).named = std::ptr::null_mut();
         (*ptr).ek_prefix = 0;
         (*ptr).ek_kind = 0;
-        let elements_ptr = crate::array::array_elements_ptr(ptr as *const ArrayHeader);
+        // No front reserve: the size is `array_byte_size(actual_capacity)`.
         // The whole capacity: `[length, capacity)` is hole-filled on every
         // array (`array_truncate_length`).
-        for i in 0..actual_capacity as usize {
-            // GC_STORE_AUDIT(POINTER_FREE): TAG_HOLE is a non-pointer sentinel for fresh array slots.
-            std::ptr::write(elements_ptr.add(i), crate::value::TAG_HOLE);
-        }
+        fill_newborn_with_holes(newborn_elements(ptr), actual_capacity as usize);
         initialize_fresh_array_layout(ptr, false, false);
     }
 
@@ -534,7 +571,8 @@ pub(crate) fn js_array_alloc_with_length_exact(capacity: u32) -> *mut ArrayHeade
         (*ptr).named = std::ptr::null_mut();
         (*ptr).ek_prefix = 0;
         (*ptr).ek_kind = 0;
-        let elements_ptr = crate::array::array_elements_ptr(ptr as *const ArrayHeader);
+        // No front reserve: the size is `array_byte_size(capacity)`.
+        let elements_ptr = newborn_elements(ptr);
         for i in 0..capacity as usize {
             // GC_STORE_AUDIT(POINTER_FREE): TAG_HOLE is a non-pointer sentinel for fresh array slots.
             std::ptr::write(elements_ptr.add(i), crate::value::TAG_HOLE);
@@ -1168,5 +1206,25 @@ fn build_const_value(bytes: &[u8], pos: &mut usize) -> u64 {
         DESC_NULL => JSValue::null().bits(),
         DESC_UNDEFINED => undefined(),
         _ => undefined(),
+    }
+}
+
+#[cfg(test)]
+mod newborn_fill_tests {
+    use super::*;
+
+    /// Red controls: leave out the last block, or start it at `n - BLOCK + 1`.
+    #[test]
+    fn the_block_fill_writes_every_slot_and_nothing_else() {
+        const EDGE: usize = 8;
+        for n in MIN_ARRAY_CAPACITY as usize..=300 {
+            let mut words = vec![7u64; n + 2 * EDGE];
+            unsafe { fill_newborn_with_holes(words.as_mut_ptr().add(EDGE), n) };
+            for (i, word) in words.iter().enumerate() {
+                let slot = (EDGE..EDGE + n).contains(&i);
+                let want = if slot { crate::value::TAG_HOLE } else { 7 };
+                assert_eq!(*word, want, "{n} slots, word {i}");
+            }
+        }
     }
 }

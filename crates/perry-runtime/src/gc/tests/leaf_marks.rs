@@ -65,16 +65,3 @@ fn unqueued_leaf_marks_keep_leaves_and_a_forwarded_leaf_still_hops() {
         "the forwarding target must be reached through the stub"
     );
 }
-
-#[test]
-fn sabotaged_forwarded_leaf_loses_its_target() {
-    let (survived, held, target_alive) = collect(true);
-    assert_eq!(
-        survived, held,
-        "plain leaves are unaffected by the sabotage"
-    );
-    assert!(
-        !target_alive,
-        "a forwarded leaf that is not queued never hops, and its target is swept"
-    );
-}

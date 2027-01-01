@@ -225,7 +225,7 @@ unsafe extern "C" fn invoke(
         slot,
     ));
     let result = crate::object::global_this::host_core_intrinsics::protected(|| {
-        let mut args = Vec::with_capacity(len);
+        let mut args = crate::gc::RootedSlice::with_capacity(len);
         for i in 0..len {
             let kind = *kinds.add(i);
             let raw = *bits.add(i);
@@ -250,7 +250,7 @@ unsafe extern "C" fn invoke(
                 scope.root_nanbox_f64(crate::array::js_for_of_to_array(returned.get_nanbox_f64()));
             let values = crate::JSValue::from_bits(values.get_nanbox_u64())
                 .as_pointer::<crate::array::ArrayHeader>();
-            let values: Vec<_> = (0..crate::array::js_array_length(values))
+            let values: crate::gc::RootedSlice<'_> = (0..crate::array::js_array_length(values))
                 .map(|i| scope.root_nanbox_f64(crate::array::js_array_get_f64(values, i)))
                 .collect();
             if values.len() != count {
@@ -501,7 +501,7 @@ extern "C" fn exported_call(
         // Root ALL returned externrefs and function-origin contexts before the
         // first snapshot publication or boxed BigInt/exported-function birth.
         // Native result words alone are not managed roots after engine return.
-        let mut output_roots = Vec::new();
+        let mut output_roots = crate::gc::RootedSlice::new();
         if ok == 1 {
             for i in 0..result_count {
                 if results[i] == 4 {
@@ -539,7 +539,7 @@ extern "C" fn exported_call(
             drop(results);
             crate::exception::throw_open(engine_error(function.get_nanbox_f64(), 7, reason))
         }
-        let mut values = Vec::with_capacity(result_count);
+        let mut values = crate::gc::RootedSlice::with_capacity(result_count);
         for (i, bits) in output.into_iter().take(result_count).enumerate() {
             values.push(scope.root_nanbox_f64(decode(
                 function.get_nanbox_f64(),

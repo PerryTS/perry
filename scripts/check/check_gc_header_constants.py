@@ -193,14 +193,6 @@ OUT_OF_SCOPE = {
         "same struct size, re-derived at the allocation site",
     ("crates/perry-codegen/src/expr/array_literal.rs", "GC_HEADER_SIZE"):
         "same struct size, re-derived at the array-literal site",
-    ("crates/perry-codegen/src/gc_map.rs", "GC_MAP_MAGIC"):
-        "`.perry_gcmap` section format, not the object header",
-    ("crates/perry-codegen/src/gc_map.rs", "GC_MAP_VERSION"):
-        "`.perry_gcmap` section format, not the object header",
-    ("crates/perry-codegen/src/gc_map.rs", "GC_MAP_LABEL"):
-        "`.perry_gcmap` section format, not the object header",
-    ("crates/perry-codegen/src/gc_map.rs", "GC_REC_LABEL"):
-        "`.perry_gcrec` section format (v8 records), not the object header",
 }
 
 # Prefixes that make a codegen `const` look like a header restatement. A new

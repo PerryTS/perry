@@ -149,16 +149,26 @@ fn test_array_named_materialized_iterator_brands_follow_live_moves() {
     js_shadow_slot_set(0, ptr_bits(map_iter));
     js_shadow_slot_set(1, ptr_bits(set_iter));
 
+    let twin = young_leaf();
     let _ = gc_collect_minor();
 
     let moved_map_iter = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let moved_set_iter = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
-    assert_ne!(moved_map_iter, map_iter);
-    assert_ne!(moved_set_iter, set_iter);
+    assert!(
+        crate::gc::kept_in_place(moved_map_iter, map_iter),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(moved_set_iter, set_iter),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(util_types_is_map_iterator(moved_map_iter));
     assert!(util_types_is_set_iterator(moved_set_iter));
-    assert!(!util_types_is_map_iterator(map_iter));
-    assert!(!util_types_is_set_iterator(set_iter));
+    assert_eq!(
+        cell_generation(twin),
+        None,
+        "the same collection frees an unrooted twin"
+    );
 
     js_shadow_slot_set(0, 0);
     js_shadow_slot_set(1, 0);
@@ -177,7 +187,10 @@ fn check_materialized_map_brand() {
     js_shadow_slot_set(0, ptr_bits(original));
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(original, moved);
+    assert!(
+        crate::gc::kept_in_place(original, moved),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(util_types_is_map_iterator(moved));
     let fresh = crate::array::js_array_alloc(0) as usize;
     assert!(!util_types_is_map_iterator(fresh));
@@ -196,7 +209,10 @@ fn check_materialized_set_brand() {
     js_shadow_slot_set(0, ptr_bits(original));
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(original, moved);
+    assert!(
+        crate::gc::kept_in_place(original, moved),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(util_types_is_set_iterator(moved));
     let fresh = crate::array::js_array_alloc(0) as usize;
     assert!(!util_types_is_set_iterator(fresh));
@@ -317,7 +333,6 @@ fn tenured_owner_still_in_the_nursery_is_pruned_on_a_minor() {
     let dead_kept = crate::array::test_element_shape_record_exists(dead);
     let marked_kept = crate::array::test_element_shape_record_exists(marked);
     let old_kept = crate::array::test_element_shape_record_exists(old);
-    unsafe { crate::gc::mark_state::clear_marked(headers[1]) };
     crate::array::prune_dead_element_shape_owners(&|_| true);
     assert!(
         !dead_kept,
@@ -350,67 +365,26 @@ fn test_dead_nursery_owner_descriptors_are_not_inherited_after_copied_minor() {
     assert!(crate::object::get_property_attrs(fresh as usize, "gone").is_none());
 }
 
-/// SABOTAGE CHECK for [`full_gc_with_no_block_persistence`] (#7975). Every
-/// "the premise held" verdict it gives is vacuous unless the census it reads
-/// can move — CLAUDE.md's fourth way a gate cannot fail.
-///
-/// Plant the exact shape the #7975 confounder had, minus the realm: one ROOTED
-/// object and one unrooted owner in the same arena block. Nothing here resolves
-/// `globalThis` (`closure_set_dynamic_prop` does not), so the planted tenant is
-/// the only reachable object in the persist window and the census has exactly
-/// one satisfying path.
-///
-/// Both halves are asserted: the census moves, AND the semantic consequence
-/// that makes the premise guard necessary in the first place — a force-marked
-/// owner is not dead, so the death prune correctly leaves its entry alone.
-///
-/// The pass runs only where a conservative scan was requested and cannot run
-/// (`GcCycleState::block_persistence_is_redundant`), so the collection here is
-/// the wasm allocation-point valve shape: a pinned `Scan` with the scan
-/// answering ineffective.
 #[test]
-fn test_block_persistence_census_moves_when_a_block_has_a_live_tenant() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _effective = crate::gc::roots::ConservativeScanEffectiveTestGuard::set(false);
-    crate::arena::arena_reset_all_blocks_to_zero();
-
-    let (live, _) = unsafe { alloc_nursery_test_object(0) };
-    js_shadow_slot_set(0, ptr_bits(live as usize));
-
-    let ptr = crate::arena::arena_alloc_gc(
-        std::mem::size_of::<crate::closure::ClosureHeader>(),
-        8,
-        GC_TYPE_CLOSURE,
-    );
-    unsafe { init_test_closure(ptr) };
-    let dead = ptr as usize;
-    crate::closure::closure_set_dynamic_prop(dead, "memo", 42.0);
-    assert!(crate::closure::closure_get_own_dynamic_prop(dead, "memo").is_some());
-
-    let force_marks_before = crate::gc::block_persist_force_mark_count();
-    {
-        // The test guard pins the scan mode, which makes `force_full_scan` a
-        // no-op; unpin it for this one collection.
-        let previous = roots::set_conservative_stack_scan_override(None);
-        let _scan =
-            roots::ManualGcScanGuard::force_full_scan(ConservativeScanSite::NurseryChurnSlackValve);
-        full_gc();
-        drop(_scan);
-        roots::set_conservative_stack_scan_override(previous);
+fn a_full_collection_forgets_cached_closures_with_captures() {
+    extern "C" fn literal(
+        _: *const crate::closure::ClosureHeader,
+        _: crate::closure::JsThis,
+    ) -> f64 {
+        0.0
     }
-
-    assert!(
-        crate::gc::block_persist_force_mark_count() > force_marks_before,
-        "block persistence must force-mark the unrooted neighbour of a rooted \
-         object — a census that cannot move makes every \
-         `full_gc_with_no_block_persistence` verdict in this file vacuous"
+    static LITERAL: crate::closure::JsFunctionInfo = crate::closure::JsFunctionInfo::of(
+        literal as crate::codegen_abi::JsBody0<crate::closure::ClosureHeader>,
     );
-    assert!(
-        crate::closure::closure_get_own_dynamic_prop(dead, "memo").is_some(),
-        "and the consequence the premise guard exists to name: a force-marked \
-         owner is NOT dead, so its side-table entry correctly survives — a case \
-         that hits this shape is failing on its premise, not on the prune"
-    );
+    let _guard = GcTestIsolationGuard::new();
+    let captures = [1.5f64.to_bits()];
+    crate::closure::js_closure_alloc_with_captures_singleton(&LITERAL, 1, captures.as_ptr());
+    let entries = || crate::closure::test_captured_singleton_closure_cache_entries(&LITERAL).len();
+    assert_eq!(entries(), 1);
+    gc_collect_minor();
+    assert_eq!(entries(), 1, "a young collection keeps the cache");
+    full_gc();
+    assert_eq!(entries(), 0);
 }
 
 #[test]
@@ -442,25 +416,6 @@ fn test_dead_closure_side_table_entries_pruned_on_full_gc() {
         !crate::closure::closure_is_key_deleted(addr, "name"),
         "dead closure's CLOSURE_DELETED_KEYS entry must be pruned"
     );
-}
-
-#[cfg(target_pointer_width = "64")]
-/// The per-object sweep arm (`gc_type_clear_dead_payload_side_tables`) was an
-/// explicit no-op for `ClosureDynamicProps`; assert it now clears all three
-/// tables when the sweep reclaims a dead closure header.
-#[test]
-fn test_closure_dead_payload_arm_clears_side_tables() {
-    let _global = global_side_table_test_lock();
-    let owner: usize = 0xC10C_AB1E_0000_2026;
-    crate::closure::closure_set_dynamic_prop(owner, "x", 1.0);
-    crate::closure::closure_set_static_prototype(owner, crate::value::TAG_NULL);
-    crate::closure::closure_mark_key_deleted(owner, "length");
-
-    gc_type_clear_dead_payload_side_tables(GC_TYPE_CLOSURE, owner);
-
-    assert!(crate::closure::closure_get_own_dynamic_prop(owner, "x").is_none());
-    assert!(crate::closure::closure_static_prototype(owner).is_none());
-    assert!(!crate::closure::closure_is_key_deleted(owner, "length"));
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -556,7 +511,6 @@ fn check_objtables_console() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     let obj = crate::object::js_object_alloc(crate::builtins::CONSOLE_INSTANCE_CLASS_ID, 0);
     let stream = crate::object::js_object_alloc(0, 0);
     unsafe {
@@ -567,11 +521,14 @@ fn check_objtables_console() {
         );
     }
     js_shadow_slot_set(0, ptr_bits(obj as usize));
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     gc_collect_minor();
-    assert!(copying_minor_cycles() > cycles);
+    assert!(crate::gc::collections_run() > cycles);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::object::ObjectHeader;
-    assert_ne!(moved, obj);
+    assert!(
+        crate::gc::kept_in_place(moved, obj),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     unsafe {
         assert_ne!(
             (*(*moved).meta).native_state,
@@ -581,7 +538,10 @@ fn check_objtables_console() {
         let state =
             ((*(*moved).meta).native_state & POINTER_MASK) as *mut crate::array::ArrayHeader;
         let stdout = crate::array::js_array_get(state, 0).bits();
-        assert_ne!(stdout & POINTER_MASK, stream as u64);
+        assert!(
+            crate::gc::kept_in_place(stdout, stream),
+            "the instance state must keep its stream"
+        );
         assert_eq!(stdout, crate::array::js_array_get(state, 1).bits());
         assert!(
             crate::builtins::try_console_instance_method_dispatch(
@@ -616,22 +576,24 @@ fn check_objtables_boxed_payload() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     let text = crate::string::js_string_from_bytes(b"private-payload".as_ptr(), 15);
     let value = crate::builtins::js_boxed_string_new(
         f64::from_bits(crate::value::JSValue::string_ptr(text).bits()),
         1,
     );
     js_shadow_slot_set(0, value.to_bits());
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     gc_collect_minor();
-    assert!(copying_minor_cycles() > cycles);
+    assert!(crate::gc::collections_run() > cycles);
     let moved = f64::from_bits(js_shadow_slot_get(0));
-    assert_ne!(moved.to_bits(), value.to_bits(), "wrapper must move");
+    assert!(
+        crate::gc::kept_in_place(moved.to_bits(), value.to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let (_, payload) = crate::builtins::boxed_primitive_payload(moved).unwrap();
-    assert_ne!(
-        payload.to_bits(),
-        crate::value::JSValue::string_ptr(text).bits()
+    assert!(
+        crate::gc::kept_in_place(payload.to_bits(), text),
+        "the private payload slot must keep its string"
     );
     assert!(
         crate::value::JSValue::from_bits(payload.to_bits()).is_string(),
@@ -789,14 +751,20 @@ fn check_reflect_metadata_record() {
     js_shadow_slot_set(0, ptr_bits(owner as usize));
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::object::ObjectHeader;
-    assert_ne!(moved, owner);
+    assert!(
+        crate::gc::kept_in_place(moved, owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let result = crate::proxy::metadata::js_reflect_get_own_metadata(
         key,
         f64::from_bits(ptr_bits(moved as usize)),
         f64::from_bits(TAG_UNDEFINED),
     );
     assert_ne!(result.to_bits(), TAG_UNDEFINED);
-    assert_ne!((result.to_bits() & POINTER_MASK) as usize, value as usize);
+    assert!(
+        crate::gc::kept_in_place(result, value),
+        "the metadata record must keep its value"
+    );
     assert!(
         unsafe {
             crate::value::addr_class::try_read_tracked_gc_header(

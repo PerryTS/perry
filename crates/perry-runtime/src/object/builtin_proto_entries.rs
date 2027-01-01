@@ -765,7 +765,8 @@ const ARRAY_NOT_DEFAULT: u16 = crate::gc::GC_ARRAY_KEY_ATTRS | crate::gc::GC_ARR
 unsafe fn may_own_named(recv: &mut f64, name: &[u8], args: &mut [f64]) -> bool {
     let scope = crate::gc::RuntimeHandleScope::new();
     let r = scope.root_nanbox_f64(*recv);
-    let rooted: Vec<_> = args.iter().map(|a| scope.root_nanbox_f64(*a)).collect();
+    let rooted: crate::gc::RootedSlice<'_> =
+        args.iter().map(|a| scope.root_nanbox_f64(*a)).collect();
     let key = crate::string::canonical_key(name);
     *recv = r.get_nanbox_f64();
     for (a, h) in args.iter_mut().zip(&rooted) {

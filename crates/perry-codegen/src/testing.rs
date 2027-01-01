@@ -20,10 +20,9 @@
 //!
 //! 1. `#[doc(hidden)] pub` on the pin, unconditionally. Rejected: the pin would
 //!    then exist in every shipped `perry` binary, and — worse — the
-//!    thread-local read it adds to `rs4gc_enabled()` would be compiled into the
+//!    thread-local read it adds to `scan_roots()` would be compiled into the
 //!    production decision path. A knob that is merely undocumented is still a
-//!    knob; this repo's own history (`PERRY_GC_FORCE_EVACUATE`, the `--pressure`
-//!    knob) is a list of modes that existed without anyone having decided they
+//!    knob; this repo's own history (the `--pressure` knob) is a list of modes that existed without anyone having decided they
 //!    should.
 //! 2. Moving the suites' bodies into in-crate `#[cfg(test)]` modules. Correct in
 //!    principle (#5960: it would also put them in the per-PR `cargo-test` gate),
@@ -36,7 +35,7 @@
 //! structural rather than a promise:
 //!
 //! * With `testing` off, `NativeRootsPin`, its backing thread-local, and the
-//!   `if let Some(pinned) = …` arm at the top of `rs4gc_enabled()` **do not
+//!   `if let Some(pinned) = …` arm at the top of `scan_roots()` **do not
 //!   exist in the artifact**. They are `#[cfg]`-ed out, not merely private or
 //!   unreachable, so there is no symbol to call and no branch to take.
 //! * The only manifest edge that turns the feature on is a `[dev-dependencies]`

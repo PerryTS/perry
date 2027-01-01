@@ -9,6 +9,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// The phase of a root that is an untagged word of a handle buffer.
+pub(crate) const RAW_HELD_WORD: &str = "raw_held_word";
+
 static ARMED: AtomicBool = AtomicBool::new(false);
 
 /// Why a header was marked: the parent header (0: a root), the root-scan
@@ -78,7 +81,10 @@ pub(super) fn marked(header: usize) {
     };
     let why = Why {
         parent,
-        phase: PHASE.with(|p| p.get()),
+        phase: (parent == 0)
+            .then(super::pin::copying_walk_phase)
+            .flatten()
+            .unwrap_or_else(|| PHASE.with(|p| p.get())),
         func,
         slot,
     };

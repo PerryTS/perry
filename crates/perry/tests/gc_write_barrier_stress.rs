@@ -6,10 +6,9 @@
 //! live) or never rewrites the slot when evacuation moves the child —
 //! both end in nondeterministic garbage reads or segfaults.
 //!
-//! Both tests run the compiled binary with the detection-maximizing knobs:
-//! `PERRY_GC_FORCE_EVACUATE=1` (stress-copy every movable nursery survivor)
-//! and `PERRY_GC_VERIFY_EVACUATION=1` (panic if a live slot still points at
-//! a forwarded object after an evacuation/rewrite cycle).
+//! Both tests run the compiled binary under GC stress
+//! (`support/gc_stress.rs`): a child whose edge was not recorded is freed and
+//! poisoned by the next young collection.
 //!
 //! NOTE: the churn helpers use object/array *literals* and explicit `gc()`
 //! only on programs without wide dynamic objects — building thousands of
@@ -18,12 +17,12 @@
 //! overflow properties is a separate pre-existing gap (#4879). Wide object
 //! literals are avoided too (compile-time blowup, #4880).
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
-
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
 
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
@@ -39,13 +38,8 @@ const SIGTERM: i32 = 15;
 #[cfg(unix)]
 const SIGKILL: i32 = 9;
 
-// These stress binaries run under the slowest GC configuration —
-// `PERRY_GC_FORCE_EVACUATE=1` copies every marked object on every cycle and
-// `PERRY_GC_VERIFY_EVACUATION=1` adds a full-heap pointer-verification scan
-// after each one. The churn workload takes ~1.5s normally but ~20s under
-// that config on a fast host, which scales to ~60-130s on the slower, shared,
-// heavily-parallel CI runners — right at the old 120s budget, so the job
-// flaked (timeout panic) whenever the runner was loaded. The test asserts
+// A stress run collects at every birth, and CI runners are slow, shared and
+// loaded: a budget of 120 s made the job flaky. The test asserts
 // *correctness* (`BARRIER_STRESS_OK`), not speed, so give it generous
 // wall-clock headroom rather than trimming the stress coverage.
 const COMPILED_BINARY_TIMEOUT: Duration = Duration::from_secs(300);
@@ -66,7 +60,6 @@ fn compile_and_run(source: &str) -> std::process::Output {
         .arg(&entry)
         .arg("-o")
         .arg(&output)
-        .envs(gc_verify::COMPILE_ENV)
         .output()
         .expect("run perry compile");
     assert!(
@@ -77,8 +70,7 @@ fn compile_and_run(source: &str) -> std::process::Output {
     );
 
     let mut run = Command::new(&output);
-    run.env("PERRY_GC_FORCE_EVACUATE", "1")
-        .envs(gc_verify::RUN_ENV);
+    run.envs(gc_stress::ENV);
     run_compiled_binary_with_timeout(run, COMPILED_BINARY_TIMEOUT)
 }
 
@@ -141,7 +133,7 @@ fn assert_ok_output(run: &std::process::Output, expected: &str) {
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
     );
-    gc_verify::assert_verified(&String::from_utf8_lossy(&run.stderr), "forced evacuation");
+    gc_stress::assert_ran(&String::from_utf8_lossy(&run.stderr), "forced evacuation");
     let stdout = String::from_utf8_lossy(&run.stdout);
     assert_eq!(
         stdout,
@@ -292,4 +284,49 @@ console.log(bad === 0 ? "CLONE_STRESS_OK" : "CLONE_STRESS_CORRUPT " + bad);
     );
     let run = compile_and_run(&source);
     assert_ok_output(&run, "CLONE_STRESS_OK\n");
+}
+
+/// A program compiled with write barriers off, run by a process that knows
+/// nothing of that choice, must not lose the young values its old objects hold.
+#[test]
+fn program_compiled_without_barriers_keeps_old_to_young_edges() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let entry = dir.path().join("main.ts");
+    let output = dir.path().join("main_bin");
+    let source = r#"
+class Box { v: any; constructor() { this.v = null; } }
+const N = 2000;
+const boxes: Box[] = [];
+for (let i = 0; i < N; i++) boxes.push(new Box());
+let sink: any = null;
+function churn(n: number) { let l: any = null; for (let i = 0; i < n; i++) l = i % 1000 ? { i, l } : null; sink = l; }
+churn(3000000);
+let bad = 0;
+for (let r = 0; r < 3; r++) {
+  for (let i = 0; i < N; i++) boxes[i].v = { r, i, s: "v" + i };
+  churn(1500000);
+  for (let i = 0; i < N; i++) { const v = boxes[i].v; if (!v || v.r !== r || v.i !== i || v.s !== "v" + i) bad++; }
+}
+console.log("bad", bad);
+"#;
+    std::fs::write(&entry, source).expect("write entry");
+    let compile = Command::new(perry_bin())
+        .current_dir(dir.path())
+        .env("PERRY_WRITE_BARRIERS", "0")
+        .arg("compile")
+        .arg(&entry)
+        .arg("-o")
+        .arg(&output)
+        .output()
+        .expect("run perry compile");
+    assert!(
+        compile.status.success(),
+        "perry compile failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let mut run = Command::new(&output);
+    run.env_remove("PERRY_WRITE_BARRIERS");
+    let run = run_compiled_binary_with_timeout(run, COMPILED_BINARY_TIMEOUT);
+    assert!(run.status.success(), "status {:?}", run.status);
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "bad 0");
 }

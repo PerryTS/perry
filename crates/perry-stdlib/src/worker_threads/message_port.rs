@@ -118,8 +118,14 @@ pub(super) fn add_event_listener(port_id: u64, event: f64, callback: f64, option
     let Some(cb_bits) = added_listener_bits(callback) else {
         return js_undefined();
     };
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let listener = scope.root_nanbox_f64(f64::from_bits(cb_bits));
     let event_name = string_value_to_string(event).unwrap_or_default();
     super::async_shim::ensure_pump_registered();
+    // `once` can be a getter: its code can collect, which borrows the ports to
+    // visit their listeners, and can use this port. So it is read first.
+    let once = listener_once(options);
+    let cb_bits = listener.get_nanbox_f64().to_bits();
     MESSAGE_PORTS.with(|ports| {
         if let Some(state) = ports.borrow_mut().get_mut(&port_id) {
             match event_name.as_str() {
@@ -132,7 +138,7 @@ pub(super) fn add_event_listener(port_id: u64, event: f64, callback: f64, option
                         let had = state.has_message_listeners();
                         state.message_event_cbs.push(EventListener {
                             callback_bits: cb_bits,
-                            once: listener_once(options),
+                            once,
                         });
                         state.update_listener_refs(had);
                     }
@@ -145,7 +151,7 @@ pub(super) fn add_event_listener(port_id: u64, event: f64, callback: f64, option
                 {
                     state.close_event_cbs.push(EventListener {
                         callback_bits: cb_bits,
-                        once: listener_once(options),
+                        once,
                     });
                 }
                 _ => {}

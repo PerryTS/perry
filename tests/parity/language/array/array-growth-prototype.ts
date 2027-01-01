@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 // #9304: replacing an ArrayHeader during dense growth must carry its recorded
 // [[Prototype]] entry to the new owner address. The element copy already kept
 // the indexed values and length, but the address-keyed prototype registry was

@@ -860,6 +860,16 @@ pub(crate) mod resource_state {
     pub unsafe fn finalize(state: *mut ResourceState, notify: bool) {
         FINALIZE.get().map_or((), |f| unsafe { f(state, notify) })
     }
+    /// `finalize(state, false)` for the thread-exit walk of the heap. It reads
+    /// the slot as it stands (`Hook::peek`): the unit-test fallback of
+    /// `Hook::get` would run a whole runtime install inside a thread-local
+    /// destructor, where the root-scanner list may already be destroyed.
+    #[inline]
+    pub unsafe fn finalize_at_thread_exit(state: *mut ResourceState) {
+        if let Some(f) = FINALIZE.peek() {
+            unsafe { f(state, false) }
+        }
+    }
 
     static GET: Hook<fn(u64) -> Option<*mut ResourceState>> = Hook::empty();
     #[inline]

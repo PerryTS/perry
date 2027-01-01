@@ -207,6 +207,7 @@ fn weak_holders_inherit_from_their_realm_prototype() {
 /// nor drops the WeakMap / WeakSet entry.
 #[test]
 fn image_cell_weak_target_survives_a_standalone_full_collection() {
+    crate::pheap::scan::test_force_scan();
     let _lock = crate::gc::global_side_table_test_lock();
     let _ = crate::state::state();
     let scope = crate::gc::RuntimeHandleScope::new();

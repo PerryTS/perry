@@ -11,7 +11,6 @@ use std::collections::BTreeMap;
 #[cfg(not(target_os = "linux"))]
 use std::sync::RwLock;
 
-#[cfg(target_os = "linux")]
 pub(crate) mod reservation;
 
 #[cfg(target_vendor = "apple")]
@@ -59,9 +58,25 @@ fn extent_len(len: usize) -> usize {
     }
 }
 
-/// Does one live region hold all of `[addr, addr + len)`?
+/// Does one live region hold all of `[addr, addr + len)`? The page heap's
+/// regions lie in the reservation on every target; the registry lists the
+/// block heap's extents only.
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn contains(addr: usize, len: usize) -> bool {
+    reservation::contains(addr, len) || block_contains(addr, len)
+}
+
+/// Does one live extent of the block registry hold all of
+/// `[addr, addr + len)`? Linux has no registry: its blocks lie in the
+/// reservation.
+#[cfg(target_os = "linux")]
+#[inline(always)]
+pub(crate) fn block_contains(_addr: usize, _len: usize) -> bool {
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn block_contains(addr: usize, len: usize) -> bool {
     let Some(end) = addr.checked_add(len) else {
         return false;
     };
@@ -86,7 +101,7 @@ fn extent_accessible(_extent: &BackingExtent) -> bool {
 /// in-band metadata is found from any header address in its first unit by
 /// masking (`arena::MarkBits`).
 #[cfg(target_os = "linux")]
-pub(crate) const ALIGN: usize = 2 * 1024 * 1024;
+pub(crate) const ALIGN: usize = reservation::SLOT;
 #[cfg(target_vendor = "apple")]
 pub(crate) const ALIGN: usize = apple::ALIGN;
 #[cfg(windows)]
@@ -107,8 +122,6 @@ const _: () = assert!(META % 4096 == 0 && ALIGN.is_power_of_two());
 pub(crate) enum Kind {
     NurseryBlock,
     OldBlock,
-    /// O1: collectible old backing excluded from every relocation policy.
-    CollectingHolder,
     LargeObject,
     #[cfg(target_os = "linux")]
     #[allow(dead_code)] // Reserved for the byte-store integration slice.
@@ -381,12 +394,7 @@ mod page_alignment_tests {
     #[test]
     fn every_block_kind_owns_whole_metadata_pages() {
         let page = super::super::GENERATION_PAGE_SIZE;
-        for kind in [
-            Kind::NurseryBlock,
-            Kind::OldBlock,
-            Kind::CollectingHolder,
-            Kind::LargeObject,
-        ] {
+        for kind in [Kind::NurseryBlock, Kind::OldBlock, Kind::LargeObject] {
             for len in [super::super::BLOCK_SIZE, 2 * super::super::BLOCK_SIZE] {
                 unsafe {
                     let data = map(kind, len);
@@ -489,31 +497,6 @@ mod tests {
             assert!(map(Kind::NurseryBlock, ALIGN - 1).is_null());
             assert!(map(Kind::NurseryBlock, usize::MAX & !(ALIGN - 1)).is_null());
         }
-    }
-
-    #[test]
-    fn dense_nursery_advice_survives_speculative_and_committed_promotion() {
-        crate::arena::tests::run_with_fresh_arenas(|| {
-            let user = crate::arena::arena_alloc_gc(24, 8, crate::gc::GC_TYPE_STRING);
-            let base = (user as usize & !(ALIGN - 1)) as *mut u8;
-            assert!(flags_for(base).split_whitespace().any(|v| v == "hg"));
-            let speculative = crate::arena::retag_young_for_in_place_promotion(true);
-            assert!(
-                !speculative.is_empty(),
-                "LIVE SUBJECT: retagged nursery block"
-            );
-            assert!(flags_for(base).split_whitespace().any(|v| v == "hg"));
-            crate::arena::undo_in_place_promotion_retag(&speculative);
-            assert!(flags_for(base).split_whitespace().any(|v| v == "hg"));
-            let promotion = crate::arena::retag_young_for_in_place_promotion(false);
-            let stats = crate::arena::finish_in_place_promotion(
-                promotion,
-                crate::arena::PromotionLiveness::AssumeAllLive,
-            );
-            assert!(stats.objects > 0);
-            assert!(crate::arena::pointer_in_old_gen(user as usize));
-            assert!(flags_for(base).split_whitespace().any(|v| v == "hg"));
-        });
     }
 
     #[test]

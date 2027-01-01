@@ -735,7 +735,7 @@ fn slot_key(function: &str, reg: &str) -> String {
         let Some(def) = def_of(function, &reg) else {
             break;
         };
-        let next = if def.starts_with("load ptr addrspace(1), ptr ") {
+        let next = if reg.ends_with(".xnr") && def.starts_with("load i64, ptr ") {
             return format!("root {} +{offset}", operand(def, 0).unwrap_or_default());
         } else if def.starts_with("bitcast ")
             || def.starts_with("call i64 asm \"\", \"=r,0\"(ptr addrspace(1) ")

@@ -1,0 +1,1 @@
+A listener list that grew while the emitter's `_events` holds more keys than fit into the object itself is stored where it was read from. It used to be written past the end of the object, into the neighbouring cell.

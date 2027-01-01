@@ -1352,7 +1352,7 @@ fn array_clone(arr: f64) -> f64 {
     let len = get_named(arr.get_nanbox_f64(), crate::runtime_state_key!(b"length"));
     let n = number_of(len);
     if n.fract() == 0.0 && (2.0..=6.0).contains(&n) {
-        let mut items = Vec::with_capacity(n as usize);
+        let mut items = crate::gc::RootedSlice::with_capacity(n as usize);
         for i in 0..n as u32 {
             items.push(
                 scope.root_nanbox_f64(crate::object::js_object_get_index_polymorphic(
@@ -1470,6 +1470,11 @@ fn heal_moved_list(events: f64, event: f64, old: f64, new: f64) {
         let held =
             unsafe { crate::object::field_get_set::object_field_at_with_live(map, slot, live) };
         if held.bits() == old.to_bits() {
+            if slot >= live {
+                // Past the inline slots: the value was read from the spill.
+                crate::object::overflow_set(map as usize, slot as usize, new.to_bits());
+                return;
+            }
             // SAFETY: the same slot; the store funnel runs the barrier.
             unsafe { crate::object::store_object_field_slot(map, slot as usize, new.to_bits()) };
         }
@@ -1938,15 +1943,15 @@ fn remove_all_via_method(target: f64, event: f64) {
 }
 
 /// The listener (functions or once wrappers) stored for `event`, in order.
-fn stored_listeners(target: f64, event: f64) -> Vec<f64> {
+fn stored_listeners(target: f64, event: f64) -> crate::gc::HeldValues {
     let scope = crate::gc::RuntimeHandleScope::new();
     let event = scope.root_nanbox_f64(event);
     let Some(events) = events_of(target) else {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     };
     let list = get_key(events, event.get_nanbox_f64());
     if is_undefined(list) {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     if is_array_value(list) {
         let arr = super::raw_ptr_from_value(list) as *const crate::array::ArrayHeader;
@@ -1956,9 +1961,9 @@ fn stored_listeners(target: f64, event: f64) -> Vec<f64> {
             .collect();
     }
     if is_callable_value(list) {
-        return vec![list];
+        return std::iter::once(list).collect();
     }
-    Vec::new()
+    crate::gc::HeldValues::new()
 }
 
 pub(super) fn stream_listener_count_for_event(stream: f64, event: f64) -> usize {
@@ -2031,7 +2036,7 @@ fn stream_listeners_array_for_event(
     let scope = crate::gc::RuntimeHandleScope::new();
     let stored = stored_listeners(stream, event);
     let stored = scope.root_nanbox_f64_slice(&stored);
-    let mut values = Vec::with_capacity(stored.len());
+    let mut values = crate::gc::RootedSlice::with_capacity(stored.len());
     for handle in &stored {
         let listener = handle.get_nanbox_f64();
         // Rooted as it is read: the next read can collect.
@@ -2300,7 +2305,7 @@ pub(super) fn emit_stream_event_from_array(
     };
     let mut args = [undefined_value(); 4];
     if len as usize > args.len() {
-        let args: Vec<f64> = (0..len)
+        let args: crate::gc::HeldValues = (0..len)
             .map(|i| crate::array::js_array_get_f64(args_arr, i))
             .collect();
         return emit_stream_event(stream, event, &args);

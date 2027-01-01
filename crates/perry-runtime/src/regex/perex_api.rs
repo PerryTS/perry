@@ -210,7 +210,7 @@ pub(crate) fn bind_heap_subject_observed(
             super::perex_position_hint::identity_of_header(s),
         )
     });
-    let owner = unsafe { HeapSubject::new(input) }
+    let owner = unsafe { HeapSubject::new(input.dup()) }
         .map_err(|e| EngineError::Subject(perex::binding::SubjectError::Resource(e)))?;
     // `HeapSubject::new` already wrote this header's refcount, so it is writable.
     let bound = bind_counted(owner, utf16_len, validated, || {
@@ -832,7 +832,7 @@ fn execute_rooted_output<P: OutputProjection>(
         .capture_index()
         .filter(|index| captures.as_ref().is_some_and(|slots| *index < slots.len()));
     let (array, groups) = if let Some(index) = projected {
-        let fresh = bind_heap_subject(*input)?;
+        let fresh = bind_heap_subject(input.dup())?;
         let slots = captures.as_deref();
         let array = caught(|| {
             super::perex_results::materialize_capture(&fresh, slots, position, index, budget, poll)
@@ -857,7 +857,10 @@ fn execute_rooted_output<P: OutputProjection>(
                             .map_err(|e| {
                                 EngineError::Subject(perex::binding::SubjectError::Resource(e))
                             })?;
-                        fresh = (bind_heap_subject(*input)?, bind_program(owner, budget)?);
+                        fresh = (
+                            bind_heap_subject(input.dup())?,
+                            bind_program(owner, budget)?,
+                        );
                         (&fresh.0, &fresh.1)
                     }
                 };

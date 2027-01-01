@@ -7,18 +7,13 @@
 // collector runs, not a large JS heap — so this file keeps several replies in
 // flight and allocates garbage in a loop between submitting and awaiting them.
 //
-// The allocating loop is load-bearing, not decoration. Under
-// `PERRY_GC_SCHEDULE_RATE=1` the seeded schedule collects at every handled
-// safepoint, and a program whose only safepoints are event-loop boundaries
-// reaches no back-edge poll at all — the instrument then prints "THIS RUN
-// EXERCISED NOTHING WORTH TRUSTING" and exits 70. `tests/integration/turnloop/apps/redis_parity.ts`
-// does exactly that, which is why this is a separate fixture.
+// The allocating loop is load-bearing, not decoration: a stress run collects at
+// births, and `tests/integration/turnloop/apps/redis_parity.ts` has next to none
+// while its commands are in flight. That is why this is a separate fixture.
 //
 // Run it stressed and unstressed and compare stdout byte for byte:
 //
-//   PERRY_GC_DIAG=1 PERRY_GC_SCHEDULE_SEED=7 PERRY_GC_SCHEDULE_RATE=1 \
-//   PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_PROTECT_FROMSPACE=1 \
-//   PERRY_GC_PROTECT_FROMSPACE_DEPTH=800 PERRY_LOOP_STATS=1 ./redis_gc_stress
+//   env $(cat scripts/gc/stress.env) PERRY_LOOP_STATS=1 ./redis_gc_stress
 //
 // parity-skip: requires a live Redis fixture
 import Redis from "ioredis";

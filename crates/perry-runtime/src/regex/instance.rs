@@ -209,7 +209,7 @@ fn prepare_shape_for(
         // `BIRTH_SHAPE` holds this id for the agent's life and re-stamps it
         // with no receiver in between, so the record is an external carrier,
         // as every agent-lifetime intrinsic birth memo's is (the base
-        // Function shapes, `closure::shape::mint`): a full trace that finds
+        // Function shapes): a full trace that finds
         // no live RegExp must not retire it and hand the next birth a new
         // ShapeId (#12313). Its keys and prototype words stay repaired by the
         // shape table's scanner while no receiver carries it.

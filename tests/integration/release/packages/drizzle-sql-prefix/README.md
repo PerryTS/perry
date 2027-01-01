@@ -27,37 +27,23 @@ the same source tree:
 PERRY_BIN=/absolute/path/to/perry bash fixture.sh
 ```
 
-For a standalone stress run, compile once and execute the same binary under
-both normal collection and forced moving collection:
+For a standalone stress run, compile once and execute the same binary plain and
+under GC stress (a collection at every birth, freed memory poisoned):
 
 ```sh
 "$PERRY_BIN" compile entry.ts -o out
 PERRY_SQL_PREFIX_ITERATIONS=10000 ./out
-PERRY_SQL_PREFIX_ITERATIONS=10000 PERRY_GC_DIAG=1 \
-  PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 \
-  ./out > forced.out 2> forced.log
+env $(cat ../../../../../scripts/gc/stress.env) PERRY_SQL_PREFIX_ITERATIONS=10 \
+  ./out > stress.out 2> stress.log
 ```
 
-For additional collection windows *inside* Drizzle's loops, use a scheduled
-run (loop polls must be present in the compiled binary):
+Start with few iterations: a stress run makes thousands of collections in only
+ten. Scale it separately from the ordinary 1,000-iteration acceptance run.
 
-```sh
-PERRY_SQL_PREFIX_ITERATIONS=10 PERRY_GC_DIAG=1 \
-  PERRY_GC_SCHEDULE_SEED=9935 PERRY_GC_SCHEDULE_RATE=0.05 \
-  PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_PROTECT_FROMSPACE=1 \
-  ./out > scheduled.out 2> scheduled.log
-```
-
-Start with the small scheduled run: removing allocation pacing can produce
-thousands of collections in only ten iterations. Scale it separately from the
-ordinary 1,000-iteration acceptance run.
-
-Record exit status, the exact build commit/platform, seed, stdout, and stderr.
-Use an external timeout for unattended runs. An explicit `gc()` count only
-proves that the fixture called `gc`; a moving-GC result also needs runtime
-evidence that copying/evacuation actually ran. Inspect `[gc-copy-minor] ran`
-records and `[gc-fromspace-protect]` lines containing `retired_set=` before
-claiming that coverage.
+Record exit status, the exact build commit/platform, stdout, and stderr. Use an
+external timeout for unattended runs. An explicit `gc()` count only proves that
+the fixture called `gc`; the `youngs=` and `fulls=` of the `[poison]` line on
+stderr say how often the run collected.
 If a verifier fails before a SQL assertion, preserve that diagnostic separately;
 it is not proof that SQL lost its prefix. Issue #9942's hang/leak may be related,
 but this fixture does not assume that connection.

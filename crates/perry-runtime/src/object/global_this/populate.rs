@@ -1409,15 +1409,15 @@ pub(super) fn birth_family(
             name,
             closure_ptr.cast(),
         );
-        // The thread realm only: a vm realm can be born before the thread's
-        // Function, and every function of the program would link to it.
+        // The thread realm only: a serial names one prototype for the program,
+        // and a vm realm can be born before the thread's family.
         if let Some(serial) = declaration.prototype_serial.filter(|_| thread_realm) {
             // SAFETY: `proto_obj` is the live, just-populated prototype.
             unsafe {
                 name_first_realm_prototype(proto_obj, serial);
             }
         }
-        if let Some(serial) = declaration.named_serial {
+        if let Some(serial) = declaration.named_serial.filter(|_| thread_realm) {
             // SAFETY: `proto_obj` is the live intrinsic array; its holder
             // of named properties is the object the serial names.
             unsafe {
@@ -1428,14 +1428,13 @@ pub(super) fn birth_family(
                 }
             }
         }
-        if let Some(serial) = declaration.sealed_serial {
+        if let Some(serial) = declaration.sealed_serial.filter(|_| thread_realm) {
             // SAFETY: as above; runtime layouts name it by this serial.
             unsafe { crate::object::builtin_proto::seal_runtime_prototype(proto_obj, serial) };
             // Its shadow bit is what a compiled DataView accessor reads
             // (`codegen_abi::INTRINSIC_DATA_VIEW_PROTO`); the thread realm's
             // only, as `data_view_prototype_unwritten` reads the thread realm.
-            if thread_realm && serial == crate::closure::shape::INTRINSIC_SERIAL_DATA_VIEW_PROTOTYPE
-            {
+            if serial == crate::closure::shape::INTRINSIC_SERIAL_DATA_VIEW_PROTOTYPE {
                 crate::agent_ptrs::publish_intrinsic_proto(
                     crate::codegen_abi::INTRINSIC_DATA_VIEW_PROTO,
                     proto_obj,

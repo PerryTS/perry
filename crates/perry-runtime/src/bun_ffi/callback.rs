@@ -389,6 +389,9 @@ pub(crate) fn register_callback(
     let index = {
         let mut callbacks = CALLBACK_RECORDS.lock().unwrap();
         if callbacks.len() >= MAX_CALLBACKS {
+            // The throw abandons this frame without dropping the guard, and
+            // the error's allocation may scan the table.
+            drop(callbacks);
             crate::fs::validate::throw_error_with_code(
                 &format!("bun:ffi JSCallback exhausted its {MAX_CALLBACKS}-slot process pool"),
                 "ERR_OUT_OF_RANGE",
@@ -549,7 +552,7 @@ unsafe fn invoke_record(
 ) -> u64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback = scope.root_nanbox_f64(f64::from_bits(record.callback_bits));
-    let mut argument_roots = Vec::with_capacity(record.argc as usize);
+    let mut argument_roots = crate::gc::RootedSlice::with_capacity(record.argc as usize);
     let mut integer_index = 0usize;
     let mut float_index = 0usize;
     for &ty in &record.args[..record.argc as usize] {

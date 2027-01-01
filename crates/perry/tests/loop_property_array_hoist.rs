@@ -8,15 +8,11 @@
 //! would silently break. `PERRY_LOOP_PROPERTY_HOIST=0` restores the old
 //! lowering, and every program here must produce identical output either way.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-#[path = "support/gc_verified_run.rs"]
-mod gc_verified_run;
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
-
-use gc_verified_run::compile_and_run_verified;
 
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
@@ -65,6 +61,9 @@ fn hir_of(dir: &Path, source: &str) -> String {
 fn run(bin: &Path, dir: &Path) -> Output {
     Command::new(bin)
         .current_dir(dir)
+        // The hoisted value is an ordinary local, so it is GC-tracked like any
+        // other binding; forcing evacuation proves that rather than assuming it.
+        .envs(gc_stress::ENV)
         .output()
         .expect("run compiled binary")
 }
@@ -81,13 +80,11 @@ fn stdout_of(bin: &Path, dir: &Path) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// The hoisted value is an ordinary local, so the collector has to update it. The
-/// loop allocates enough for collections while the hoisted array is live; the
-/// loops of the other tests are too short for one. The array has to be small:
-/// a large one is in storage that never moves. A call in the loop would refuse
-/// the hoist, so the concatenation allocates.
+/// The hoisted value is an ordinary local, so the collector has to find it. The loop
+/// allocates, so the stress run collects while the hoisted array is live. A call in the
+/// loop would refuse the hoist, so the concatenation allocates.
 #[test]
-fn the_hoisted_array_is_followed_by_a_moving_collection() {
+fn the_hoisted_array_is_kept_by_a_collection_in_the_loop() {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = r#"
         const holder: { arr: string[] } = { arr: [] };
@@ -101,17 +98,7 @@ fn the_hoisted_array_is_followed_by_a_moving_collection() {
         }
         console.log(length, last);
         "#;
-    let run = compile_and_run_verified(
-        dir.path(),
-        source,
-        &[],
-        &[
-            ("PERRY_GC_FORCE_EVACUATE", "1"),
-            ("PERRY_GC_SCAVENGE", "1"),
-            ("PERRY_GC_SCAVENGE_NURSERY_MB", "1"),
-            ("PERRY_GC_INCREMENTAL", "0"),
-        ],
-    );
+    let run = gc_stress::compile_and_run(dir.path(), source, &[]);
     assert_eq!(
         String::from_utf8_lossy(&run.stdout),
         format!("4018890 <item 1999{}\n", ">".repeat(2000))
@@ -120,32 +107,6 @@ fn the_hoisted_array_is_followed_by_a_moving_collection() {
         hir_of(dir.path(), source).contains("__perry_hoist_arr"),
         "the loop is not hoisted, so the run says nothing about the hoisted array"
     );
-    let stderr = String::from_utf8_lossy(&run.stderr);
-    assert!(
-        stderr.lines().any(is_a_copy_of_the_hoisted_array),
-        "no collection copied the hoisted array:\n{}",
-        stderr
-            .lines()
-            .filter(|line| line.starts_with("[gc-survival]"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    );
-}
-
-/// `[gc-survival]   minor=N origin=… type=array objects=N bytes=N promoted_bytes=0`:
-/// one array that a collection copied and did not promote. 2,000 elements are
-/// 16,000 bytes, more than any other array of the program.
-fn is_a_copy_of_the_hoisted_array(line: &str) -> bool {
-    let field = |name: &str| {
-        line.split_whitespace()
-            .find_map(|word| word.strip_prefix(name)?.strip_prefix('='))
-    };
-    let number = |name: &str| field(name).and_then(|value| value.parse::<u64>().ok());
-    line.starts_with("[gc-survival]")
-        && field("type") == Some("array")
-        && number("objects") == Some(1)
-        && number("bytes").is_some_and(|bytes| bytes >= 16_000)
-        && number("promoted_bytes") == Some(0)
 }
 
 /// Compiles `source` twice and asserts both builds print `expected`. Running

@@ -25,8 +25,7 @@ const ATTRIBUTES: [&str; 2] = ["perry-never-runs", "perry-runs-once"];
 const CLEANUP: &std::ffi::CStr = c"sroa,early-cse<memssa>,simplifycfg,dce";
 
 /// Cleans up every such body of `module` and holds the optimizer off it, until
-/// [`release`]. After the statepoint rewrite: before it, `optnone` would hide
-/// the roots from the collector (#8583).
+/// [`release`].
 pub(super) fn hold(module: &Module<'_>, machine: &TargetMachine) -> Result<()> {
     for function in marked(module) {
         clean_up(function, machine)?;

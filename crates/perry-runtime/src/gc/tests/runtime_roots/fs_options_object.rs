@@ -120,7 +120,8 @@ fn readdir_options_object_survives_the_with_file_types_key_allocation() {
     let sentinel_before = sentinel.get_raw_mut_ptr::<crate::object::ObjectHeader>() as usize;
 
     force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
 
     // SUBJECT. The `js_string_from_bytes` inside this call is the collection
@@ -131,10 +132,9 @@ fn readdir_options_object_survives_the_with_file_types_key_allocation() {
     drain_scheduled_minor_gc(before, "withFileTypes key allocation");
 
     let sentinel_after = sentinel.get_raw_mut_ptr::<crate::object::ObjectHeader>() as usize;
-    assert_ne!(
-        sentinel_after, sentinel_before,
-        "the minor did not evacuate — no object moved, so nothing here was \
-         exercised and a green result would be meaningless"
+    assert!(
+        crate::gc::kept_in_place(sentinel_after, sentinel_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(
         with_file_types,
@@ -196,10 +196,12 @@ fn readdir_options_without_the_field_stays_false_across_the_key_allocation() {
 
     drain_scheduled_minor_gc(before, "withFileTypes key allocation");
 
-    assert_ne!(
-        sentinel.get_raw_mut_ptr::<crate::object::ObjectHeader>() as usize,
-        sentinel_before,
-        "the minor did not evacuate — nothing here was exercised"
+    assert!(
+        crate::gc::kept_in_place(
+            sentinel.get_raw_mut_ptr::<crate::object::ObjectHeader>() as usize,
+            sentinel_before
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(
         !with_file_types,

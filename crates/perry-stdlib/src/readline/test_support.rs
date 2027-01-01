@@ -119,3 +119,20 @@ pub(super) fn reset() -> MutexGuard<'static, ()> {
     perry_runtime::os::reset_process_stdin_liveness_for_tests();
     guard
 }
+
+/// An `end` listener that collects: at EOF the registry gave up its list.
+extern "C" fn collecting_end_callback(
+    _closure: *const ClosureHeader,
+    _this: perry_runtime::closure::JsThis,
+) -> f64 {
+    DATA_COUNT.with(|count| *count.borrow_mut() += 1);
+    perry_runtime::gc::js_gc_collect();
+    undefined()
+}
+
+/// A cell of its own per call: the body reads a capture.
+pub(super) fn collecting_end_listener() -> i64 {
+    let closure = js_closure_alloc(perry_runtime::fn_info!(collecting_end_callback, 0), 1);
+    perry_runtime::closure::js_closure_set_capture_f64(closure, 0, 1.0);
+    closure as i64
+}

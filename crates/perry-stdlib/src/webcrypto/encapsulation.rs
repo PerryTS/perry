@@ -52,7 +52,7 @@ unsafe fn root_args<'scope>(
     scope: &'scope perry_runtime::gc::RuntimeHandleScope,
     args_ptr: *const f64,
     args_len: usize,
-) -> Vec<perry_runtime::gc::RuntimeHandle<'scope>> {
+) -> perry_runtime::gc::RootedSlice<'scope> {
     (0..args_len)
         .map(|n| scope.root_nanbox_f64(nth_arg(args_ptr, args_len, n)))
         .collect()

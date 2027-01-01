@@ -298,6 +298,8 @@ pub(super) fn compile_module_init(
         let blk = init_fn.block_mut(0).unwrap();
         if write_barriers_enabled() {
             blk.call_void("js_gc_write_barriers_emitted", &[(I32, "1")]);
+        } else {
+            blk.call_void("js_gc_write_barriers_omitted", &[]);
         }
         // Each non-entry module runs its own string pool init at
         // the start of its module init function. The entry main

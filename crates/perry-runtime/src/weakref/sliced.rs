@@ -111,9 +111,6 @@ pub(crate) struct FullWeakProcessingState {
     revived: bool,
 }
 
-/// The entry of a holder that died between two steps.
-const DEAD_HOLDER: usize = 0;
-
 impl FullWeakProcessingState {
     pub(crate) fn new() -> Self {
         let holders = WEAK_HOLDERS.with(|holders| holders.borrow().iter().copied().collect());
@@ -134,31 +131,6 @@ impl FullWeakProcessingState {
     pub(crate) fn set_holder_order_for_tests(&mut self, holders: Vec<usize>) {
         assert_eq!(self.cursor, 0);
         self.holders = holders;
-    }
-
-    /// A copying minor ran between two steps: name each holder where it is now.
-    /// A dead one becomes [`DEAD_HOLDER`], because the cursors count the entries.
-    pub(crate) fn holders_moved(&mut self, moved: &[(usize, Option<usize>)]) {
-        let moved: std::collections::HashMap<usize, Option<usize>> =
-            moved.iter().copied().collect();
-        for list in [
-            &mut self.holders,
-            &mut self.deferred,
-            &mut self.next_deferred,
-        ] {
-            for addr in list.iter_mut() {
-                if let Some(to) = moved.get(addr) {
-                    *addr = to.unwrap_or(DEAD_HOLDER);
-                }
-            }
-        }
-        if let Some(cursor) = self.registry.as_mut() {
-            match moved.get(&cursor.holder) {
-                Some(&Some(to)) => cursor.holder = to,
-                Some(None) => self.registry = None,
-                None => {}
-            }
-        }
     }
 
     fn holders_drained(&self) -> bool {
@@ -264,9 +236,6 @@ impl FullWeakProcessingState {
             remaining -= 1;
             #[cfg(test)]
             super::test_support::note_full_weak_processing_work_unit();
-            if addr == DEAD_HOLDER {
-                continue;
-            }
             match unsafe { resolve_weak_holder_full(valid_ptrs, addr, minor_only) } {
                 HolderDisposition::Drop => {
                     // Stale/non-holder addresses need no deferred decision.

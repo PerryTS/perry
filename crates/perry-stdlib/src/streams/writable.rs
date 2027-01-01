@@ -69,7 +69,7 @@ unsafe fn start_writable(
         size.get_raw_mut_ptr::<ClosureHeader>() as i64,
     );
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    idalloc::pin(&scope, id);
+    let _pinned = idalloc::pin(&scope, id);
     with_ws(WsRef(id), |s| s.sink = sink.get_nanbox_u64());
     let start_cb = callback_closure(start.get_nanbox_f64(), "sink.start");
     let result = if start_cb != 0 {
@@ -150,6 +150,8 @@ pub(crate) unsafe extern "C" fn js_writable_stream_get_writer(stream_handle: f64
 /// AcquireWritableStreamDefaultWriter: mint a writer record locked to `w`
 /// (getWriter() and pipeTo share it).
 pub(super) fn acquire_writer(w: WsRef) -> Result<WriterRef, AcquireError> {
+    // An owed handle trace runs here: the id is minted under the table's lock.
+    idalloc::birth_point();
     let writer = with_ws(w, |s| {
         if s.writer_handle.is_some() {
             return Err(AcquireError::Locked);
@@ -243,7 +245,7 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let reason = scope.root_nanbox_f64(reason);
     let id = stream_id(stream_handle);
-    idalloc::pin(&scope, id);
+    let _pinned = idalloc::pin(&scope, id);
     if !allow_locked && with_ws(WsRef(id), |s| s.writer_handle.is_some()) == Some(true) {
         return rejected_type_error_with_code(
             "Invalid state: WritableStream is locked",
@@ -693,7 +695,7 @@ unsafe fn process_write(stream_id: usize, chunk: f64) {
         return;
     }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    idalloc::pin(&scope, stream_id);
+    let _pinned = idalloc::pin(&scope, stream_id);
     let result = if cb == 0 {
         Ok(f64::from_bits(TAG_UNDEFINED))
     } else {
@@ -716,7 +718,7 @@ unsafe fn process_close(stream_id: usize) {
         return;
     };
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    idalloc::pin(&scope, stream_id);
+    let _pinned = idalloc::pin(&scope, stream_id);
     let undefined = f64::from_bits(TAG_UNDEFINED);
     let promise = match transform {
         Some(transform) => transform::sink_close(TsRef(transform)),
@@ -799,7 +801,7 @@ unsafe fn finish_erroring(stream_id: usize) {
         return;
     };
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    idalloc::pin(&scope, stream_id);
+    let _pinned = idalloc::pin(&scope, stream_id);
     let answer = scope.root_raw_mut_ptr(abort.promise);
     if abort.was_already_erroring {
         let error = with_ws(WsRef(stream_id), |s| s.error_value).unwrap_or(TAG_UNDEFINED);
@@ -940,8 +942,8 @@ pub(super) unsafe fn writable_stream_write(
 ) -> *mut Promise {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let chunk = scope.root_nanbox_f64(chunk);
-    idalloc::pin(&scope, stream_id);
-    idalloc::pin(&scope, writer_id);
+    let _pinned = idalloc::pin(&scope, stream_id);
+    let _writer = idalloc::pin(&scope, writer_id);
     let size =
         chunk_size(stream_id, chunk.get_nanbox_f64()).map_err(|error| scope.root_nanbox_f64(error));
     // size() can release the writer.

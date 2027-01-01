@@ -10,8 +10,8 @@ wiring regression is caught by `lint` (a REQUIRED context) instead of by
 someone re-deriving it during an incident.
 
 The specific miss it was written for (#7194): `gc-stress` carries
-`scripts/gc/gc_repsel_matrix.sh`, the only CI execution of the `requires=move`
-allocation-point arms over the representation corpus. It lives in `test.yml`,
+the GC x representation matrix, the only CI execution of the forced
+collection arms over the representation corpus. It lives in `test.yml`,
 whose `push:` trigger is **tags only** ("Direct pushes to main do NOT trigger
 tests"), and its own `if:` listed `push`, `pull_request` and
 `workflow_dispatch` — but NOT `schedule`. So on the nightly `main` run, which
@@ -54,22 +54,15 @@ GATES = [
     (
         ".github/workflows/test.yml",
         "gc-stress-shard",
-        "scripts/gc/gc_repsel_matrix.sh — the GC x representation-selection matrix, "
-        "and the only CI execution of the requires=move allocation-point arms "
-        "over the representation corpus",
+        "scripts/gc/gc_repsel_matrix.py — the GC x representation-selection matrix "
+        "under PHEAP_VERIFY and PHEAP_POISON, with arms that must be caught",
     ),
     (
         ".github/workflows/test.yml",
         "gc-stress",
-        "scripts/gc/gc_repsel_matrix_merge.py — the strict matrix fan-in that "
-        "rejects missing shards and enforces corpus-wide liveness before "
+        "gc_repsel_matrix.py --merge — the strict matrix fan-in that rejects "
+        "missing shards and enforces corpus-wide liveness before "
         "full-suite-gate can pass",
-    ),
-    (
-        ".github/workflows/gc.yml",
-        "gc-moving-witnesses",
-        "the stale-root reproducers in gc/ folders, run under "
-        "PERRY_GC_MOVING_LOOP_POLLS=1 (the only arm in which they can fail)",
     ),
     (
         ".github/workflows/gc.yml",
@@ -79,25 +72,14 @@ GATES = [
     ),
     (
         ".github/workflows/gc.yml",
-        "gc-root-dominance-statepoints",
-        "scripts/gc/gc_root_dominance_check.py --statepoints — the same static "
-        "pass over the NATIVE root lowering (gc.statepoint relocation "
-        "bundles), which has been the default on every walkable-frame target "
-        "since #7370. Registered here in the same change that added it: the "
-        "job above spent months being the checked one while the lowering it "
-        "reads stopped shipping, and an unregistered sibling is how that "
-        "repeats",
-    ),
-    (
-        ".github/workflows/gc.yml",
         "gc-ratchet",
         "the pinned GC counter ratchet",
     ),
     (
         ".github/workflows/gc.yml",
         "gc-native-roots",
-        "the native-frame root arms (mandatory RS4GC / "
-        "PERRY_GC_SAFEPOINT_ONLY / PERRY_STACKMAP_WALKER) on each system",
+        "scripts/gc/pheap_gate.sh on each system — programs under "
+        "PHEAP_VERIFY and PHEAP_POISON, and sabotage rows that must fail",
     ),
     (
         ".github/workflows/gc.yml",
@@ -637,7 +619,7 @@ def main() -> int:
                for job in ci_plan.plan(event="schedule", schedule=cron)["jobs"]}
     planned |= {name for name, suite in ci_plan.SUITES.items() if suite.cron}
     for wf, job, _ in GATES:
-        entry = {"gc-stress-shard": "gc-stress", "gc-root-dominance-statepoints": "gc-root-dominance"}.get(job, job)
+        entry = {"gc-stress-shard": "gc-stress"}.get(job, job)
         if entry not in planned:
             problems.append(f"{wf}: ci_plan.py runs `{job}` on no schedule")
 

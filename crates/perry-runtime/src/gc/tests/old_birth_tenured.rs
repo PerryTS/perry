@@ -25,41 +25,24 @@ unsafe fn assert_born_tenured(user: usize, path: &str) {
     );
 }
 
+/// Red control: drop `GC_FLAG_TENURED` in `arena::paged_old_birth`.
 #[test]
-fn every_old_generation_birth_is_tenured() {
-    let _isolation = copying_nursery_isolation_lock();
-    super::super::old_free::old_free_reset_for_test();
-    unsafe {
-        let bumped = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT) as usize;
-        assert_born_tenured(bumped, "arena_alloc_gc_old (bump)");
-
-        let promoted = crate::arena::arena_alloc_gc_promoted(64, 8, GC_TYPE_OBJECT, false) as usize;
-        assert_born_tenured(promoted, "arena_alloc_gc_promoted");
-
-        let no_pages = crate::fast_hash::new_ptr_hash_set();
-        let relocated =
-            crate::arena::arena_alloc_gc_old_excluding_pages(64, 8, GC_TYPE_OBJECT, &no_pages)
-                as usize;
-        assert_born_tenured(relocated, "arena_alloc_gc_old_excluding_pages (bump)");
-
-        // The hole-reuse arms: publish a swept-looking hole (no TENURED, as a
-        // sweep leaves it) and take it back at the exact size.
-        for (path, excluding) in [
-            ("arena_alloc_gc_old (hole)", false),
-            ("arena_alloc_gc_old_excluding_pages (hole)", true),
-        ] {
-            let hole = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT) as usize;
-            let header = header_from_user_ptr(hole as *const u8);
-            (*header).gc_flags = GC_FLAG_ARENA;
-            super::super::old_free::old_free_push_for_test(hole, (*header).size as usize);
-            let reused = if excluding {
-                crate::arena::arena_alloc_gc_old_excluding_pages(64, 8, GC_TYPE_OBJECT, &no_pages)
-            } else {
-                crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT)
-            } as usize;
-            assert_eq!(reused, hole, "{path}: premise, the hole is reused");
-            assert_born_tenured(reused, path);
-        }
+fn every_old_generation_birth_and_promotion_is_tenured() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    for (size, path) in [(64, "small old birth"), (40_000, "large old birth")] {
+        let cell = crate::arena::arena_alloc_gc_old(size, 8, GC_TYPE_STRING) as usize;
+        assert_eq!(
+            cell_generation(cell),
+            Some(crate::pheap::Gen::Old),
+            "{path}"
+        );
+        unsafe { assert_born_tenured(cell, path) };
     }
-    super::super::old_free::old_free_reset_for_test();
+    let leaf = young_leaf();
+    js_shadow_slot_set(0, ptr_bits(leaf));
+    let _ = gc_collect_minor();
+    let _ = gc_collect_minor();
+    assert_eq!(cell_generation(leaf), Some(crate::pheap::Gen::Old));
+    unsafe { assert_born_tenured(leaf, "promotion") };
 }

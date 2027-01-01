@@ -573,8 +573,8 @@ fn readable_full(stream: f64) -> bool {
 
 /// The bytes of `chunk` from `from` on: a Buffer / Uint8Array's storage, or a
 /// string's UTF-8 bytes. Borrowed for one step: the pointer is re-derived from
-/// the rooted chunk before every step, because a collection run by listeners
-/// may move the chunk.
+/// the rooted chunk before every step, because listeners may transfer or resize
+/// its ArrayBuffer.
 ///
 /// The one step loop for every hooked stream (see the module docs).
 pub(crate) fn run_native_steps(stream: f64) {
@@ -605,7 +605,7 @@ pub(crate) fn run_native_steps(stream: f64) {
         }
         // The native loop is an allocating loop too. There is no borrowed
         // input or output here; the owner and its current record are traced.
-        crate::gc::js_gc_loop_safepoint();
+        crate::gc::runtime_loop_safepoint();
         let Some((_, cell)) = crate::native_payload::stream_hooks_of(s.get_nanbox_f64()) else {
             break;
         };
@@ -638,19 +638,11 @@ pub(crate) fn run_native_steps(stream: f64) {
             let (base, total) = (bytes.as_ptr(), bytes.len());
             #[cfg(test)]
             let (base, total) = if stream_sabotage("hold_slice_across_push") && op == REC_WRITE {
-                // Deliberately violate the borrow boundary. Heap strings move,
-                // unlike the owned UTF-8 scratch above: keeping their interior
-                // address makes this fault deterministic after a listener GC.
-                *held_input.get_or_insert_with(|| {
-                    if JSValue::from_bits(chunk.to_bits()).is_string() {
-                        crate::string::with_string_value_bytes(chunk, |bytes| {
-                            (bytes.as_ptr(), bytes.len())
-                        })
-                        .unwrap()
-                    } else {
-                        (base, total)
-                    }
-                })
+                // Deliberately violate the borrow boundary: the bytes of a Buffer,
+                // which a listener can take away (the UTF-8 scratch above is owned
+                // by one step).
+                assert!(string.is_none(), "the witness writes a Buffer");
+                *held_input.get_or_insert((base, total))
             } else {
                 (base, total)
             };
@@ -673,7 +665,7 @@ pub(crate) fn run_native_steps(stream: f64) {
             };
             let mut out = StepOut::empty();
             // No JS or GC while the input borrow is held. Each iteration
-            // re-borrows from the traced chunk after listeners may move it.
+            // re-borrows from the traced chunk: a listener may detach its bytes.
             unsafe { (hooks.step)(payload, &step_in, &mut out) };
             (total, start, out)
         });

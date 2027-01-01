@@ -221,6 +221,9 @@ pub fn retire_agent(id: AgentId) {
             RetireHook::Ffi(hook) => hook(id),
         }
     }
+    // The payloads of the worker's native handles, last: its loop and queues
+    // are down, its thread-locals are not.
+    crate::native_handle::release_thread_handles();
     // Deliberately do NOT clear `PERRY_CURRENT_AGENT`. Clearing it would make
     // `current_agent()` fall back to `PRIMARY_AGENT` for the rest of this
     // thread's life — i.e. a worker that has just torn down its heap would

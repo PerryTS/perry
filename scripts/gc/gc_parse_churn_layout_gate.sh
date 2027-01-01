@@ -1,61 +1,16 @@
 #!/usr/bin/env bash
-# The #7647 CI gate: promotes the "tape=0 + from-space-scan parse-then-churn"
-# check (#7643's own follow-up note, descending from #7635) from a hand-run
-# investigation into something CI runs on every relevant change.
+# The parse-then-churn layout-state gate (#7647): an end-to-end check that every record the eager
+# JSON materialiser builds keeps its children alive across collections. A materialiser that forgets
+# to finalize a record's layout state is not seen by unit tests that build objects by hand.
 #
-# WHY THIS EXISTS
-#
-# `PERRY_JSON_TAPE=0` + `PERRY_GC_FROMSPACE_SCAN=1` over a parse-then-churn
-# workload is a known-good end-to-end detector for the whole layout-state
-# family: with the JSON materialiser's finalize sabotaged to always claim
-# `POINTER_FREE` (#7635's exact mutation), it reports `dangling=8000
-# owners=4000` and the binary SIGBUSes; clean, `dangling=0` and exit 0.
-# #7643/#7644 shipped unit tests for two invariants that need no workload at
-# all (the child-slot enumerator, and relocation of a hand-built sabotaged
-# record) -- the right primary guard, because they cannot be defeated by a
-# lazy path or a GC that did not happen to run. But neither can catch a NEW
-# materialiser path that forgets to finalize at all, since such a path would
-# simply not be exercised by a hand-built object. That is what this
-# end-to-end gate is for, and until now nothing ran it in CI.
-#
-# THIS SCRIPT IS DESIGNED TO BE ABLE TO FAIL, checked against CLAUDE.md's
-# "four ways a gate can be unable to fail":
-#
-#   1. no `continue-on-error`, no `|| true`, no pipe between a checker and
-#      the shell's exit status -- see the final `exit` below.
-#   2. NOT wired into branch protection's required contexts by this change.
-#      A new gate has never been green, so promoting it immediately would
-#      block every open PR -- that is a maintainer action for after one
-#      observed green run on `main` (CLAUDE.md's corollary: the promotion
-#      step must actually be taken, not left undone).
-#   3. the workflow's `concurrency` block cancels pull_request runs only;
-#      push (main) runs are keyed by commit SHA so they queue instead of
-#      cancelling each other (see .github/workflows/gc-parse-churn-gate.yml).
-#   4. the subject must be LIVE, not merely quiet. `PERRY_GC_FROMSPACE_SCAN`
-#      only ever runs during a COPYING minor, and the moving collector is
-#      opt-in (`PERRY_GC_MOVING_LOOP_POLLS=1`, both at compile time and run
-#      time -- #7161's stopgap made this the ONLY configuration that
-#      exercises it end to end). And `PERRY_JSON_TAPE=0` alone is a knob
-#      setting, not proof it was honoured. So `scripts/gc/gc_parse_churn_layout_check.py`
-#      -- the actual pass/fail logic, invoked below -- rejects a run with
-#      zero copying minors AND a run whose from-space census stayed small
-#      enough that the record cohort was plainly still on the lazy tape.
-#      Both are read from the SAME captured output the correctness check
-#      uses, so there is no separate "did it run" side-channel to drift out
-#      of sync.
+# scripts/gc/gc_parse_churn_layout_check.py holds the verdict and rejects a run that was not checked
+# or did not collect. No `|| true` and no pipe stands between it and this script's exit status.
 #
 # Usage: scripts/gc/gc_parse_churn_layout_gate.sh [path-to-perry]
-#   Expects a `perry` binary whose PERRY_RUNTIME_DIR-resolvable staticlibs
-#   are current (see CLAUDE.md's "Verifying a runtime change" pitfall --
-#   perry-runtime/perry-stdlib are rlib-only, the .a comes from the
-#   *-static wrapper crates, and a stale archive makes this whole gate
-#   vacuous in a way nothing here can detect).
+#   The runtime archives next to <perry> (or in PERRY_RUNTIME_DIR) must be current; they come from
+#   the *-static wrapper crates.
 
 set -euo pipefail
-# The runs below set GC instrument knobs; a binary compiled without the
-# `gc-instruments` runtime feature aborts on them rather than run nothing.
-export PERRY_GC_INSTRUMENTS=1
-
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PERRY_BIN="${1:-$REPO_ROOT/target/release/perry}"
 if [[ ! -x "$PERRY_BIN" ]]; then
@@ -84,32 +39,33 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-echo "== compiling $FIXTURE (PERRY_GC_MOVING_LOOP_POLLS=1, records=$RECORDS) =="
-# The compiler emits the loop polls and installs the diagnostic collector.
-# The same switches enable both in the linked program.
-export PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_DIAG=1
+echo "== compiling $FIXTURE (records=$RECORDS) =="
 "$PERRY_BIN" compile "$FIXTURE" -o "$WORK/fixture" >/dev/null
 
-echo "== running under PERRY_JSON_TAPE=0 + PERRY_GC_FROMSPACE_SCAN_ABORT=1 =="
-set +e
-PERRY_JSON_TAPE=0 \
-PERRY_GC_FROMSPACE_SCAN_ABORT=1 \
-PERRY_GC_HEAP_LIMIT="${PERRY_GC_HEAP_LIMIT:-8}" \
-  "$WORK/fixture" >"$WORK/stdout.txt" 2>"$WORK/stderr.txt"
-RC=$?
-set -e
+# run_fixture <PERRY_JSON_TAPE> <name>: a small heap limit, both heap checkers.
+run_fixture() {
+  set +e
+  PERRY_JSON_TAPE="$1" PHEAP_VERIFY=1 PHEAP_POISON=1 PHEAP_EXIT_REPORT=1 \
+  PERRY_GC_HEAP_LIMIT="${PERRY_GC_HEAP_LIMIT:-8}" \
+    "$WORK/fixture" >"$WORK/$2.stdout" 2>"$WORK/$2.stderr"
+  RC=$?
+  set -e
+}
+
+echo "== running with PERRY_JSON_TAPE=1 (what the eager run is compared with) =="
+run_fixture 1 lazy
+echo "== running with PERRY_JSON_TAPE=0 under PHEAP_VERIFY and PHEAP_POISON =="
+run_fixture 0 eager
 
 echo "-- stdout --"
-cat "$WORK/stdout.txt"
+cat "$WORK/eager.stdout"
 echo "-- stderr (tail) --"
-tail -20 "$WORK/stderr.txt"
+tail -20 "$WORK/eager.stderr"
 echo "-- exit code: $RC --"
 
 python3 "$REPO_ROOT/scripts/gc/gc_parse_churn_layout_check.py" \
   --exit-code "$RC" \
-  --stdout "$WORK/stdout.txt" \
-  --stderr "$WORK/stderr.txt" \
+  --stdout "$WORK/eager.stdout" \
+  --stderr "$WORK/eager.stderr" \
+  --lazy-stderr "$WORK/lazy.stderr" \
   --records "$RECORDS"
-CHECK_RC=$?
-
-exit "$CHECK_RC"

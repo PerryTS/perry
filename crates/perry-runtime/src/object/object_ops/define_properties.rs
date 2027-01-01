@@ -84,7 +84,8 @@ pub extern "C" fn js_object_define_properties(target: f64, properties: f64) -> f
         let key_count = name_count + symbols.as_ref().map(length_of).unwrap_or(0);
         // Per-key work runs in its own scope; only the finished record is
         // pushed into `scope`, so records sit back to back from `base`.
-        let base = crate::gc::runtime_handle_stack_len();
+        let records = crate::gc::StackRoots::new();
+        let base = records.base();
         let mut entries = 0usize;
         for index in 0..key_count {
             let words = {
@@ -139,7 +140,7 @@ pub extern "C" fn js_object_define_properties(target: f64, properties: f64) -> f
             };
             // No allocation between reading the words and rooting them.
             for word in words {
-                scope.root_nanbox_u64(word);
+                records.push_nanbox_u64(word);
             }
             entries += 1;
         }

@@ -33,9 +33,7 @@ pub(super) unsafe fn remember_mutable_old_to_young_slot(
     if child_addr == 0 || !crate::gc::barrier::remembered_child_needs_tracking(child_addr) {
         return false;
     }
-    // Every rebuild (arming reconstruct, promotion repair) holds an old or
-    // malloc parent here, so a young leaf in the slot has escaped.
-    super::leaf_escape::probe_old_parent_child(child_addr);
+
     sticky.remember_slot(
         parent_header,
         mutable_slot,
@@ -73,12 +71,6 @@ pub(super) unsafe fn remember_decoded_full_mark_slot(
     if mark::remembered_mark_sabotage::drop_next_entry() {
         return false;
     }
-    #[cfg(test)]
-    let external = if mark::full_mark_decode_sabotage::generation_only_custody() {
-        mutable_slot.external()
-    } else {
-        external
-    };
     sticky.remember_slot(parent_header, mutable_slot, external);
     true
 }
@@ -114,42 +106,6 @@ pub(super) unsafe fn slot_is_external_to(parent_header: *mut GcHeader, slot: *mu
     }
     let slot_addr = slot as usize;
     slot_addr < start || slot_addr >= start + total_size
-}
-
-// Out of line: inlined, it changes its caller's code (see `repair_promoted_leaf_edges`).
-#[inline(never)]
-pub(super) unsafe fn remember_evacuated_old_copy_young_slots<const DIAGNOSTICS: bool>(
-    sticky: &mut StickyRememberedSet,
-    header: *mut GcHeader,
-) {
-    if header.is_null() {
-        return;
-    }
-    let flags = crate::gc::mark_state::flags(header);
-    if flags & GC_FLAG_FORWARDED != 0 || flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) == 0 {
-        return;
-    }
-    let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
-    if !crate::arena::pointer_in_old_gen(user_ptr as usize) {
-        return;
-    }
-    // #10362: no child slot means no old->young edge to remember. This pass
-    // ignores `PointerFreeRange`, so unlike the full mark it needs no proxy
-    // term.
-    if crate::gc::gc_object_yields_no_child_slots(header) {
-        return;
-    }
-    visit_gc_rewrite_slots_shared::<DIAGNOSTICS>(header, |slot| unsafe {
-        if crate::weakref::is_weak_target_trace_slot(header, slot.slot)
-            && (*header).obj_type != GC_TYPE_WEAK_STORAGE
-        {
-            return;
-        }
-        if DIAGNOSTICS {
-            slot.record_layout_read()
-        };
-        remember_mutable_old_to_young_slot(sticky, header, slot);
-    });
 }
 
 /// Post-cycle remembered-set repair (#5029): after `remembered_set_clear` +
@@ -220,8 +176,8 @@ fn restore_surviving_dirty_coverage_impl<const DIAGNOSTICS: bool>(
         if header.is_null() {
             return;
         }
-        let arena_parent = plausible_gc_header(header, true);
-        let malloc_parent = !arena_parent && plausible_gc_header(header, false);
+        let arena_parent = super::root_words::plausible_gc_header(header, true);
+        let malloc_parent = !arena_parent && super::root_words::plausible_gc_header(header, false);
         if !arena_parent && !malloc_parent {
             return;
         }
@@ -348,8 +304,8 @@ fn cross_check_covered_parent(header: *mut GcHeader, sticky: &mut StickyRemember
         if header.is_null() {
             return;
         }
-        let arena_parent = plausible_gc_header(header, true);
-        let malloc_parent = !arena_parent && plausible_gc_header(header, false);
+        let arena_parent = super::root_words::plausible_gc_header(header, true);
+        let malloc_parent = !arena_parent && super::root_words::plausible_gc_header(header, false);
         if !arena_parent && !malloc_parent {
             return;
         }
@@ -375,36 +331,6 @@ fn cross_check_covered_parent(header: *mut GcHeader, sticky: &mut StickyRemember
             remember_mutable_old_to_young_slot(sticky, header, slot);
         });
     }
-}
-
-pub(super) fn rebuild_evacuated_old_to_young_remembered_set<const DIAGNOSTICS: bool>(
-    evacuated_headers: &[*mut GcHeader],
-) -> StickyRememberedSet {
-    let mut sticky = StickyRememberedSet::default();
-    for &header in evacuated_headers {
-        unsafe {
-            remember_evacuated_old_copy_young_slots::<DIAGNOSTICS>(&mut sticky, header);
-        }
-    }
-    sticky
-}
-
-/// The debug/test twin of the rebuild over every moved object: looks the bits
-/// up instead of setting them (`StickyRememberedSet::probe`).
-#[cfg(any(test, debug_assertions))]
-pub(super) fn probe_evacuated_old_to_young_remembered_set<const DIAGNOSTICS: bool>(
-    evacuated_headers: &[*mut GcHeader],
-) -> StickyRememberedSet {
-    let mut sticky = StickyRememberedSet {
-        probe: true,
-        ..StickyRememberedSet::default()
-    };
-    for &header in evacuated_headers {
-        unsafe {
-            remember_evacuated_old_copy_young_slots::<DIAGNOSTICS>(&mut sticky, header);
-        }
-    }
-    sticky
 }
 
 /// Whether `obj` is dead and its shape record is gone. A walk over objects that
@@ -482,26 +408,11 @@ impl OldToYoungRememberedRebuildState {
         }
     }
 
-    /// Reference implementation for equivalence/visited-work regression tests.
-    #[cfg(test)]
-    pub(super) fn whole_heap_for_test(require_marked: bool) -> Self {
-        let mut state = Self::new(require_marked);
-        state.arena_cursor = Some(crate::arena::ArenaObjectCursor::new(
-            crate::arena::ArenaWalkOrder::BlockIndex,
-        ));
-        state
-    }
-
     /// Candidate arena and malloc objects visited by the arming reconstruct
     /// or the test reference walk. Full cycles fold their entries into marking
     /// and no longer construct this state.
     pub(super) fn objects_scanned(&self) -> usize {
         self.objects_scanned
-    }
-
-    #[cfg(test)]
-    pub(super) fn step(&mut self, budget: usize) -> bool {
-        self.step_for_cycle::<{ cfg!(test) }>(budget)
     }
 
     pub(super) fn step_for_cycle<const DIAGNOSTICS: bool>(&mut self, budget: usize) -> bool {
@@ -563,12 +474,6 @@ impl OldToYoungRememberedRebuildState {
         self.done
     }
 
-    #[cfg(test)]
-    pub(super) fn finish_unbounded(mut self) -> StickyRememberedSet {
-        while !self.step(usize::MAX) {}
-        self.sticky
-    }
-
     pub(super) fn finish(self) -> StickyRememberedSet {
         debug_assert!(self.done);
         self.sticky
@@ -610,8 +515,8 @@ fn arming_walk_skips_block(data: usize, end: usize) -> bool {
     )
 }
 
-/// Test-only sabotage for [`arming_walk_skips_block`]: skip EVERY block, old
-/// ones included, so the witness can prove that the old→young edge it recovers
+/// Test-only sabotage for [`arming_walk_skips_block`] and the page heap's walk
+/// (`pheap_cycle::reconstruct_remembered`): skip EVERY block, old ones included, so the witness can prove that the old→young edge it recovers
 /// comes from the walk it is testing.
 #[cfg(test)]
 pub(crate) mod arming_walk_sabotage {
@@ -639,4 +544,20 @@ pub(crate) mod arming_walk_sabotage {
             SKIP_ALL.with(|s| s.set(prior));
         }
     }
+}
+
+/// R-STUB-SLOT, the mutator's half: array chain compression
+/// (`array::forwarding`) rewrites the first stub's forwarding word to the
+/// live head. An in-place promotion leaves the stubs of an Eden chain old and
+/// a young-large head young, so an old stub's word can come to name a young
+/// head it did not name before: remember that word exactly as the promotion
+/// rebuild does for a forwarded header (`repair_promoted_leaf_edges`). A
+/// young stub owes nothing; an old head needs no bit.
+pub(crate) unsafe fn remember_rewritten_growth_stub(h: *mut GcHeader) {
+    if !crate::arena::pointer_in_old_gen(h as usize + GC_HEADER_SIZE) {
+        return;
+    }
+    let mut sticky = StickyRememberedSet::default();
+    remember_evacuated_old_to_young_slot(&mut sticky, h, (h as *mut u8).add(GC_HEADER_SIZE).cast());
+    sticky.restore();
 }

@@ -29,7 +29,7 @@ fn at(array: f64, index: u32) -> f64 {
 fn define(target: f64, name: &str, attributes: &[(&str, f64)]) {
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
-    let values: Vec<_> = attributes
+    let values: crate::gc::RootedSlice<'_> = attributes
         .iter()
         .map(|&(_, value)| scope.root_nanbox_f64(value))
         .collect();
@@ -121,7 +121,7 @@ extern "C" fn grow(
 
 /// `[shared, { list: shared.list, get g() }, shared, shared.list, shared]`
 /// must keep both identities whatever the getter does to the heap.
-fn identities_survive(getter: *const crate::closure::JsFunctionInfo, moves: bool) {
+fn identities_survive(getter: *const crate::closure::JsFunctionInfo, collects: bool) {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
@@ -167,9 +167,16 @@ fn identities_survive(getter: *const crate::closure::JsFunctionInfo, moves: bool
     let current = get(object(&shared), "list");
     push(&array, current);
     push(&array, object(&shared));
-    let before = crate::gc::moved_objects_total();
+    let before = crate::gc::testing::collections();
+    let source = list.get_raw_const_ptr::<u8>() as usize;
     let copy = round_trip(&scope, &array);
-    assert_eq!(crate::gc::moved_objects_total() > before, moves);
+    assert_eq!(crate::gc::testing::collections() > before, collects);
+    if collects {
+        assert!(
+            crate::gc::testing::kept(list.get_raw_const_ptr::<u8>() as usize, source),
+            "the collecting getter's collection reached the source graph"
+        );
+    }
     let copy = copy.get_nanbox_f64();
     let shared = at(copy, 0);
     assert_eq!(at(copy, 2).to_bits(), shared.to_bits());

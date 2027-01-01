@@ -438,14 +438,14 @@ fn inline_arena_state_is_resolved_through_the_hot_cache_on_apple_aarch64() {
     assert!(
         ir.contains("mrs $0, tpidrro_el0")
             && ir.contains("@PERRY_HOT_TSD_KEY")
-            && ir.contains("arena_state.hot_tls.ready")
-            && ir.contains("call ptr @js_inline_arena_state()"),
+            && ir.contains("arena_state.hot_tls.resolved")
+            && ir.contains("call ptr @js_pheap_states()"),
         "the Apple aarch64 lowering should read the hot cache inline with the runtime \
          accessor as its fallback:\n{ir}"
     );
     let ir = ir_for_target(tiny_factory_module(0), "x86_64-pc-windows-msvc");
     assert!(
-        !ir.contains("tpidrro_el0") && ir.contains("call ptr @js_inline_arena_state()"),
+        !ir.contains("tpidrro_el0") && ir.contains("call ptr @js_pheap_states()"),
         "Windows keeps the runtime accessor alone:\n{ir}"
     );
 }
@@ -664,7 +664,8 @@ fn a_self_recursive_allocator_threads_arena_state_through_self_calls() {
     module.functions[0].return_type = Type::Any;
     let ir = ir_for_target(module, "x86_64-unknown-linux-gnu");
     assert_eq!(
-        ir.matches("call ptr @js_inline_arena_state()").count(),
+        ir.matches("call ptr @js_pheap_states()").count()
+            + ir.matches("call ptr @js_inline_arena_state()").count(),
         0,
         "ELF entries resolve arena state through native TLS:\n{ir}"
     );
@@ -904,7 +905,9 @@ fn indirect_closure_admission_accepts_the_eight_site_budget() {
 fn executable_allocations_reuse_the_existing_native_tls_cursor() {
     let ir = ir_for_target(tiny_factory_module(0), "x86_64-unknown-linux-gnu");
     assert!(ir.contains("@PERRY_INLINE_ARENA_STATE = external thread_local(localexec)"));
-    assert!(ir.contains("@llvm.threadlocal.address.p0(ptr @PERRY_INLINE_ARENA_STATE)"));
+    // Page heap: a small birth bumps the state of its size class (`expr::class_arena_state`), a native
+    // TLS array beside the shared state; the shared state is no longer addressed by this module.
+    assert!(ir.contains("@llvm.threadlocal.address.p0(ptr @PERRY_PHEAP_STATES)"));
     assert!(!ir.contains("call ptr @js_inline_arena_state()"));
     assert!(!ir.contains("arena_state.init"));
     // Shared images cannot assume a fixed executable TLS offset.
@@ -912,7 +915,8 @@ fn executable_allocations_reuse_the_existing_native_tls_cursor() {
     opts.target = Some("x86_64-unknown-linux-gnu".into());
     opts.output_type = "dylib".into();
     let shared = String::from_utf8(compile_module(&tiny_factory_module(0), opts).unwrap()).unwrap();
-    assert!(shared.contains("call ptr @js_inline_arena_state()"));
+    assert!(shared.contains("call ptr @js_pheap_states()"));
+    assert!(!shared.contains("@llvm.threadlocal.address.p0(ptr @PERRY_PHEAP_STATES)"));
     assert!(!shared.contains("@llvm.threadlocal.address.p0(ptr @PERRY_INLINE_ARENA_STATE)"));
 }
 

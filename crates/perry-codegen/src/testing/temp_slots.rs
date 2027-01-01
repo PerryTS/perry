@@ -66,6 +66,23 @@ impl SlotEvent {
     }
 }
 
+/// The scan spelling of a store into a typed home is `%xnr.bN = bitcast double
+/// <v> to i64` + `store i64 %xnr.bN, ptr %s`: the value stored is `<v>`
+/// (`"0"` for the zero that seeds and releases a pooled slot). `None` for any
+/// other stored word, and for a constant other than zero.
+fn home_store_source(defs: &BTreeMap<&str, &str>, stored: &str) -> Option<String> {
+    let source = defs
+        .get(stored)?
+        .strip_prefix("bitcast double ")?
+        .strip_suffix(" to i64")?
+        .trim();
+    if source == "0.0" {
+        Some("0".to_string())
+    } else {
+        source.starts_with('%').then(|| source.to_string())
+    }
+}
+
 fn operand_before(text: &str, sep: &str) -> Option<String> {
     let (value, _) = text.split_once(sep)?;
     let value = value.trim();
@@ -85,71 +102,40 @@ pub fn slot_traffic(fn_ir: &str) -> BTreeMap<String, Vec<SlotEvent>> {
 
     for (line_no, line) in fn_ir.lines().map(str::trim).enumerate() {
         // ---- stores and clears -------------------------------------------
-        if let Some(rest) = line.strip_prefix("store i64 ")
-            && let Some((value, slot)) = rest.split_once(", ptr ")
-        {
-            let slot = slot.split(',').next().unwrap_or(slot).trim().to_string();
-            if slot.starts_with('%') {
-                if value.trim() == "0" {
-                    // The entry seed and a release are the same instruction;
-                    // only the first one in a slot's life is a seed.
-                    if entry_seeds.contains_key(&slot) || out.contains_key(&slot) {
-                        out.entry(slot)
-                            .or_default()
-                            .push(SlotEvent::Clear { line: line_no });
-                    } else {
-                        entry_seeds.insert(slot, line_no);
+        if let Some(rest) = line.strip_prefix("store i64 ") {
+            if let Some((value, slot)) = rest.split_once(", ptr ") {
+                let slot = slot.split(',').next().unwrap_or(slot).trim().to_string();
+                let home = home_store_source(&defs, value.trim());
+                let value = home.as_deref().unwrap_or(value);
+                if slot.starts_with('%') {
+                    if value.trim() == "0" {
+                        // The entry seed and a release are the same instruction;
+                        // only the first one in a slot's life is a seed.
+                        if entry_seeds.contains_key(&slot) || out.contains_key(&slot) {
+                            out.entry(slot)
+                                .or_default()
+                                .push(SlotEvent::Clear { line: line_no });
+                        } else {
+                            entry_seeds.insert(slot, line_no);
+                        }
+                    } else if value.trim().starts_with('%') {
+                        out.entry(slot).or_default().push(SlotEvent::Store {
+                            value: value.trim().to_string(),
+                            line: line_no,
+                        });
                     }
-                } else if value.trim().starts_with('%') {
-                    out.entry(slot).or_default().push(SlotEvent::Store {
-                        value: value.trim().to_string(),
-                        line: line_no,
-                    });
                 }
-            }
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("store ptr addrspace(1) ")
-            && let Some((value, slot)) = rest.split_once(", ptr ")
-        {
-            let slot = slot.split(',').next().unwrap_or(slot).trim().to_string();
-            if !slot.starts_with('%') {
                 continue;
             }
-            let value = value.trim();
-            if value == "null" {
-                if entry_seeds.contains_key(&slot) || out.contains_key(&slot) {
-                    out.entry(slot)
-                        .or_default()
-                        .push(SlotEvent::Clear { line: line_no });
-                } else {
-                    entry_seeds.insert(slot, line_no);
-                }
-            } else if let Some(source) = defs.get(value).and_then(|def| {
-                def.strip_prefix("inttoptr i64 ")
-                    .and_then(|rest| operand_before(rest, " to ptr addrspace(1)"))
-                    .or_else(|| {
-                        crate::function::root_box_operand(def)
-                            .and_then(|bits| bits.starts_with('%').then(|| bits.to_string()))
-                    })
-            }) {
-                // The retype interposed a root box; the VALUE is what
-                // fed it, which is the same register the shadow lowering
-                // would have stored directly.
-                out.entry(slot).or_default().push(SlotEvent::Store {
-                    value: source,
-                    line: line_no,
-                });
-            }
-            continue;
         }
-
-        if let Some(rest) = line.strip_prefix("store double ")
-            && let Some((value, slot)) = rest.split_once(", ptr ")
-        {
-            let slot = slot.split(',').next().unwrap_or(slot).trim().to_string();
-            if slot.starts_with('%') {
-                if value.trim() == "0.0" {
+        if let Some(rest) = line.strip_prefix("store ptr addrspace(1) ") {
+            if let Some((value, slot)) = rest.split_once(", ptr ") {
+                let slot = slot.split(',').next().unwrap_or(slot).trim().to_string();
+                if !slot.starts_with('%') {
+                    continue;
+                }
+                let value = value.trim();
+                if value == "null" {
                     if entry_seeds.contains_key(&slot) || out.contains_key(&slot) {
                         out.entry(slot)
                             .or_default()
@@ -157,14 +143,43 @@ pub fn slot_traffic(fn_ir: &str) -> BTreeMap<String, Vec<SlotEvent>> {
                     } else {
                         entry_seeds.insert(slot, line_no);
                     }
-                } else if value.trim().starts_with('%') {
+                } else if let Some(source) = defs.get(value).and_then(|def| {
+                    def.strip_prefix("inttoptr i64 ")
+                        .and_then(|rest| operand_before(rest, " to ptr addrspace(1)"))
+                }) {
+                    // The retype interposed a root box; the VALUE is what
+                    // fed it, which is the same register the shadow lowering
+                    // would have stored directly.
                     out.entry(slot).or_default().push(SlotEvent::Store {
-                        value: value.trim().to_string(),
+                        value: source,
                         line: line_no,
                     });
                 }
+                continue;
             }
-            continue;
+        }
+
+        if let Some(rest) = line.strip_prefix("store double ") {
+            if let Some((value, slot)) = rest.split_once(", ptr ") {
+                let slot = slot.split(',').next().unwrap_or(slot).trim().to_string();
+                if slot.starts_with('%') {
+                    if value.trim() == "0.0" {
+                        if entry_seeds.contains_key(&slot) || out.contains_key(&slot) {
+                            out.entry(slot)
+                                .or_default()
+                                .push(SlotEvent::Clear { line: line_no });
+                        } else {
+                            entry_seeds.insert(slot, line_no);
+                        }
+                    } else if value.trim().starts_with('%') {
+                        out.entry(slot).or_default().push(SlotEvent::Store {
+                            value: value.trim().to_string(),
+                            line: line_no,
+                        });
+                    }
+                }
+                continue;
+            }
         }
 
         // ---- loads --------------------------------------------------------
@@ -178,7 +193,8 @@ pub fn slot_traffic(fn_ir: &str) -> BTreeMap<String, Vec<SlotEvent>> {
                 let slot = rest.split(',').next().unwrap_or(rest).trim().to_string();
                 if slot.starts_with('%') {
                     out.entry(slot).or_default().push(SlotEvent::Load {
-                        into: dst.to_string(),
+                        // A typed home's load is `%d.xnr`; `%d` is its bitcast.
+                        into: dst.strip_suffix(".xnr").unwrap_or(dst).to_string(),
                         line: line_no,
                     });
                 }
@@ -207,14 +223,16 @@ pub fn slot_traffic(fn_ir: &str) -> BTreeMap<String, Vec<SlotEvent>> {
             def.strip_prefix("add i64 ")
                 .and_then(|r| r.strip_suffix(", 0"))
                 .and_then(|r| r.strip_suffix(".rs4o")),
-        ) && let Some((slot, from)) = reloads.get(prev).cloned()
-            && no_dirty_path(fn_ir, &slot, from, line_no)
-        {
-            reloads.insert(stem.to_string(), (slot.clone(), line_no));
-            out.entry(slot).or_default().push(SlotEvent::Load {
-                into: stem.to_string(),
-                line: line_no,
-            });
+        ) {
+            if let Some((slot, from)) = reloads.get(prev).cloned() {
+                if no_dirty_path(fn_ir, &slot, from, line_no) {
+                    reloads.insert(stem.to_string(), (slot.clone(), line_no));
+                    out.entry(slot).or_default().push(SlotEvent::Load {
+                        into: stem.to_string(),
+                        line: line_no,
+                    });
+                }
+            }
         }
     }
 
@@ -496,36 +514,6 @@ pub fn assert_rooted_across(fn_ir: &str, producer_result: &str, consumer: &str, 
     );
 }
 
-/// Does an operand of `consumer` come from a read of `producer_result`'s slot
-/// that follows the call of `collector`? [`assert_rooted_across`] accepts a
-/// read before that call.
-pub fn reread_after(fn_ir: &str, producer_result: &str, collector: &str, consumer: &str) -> bool {
-    let line_of = |callee: &str| {
-        let needle = format!("@{callee}(");
-        fn_ir
-            .lines()
-            .position(|l| l.contains("call ") && l.contains(&needle))
-    };
-    let (Some(collected), Some(consumed), Some(operands), Some(slot)) = (
-        line_of(collector),
-        line_of(consumer),
-        call_operands(fn_ir, consumer),
-        slot_holding(fn_ir, producer_result),
-    ) else {
-        return false;
-    };
-    let defs = defs(fn_ir);
-    slot_traffic(fn_ir)[&slot].iter().any(|e| match e {
-        SlotEvent::Load { into, line } => {
-            (collected + 1..consumed).contains(line)
-                && operands
-                    .iter()
-                    .any(|operand| derives_from(&defs, operand, into, 4))
-        }
-        _ => false,
-    })
-}
-
 /// Does `reg` derive, within `depth` def-use steps, from a value loaded out of
 /// a rooted slot?
 ///
@@ -575,11 +563,17 @@ pub fn derives_from_slot_load(fn_ir: &str, reg: &str, depth: usize) -> bool {
 pub fn zero_seeded_slots(fn_ir: &str) -> std::collections::BTreeSet<String> {
     let mut touched: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut seeded: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let defs = defs(fn_ir);
     for line in fn_ir.lines().map(str::trim) {
+        let home_seed = line.strip_prefix("store i64 ").and_then(|rest| {
+            let (value, slot) = rest.split_once(", ptr ")?;
+            (home_store_source(&defs, value.trim()).as_deref() == Some("0")).then_some(slot)
+        });
         let seed = line
             .strip_prefix("store i64 0, ptr ")
             .or_else(|| line.strip_prefix("store double 0.0, ptr "))
-            .or_else(|| line.strip_prefix("store ptr addrspace(1) null, ptr "));
+            .or_else(|| line.strip_prefix("store ptr addrspace(1) null, ptr "))
+            .or(home_seed);
         if let Some(rest) = seed {
             let slot = rest.split(',').next().unwrap_or(rest).trim().to_string();
             if slot.starts_with('%') && !touched.contains(&slot) {

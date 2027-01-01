@@ -36,6 +36,7 @@ pub(crate) fn test_seed_async_hooks_scanner_roots(callback: *const ClosureHeader
             track_promises: true,
             occupied: true,
             order: 1,
+            object: 0,
         })
     });
     ANY_HOOK_ENABLED.arm();
@@ -214,6 +215,7 @@ mod tests {
                 track_promises: false,
                 occupied: true,
                 order: 1,
+                object: 0,
             })
         });
         ANY_HOOK_ENABLED.arm();
@@ -296,6 +298,7 @@ mod tests {
                     track_promises: false,
                     occupied: true,
                     order: 1,
+                    object: 0,
                 },
                 HookRecord {
                     callbacks,
@@ -303,6 +306,7 @@ mod tests {
                     track_promises: true,
                     occupied: true,
                     order: 2,
+                    object: 0,
                 },
             ])
         });
