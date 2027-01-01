@@ -692,6 +692,8 @@ unsafe fn arm_http_server(handle: i64, method_name: &str, args: &[f64]) -> Optio
                 | "ping"
                 | "settings"
                 | "goaway"
+                | "origin"
+                | "altsvc"
         );
         if is_h2_session_method
             && unsafe { crate::common::wrapper_imports::js_ext_http2_session_is_handle(handle) }

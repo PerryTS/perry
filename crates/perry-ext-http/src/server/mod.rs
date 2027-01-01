@@ -671,6 +671,7 @@ mod tests {
             settings: crate::server::http2_session_settings::Http2SettingsState::default(),
             allow_http1: false,
             budget: Default::default(),
+            origins: Vec::new(),
         });
 
         let incoming_listener = young_gc_root();
@@ -902,6 +903,7 @@ mod tests {
                 settings: http2_session_settings::Http2SettingsState::default(),
                 allow_http1: false,
                 budget: Default::default(),
+                origins: Vec::new(),
             };
             let mut incoming = IncomingMessage::new(
                 "GET".to_string(),

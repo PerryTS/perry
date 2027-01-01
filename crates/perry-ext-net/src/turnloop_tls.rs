@@ -72,6 +72,8 @@ struct Buffers {
     out: Vec<u8>,
     plain: Vec<u8>,
     deferred: Vec<u8>,
+    /// The most plaintext of a record.
+    max_fragment: usize,
     transmitted: bool,
     want_close: bool,
     close_sent: bool,
@@ -241,6 +243,7 @@ impl TlsSession {
                 out: Vec::with_capacity(8 * 1024),
                 plain: Vec::with_capacity(16 * 1024),
                 deferred: Vec::new(),
+                max_fragment: 16_384,
                 transmitted: false,
                 want_close: false,
                 close_sent: false,
@@ -402,6 +405,10 @@ impl TlsSession {
         b.deferred.extend_from_slice(plaintext);
     }
 
+    pub(crate) fn set_max_fragment(&mut self, size: usize) {
+        self.buffers.max_fragment = size;
+    }
+
     /// Whether bytes of [`TlsSession::write`] are not encrypted yet.
     pub fn writes_wait(&self) -> bool {
         !self.buffers.deferred.is_empty()
@@ -449,7 +456,7 @@ impl TlsSession {
         // A bound no correct handshake approaches. It exists so a rustls state
         // this code did not anticipate cannot spin the event loop forever.
         // A write takes one step for each record.
-        for _ in 0..4096 + self.buffers.deferred.len() / 16384 {
+        for _ in 0..4096 + self.buffers.deferred.len() / self.buffers.max_fragment {
             let action = match &mut self.session {
                 Session::Client(c) => step(c.as_mut(), &mut self.buffers),
                 Session::Server(s) if perry_tls_session::needs_header(s, &self.buffers.input) => {
@@ -461,6 +468,11 @@ impl TlsSession {
             if self.buffers.failed.is_some() || matches!(action, Action::Blocked) {
                 break;
             }
+        }
+        if let Session::Server(s) = &mut self.session
+            && self.buffers.failed.is_some()
+        {
+            drain_alert(s.as_mut(), &mut self.buffers);
         }
         progress.peer_closed = self.buffers.peer_closed;
         let still = match &self.session {
@@ -559,7 +571,7 @@ fn step<E: Endpoint>(tls: &mut E, b: &mut Buffers) -> Action {
                 // rustls writes the whole record from offset zero, so the
                 // scratch must be free first.
                 flush_scratch(b);
-                let n = b.deferred.len().min(16384);
+                let n = b.deferred.len().min(b.max_fragment);
                 match write.encrypt(&b.deferred[..n], &mut b.scratch) {
                     Ok(len) => {
                         b.scratch_len = len;
@@ -617,6 +629,27 @@ fn step<E: Endpoint>(tls: &mut E, b: &mut Buffers) -> Action {
         flush_scratch(b);
     }
     action
+}
+
+/// The alert that tells a refused client why. rustls queues it in the call that
+/// returns the error, and gives it out in the next ones.
+fn drain_alert(tls: &mut rustls::server::UnbufferedServerConnection, b: &mut Buffers) {
+    flush_scratch(b);
+    // Without queued output `process` would read the rejected input again.
+    while tls.wants_write() {
+        let UnbufferedStatus { discard, state } = tls.process(&mut b.input);
+        match state {
+            Ok(ConnectionState::EncodeTlsData(mut encode)) => {
+                let Ok(length) = encode.encode(&mut b.scratch) else {
+                    return;
+                };
+                b.out.extend_from_slice(&b.scratch[..length]);
+            }
+            Ok(ConnectionState::TransmitTlsData(transmit)) => transmit.done(),
+            _ => return,
+        }
+        b.input.drain(..discard.min(b.input.len()));
+    }
 }
 
 fn flush_scratch(b: &mut Buffers) {

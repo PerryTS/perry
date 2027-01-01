@@ -107,7 +107,7 @@ wrapper_symbols! {
     fn js_http_response_raw_headers(handle: i64) -> f64;
     fn js_http_response_trailers(handle: i64) -> f64;
     fn js_http_status_code(handle: i64) -> f64;
-    fn js_http_status_message(handle: i64) -> *mut perry_runtime::StringHeader;
+    fn js_http_status_message(handle: i64) -> f64;
     fn js_net_block_list_add_address(handle: i64, address_ptr: i64, family_ptr: i64) -> f64;
     fn js_net_block_list_add_range(handle: i64, start_ptr: i64, end_ptr: i64, family_ptr: i64) -> f64;
     fn js_net_block_list_add_subnet(handle: i64, address_ptr: i64, prefix: f64, family_ptr: i64) -> f64;

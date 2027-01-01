@@ -483,6 +483,12 @@ fn dispatch_staged() {
         // a timeout scheduled beside it. The generated loop's poll holds it
         // for `run_close_phase`; every other turn delivers it here.
         if checkpoint && matches!(completion.result, turnloop::OpResult::Closed) {
+            // The end of the check phase delivers a socket's own, and has to
+            // know by then that it arrived.
+            if crate::turnloop_net::is_queued_close(&completion) {
+                route(completion);
+                continue;
+            }
             CLOSING.with(|closing| closing.borrow_mut().push(completion));
             continue;
         }

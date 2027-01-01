@@ -273,14 +273,9 @@ pub(super) unsafe fn dispatch_client_incoming_property(
     use perry_runtime::JSValue;
     let value = match property_name {
         "statusCode" => unsafe { crate::common::wrapper_imports::js_http_status_code(handle) },
-        "statusMessage" => {
-            let ptr = unsafe { crate::common::wrapper_imports::js_http_status_message(handle) };
-            if ptr.is_null() {
-                f64::from_bits(0x7FFC_0000_0000_0001)
-            } else {
-                f64::from_bits(JSValue::string_ptr(ptr).bits())
-            }
-        }
+        "statusMessage" => unsafe {
+            crate::common::wrapper_imports::js_http_status_message(handle)
+        },
         "headers" => unsafe { crate::common::wrapper_imports::js_http_response_headers(handle) },
         "trailers" => unsafe { crate::common::wrapper_imports::js_http_response_trailers(handle) },
         "socket" | "connection" => unsafe {

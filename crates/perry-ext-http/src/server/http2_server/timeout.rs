@@ -1,5 +1,5 @@
-//! `setTimeout` of a session and of its server: the timeout of the session's
-//! socket, which every byte in and out starts again.
+//! `setTimeout` of a session and of its server, which every byte in and out
+//! starts again. The session's socket has a timeout of its own.
 
 use super::*;
 use crate::server::http_server::{take_server_event_listeners, with_base_server_mut};
