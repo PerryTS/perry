@@ -3,8 +3,11 @@ import net from "node:net";
 
 // The settings of http2.connect() are in the first SETTINGS frame, and hold
 // once the server acknowledges them.
-const names = ["headerTableSize", "enablePush", "initialWindowSize", "maxFrameSize", "maxConcurrentStreams"];
-const shown = (settings: any) => names.map((name) => settings[name]).join(" ");
+const names = ["headerTableSize", "enablePush", "initialWindowSize", "maxFrameSize", "maxConcurrentStreams", "maxHeaderListSize"];
+const shown = (settings: any) => names.map((name) => settings[name]).join(" ") + " " + JSON.stringify(settings.customSettings);
+
+const own: any = new Error("own error of the program");
+own.code = "OWN";
 
 async function run(name: string, options: any, later?: http2.Settings) {
   const sent: string[] = [];
@@ -36,7 +39,7 @@ async function run(name: string, options: any, later?: http2.Settings) {
   console.log("at once", JSON.stringify(client.localSettings), JSON.stringify(client.remoteSettings), client.pendingSettingsAck);
   const over = new Promise<void>((done) => client.on("close", () => done()));
   const told = new Promise<void>((done) => client.once("localSettings", (settings) => (console.log("told", shown(settings)), done())));
-  client.on("error", (error: any) => console.log("error", error.name, error.code, error.message, client.destroyed));
+  client.on("error", (error: any) => console.log("error", error.name, error.code, error.message, error === own, client.destroyed));
   const request = client.request({ ":path": "/" });
   request.on("error", (error: any) => console.log("request", error.code, error.message));
   await Promise.race([told, over]);
@@ -60,3 +63,24 @@ await run("some", { settings: { initialWindowSize: 1000, enablePush: false, maxC
 await run("not an object", { settings: 5 });
 await run("a size out of range", { settings: { initialWindowSize: -1 } });
 await run("a wrong type", { settings: { enablePush: 5 } });
+await run("a small header list", { settings: { maxHeaderListSize: 1000 } }, { maxHeaderSize: 2000 });
+await run("custom settings", { settings: { customSettings: { 9999: 301, 9000: 2 } } }, { customSettings: { 9001: 7 } });
+let reads = 0;
+await run("a getter", { settings: { get initialWindowSize() { return 1000 + reads++; } } });
+await run("a getter that throws", { settings: { get initialWindowSize(): number { throw own; } } });
+
+const server = http2.createServer().listen(0, "127.0.0.1", () => {
+  const client = http2.connect(`http://127.0.0.1:${(server.address() as net.AddressInfo).port}`);
+  client.on("connect", () => {
+    for (const wrong of [{ initialWindowSize: -1 }, { enablePush: 1 }, { maxFrameSize: 1 }, null, 5]) {
+      try {
+        client.settings(wrong as any);
+        console.log("taken");
+      } catch (error: any) {
+        console.log(error.name, error.code, error.message);
+      }
+    }
+    client.close();
+    server.close();
+  });
+});

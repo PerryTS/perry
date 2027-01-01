@@ -496,11 +496,7 @@ fn judge_identity(session_handle: i64, peer: &perry_ext_net::turnloop_tls::PeerT
         conn::accept_server(id);
         return;
     }
-    let message = match perry_ffi::JsValue::from_bits(answer.get().to_bits()).is_pointer() {
-        true => unsafe { perry_ffi::runtime_get(answer.get(), b"message") },
-        false => f64::from_bits(TAG_UNDEFINED),
-    };
-    let message = jsvalue_to_owned_string(message);
+    let message = super::session::message_of(answer.get());
     if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
         session.mark_destroyed();
     }
@@ -810,6 +806,7 @@ mod tests {
             turnloop_conn: 0,
             destroy_error: f64::from_bits(TAG_UNDEFINED),
             block_list: f64::from_bits(TAG_UNDEFINED),
+            settings_error: f64::from_bits(TAG_UNDEFINED),
             origins: Default::default(),
         }
     }

@@ -267,7 +267,8 @@ pub unsafe extern "C" fn js_node_http2_connect(
         let list = (!secure).then(|| perry_ext_net::block_list::option(options.get()));
         let list = list.flatten().map(|list| roots.root_nanbox(list));
         let most_origins = super::origin_frames::most_origins(options.get());
-        let (settings, refusal) = client_settings(options.get());
+        let (settings, settings_error) = client_settings(options.get());
+        let settings_error = roots.root_nanbox(settings_error);
         let most = perry_ffi::object_field_by_name(
             JsValue::from_bits(options.get().to_bits()),
             "maxSettings",
@@ -312,6 +313,7 @@ pub unsafe extern "C" fn js_node_http2_connect(
             turnloop_conn: 0,
             destroy_error: f64::from_bits(TAG_UNDEFINED),
             block_list: list.map_or(undefined, |list| list.get()),
+            settings_error: settings_error.get(),
             origins,
         });
 
@@ -321,7 +323,6 @@ pub unsafe extern "C" fn js_node_http2_connect(
         let options = ClientOptions {
             tls,
             settings,
-            refusal,
             entries,
         };
 
@@ -341,34 +342,36 @@ pub unsafe extern "C" fn js_node_http2_connect(
     }
 }
 
-/// `options.settings` of a client, and why they are refused if they are.
-fn client_settings(options: f64) -> (Http2SettingsState, Option<(String, perry_ffi::ErrorKind)>) {
+/// The `settings` of `http2.connect()`, and what reading them threw or `undefined`.
+fn client_settings(options: f64) -> (Http2SettingsState, f64) {
     let mut settings = Http2SettingsState::default();
+    let undefined = f64::from_bits(TAG_UNDEFINED);
     let given = perry_ffi::object_field_by_name(JsValue::from_bits(options.to_bits()), "settings");
     if !given.is_pointer() {
-        return (settings, None);
+        return (settings, undefined);
     }
-    let scope = perry_ffi::TransientRootScope::enter();
-    let given = scope.root_nanbox(f64::from_bits(given.bits()));
-    let checked = perry_ffi::catch_throw(|| {
-        let given = given.get().to_bits() as i64;
-        crate::server::http2_settings::js_node_http2_get_packed_settings(given);
-        f64::from_bits(TAG_UNDEFINED)
+    let read = perry_ffi::catch_throw(|| {
+        settings.apply_value(f64::from_bits(given.bits()));
+        undefined
     });
-    if let Err(error) = checked {
-        let error = scope.root_nanbox(error);
-        // SAFETY: the rooted error is a live object.
-        let text = |name: &'static [u8]| {
-            jsvalue_to_owned_string(unsafe { perry_ffi::runtime_get(error.get(), name) })
-        };
-        let kind = match text(b"name").as_deref() {
-            Some("TypeError") => perry_ffi::ErrorKind::TypeError,
-            _ => perry_ffi::ErrorKind::RangeError,
-        };
-        return (settings, Some((text(b"message").unwrap_or_default(), kind)));
+    let error = read.err().unwrap_or(undefined);
+    (settings, error)
+}
+
+/// What the settings of a client threw.
+pub(crate) fn settings_error(session: i64) -> Option<f64> {
+    let error = get_handle::<Http2SessionHandle>(session)?.settings_error;
+    (error.to_bits() != TAG_UNDEFINED).then_some(error)
+}
+
+/// The `message` of a thrown object.
+pub(crate) fn message_of(thrown: f64) -> Option<String> {
+    if !JsValue::from_bits(thrown.to_bits()).is_pointer() {
+        return None;
     }
-    settings.apply_value(given.get());
-    (settings, None)
+    // SAFETY: a live object, and nothing allocates before the read.
+    let message = unsafe { perry_ffi::runtime_get(thrown, b"message") };
+    jsvalue_to_owned_string(message)
 }
 
 /// The message a session gets when there is no transport for it.
@@ -590,6 +593,7 @@ pub(crate) mod tests {
             turnloop_conn,
             destroy_error: f64::from_bits(TAG_UNDEFINED),
             block_list: f64::from_bits(TAG_UNDEFINED),
+            settings_error: f64::from_bits(TAG_UNDEFINED),
             origins: Default::default(),
         }
     }

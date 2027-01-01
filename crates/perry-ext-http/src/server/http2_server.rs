@@ -74,7 +74,7 @@ pub(crate) use pump::{
 pub(crate) use session::tests::client_session as test_client_session;
 pub(crate) use session::{
     js_node_http2_connect, local_client_connect_ready, local_server_handle_for_client,
-    local_server_session_event_ready, mark_server_sessions_closed,
+    local_server_session_event_ready, mark_server_sessions_closed, message_of, settings_error,
 };
 pub(crate) use turnloop_glue::{
     announce_session, bind_turnloop_client_port, bind_turnloop_session, codec_error,
@@ -231,6 +231,8 @@ pub struct Http2SessionHandle {
     pub(crate) destroy_error: f64,
     /// `options.blockList` of a cleartext client, or `undefined`.
     pub(crate) block_list: f64,
+    /// What the `settings` of a client threw, its error once it is connected, or `undefined`.
+    pub(crate) settings_error: f64,
     pub(crate) origins: origin_frames::OriginSet,
 }
 

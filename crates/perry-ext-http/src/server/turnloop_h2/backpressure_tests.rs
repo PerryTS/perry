@@ -51,7 +51,6 @@ fn connection(id: i64) -> H2Conn {
         peer_settings: None,
         pending_controls: Vec::new(),
         traffic: [0; 2],
-        refusal: None,
         budget: Default::default(),
         acks: Default::default(),
         window: Default::default(),

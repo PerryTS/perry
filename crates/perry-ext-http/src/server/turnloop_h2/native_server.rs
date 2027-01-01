@@ -330,7 +330,6 @@ unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64
                 peer_settings: None,
                 pending_controls: Vec::new(),
                 traffic: [0; 2],
-                refusal: None,
                 budget,
                 acks: Default::default(),
                 window: Default::default(),

@@ -129,7 +129,7 @@ pub(crate) fn queue_session_settings(handle: i64, args: &[f64]) -> f64 {
         })
         .unwrap_or_default();
     // The frame has only what this call names.
-    settings.given = 0;
+    settings.start_frame();
     settings.apply_value(settings_value_arg);
     if let Some(conn) = turnloop_of(handle) {
         // A real SETTINGS frame, clamped to what the core can honour; the
