@@ -29,18 +29,12 @@ extern "C" fn counting_value_of(
 struct MovingGc {
     _nursery: crate::gc::CopyingNurseryTestGuard,
     _triggers: crate::gc::GcTriggerThresholdTestGuard,
-    _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard,
-    _poison: crate::arena::ProtectionModeGuard,
 }
 
 fn moving_gc() -> MovingGc {
     let guards = MovingGc {
         _nursery: crate::gc::CopyingNurseryTestGuard::new(0),
         _triggers: crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
-        _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard::on(),
-        _poison: crate::arena::ProtectionModeGuard::set(
-            crate::arena::FromSpaceProtection::PoisonOnly,
-        ),
     };
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
@@ -132,10 +126,9 @@ fn a_store_returns_its_value_after_the_conversion_moved_it() {
             let named = slot == 5;
             assert_eq!(calls, u32::from(!named), "kind {kind} key {slot}");
             if !named {
-                assert_ne!(
-                    value.get_nanbox_f64().to_bits(),
-                    before,
-                    "kind {kind}: the value must move in the collection"
+                assert!(
+                    crate::gc::kept_in_place(value.get_nanbox_f64().to_bits(), before),
+                    "page heap: the value must name the same cell after the call, and a collection must have reached it"
                 );
             }
             assert_eq!(
@@ -417,23 +410,32 @@ fn native_memory_fill_writes_only_what_the_conversion_left() {
 fn native_memory_fill_writes_the_whole_view_after_a_collection() {
     // The view is read after the conversion, which can collect. The caller holds
     // the view and the value in roots, as compiled code does.
+    crate::pheap::scan::test_force_scan();
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
-    let value = value_with_value_of(&scope);
     // 16 bytes in the cell, and 8192 bytes outside it.
     for len in [4, 2048] {
+        // A value born for this length: the page heap ages a cell in place, so
+        // it is new until a collection reaches it.
+        let value = value_with_value_of(&scope);
         let view = scope.root_raw_mut_ptr(crate::typedarray::typed_array_alloc(
             crate::typedarray::KIND_UINT32,
             len,
         ));
-        let before = value.get_nanbox_f64().to_bits();
+        let generation = || {
+            let value = crate::value::js_nanbox_get_pointer(value.get_nanbox_f64()) as usize;
+            crate::pheap::cell_of(value).map(|cell| cell.generation)
+        };
+        assert_eq!(generation(), Some(crate::pheap::Gen::New));
         COLLECT.with(|collect| collect.set(true));
         view.with_mut_ptr::<crate::typedarray::TypedArrayHeader, _>(|view| {
             crate::typedarray::js_native_memory_fill_u32(view as u64, value.get_nanbox_f64())
         });
-        assert_ne!(
-            value.get_nanbox_f64().to_bits(),
-            before,
+        assert!(
+            matches!(
+                generation(),
+                Some(crate::pheap::Gen::Survivor | crate::pheap::Gen::Old)
+            ),
             "the conversion must collect"
         );
         view.with_const_ptr::<crate::typedarray::TypedArrayHeader, _>(|view| {
@@ -636,7 +638,10 @@ fn numeric_put_value_returns_the_object_moved_by_conversion() {
         };
         COLLECT.with(|collect| collect.set(false));
         assert_eq!(VALUE_OF_CALLS.with(Cell::get), 1);
-        assert_ne!(before, value.get_nanbox_f64().to_bits());
+        assert!(
+            crate::gc::kept_in_place(before, value.get_nanbox_f64().to_bits()),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(
             result.to_bits(),
             value.get_nanbox_f64().to_bits(),

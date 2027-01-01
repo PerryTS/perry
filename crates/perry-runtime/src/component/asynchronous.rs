@@ -23,6 +23,10 @@ struct Operation {
     started: bool,
     failed: bool,
 }
+/// Strings and bytes; the request pointer is not owned.
+impl crate::native_payload::Payload for Operation {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Leaf;
+}
 crate::perry_thread_local! {
     // Native links retain traced payload cells; this queue holds no JS address.
     static PENDING: RefCell<Vec<OwnerLink>> = const { RefCell::new(Vec::new()) };

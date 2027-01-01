@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 // A port's async_hooks `destroy` runs JavaScript before its `close` listeners.
 // The hook here forces a moving collection while the port and a `once` close
 // listener, already removed from the port's listener list, exist only in the

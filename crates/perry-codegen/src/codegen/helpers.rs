@@ -36,8 +36,15 @@ pub(crate) fn precise_root_analysis_enabled() -> bool {
     true
 }
 
-/// Statepoints are mandatory wherever the runtime can consume native maps.
-pub(crate) fn rs4gc_enabled() -> bool {
+/// Whether this module is compiled for a scan target: the runtime finds stack
+/// references by its scan of the stack and the compiler emits no root
+/// bookkeeping. On wasm that is the stack in linear memory, into which
+/// `inprocess/stack_stores.rs` writes what a call needs kept. Every other
+/// target keeps shadow frames. One predicate; a module is one or the other.
+///
+/// It says where references are found, not when a collection may start:
+/// [`any_allocation_collects`].
+pub(crate) fn scan_roots() -> bool {
     #[cfg(any(test, feature = "testing"))]
     if let Some(pinned) = NATIVE_ROOTS_OVERRIDE.with(|c| c.get()) {
         return pinned;
@@ -45,12 +52,22 @@ pub(crate) fn rs4gc_enabled() -> bool {
     NATIVE_ROOTS_TARGET_OK.with(|c| c.get())
 }
 
+/// Whether due collector work is served at any allocation, so that compiled
+/// loops hold no poll. True where the scan reads every frame whole, registers
+/// included. On wasm it cannot see the locals of the runtime's own frames
+/// (`pheap::scan::any_point` in the runtime, rule NP-6), so due work waits for
+/// a loop poll or a microtask boundary there, as on a shadow target.
+pub(crate) fn any_allocation_collects() -> bool {
+    scan_roots() && !LINEAR_MEMORY_STACK.with(|c| c.get())
+}
+
 thread_local! {
     static NATIVE_ROOTS_TARGET_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LINEAR_MEMORY_STACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 // The pin's backing cell. Separate from `NATIVE_ROOTS_TARGET_OK` on purpose:
-// `compile_module` calls `set_native_roots_for_target` per module, so a pin
+// `compile_module` calls `set_scan_target` per module, so a pin
 // that wrote the target cell would be overwritten the moment the test invoked
 // codegen. This is consulted FIRST and the per-module decision cannot clear it.
 #[cfg(any(test, feature = "testing"))]
@@ -61,7 +78,7 @@ thread_local! {
 
 /// Test-support RAII pin for the root lowering under test.
 ///
-/// Native roots are the default, so a test that asserts on shadow-stack IR has to SAY so.
+/// A test that asserts on shadow-stack IR has to SAY so.
 ///
 /// Thread-local and restoring, so one test pinning a lowering cannot change
 /// another's — the same discipline `arena::quarantine`'s `ProtectionModeGuard`
@@ -83,12 +100,9 @@ impl NativeRootsPin {
         NativeRootsPin(NATIVE_ROOTS_OVERRIDE.with(|c| c.replace(Some(false))))
     }
 
-    /// Pin this thread to the **native-roots** (RS4GC statepoint) lowering:
-    /// `ptr addrspace(1)` root allocas, `gc "statepoint-example"`, relocations
-    /// inserted by LLVM.
-    ///
-    /// Test-only override for assertions that share platform-rooting fixtures.
-    pub fn native() -> Self {
+    /// Pin this thread to the **scan** lowering: no root bookkeeping, value
+    /// homes are ordinary `i64` locals.
+    pub fn scan() -> Self {
         NativeRootsPin(NATIVE_ROOTS_OVERRIDE.with(|c| c.replace(Some(true))))
     }
 }
@@ -100,50 +114,48 @@ impl Drop for NativeRootsPin {
     }
 }
 
-/// Decide, once per module, whether native roots are the right lowering for
-/// this target. Same set-per-module discipline as `set_jscvt_for_target`.
-///
-/// This is what makes "statepoints by default" safe to say. Support is
-/// per-target, not global: `gc_map` REFUSES to emit a map for a target whose
-/// frame bases the runtime cannot resolve, because a map nothing reads loses
-/// roots silently. A blanket default would therefore turn every watchOS
-/// `arm64_32` and ARM64-Windows compile into a hard error.
-///
-/// So the default is *native roots where the runtime can walk, shadow stack
-/// where it cannot*. Both are correct rooting mechanisms — #7340 split the
-/// root-set analysis from its lowering precisely so the choice could be made
-/// per-target instead of per-build. Falling back here is not "no roots"; it is
-/// the other lowering of the same analysis.
-///
-/// **Keep this predicate in agreement with `gc_map`'s refusals.** If this says
-/// yes where the emitter says no, the compile fails outright; the emitter is
-/// the authority and this must not be looser than it.
-pub(crate) fn set_native_roots_for_target(triple: &str) {
-    NATIVE_ROOTS_TARGET_OK.with(|c| c.set(native_roots_for_target(triple)));
+/// Decide, once per module, which of the two lowerings this target takes.
+/// Same set-per-module discipline as `set_jscvt_for_target`. Shadow frames are
+/// not "no roots": they are the other lowering of the same root-set analysis.
+pub(crate) fn set_scan_target(triple: &str) {
+    NATIVE_ROOTS_TARGET_OK.with(|c| c.set(scan_target(triple)));
+    LINEAR_MEMORY_STACK.with(|c| c.set(linear_memory_stack(triple)));
 }
 
-/// The decision [`set_native_roots_for_target`] records, for a reader that
+/// Whether the scanned stack of `triple` is the one in linear memory: WASI.
+pub(crate) fn linear_memory_stack(triple: &str) -> bool {
+    triple.starts_with("wasm32") && triple.contains("wasi")
+}
+
+/// The decision [`set_scan_target`] records, for a reader that
 /// runs before any module of the program is compiled.
-pub(crate) fn native_roots_for_target(triple: &str) -> bool {
-    // aarch64/arm64 and x86_64 only, mirroring gc_map's `arch_supported`.
+pub(crate) fn scan_target(triple: &str) -> bool {
+    if linear_memory_stack(triple) {
+        return true;
+    }
+    // aarch64/arm64 and x86_64 only.
     let arch_ok = (triple.starts_with("aarch64")
         || triple.starts_with("arm64")
         || triple.starts_with("x86_64"))
-        // watchOS ILP32: 32-bit pointers, and the runtime's map loader is
-        // gated to 64-bit Apple, so a map here would be read by nothing.
+        // watchOS ILP32: 32-bit pointers.
         && !triple.starts_with("arm64_32");
-    // Windows has a walker only on x86-64 (#7354): ARM64 Windows passes the
-    // arch check and is COFF, but its CONTEXT layout and register model differ,
-    // so no frame would ever be visited.
-    let windows_ok = target_os_of(triple) != Some("windows") || triple.starts_with("x86_64");
-    // Match the runtime section locator and walker, not merely the ELF format.
-    // Android and OpenHarmony have distinct target_os values and no native
-    // map reader.
-    let reader_ok = matches!(
+    // The systems whose stack bounds and callee-saved registers the runtime
+    // reads (`pheap/os.rs` `stack_bounds`, `pheap/scan.rs` `capture_origin`).
+    let os_ok = matches!(
         target_os_of(triple),
-        Some("macos" | "ios" | "tvos" | "watchos" | "visionos" | "windows" | "linux")
+        Some(
+            "macos"
+                | "ios"
+                | "tvos"
+                | "watchos"
+                | "visionos"
+                | "windows"
+                | "linux"
+                | "android"
+                | "ohos"
+        )
     );
-    arch_ok && windows_ok && reader_ok
+    arch_ok && os_ok
 }
 
 thread_local! {
@@ -217,32 +229,9 @@ pub(crate) fn ilp32_target() -> bool {
     ILP32_TARGET.with(|c| c.get())
 }
 
-/// Whether precise roots should use a native-stack metadata backend rather
-/// than Perry's heap-backed shadow frame.
-pub(crate) fn native_stack_roots_enabled() -> bool {
-    rs4gc_enabled()
-}
-
-/// `PERRY_GC_SAFEPOINT_ONLY=1` — the explicit-safepoint collection contract
-/// (research, `exp/stackmap-viability`). The runtime enforces that a
-/// precise-root collection only begins at a declared safepoint; under that
-/// guarantee, audited allocate-but-never-reenter helpers
-/// (`GcCallEffect::AllocNoReentry`) need no statepoint. Participates in both
-/// build and object cache keys.
-pub(crate) fn gc_safepoint_only_contract_enabled() -> bool {
-    use std::sync::OnceLock;
-    static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        matches!(
-            std::env::var("PERRY_GC_SAFEPOINT_ONLY").as_deref(),
-            Ok("1") | Ok("on") | Ok("true") | Ok("strict")
-        )
-    })
-}
-
-/// Inline shadow slots exist only on targets without native stack maps.
+/// Inline shadow slots exist only on shadow targets.
 pub(crate) fn inline_shadow_slot_enabled() -> bool {
-    !native_stack_roots_enabled()
+    !scan_roots()
 }
 
 /// Inline-hot-small gate. Default ON. When enabled, small functions
@@ -1664,12 +1653,11 @@ mod resolve_target_triple_tests {
 mod native_roots_target_tests {
     use super::*;
 
-    /// The default is "native roots where the runtime can walk, shadow stack
-    /// where it cannot". If this predicate is LOOSER than `gc_map`'s refusals,
-    /// the compile fails outright for those targets instead of falling back —
-    /// so these two lists must stay in agreement, and this test is the pin.
+    /// Every 64-bit native target is scanned: the runtime knows the stack
+    /// bounds and the callee-saved registers there. Everything else keeps the
+    /// shadow frames.
     #[test]
-    fn native_roots_default_matches_the_targets_gc_map_will_emit_for() {
+    fn every_64_bit_native_target_is_a_scan_target() {
         for triple in [
             "arm64-apple-macosx",
             "aarch64-apple-darwin",
@@ -1679,33 +1667,37 @@ mod native_roots_target_tests {
             "x86_64-apple-darwin",
             "x86_64-unknown-linux-gnu",
             "x86_64-pc-windows-msvc",
+            "aarch64-pc-windows-msvc",
+            "aarch64-linux-android",
+            "x86_64-linux-android",
+            "aarch64-unknown-linux-android29",
+            "x86_64-unknown-linux-android29",
+            "aarch64-unknown-linux-ohos",
+            "x86_64-unknown-linux-ohos",
         ] {
-            set_native_roots_for_target(triple);
-            assert!(
-                rs4gc_enabled(),
-                "{triple} has a working walker — native roots should be the default"
-            );
+            set_scan_target(triple);
+            assert!(scan_roots(), "{triple}: the runtime scans this stack");
+            assert!(any_allocation_collects(), "{triple}: no loop polls");
+        }
+        // The stack in linear memory is scanned, but a loop still polls.
+        for triple in ["wasm32-wasip1", "wasm32-wasip2", "wasm32-unknown-wasip1"] {
+            set_scan_target(triple);
+            assert!(scan_roots(), "{triple}: the runtime scans this stack");
+            assert!(!any_allocation_collects(), "{triple}: loops poll");
         }
 
         for triple in [
-            // ILP32: 32-bit pointers, and the runtime's map loader is gated to
-            // 64-bit Apple, so a map here would be read by nothing.
+            // ILP32: 32-bit pointers.
             "arm64_32-apple-watchos",
-            // COFF + ARM64: no Windows walker for that register model, so no
-            // frame would ever be visited.
-            "aarch64-pc-windows-msvc",
-            // Although the LLVM triple contains `linux`, rustc exposes OHOS as
-            // `target_os = ohos`, and Perry has no native-map reader for it.
-            "aarch64-unknown-linux-ohos",
-            // Architectures with no walker at all.
+            // 32-bit Android and architectures without a register capture.
+            "armv7-linux-androideabi",
             "riscv64gc-unknown-linux-gnu",
             "wasm32-unknown-unknown",
         ] {
-            set_native_roots_for_target(triple);
+            set_scan_target(triple);
             assert!(
-                !rs4gc_enabled(),
-                "{triple} has no walker — must fall back to the shadow stack, \
-                 not hard-fail in gc_map"
+                !scan_roots(),
+                "{triple} has no register capture: it keeps the shadow frames"
             );
         }
     }

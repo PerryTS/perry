@@ -195,7 +195,11 @@ pub(crate) fn set_interceptor(
             // Functions continue through the same descriptor walk: a
             // handled readonly write is a failure, not a successful store.
         }
-        let proto = prototype_of_for_set(current)?;
-        current = proto;
+        // Building a class's prototype on its first use can collect: the
+        // next hop reads the operands through their roots.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let rooted = [key, value, receiver].map(|v| scope.root_nanbox_f64(v));
+        current = prototype_of_for_set(current)?;
+        [key, value, receiver] = rooted.each_ref().map(|h| h.get_nanbox_f64());
     }
 }

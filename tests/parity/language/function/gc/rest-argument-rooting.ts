@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_SCHEDULE_SEED=1 PERRY_GC_SCHEDULE_RATE=1
+// parity-gc: stress
 //
 // #7154: a cross-module call to a callee with a trailing `...rest` must root
 // its fixed parameters AND its accumulating rest array.

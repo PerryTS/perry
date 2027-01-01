@@ -348,11 +348,14 @@ row: the test that reads one says what it does.
 |---|---|---|
 | `PERRY_SAVE_LL` | directory | Writes the LLVM text of every module here. |
 | `PERRY_LLVM_KEEP_IR` | `1` | Keeps the temporary LLVM files. |
+| `PERRY_KEEP_UNIT_OBJECTS` | directory | Writes every compiled piece of the program here, to compare two compiles. |
+| `PERRY_INLINE_FRAMES_STDPIPE` | set | Leaves inlined functions out of stack traces, to compare the rest of the object files. |
+| `PERRY_KEEP_LSR` | set | Lets LLVM replace the base address of an object in a loop; the collector can then miss the object. For a test of the pass list. |
+| `PERRY_CODEGEN_UNIT_SABOTAGE` | `fail` | Makes the compile of every unit fail, to test the error path. |
+| `PERRY_B4_SABOTAGE` | name of a fault | Builds one known fault into the program, to test that a check finds it. |
 | `PERRY_LLVM_DIFF_DIR` | directory | Writes both versions here when `PERRY_LLVM_INPROCESS=diff` finds a difference. |
 | `PERRY_LLVM_INPROCESS` | `0`, `1`, `native`, `diff` (chosen by size) | Selects whether LLVM runs inside Perry or as a separate program, or compares the two. |
 | `PERRY_DIALECT_DUMP` | directory | Writes a function here that LLVM rejects. |
-| `PERRY_LL_RS4GC_MAX_INSTRS` | number | Limits the size of a function that LLVM prepares for the collector. |
-| `PERRY_DEBUG_ASM_MAP` | `1` | Makes a debug build take the way through assembly text. |
 | `PERRY_DEBUG_INIT` | `1` | Prints the name of each module before it runs. |
 | `PERRY_ALLOW_PARTIAL_CODEGEN` | `1` | Links although a module failed to compile, with empty code in its place. |
 | `PERRY_ENTRY_SYMBOL` | name (`main`) | Sets the name of the start function. |
@@ -370,7 +373,6 @@ row: the test that reads one says what it does.
 | `PERRY_NATIVE_REPS_DIR` | directory | Writes that report here. |
 | `PERRY_NATIVE_REPS_ALL_TYPED_CLONE_REJECTIONS` | `1` | Adds every function that got no typed copy, with the reason. |
 | `PERRY_VERIFY_NATIVE_REGIONS` | `1` | Checks those reports after code generation; the same as `--verify-native-regions`. |
-| `PERRY_STATEPOINT_REPORT` | `1` or `text`, `json` | Reports what the collector has to track at each call; `--statepoint-report` sets it. |
 | `PERRY_REPSEL_DEBUG` | `1` | Prints which functions got a specialized copy. |
 | `PERRY_SIG_DIAG` | `1` | Prints whether each method got a typed signature. |
 | `PERRY_SITE_STATS` | `1` | Prints the kind of each property read. |
@@ -619,33 +621,25 @@ row: the test that reads one says what it does.
 | `PERRY_GC_SCHEDULE_SEED` | number | Collects at random places that depend on this number, to find a fault again. |
 | `PERRY_GC_SCHEDULE_RATE` | share from 0 to 1 | Sets how often that happens. |
 | `PERRY_GC_SCHEDULE_ALLOC_KB` | kilobytes | Sets how much must be allocated between two such places. |
-| `PERRY_GC_FORCE_EVACUATE` | `1` | Moves every living object in each small collection. |
-| `PERRY_GC_PROTECT_FROMSPACE` | `1`, `poison` (off) | Stops the program when it uses an address from which an object has moved; `poison` only overwrites the old place. |
-| `PERRY_GC_PROTECT_FROMSPACE_DEPTH` | number | Sets for how many collections such addresses stay blocked. |
-| `PERRY_GC_PROTECT_FROMSPACE_HOLDERS` | `1` | Names the objects that still hold such an address. |
+| `PHEAP_VERIFY` | `1` | Checks the whole heap each time a thread takes a new run of cells and after each collection; a program with a large heap gets very slow. |
+| `PHEAP_POISON` | `1` | Overwrites and blocks the memory of freed objects, so the program stops when it uses one. |
+| `PHEAP_STRESS` | `everyalloc`, `everyslow` | Collects each time the program makes a small object, or each time a thread takes a new run of cells; `everyalloc` does so less often in a long run. |
 | `PERRY_GC_PROTECT_OLD_SWEEP` | `1` | Stops the program when it uses an old object that was freed. |
-| `PERRY_GC_POISON_FROMSPACE` | `1` | Overwrites the memory from which objects have moved. |
-| `PERRY_GC_FROMSPACE_SCAN` | `1` | Looks for such addresses in the heap after a collection. |
-| `PERRY_GC_FROMSPACE_SCAN_ABORT` | `1` | Stops the program when it finds one. |
-| `PERRY_GC_SCAN_NATIVE_STACK` | `1` | Looks for such addresses on the stack. |
-| `PERRY_GC_SCAN_NATIVE_STACK_ABORT` | `1` | Stops the program when it finds one. |
 | `PERRY_GC_VERIFY_ARRAY_HOLES` | `1` | Checks the unused end of each array. |
 | `PERRY_GC_VERIFY_EVACUATION` | `1` | Checks that no reference to a moved object is left. |
 | `PERRY_GC_VERIFY_MARK` | `1` | Checks that every reachable object was marked. |
 | `PERRY_GC_VERIFY_RS_NONFATAL` | `1` | Prints a missing note about an object instead of stopping. |
-| `PERRY_GC_NATIVE_SLOT_VERIFY` | `1` | Checks the stack places that the collector knows. |
 | `PERRY_GC_STACKMAP_TRACE` | `1` | Prints how the collector reads the stack. |
 | `PERRY_GC_STACK_MAP_CROSSCHECK` | `1` | Compares the two tables that describe the stack. |
 | `PERRY_GC_STACK_MAP_EAGER` | `1` | Builds both tables at the start. |
 | `PERRY_STACKMAP_WALKER` | `fast`, `unwind`, `verify` (`fast`) | Selects how the collector goes through the stack, or compares both ways. |
 | `PERRY_GC_INTERP_SAFEPOINTS` | `1` | Lets the collector run inside interpreted code. |
 | `PERRY_GC_BLOCK_PERSIST_ALWAYS` | `1` | Runs a step in every collection that is normally skipped. |
-| `PERRY_GC_BUDGETED_OLD_RECLAIM` | `1` | Runs every full collection in small steps while the program goes on. |
+| `PERRY_GC_BUDGETED_OLD_RECLAIM` | `1` | Has no effect in a normal build. In a build with the collector's instruments it holds full collections back. |
 | `PERRY_GC_MAJOR_PACING_FLOOR_MB` | megabytes | Sets the heap size below which no full collection starts. |
 | `PERRY_GC_MAJOR_PACING_GROWTH` | number (2) | Sets how much the heap grows before the next full collection. |
 | `PERRY_GC_SCAVENGE_NURSERY_MB` | megabytes | Sets the size of the area for new objects. |
-| `PERRY_GC_TENURING_SURVIVALS` | `0` to `3` (chosen while running) | Sets after how many collections an object counts as old. |
-| `PERRY_GC_TENURING_SURVIVALS_MAX` | number | Limits that number when the collector chooses it. |
+| `PERRY_GC_TENURING_SURVIVALS_MAX` | number | Limits after how many collections an object counts as old. |
 | `PERRY_EXPERIMENTAL_EXTERNAL_GC_FOUNDATION` | `1` | Lets a host program supply the heap; an experiment. |
 | `PERRY_ALLOC_CENSUS` | file | Writes the number of allocations by kind. |
 | `PERRY_ALLOC_SITE_SAMPLE` | bytes | Records which code allocates, once per this many bytes. |
@@ -667,12 +661,9 @@ row: the test that reads one says what it does.
 |---|---|---|
 | `PERRY_GEN_GC` | `0` | Collects new objects apart from old ones. |
 | `PERRY_GC_ARENA_REBASELINE_ALL` | `0` | Sets the next start point after every kind of collection. |
-| `PERRY_GC_IDLE_COMPACT` | `0` | Compacts the heap when the program is idle. |
 | `PERRY_GC_IDLE_RECLAIM` | `0` | Frees memory when the program is idle. |
 | `PERRY_GC_INCREMENTAL` | `0` | Does a full collection in small steps. |
 | `PERRY_GC_MOVING_SAFEPOINT` | `0` | Moves objects between two turns of the event loop. |
-| `PERRY_GC_OLD_DEFRAG` | `0` | Compacts old objects. |
-| `PERRY_GC_PROMOTE_IN_PLACE` | `0` | Makes a full block old without moving its objects. |
 | `PERRY_GC_RESTORE_DIRTY_PAGES` | `0` off, `verify` compares (on) | Visits only changed pages after a collection. |
 | `PERRY_GC_SCAVENGE` | `0` | Uses the fast way to collect new objects. |
 | `PERRY_CONSERVATIVE_STACK_SCAN` | `auto`, `1`, `0` (`auto`) | Treats every stack value that looks like an address as one. |

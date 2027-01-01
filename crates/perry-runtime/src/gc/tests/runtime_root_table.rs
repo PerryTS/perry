@@ -119,9 +119,7 @@ fn golden_registrations() -> Vec<Golden> {
     out.push(golden!(
         crate::weakref::scan_pending_finalization_jobs_roots_mut
     ));
-    out.push(golden!(crate::weakref::scan_weak_holders_roots_mut));
     out.push(golden!(crate::string::scan_property_atoms));
-    out.push(golden!(ephemeron::scan_ephemeron_seeds_roots_mut));
     out.push(golden!(
         crate::node_submodules::scan_node_submodule_singleton_roots_mut
     ));

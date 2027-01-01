@@ -87,42 +87,12 @@ impl BlockMeta {
         }
     }
 
-    /// Every word, the header included; empty for a default value.
-    #[inline]
-    fn words(&self) -> &[u64] {
-        // SAFETY: the owned allocation, live until `drop`.
-        unsafe { self.0.as_ref() }
-    }
-
-    /// The object-start words.
-    #[inline]
-    pub(crate) fn starts(&self) -> &[u64] {
-        self.words().get(META_HEADER..).unwrap_or(&[])
-    }
-
     #[inline]
     pub(crate) fn starts_mut(&mut self) -> &mut [u64] {
         // SAFETY: the owned allocation, live until `drop`.
         unsafe { self.0.as_mut() }
             .get_mut(META_HEADER..)
             .unwrap_or(&mut [])
-    }
-
-    /// Does the block own a remembered bitmap? (It does exactly while old.)
-    #[inline]
-    pub(crate) fn has_remembered(&self) -> bool {
-        self.words().get(1).is_some_and(|&rs| rs != 0)
-    }
-
-    /// Bytes allocated: the metadata plus the remembered mapping (address
-    /// space; only its touched pages are resident).
-    pub(crate) fn bytes(&self) -> usize {
-        let rs = if self.has_remembered() {
-            remembered_map_bytes(self.words()[0] as usize)
-        } else {
-            0
-        };
-        self.0.len() * std::mem::size_of::<u64>() + rs
     }
 }
 
@@ -321,17 +291,6 @@ impl RememberedBits {
         *self.rs.add(word)
     }
 
-    /// Remembered word `word`, read and zeroed. Its summary bit stays set
-    /// until [`Self::settle_word`]: the visit of the taken bits re-records the
-    /// slots that still name a young child.
-    #[inline(always)]
-    pub(crate) unsafe fn take_word(self, word: usize) -> u64 {
-        let w = self.rs.add(word);
-        let bits = *w;
-        *w = 0;
-        bits
-    }
-
     /// Clear the summary bit of `word` if nothing re-recorded it.
     #[inline(always)]
     pub(crate) unsafe fn settle_word(self, word: usize) {
@@ -424,7 +383,9 @@ impl RememberedBits {
 /// `None` for young, longlived, foreign, malloc and unregistered memory.
 #[inline(always)]
 pub(crate) fn remembered_bits_for_old(addr: usize) -> Option<RememberedBits> {
-    #[cfg(target_os = "linux")]
+    if !crate::arena::BLOCKS {
+        return None;
+    }
     {
         if let Some((base, words, rs)) = super::region::reservation::owned_remembered(addr) {
             return Some(unsafe { RememberedBits::from_parts(base, words, rs) });
@@ -465,6 +426,7 @@ pub(crate) fn remembered_slot_record(slot: usize) -> bool {
 }
 
 /// Is `slot` recorded? (Verifier and tests.)
+#[cfg(any(test, debug_assertions))]
 pub(crate) fn remembered_slot_is_set(slot: usize) -> bool {
     remembered_bits_for_old(slot).is_some_and(|bits| unsafe { bits.test(slot) })
 }
@@ -472,6 +434,9 @@ pub(crate) fn remembered_slot_is_set(slot: usize) -> bool {
 /// Drop the bits of the old words in `[addr, addr + len)`: the range is being
 /// freed (a hole of the old free list, an evacuated source).
 pub(crate) fn remembered_range_clear(addr: usize, len: usize) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     clear_run(&mut None, addr, addr.saturating_add(len));
 }
 
@@ -479,6 +444,9 @@ pub(crate) fn remembered_range_clear(addr: usize, len: usize) {
 /// sweep's dead objects). Adjacent ranges are cleared as one run, and the
 /// block's bitmap is found once for the runs it holds, not once per range.
 pub(crate) fn remembered_runs_clear(runs: &[(usize, usize)]) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     let mut held = None;
     let (mut start, mut end) = (0usize, 0usize);
     for &(addr, len) in runs {
@@ -606,6 +574,9 @@ pub(crate) fn remembered_range_copy(
 /// the block list may grow under the walk. A block added after the capture
 /// holds only bits the walk itself set, for slots it already fixed.
 pub(crate) fn old_block_bits() -> Vec<RememberedBits> {
+    if !crate::arena::BLOCKS {
+        return Vec::new();
+    }
     super::OLD_ARENA.with(|arena| {
         let arena = unsafe { &*arena.get() };
         arena
@@ -625,6 +596,9 @@ pub(crate) fn old_block_bits() -> Vec<RememberedBits> {
 
 /// Total set bits over the old arena (diagnostics, census, tests).
 pub(crate) fn remembered_slot_count() -> usize {
+    if !crate::arena::BLOCKS {
+        return 0;
+    }
     old_block_bits()
         .into_iter()
         .map(|bits| unsafe { bits.count() })
@@ -632,7 +606,11 @@ pub(crate) fn remembered_slot_count() -> usize {
 }
 
 /// Drop every recorded slot (the young generation was promoted whole).
+#[cfg(test)]
 pub(crate) fn remembered_clear_all() {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     for bits in old_block_bits() {
         unsafe { bits.clear_all() };
     }
@@ -689,25 +667,41 @@ impl RememberedSlotCursor {
 #[cfg(test)]
 pub(crate) mod sabotage {
     use std::cell::Cell;
-    pub(crate) const BARRIER: u8 = 1;
-    pub(crate) const COPY: u8 = 2;
-    pub(crate) const REPLAY: u8 = 4;
-    pub(crate) const PROMOTE: u8 = 8;
+    pub(crate) const BARRIER: u16 = 1;
+    pub(crate) const COPY: u16 = 2;
+    pub(crate) const REPLAY: u16 = 4;
+    pub(crate) const PROMOTE: u16 = 8;
     /// The clear of a dead old object's bits (`gc::oldgen::retire_dead_old_arena_header`).
-    pub(crate) const DEATH: u8 = 16;
-    /// Not a bit producer: the copying minor's remembered walk drains its
-    /// grey list after every slot instead of once after the walk
-    /// (R-WALK-ONE-DRAIN, `gc::copying::run_copied_minor_attempt`).
-    pub(crate) const WALK_DRAIN: u8 = 32;
+    pub(crate) const DEATH: u16 = 16;
+    /// Not a bit producer: a birth that cannot collect takes new memory even
+    /// when a collection may be owed (`arena::allocators::no_collect_declines`).
+    pub(crate) const NO_COLLECT_DECLINES: u16 = 64;
+    /// The growth replay of a large page-heap parent ends with its first young
+    /// child (`gc::barrier::replay_old_parent_slot_range`).
+    pub(crate) const REPLAY_FIRST: u16 = 128;
+    /// A store beside a recorded slot of a large page-heap parent leaves its
+    /// own bit clear (`pheap::record_beside`).
+    pub(crate) const BESIDE: u16 = 2048;
+    /// Not a bit producer: a birth takes a new page without asking the trigger
+    /// (`arena::allocators::small_collecting`).
+    pub(crate) const PAGE_TRIGGER: u16 = 256;
+    /// Not a bit producer: the startup census loses the births
+    /// (`snap_census::birth`).
+    #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) const CENSUS_BIRTH: u16 = 512;
+    /// Not a bit producer: the page heap hands out whole runs under the
+    /// startup census (`snap_census::logs_births`).
+    #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) const CENSUS_RUN: u16 = 1024;
     thread_local! {
-        static OFF: Cell<u8> = const { Cell::new(0) };
+        static OFF: Cell<u16> = const { Cell::new(0) };
     }
-    pub(crate) fn skipping(producer: u8) -> bool {
+    pub(crate) fn skipping(producer: u16) -> bool {
         OFF.with(|off| off.get() & producer != 0)
     }
-    pub(crate) struct Guard(u8);
+    pub(crate) struct Guard(u16);
     impl Guard {
-        pub(crate) fn arm(producer: u8) -> Self {
+        pub(crate) fn arm(producer: u16) -> Self {
             OFF.with(|off| off.set(off.get() | producer));
             Self(producer)
         }

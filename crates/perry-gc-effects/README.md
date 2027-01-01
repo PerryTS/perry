@@ -40,6 +40,10 @@ rebuild command. Tests use only the library and binary, with no subprocess
 disassembler, nm, demangler, Python, Clang, archiver or cross SDK required.
 The optional inspect/profile examples support compatibility and cost audits.
 
+Sidecar v4 appends `births_native`: `yes` when a call can create a native payload
+cell before it reaches a point that runs owed foreign releases; compiled code
+places such a point before the call (`src/native_births.rs`).
+
 Sidecar v2 appends `throw_class` and `passes` to every row. Native origins
 come from the four typed leaf symbols; declarations supply operands only.
 See `docs/src/internals/typed-throws.md` for the source carrier, coverage

@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_SCHEDULE_SEED=8038 PERRY_GC_SCHEDULE_RATE=1
+// parity-env: PHEAP_VERIFY=1 PHEAP_POISON=1 PERRY_GC_HEAP_LIMIT=8 PHEAP_YOUNG=1
 
 import {
   asyncNextResponse,
@@ -12,8 +12,7 @@ declare function gc(): void;
 
 function forceGc(): void {
   const churn: Array<{ index: number; payload: string }> = [];
-  // Keep enough allocation between explicit collections to exercise the
-  // schedule-rate pacer without making the focused parity test exceed the
+  // Some allocation between the explicit collections, little enough to stay inside the
   // harness's 10-second process timeout on loaded CI hosts.
   for (let index = 0; index < 256; index += 1) {
     churn.push({ index, payload: `response-root-${index}` });

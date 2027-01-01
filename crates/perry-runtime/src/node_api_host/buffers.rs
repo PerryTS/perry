@@ -135,6 +135,22 @@ fn write_pointer_handle(env: NapiEnv, pointer: *const u8, result: *mut NapiValue
     }
 }
 
+/// Hand out a cell over an addon's bytes. The bytes count as external memory
+/// until their finalizer is queued, so a program that makes many such buffers
+/// reaches a collection; the birth point comes last, when a handle names the
+/// complete cell.
+fn publish_external(
+    env: NapiEnv,
+    buffer: *mut BufferHeader,
+    finalizer: Option<super::metadata::FinalizerRecord>,
+    result: *mut NapiValue,
+) -> NapiStatus {
+    crate::buffer::set_foreign_finalizer(buffer, finalizer);
+    let status = write_pointer_handle(env, buffer.cast(), result);
+    crate::gc::external_birth_point();
+    status
+}
+
 unsafe fn initialize_buffer(
     env: NapiEnv,
     length: usize,
@@ -222,11 +238,8 @@ pub(crate) unsafe extern "C" fn napi_create_external_buffer(
         length,
         crate::buffer::store::Init::Foreign(data.cast()),
     );
-    crate::buffer::set_foreign_finalizer(
-        buffer,
-        super::metadata::finalizer(finalize_cb, data, finalize_hint),
-    );
-    write_pointer_handle(env, buffer.cast(), result)
+    let finalizer = super::metadata::finalizer(finalize_cb, data, finalize_hint);
+    publish_external(env, buffer, finalizer, result)
 }
 
 #[unsafe(no_mangle)]
@@ -326,11 +339,8 @@ pub(crate) unsafe extern "C" fn napi_create_external_arraybuffer(
         crate::buffer::store::Init::Foreign(external_data.cast()),
     );
 
-    crate::buffer::set_foreign_finalizer(
-        buffer,
-        super::metadata::finalizer(finalize_cb, external_data, finalize_hint),
-    );
-    write_pointer_handle(env, buffer.cast(), result)
+    let finalizer = super::metadata::finalizer(finalize_cb, external_data, finalize_hint);
+    publish_external(env, buffer, finalizer, result)
 }
 
 /// A Buffer view over `byte_length` bytes of an ArrayBuffer, sharing its

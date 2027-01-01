@@ -140,7 +140,7 @@ fn array_value_from_values(values: &[f64]) -> f64 {
 }
 
 fn string_array_value(values: &[&str]) -> f64 {
-    let values: Vec<f64> = values.iter().map(|value| str_value(value)).collect();
+    let values: crate::gc::HeldValues = values.iter().map(|value| str_value(value)).collect();
     array_value_from_values(&values)
 }
 
@@ -1020,7 +1020,7 @@ fn lookup_result(address: &ResolvedAddress) -> f64 {
 }
 
 fn lookup_all_result(addresses: &[ResolvedAddress]) -> f64 {
-    let values: Vec<f64> = addresses.iter().map(lookup_result).collect();
+    let values: crate::gc::HeldValues = addresses.iter().map(lookup_result).collect();
     array_value_from_values(&values)
 }
 
@@ -1043,17 +1043,15 @@ fn lookup_value(hostname: &str, options: LookupOptions) -> Result<f64, crate::er
 fn lookup_callback_values(
     hostname: &str,
     options: LookupOptions,
-) -> Result<Vec<f64>, crate::error::CoreError> {
+) -> Result<crate::gc::HeldValues, crate::error::CoreError> {
     let addresses = lookup_addresses(hostname, options.family)?;
     if options.all {
-        Ok(vec![null_value(), lookup_all_result(&addresses)])
+        let values = [null_value(), lookup_all_result(&addresses)];
+        Ok(values[..].into())
     } else {
         let first = &addresses[0];
-        Ok(vec![
-            null_value(),
-            str_value(&first.address),
-            first.family as f64,
-        ])
+        let values = [null_value(), str_value(&first.address), first.family as f64];
+        Ok(values[..].into())
     }
 }
 

@@ -267,8 +267,8 @@ fn matches(
     }
     dispatch::set_last_index(receiver, 0.0)?;
     let scope = RuntimeHandleScope::new();
-    let subject = subject(*input)?;
-    let reuse = api::Reuse::new(&scope, receiver, *input, &subject, budget);
+    let subject = subject(input.dup())?;
+    let reuse = api::Reuse::new(&scope, receiver, input.dup(), &subject, budget);
     let length = input.with_const_ptr::<StringHeader, _>(|s| unsafe { (*s).utf16_len as usize });
     // An `owner` also records the legacy statics of each match.
     if owner.is_none() && super::perex_replace_direct::admissible(receiver, &reuse) {

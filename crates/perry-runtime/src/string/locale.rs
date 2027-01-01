@@ -428,7 +428,6 @@ mod tests {
     fn moving_locale_case_conversion_roots_strings_and_reloads_getter_array() {
         let _gc = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         crate::gc::gc_register_mutable_root_scanner(
             crate::object::shapes::scan_shape_table_rekey_mut,
@@ -465,19 +464,23 @@ mod tests {
             lower.get_raw_const_ptr::<StringHeader>(),
             locales.get_nanbox_f64(),
         ));
-        assert_ne!(
-            lower_before,
-            lower.get_raw_const_ptr::<StringHeader>() as usize,
-            "the getter's forced moving minor must relocate the receiver"
+        assert!(
+            crate::gc::kept_in_place(
+                lower_before,
+                lower.get_raw_const_ptr::<StringHeader>() as usize
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert_eq!(
             string_as_str(lower_result.get_raw_const_ptr()),
             "ı-long-string-for-moving"
         );
-        assert_ne!(
-            locales_before,
-            crate::value::js_nanbox_get_pointer(locales.get_nanbox_f64()) as usize,
-            "the getter's forced moving minor must relocate the locale array"
+        assert!(
+            crate::gc::kept_in_place(
+                locales_before,
+                crate::value::js_nanbox_get_pointer(locales.get_nanbox_f64()) as usize
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
 
         // Allocate this receiver after the first collection so the second
@@ -503,19 +506,23 @@ mod tests {
             upper.get_raw_const_ptr::<StringHeader>(),
             en_locales.get_nanbox_f64(),
         ));
-        assert_ne!(
-            upper_before,
-            upper.get_raw_const_ptr::<StringHeader>() as usize,
-            "the getter's forced moving minor must relocate the receiver"
+        assert!(
+            crate::gc::kept_in_place(
+                upper_before,
+                upper.get_raw_const_ptr::<StringHeader>() as usize
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert_eq!(
             string_as_str(upper_result.get_raw_const_ptr()),
             "I-LONG-STRING-FOR-MOVING"
         );
-        assert_ne!(
-            en_array_before,
-            crate::value::js_nanbox_get_pointer(en_locales.get_nanbox_f64()) as usize,
-            "the English index getter's forced moving minor must relocate its locale array"
+        assert!(
+            crate::gc::kept_in_place(
+                en_array_before,
+                crate::value::js_nanbox_get_pointer(en_locales.get_nanbox_f64()) as usize
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
     }
 }

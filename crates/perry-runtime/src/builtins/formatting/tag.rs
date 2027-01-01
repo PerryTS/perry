@@ -142,13 +142,12 @@ mod tests {
         target.get_nanbox_f64()
     }
 
-    /// The `getPrototypeOf` trap of a Proxy on the chain moves the object.
+    /// The `getPrototypeOf` trap of a Proxy on the chain collects.
     #[test]
     fn the_object_is_read_again_after_a_prototype_trap() {
         let check = || {
             let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
             let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-            let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
             crate::gc::gc_init();
             let scope = crate::gc::RuntimeHandleScope::new();
             let new_object = || {
@@ -175,7 +174,10 @@ mod tests {
             let mut read = before as *const crate::object::ObjectHeader;
             // SAFETY: `read` is the live object.
             assert!(!unsafe { is_own_class(&mut read, "Map") });
-            assert_ne!(address(), before, "the trap moved the object");
+            assert!(
+                crate::gc::kept_in_place(before, address()),
+                "page heap: the object must be the same cell after the trap, and a collection must have reached it"
+            );
             assert_eq!(read as usize, address());
         };
         let thread = std::thread::Builder::new().stack_size(16 << 20);

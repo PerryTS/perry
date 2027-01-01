@@ -305,7 +305,6 @@ fn perex_replace_callbacks_observe_completed_global_exec_and_original_input() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let input = text(&scope, b"aba");
@@ -325,10 +324,9 @@ fn perex_replace_callbacks_observe_completed_global_exec_and_original_input() {
     ));
     assert_eq!(bytes(result.get_nanbox_f64()), b"aba");
     assert_eq!(get(&re, b"calls"), 2.0);
-    assert_ne!(
-        input.get_nanbox_f64().to_bits(),
-        before,
-        "input must actually move"
+    assert!(
+        crate::gc::kept_in_place(input.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 }
 
@@ -345,10 +343,10 @@ fn alias_state<'s>(scope: &'s RuntimeHandleScope) -> RuntimeHandle<'s> {
 }
 #[test]
 fn perex_replace_retains_aliases_and_calls_replacer_for_ignored_overlap() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let state = alias_state(&scope);
@@ -371,6 +369,7 @@ fn perex_replace_retains_aliases_and_calls_replacer_for_ignored_overlap() {
 
 #[test]
 fn perex_replace_named_getters_run_for_ignored_overlap_and_coerce_values() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     super::perex_public::register_host_roots();
@@ -405,6 +404,7 @@ fn perex_replace_named_getters_run_for_ignored_overlap_and_coerce_values() {
 
 #[test]
 fn perex_replace_hooks_preserve_receiver_and_arbitrary_result_before_coercion() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     super::perex_public::register_host_roots();
@@ -432,7 +432,6 @@ fn perex_replace_collecting_throw_cleans_native_arguments_and_roots() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let input = text(&scope, b"abc");
@@ -464,7 +463,10 @@ fn perex_replace_collecting_throw_cleans_native_arguments_and_roots() {
     assert_eq!(error, 972.0);
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
     assert_eq!(external_side_live_bytes(), live);
-    assert_ne!(previous.get_nanbox_f64().to_bits(), before);
+    assert!(
+        crate::gc::kept_in_place(previous.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
 }
 
 extern "C" fn primitive_hook_getter(

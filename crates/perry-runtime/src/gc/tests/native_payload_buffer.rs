@@ -29,6 +29,10 @@ struct Codec {
     window: (NonNull<u8>, usize),
     scratch: (NonNull<u8>, usize),
 }
+/// A fixture whose drop reports to a shared ledger.
+impl crate::native_payload::Payload for Codec {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Foreign;
+}
 
 impl Codec {
     fn new(window: usize, scratch: usize) -> (Self, Rc<Ledger>) {

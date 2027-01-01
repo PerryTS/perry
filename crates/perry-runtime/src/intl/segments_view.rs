@@ -738,6 +738,7 @@ mod view_mode_tests {
     /// this is the test that fails.
     #[test]
     fn open_survives_a_collection_between_its_two_allocations() {
+        crate::pheap::scan::test_force_scan();
         // The window collects before any realm bootstrap: install the runtime's
         // root scanners first, as `main` does, so the shape table's keys edges
         // (which keep every static layout's key list alive) are visited.

@@ -28,6 +28,8 @@ mod instructions;
 #[cfg(feature = "analyzer")]
 mod local_key;
 #[cfg(feature = "analyzer")]
+mod native_births;
+#[cfg(feature = "analyzer")]
 mod record_census;
 #[cfg(feature = "analyzer")]
 mod rules;
@@ -67,6 +69,7 @@ pub fn analyze(
 ) -> Result<(Graph, Classification)> {
     let g = build_graph(archives)?;
     let mut res = classify(&g, rules, Some(root))?;
+    native_births::mark(&g, &mut res)?;
     let shadow = shadowed_symbols(root)?;
     for (name, row) in &mut res.table {
         if shadow.contains(name) {

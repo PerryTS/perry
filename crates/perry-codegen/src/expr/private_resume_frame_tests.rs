@@ -133,7 +133,7 @@ fn private_resume_frame_uses_parent_owner_and_nonzero_offset() {
         // use the offset; the explicit bind/statepoint machinery remains live.
         assert!(ir.contains("%this_closure"));
         assert!(
-            ir.contains("js_shadow_slot_bind") || ir.contains("addrspace(1)"),
+            mode == "native roots" || ir.contains("js_shadow_slot_bind"),
             "{mode}: owner root"
         );
     });
@@ -282,7 +282,7 @@ fn async_adapter_queues_the_allocation_owner_and_keeps_managed_slot_barriers() {
             "{mode}: async adapter needs no native output-kind stack slot"
         );
         assert!(
-            ir.contains("js_shadow_slot_bind") || ir.contains("addrspace(1)"),
+            mode == "native roots" || ir.contains("js_shadow_slot_bind"),
             "{mode}: allocation-owner statepoint root"
         );
     });

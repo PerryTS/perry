@@ -177,6 +177,7 @@ mod zlib_payloads {
         perry_runtime::native_payload::PayloadVTable {
             drop: drop_watched,
             stream: None,
+            release: perry_runtime::native_payload::ReleaseKind::Foreign,
         };
     unsafe extern "C" {
         fn js_nm_install_zlib();
@@ -244,6 +245,9 @@ mod zlib_payloads {
             }
             if retire {
                 perry_runtime::agent::retire_agent(agent);
+            } else {
+                // The natural end of a program's thread, not of a worker.
+                perry_runtime::gc::js_gc_release_current_thread_collection_side_allocations();
             }
         })
         .join()

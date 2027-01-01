@@ -674,7 +674,11 @@ fn eval_assign(ctx: &Ctx, a: &ast::AssignExpr, env_idx: usize) -> f64 {
 
 // ── calls ──────────────────────────────────────────────────────────────────
 
-pub(super) fn eval_args(ctx: &Ctx, args: &[ast::ExprOrSpread], env_idx: usize) -> Vec<f64> {
+pub(super) fn eval_args(
+    ctx: &Ctx,
+    args: &[ast::ExprOrSpread],
+    env_idx: usize,
+) -> crate::gc::HeldValues {
     // Evaluate every argument into rooted slots, then snapshot right before
     // the call (no allocation between the snapshot reads and the dispatch).
     let mut idxs = Vec::with_capacity(args.len());

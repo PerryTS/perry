@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 // `tls.connect` consults a user-replaced createSecureContext before it resolves
 // either overload. The callback forces a moving collection while the original
 // options object and secureConnect callback exist only in the external-net FFI

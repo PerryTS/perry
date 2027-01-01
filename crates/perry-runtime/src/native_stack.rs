@@ -32,8 +32,30 @@
 /// independently (a live address of this very stack lies below the mapping end
 /// by less than the stack size); anything that fails the check, or a missing
 /// `AT_EXECFN`, keeps asking pthread, exactly as before.
+///
+/// A thread's stack bound does not change: it is looked up at the first call
+/// on the thread and read from the thread's own slot afterwards (the lookup
+/// is system calls: the collector asked again at every collection).
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) fn stack_bounds() -> Option<(usize, usize)> {
+    // One raw const slot (no lazy initialiser, no destructor): callers run
+    // inside the hot-TLS fill and at thread teardown.
+    thread_local! {
+        static BOUNDS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    }
+    if let Ok((low, size)) = BOUNDS.try_with(std::cell::Cell::get) {
+        if size != 0 {
+            return Some((low, size));
+        }
+    }
+    let bounds = lookup_stack_bounds()?;
+    let _ = BOUNDS.try_with(|slot| slot.set(bounds));
+    Some(bounds)
+}
+
+/// The lookup behind [`stack_bounds`].
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn lookup_stack_bounds() -> Option<(usize, usize)> {
     #[cfg(target_os = "linux")]
     if let Some(bounds) = main_thread_bounds() {
         return Some(bounds);
@@ -54,6 +76,64 @@ pub(crate) fn stack_top() -> usize {
         Some((low, size)) => low.checked_add(size).unwrap_or(0),
         None => 0,
     }
+}
+
+/// The stack pointer the kernel handed to this process, or 0 where it is not certain. Every
+/// frame of the process's own stack lies below it, whoever called the runtime: the program's
+/// `main`, or a host that loaded it as a plugin. At and above it lie `argc`, `argv`, `envp`,
+/// the auxiliary vector and their strings.
+///
+/// glibc's loader records it before any code of the program runs. Not certain without a loader
+/// (`AT_BASE` is 0): a static program records it after its start code moved the stack pointer,
+/// and a loader started as a command of its own (`ld.so ./program`, glibc before 2.36) moves
+/// the pointer UP over the arguments it consumed, so frames lie above what it recorded.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub(crate) fn process_entry() -> usize {
+    // SAFETY: a plain query about the calling process.
+    if unsafe { libc::getauxval(libc::AT_BASE) } == 0 {
+        return 0;
+    }
+    live_stack_address()
+}
+
+/// Where the static thread locals begin that lie in this thread's stack `[from, top)`; `top`
+/// if none do. glibc cuts them, and its own record above them, from the top of the stack of
+/// every thread it makes, whoever gave the memory: all frames lie below.
+///
+/// The loader names the block of each loaded object for the thread that asks. A block it made
+/// on demand is `malloc`'s and lies elsewhere, as do all of the process's first thread. No
+/// block moves. An object loaded later gets a block of `malloc`'s, or one of the reserve glibc
+/// keeps below the blocks it has already cut, still above the first frame: read as a frame
+/// would be, which is safe. So one question per thread is enough.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub(crate) fn thread_statics(from: usize, top: usize) -> usize {
+    struct Blocks {
+        from: usize,
+        lowest: usize,
+    }
+    unsafe extern "C" fn block(
+        object: *mut libc::dl_phdr_info,
+        size: libc::size_t,
+        blocks: *mut libc::c_void,
+    ) -> libc::c_int {
+        if size >= size_of::<libc::dl_phdr_info>() {
+            // SAFETY: the loader's record, as long as it says, and the caller's `Blocks`.
+            let (at, blocks) = unsafe {
+                (
+                    (*object).dlpi_tls_data as usize & !7,
+                    &mut *blocks.cast::<Blocks>(),
+                )
+            };
+            if at > blocks.from {
+                blocks.lowest = blocks.lowest.min(at);
+            }
+        }
+        0
+    }
+    let mut blocks = Blocks { from, lowest: top };
+    // SAFETY: `block` reads the records and writes `blocks`, which outlives the call.
+    unsafe { libc::dl_iterate_phdr(Some(block), (&raw mut blocks).cast()) };
+    blocks.lowest
 }
 
 /// The process main thread's bounds from `AT_EXECFN` and the stack rlimit;

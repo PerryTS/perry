@@ -339,7 +339,7 @@ impl Output {
         if flags & STRING_FLAG_WTF8_VALIDATED == 0 {
             // Binding validates (and on success marks) the header, so a
             // payload that is not well-formed is never copied as bytes.
-            let bound = api::bind_heap_subject(*string)?;
+            let bound = api::bind_heap_subject(string.dup())?;
             let validated = string.with_const_ptr::<StringHeader, _>(|s| unsafe {
                 (*s).flags & STRING_FLAG_WTF8_VALIDATED != 0
             });

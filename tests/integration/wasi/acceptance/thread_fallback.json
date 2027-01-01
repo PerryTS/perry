@@ -1,1 +1,1 @@
-{"wasmtime_args": ["--env", "PERRY_GC_FORCE_EVACUATE=1"]}
+{"wasmtime_args": ["--env", "PHEAP_STRESS=everyalloc", "--env", "PHEAP_POISON=1"]}

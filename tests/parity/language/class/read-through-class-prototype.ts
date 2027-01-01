@@ -1,5 +1,5 @@
 // parity-node-argv: --expose-gc
-// parity-env: PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1
+// parity-gc: stress
 // A class prototype is a HOLDER FACT's forbidden identity: the bare class
 // ShapeId of an instance or of a prototype object does not pin the registry's
 // live link, so the plain read-holder walk must refuse every chain that passes

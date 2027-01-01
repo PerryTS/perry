@@ -483,17 +483,6 @@ pub struct CompilerDebugArgs {
     #[arg(long, value_name = "FILE", help_heading = COMPILER)]
     pub typed_feedback_profile: Option<PathBuf>,
 
-    /// Report the calls at which the garbage collector must find live values
-    #[arg(
-        long,
-        value_name = "FORMAT",
-        value_enum,
-        num_args = 0..=1,
-        default_missing_value = "text",
-        help_heading = COMPILER
-    )]
-    pub statepoint_report: Option<StatepointReportFormat>,
-
     /// With --facts dev, stop at this unknown value (default: 1)
     #[arg(
         long,
@@ -556,13 +545,6 @@ pub struct NativeHostArgs {
 /// Output format for `--opt-report`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum OptReportFormat {
-    Text,
-    Json,
-}
-
-/// Output format for `--statepoint-report`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum StatepointReportFormat {
     Text,
     Json,
 }

@@ -929,7 +929,7 @@ pub(crate) extern "C" fn typed_array_from_thunk(
     };
     if let Some(kind) = kind_opt {
         let out = crate::typedarray_hook_slots::typed_array_alloc(kind, len as u32);
-        scope.root_raw_mut_ptr(out);
+        let _kept = scope.root_raw_mut_ptr(out);
         for k in 0..len {
             let m = map_at(k);
             unsafe { crate::typedarray_props::species_result_store(out as usize, k, m) };

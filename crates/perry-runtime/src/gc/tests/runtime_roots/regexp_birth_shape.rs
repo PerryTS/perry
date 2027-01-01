@@ -78,7 +78,6 @@ fn regexp_birth_shape_prototype_word_follows_evacuation_with_no_live_regexp() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
 
     let shape = unsafe { crate::object::shapes::object_shape_stamp(birth()) };
@@ -154,7 +153,6 @@ fn regexp_birth_observes_prototype_edits_and_replaced_parent_after_gc() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let shape = unsafe { crate::object::shapes::object_shape_stamp(birth()) };

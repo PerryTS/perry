@@ -5,11 +5,9 @@
 // shape #7154's instruments exist for. The stress arm needs two things the
 // acceptance fixture does not have:
 //
-//  1. an ALLOCATING LOOP between submission and await, or no back-edge poll is
-//     emitted, the seeded schedule selects nothing, and `PERRY_GC_SCHEDULE_*`
-//     exits 70 saying the run proved nothing (P6 and P7 both hit this); and
-//  2. a retained object graph, so an evacuation has something to move and
-//     something to rewrite.
+//  1. an ALLOCATING LOOP between submission and await, so that a stress run
+//     collects there; and
+//  2. a retained object graph, so a collection has something to keep.
 import net from "node:net";
 import { parentPort } from "node:worker_threads";
 

@@ -142,9 +142,9 @@ fn test_filled_slot_is_rewritten_by_a_copied_minor() {
 
     let moved_bits = js_shadow_slot_get(0);
     let new_addr = (moved_bits & POINTER_MASK) as usize;
-    assert_ne!(
-        new_addr, old_addr,
-        "test premise: the cached string must actually move"
+    assert!(
+        crate::gc::kept_in_place(new_addr, old_addr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         table[7], moved_bits,

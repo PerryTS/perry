@@ -291,134 +291,16 @@ pub(in crate::gc) fn stack_maps_initialized() -> bool {
 /// answer is cached because it cannot change for a process once its images are
 /// loaded. An inspection error answers `true`, so an unreadable loader makes
 /// the assert stricter rather than weaker.
-fn image_has_stack_map_sections() -> bool {
+pub(crate) fn image_has_stack_map_sections() -> bool {
+    if cfg!(target_arch = "wasm32") {
+        return false;
+    }
     static CACHED: OnceLock<bool> = OnceLock::new();
     *crate::once_init::get_or_init(&CACHED, || {
         loaded_stack_map_sections()
             .map(|sections| !sections.is_empty())
             .unwrap_or(true)
     })
-}
-
-// #7803 creation-cycle verifier (diagnostic, `PERRY_GC_NATIVE_SLOT_VERIFY=1`).
-//
-// Runs a SECOND, non-rewriting native-slot walk after the rewrite passes of
-// a copying minor, while from-space is still classifiable, and aborts on the
-// FIRST slot still naming a from-space address. A stale native slot whose
-// target later becomes unclassifiable is skipped silently by every ordinary
-// walk (`mark_addr` returns `None`), so the cycle that CREATED the staleness
-// never printed anything — this names it, with the owning frame from the
-// pin-latch context.
-//
-// `//` not `///`: rustdoc discards a doc comment on a macro invocation, and
-// `rustc-warnings` runs with `-D warnings`, so `///` here is a hard error in
-// that job (#8176). The text is worth keeping, so keep it as a plain comment.
-crate::perry_thread_local! {
-    /// The rewrite walk's stats for the CURRENT cycle, published so the
-    /// #7803 native-slot verifier can compare its own traversal against the
-    /// one that was supposed to rewrite (a rewrite walk that stopped early
-    /// and a verify walk that did not is the difference between "slot
-    /// skipped" and "slot unrewritable").
-    static LAST_REWRITE_WALK: std::cell::Cell<(usize, usize, usize)> =
-        const { std::cell::Cell::new((0, 0, 0)) };
-}
-
-pub(in crate::gc) fn publish_rewrite_walk_stats(stats: &NativeStackWalkStats) {
-    LAST_REWRITE_WALK.with(|c| {
-        c.set((
-            stats.frames_visited,
-            stats.records_matched,
-            stats.locations_visited,
-        ))
-    });
-}
-
-pub(in crate::gc) fn verify_native_slots_post_walk(
-    untraced: bool,
-    classify: &dyn Fn(usize) -> String,
-) {
-    use std::sync::OnceLock;
-    static ON: OnceLock<bool> = OnceLock::new();
-    if !*crate::once_init::get_or_init(&ON, || {
-        matches!(
-            std::env::var("PERRY_GC_NATIVE_SLOT_VERIFY").ok().as_deref(),
-            Some("1") | Some("on") | Some("true")
-        )
-    }) {
-        return;
-    }
-    let _phase = super::super::pin::CopyingWalkPhaseGuard::enter("native_slot_verify");
-    let rewrite_stats = LAST_REWRITE_WALK.with(|c| c.get());
-    let mut verify_frames = 0usize;
-    let verify_stats = visit_stack_map_root_slots(&mut |slot| unsafe {
-        verify_frames += 1;
-        let bits = *slot.ptr;
-        let Some(word) = slot.pointer_word(bits) else {
-            return;
-        };
-        let target = word.addr();
-        if !super::super::fromspace_scan::is_from_space(crate::arena::classify_heap_space(target)) {
-            return;
-        }
-        let context = super::super::pin::native_root_slot_context();
-        // Break the §40 contradiction: dump EVERY record `match_records`
-        // returns for this ip (entries sharing an address can each have one) and every
-        // slot value of each, resolving SP-relative addresses from the known
-        // victim slot (base = slot_addr - offset). A double-matched frame or
-        // a mis-attributed neighbor slot is visible here in one abort.
-        if let Some(ctx) = context {
-            // main's #8081 made the published index a guard; the walk reads
-            // through its `index` field.
-            let published = stack_maps();
-            let index = &published.index;
-            let base = ctx.slot_addr.wrapping_sub(ctx.offset as usize);
-            let matched = index.match_records(ctx.ip);
-            for (function_address, roots, derived) in index.materialise(matched.as_ref()) {
-                eprintln!(
-                    "[gc-native-slot-verify]   record in fn {function_address:#x} \
-                     (ip fn+{:#x}):",
-                    ctx.ip.wrapping_sub(function_address),
-                );
-                for location in &roots {
-                    let addr = if location.offset < 0 {
-                        base.wrapping_sub(location.offset.unsigned_abs() as usize)
-                    } else {
-                        base.wrapping_add(location.offset as usize)
-                    };
-                    let word = if location.dwarf_reg == ctx.dwarf_reg && addr % 8 == 0 {
-                        format!("{:#018x}", *(addr as *const u64))
-                    } else {
-                        "<other base reg>".to_string()
-                    };
-                    eprintln!(
-                        "[gc-native-slot-verify]     reg={} offset={} addr={addr:#x} word={word}",
-                        location.dwarf_reg, location.offset,
-                    );
-                }
-                for entry in &derived {
-                    eprintln!(
-                        "[gc-native-slot-verify]     DERIVED base_index={} reg={} offset={}",
-                        entry.base_index, entry.slot.dwarf_reg, entry.slot.offset,
-                    );
-                }
-            }
-        }
-        panic!(
-            "[gc-native-slot-verify] a native stack-map slot still names a from-space \
-             address AFTER this cycle's rewrite passes: slot={:#x} word={bits:#018x} \
-             target={target:#x} target_space={:?} untraced_cycle={untraced} \
-             rewrite_walk(frames,records,locations)={rewrite_stats:?} \
-             collector_classify={} raw_header={:#018x} payload0={:#018x} \
-             context={context:?} — this is the CREATION cycle of the stale slot the \
-             pin-latch only catches many cycles later (#7803)",
-            slot.ptr as usize,
-            crate::arena::classify_heap_space(target),
-            classify(target),
-            *((target - 8) as *const u64),
-            *(target as *const u64),
-        );
-    });
-    let _ = (verify_frames, verify_stats);
 }
 
 /// Upper bound on how far a derived pointer may sit from its base before the
@@ -717,18 +599,15 @@ pub(super) struct ResolvedRoot {
 }
 
 impl ResolvedRoot {
-    /// Visit this slot with its provenance published for the pin-latch abort:
-    /// the walker resolved the owning function, record and address, and until
-    /// #7803 threw all of it away one call before the latch printed
-    /// `mutable_root_slots/native_stack` with no owner. Two `Cell` stores per
-    /// slot; the clear keeps a later phase from being blamed on this frame.
+    /// Visit this slot with its provenance published (the owning function, the
+    /// return address and the slot) for the diagnostics that name the holder of
+    /// a marked cell. The clear keeps a later phase from being blamed on this
+    /// frame.
     fn visit_with_context(self, visit: &mut impl FnMut(MutableRootSlot)) {
         super::super::pin::set_native_root_slot_context(Some(
             super::super::pin::NativeRootSlotContext {
                 ip: self.ip,
                 function_address: self.function_address,
-                dwarf_reg: self.dwarf_reg,
-                offset: self.offset,
                 slot_addr: self.address,
             },
         ));
@@ -793,6 +672,9 @@ pub(in crate::gc) fn record_native_stack_walk_source(
 /// Re-arms on every call: a newly loaded image calls `js_gc_init` again, and
 /// the next collection must decode its section too.
 pub(in crate::gc) fn initialize() {
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
     STACK_MAPS_REBUILD_OWED.store(true, Ordering::Release);
 }
 
@@ -802,6 +684,9 @@ pub(in crate::gc) fn initialize() {
 /// and while allocation is still legal — the parser allocates its index once,
 /// and root scans must stay allocation-free while the collector owns the heap.
 pub(in crate::gc) fn ensure_built() {
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
     if STACK_MAPS_INITIALIZED.load(Ordering::Acquire)
         && !STACK_MAPS_REBUILD_OWED.load(Ordering::Acquire)
     {
@@ -820,6 +705,9 @@ pub(in crate::gc) fn ensure_built() {
 /// precise frame roots depend on mapped PCs at all. Consumed by the
 /// `PERRY_GC_SAFEPOINT_ONLY` contract assert.
 pub(in crate::gc) fn native_maps_active() -> bool {
+    if cfg!(target_arch = "wasm32") {
+        return false;
+    }
     !stack_maps().index.is_empty()
 }
 
@@ -1368,6 +1256,9 @@ fn visit_fast(
 pub(super) fn visit_stack_map_root_slots(
     visit: &mut impl FnMut(MutableRootSlot),
 ) -> NativeStackWalkStats {
+    if cfg!(target_arch = "wasm32") {
+        return NativeStackWalkStats::default();
+    }
     // The invariant is not "initialize ran" but "an empty index means this
     // image genuinely has no native roots". Stating it that way keeps the
     // check live in EVERY configuration: perry-runtime's unit tests reach the
@@ -1840,7 +1731,6 @@ use decode::parse_gc_map;
 // file for the same reason, and re-exported by name for the same reason.
 #[path = "stack_maps_sections.rs"]
 mod sections;
-pub(crate) use sections::loaded_inline_chain_sections as inline_chain_sections;
 use sections::loaded_stack_map_sections;
 
 // `verify` mode, and the report it prints when the two walkers disagree. Its

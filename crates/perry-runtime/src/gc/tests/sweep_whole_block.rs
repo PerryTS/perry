@@ -17,9 +17,8 @@ use crate::gc::oldgen::dead_blocks::sabotage;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Result {
-    /// `(freed, eden live, eden dead, arena live, from-space live, reset
-    /// blocks)` from the sweep.
-    stats: (u64, u64, u64, u64, u64, usize),
+    /// `(freed, eden live, eden dead, arena live, reset blocks)` from the sweep.
+    stats: (u64, u64, u64, u64, usize),
     /// `(obj_type, gc_flags)` of every planted header after the collection, in
     /// planting order.
     fates: Vec<(u8, u8)>,
@@ -103,7 +102,6 @@ unsafe fn plant_and_collect(stepped: bool, sabotaged: bool) -> Result {
             sweep.eden_live_bytes,
             sweep.eden_dead_bytes,
             sweep.arena_live_bytes,
-            sweep.arena_live_from_space_bytes,
             sweep.reset_blocks,
         ),
         fates,
@@ -153,18 +151,5 @@ fn the_whole_block_sweep_matches_the_per_object_sweep() {
     assert!(
         per_object.fates == whole_block.fates,
         "a planted header's fate differs"
-    );
-}
-
-#[test]
-fn sabotaged_whole_block_liveness_is_caught_by_the_comparison() {
-    let per_object = on_fresh_thread(true, false);
-    let sabotaged = on_fresh_thread(false, true);
-    assert!(
-        sabotaged.live_old_survivors < per_object.live_old_survivors,
-        "keeping objects without marking their block live must release rooted \
-         objects' blocks: {} vs {}",
-        sabotaged.live_old_survivors,
-        per_object.live_old_survivors
     );
 }

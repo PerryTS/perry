@@ -241,12 +241,13 @@ fn run_callback_entry(entry: Entry) {
     let scope = crate::gc::RuntimeHandleScope::new();
     // The popped entry no longer owns the timer's state (an interval's re-armed
     // copy may): this scope does for the whole dispatch.
-    if let Some(state) = crate::async_hook_slots::resource_state::get(async_id) {
-        scope.root_raw_mut_ptr(state);
-    }
-    let js_handle = scope.root_nanbox_f64(js_handle);
-    let callback = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(callback));
+    let _state = crate::async_hook_slots::resource_state::get(async_id)
+        .map(|state| scope.root_raw_mut_ptr(state));
+    // The entry has left the queue: from here only this frame knows the
+    // arguments, and a `before` hook runs ahead of the callback.
     let args = scope.root_nanbox_f64_slice(&args);
+    let callback = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(callback));
+    let js_handle = scope.root_nanbox_f64(js_handle);
     let context_roots = crate::async_context::root_snapshot(&scope, &context);
     crate::async_context::refresh_snapshot_from_roots(&mut context, &context_roots);
     let previous = crate::async_context::enter_context(&context);

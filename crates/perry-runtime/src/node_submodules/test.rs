@@ -675,9 +675,18 @@ fn create_mock_function(
     function.get_nanbox_f64()
 }
 
-fn reset_mock_state_calls(state: &mut MockState) {
-    state.calls = boxed_ptr(crate::array::js_array_alloc(0));
-    update_mock_context_calls(state.context, state.calls);
+/// Makes `calls` the call list of a mock. The caller made it, and the context gets it after the
+/// borrow: an allocation can collect, and the root scan borrows the same table.
+fn set_mock_calls(id: i64, calls: f64) {
+    let context = MOCK_STATES.with(|states| {
+        let mut states = states.borrow_mut();
+        let state = states.iter_mut().find(|state| state.id == id)?;
+        state.calls = calls;
+        Some(state.context)
+    });
+    if let Some(context) = context {
+        update_mock_context_calls(context, calls);
+    }
 }
 
 fn mock_state_call_count(state: &MockState) -> usize {
@@ -791,12 +800,7 @@ fn record_mock_call(id: i64, args_value: f64, this_value: f64, result: f64, erro
         raw_ptr_from_value(calls_handle.get_nanbox_f64()) as *mut crate::array::ArrayHeader;
     let new_calls = crate::array::js_array_push_f64(calls_ptr, call_handle.get_nanbox_f64());
     let new_calls_value = boxed_ptr(new_calls);
-    MOCK_STATES.with(|states| {
-        if let Some(state) = states.borrow_mut().iter_mut().find(|state| state.id == id) {
-            state.calls = new_calls_value;
-            update_mock_context_calls(state.context, state.calls);
-        }
-    });
+    set_mock_calls(id, new_calls_value);
 }
 
 #[cfg(test)]
@@ -913,11 +917,7 @@ extern "C" fn mock_context_reset_calls(
     _this: crate::closure::JsThis,
 ) -> f64 {
     let id = closure_id(closure);
-    MOCK_STATES.with(|states| {
-        if let Some(state) = states.borrow_mut().iter_mut().find(|state| state.id == id) {
-            reset_mock_state_calls(state);
-        }
-    });
+    set_mock_calls(id, boxed_ptr(crate::array::js_array_alloc(0)));
     undefined_value()
 }
 
@@ -1910,6 +1910,23 @@ pub(crate) fn scan_test_module_roots_mut(visitor: &mut crate::gc::RuntimeRootVis
                 visitor.visit_nanbox_f64_slot(target);
                 visitor.visit_nanbox_f64_slot(original);
             }
+            if let MockRestoreTarget::ObjectAccessor {
+                target,
+                original_accessor,
+                original_value,
+                ..
+            } = &mut state.restore
+            {
+                visitor.visit_nanbox_f64_slot(target);
+                visitor.visit_nanbox_f64_slot(original_value);
+                if let Some(accessor) = original_accessor {
+                    for bits in [&mut accessor.get, &mut accessor.set] {
+                        if *bits != 0 {
+                            visitor.visit_nanbox_u64_slot(bits);
+                        }
+                    }
+                }
+            }
         }
     });
     property_mock::scan_roots_mut(visitor);
@@ -1922,3 +1939,7 @@ mod tests;
 #[cfg(test)]
 #[path = "test_once_unit_tests.rs"]
 mod once_tests;
+
+#[cfg(test)]
+#[path = "test_root_unit_tests.rs"]
+mod root_tests;

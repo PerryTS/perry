@@ -746,7 +746,6 @@ fn dense_array_subclass_tail_transition_edges_survive_moving_gc() {
         super::subclass_elements::ArraySubclassRepresentationGuard::shape_carried();
     let _copying_nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
     crate::gc::gc_register_mutable_root_scanner(crate::object::scan_transition_cache_roots_mut);
@@ -771,9 +770,9 @@ fn dense_array_subclass_tail_transition_edges_survive_moving_gc() {
     assert!(
         crate::object::array_tail_transition::lookup_reverse(LayoutWord(pre_gc_shape)).is_some()
     );
-    let before = crate::gc::copying_minor_cycles();
+    let before = crate::gc::collections_run();
     let _ = crate::gc::gc_collect_minor();
-    assert!(crate::gc::copying_minor_cycles() > before);
+    assert!(crate::gc::collections_run() > before);
 
     let live_receiver = receiver_h.get_nanbox_f64();
     let live_obj = (live_receiver.to_bits() & 0x0000_FFFF_FFFF_FFFF) as *mut ObjectHeader;

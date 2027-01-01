@@ -128,18 +128,6 @@ pub(crate) fn test_callback_timer_snapshot(timer_id: i64) -> Option<(usize, u64)
     })
 }
 
-pub(crate) fn test_clear_timer_scanner_roots(promise_before: usize, promise_after: usize) {
-    store::with_current(|timers| {
-        timers.test_retain(|entry| match entry.class {
-            Class::Promise => {
-                let promise = entry.promise as usize;
-                promise != promise_before && promise != promise_after
-            }
-            _ => entry.id != TEST_CALLBACK_TIMER_ID && entry.id != TEST_INTERVAL_TIMER_ID,
-        });
-    });
-}
-
 #[test]
 fn a_nested_turn_keeps_the_phase_of_the_interval_that_runs_it() {
     use crate::closure::{ClosureHeader, JsThis, js_closure_alloc};

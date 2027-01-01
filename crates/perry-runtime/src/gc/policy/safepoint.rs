@@ -170,6 +170,7 @@ pub(in crate::gc) fn moving_defer_within_slack(
 /// depth, active budgeted cycle), true otherwise, including when it was handled
 /// and nothing was due. A blocked safepoint consumes no schedule slot, so the
 /// caller must not charge it a pacing stride either.
+#[inline(never)]
 pub(crate) fn gc_safepoint_moving_minor() -> bool {
     gc_safepoint_moving_minor_for(safepoint_due_trigger)
 }
@@ -186,12 +187,6 @@ fn safepoint_due_trigger() -> Option<BudgetedGcTrigger> {
     } else {
         gc_budgeted_due_trigger()
     }
-}
-
-/// Fixtures: the precise safepoint with a chosen ladder answer.
-#[cfg(test)]
-pub(in crate::gc) fn test_safepoint_moving_minor_with(due: Option<BudgetedGcTrigger>) -> bool {
-    gc_safepoint_moving_minor_for(|| due)
 }
 
 /// The entry guards of [`gc_safepoint_moving_minor`] for a host-owned heap:
@@ -222,16 +217,23 @@ fn gc_safepoint_moving_minor_for(due: impl FnOnce() -> Option<BudgetedGcTrigger>
     if super::host_active() {
         return super::external::host_precise_safepoint();
     }
-    let handled = gc_safepoint_moving_minor_collect(due);
+    // The entry of a safepoint collection (poll, microtask and event-loop boundary).
+    let handled = crate::pheap::scan::from_entry(|| gc_safepoint_moving_minor_collect(due));
     // The releases collections queued (`native_handle::finalize_native_handle_for_gc`)
     // run here, after this safepoint's own collection: on the owning thread,
     // outside every collection. The host arm above drains at the same point
     // (`host_precise_safepoint`). Only mid-allocation blocks them: an open
     // budgeted cycle, a root lock or an unsafe zone blocks a collection, not
     // the program, and a drop is program work (blocking on the budgeted guard
-    // let a long cycle pile up thousands of owed drops).
+    // let a long cycle pile up thousands of owed drops). A foreign release
+    // also waits for a no-collect region or a root lock above to close: those
+    // are runtime frames that hold state (R-RELEASE-FREE).
     if GC_FLAGS.with(Cell::get) & GC_FLAG_IN_ALLOC == 0 {
-        crate::native_handle::drain_deferred_releases();
+        if foreign_release_point_is_free() {
+            crate::native_handle::drain_deferred_releases();
+        } else {
+            drain_leaf_releases_and_rearm();
+        }
     }
     handled
 }
@@ -300,26 +302,9 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
     // flag is mirrored into the poll arming word, and clearing it behind the
     // mirror would leave the back-edge poll armed forever.
     set_safepoint_pending(false);
+    super::super::pheap_cycle::pay_sweep_debt();
     let _declared = DeclaredSafepointGuard::enter();
     if super::hook_window::run_request_owed_to_safepoint() {
-        return true;
-    }
-    // The trigger ladder coalesces the two young resources into the existing
-    // precise handoff. Only small occupancy/capacity selects small copying,
-    // unless a young large container is alive: its edges need the trace.
-    if due == Some(BudgetedGcTrigger::YoungScavengeCap)
-        && !scheduled
-        && gen_gc_enabled()
-        && leaf_service_precedes_copying_cap(
-            scavenge_nursery_cap_dueness_bytes(),
-            crate::arena::copying_from_space_in_use_bytes(),
-        )
-        && !crate::arena::young_large_containers_exist()
-    {
-        super::leaf_service::collect();
-        if open_full {
-            pace_open_full_after_minor();
-        }
         return true;
     }
     let kind = match due {
@@ -365,10 +350,8 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
             super::diagnostic_hooks::site_trigger_decision("safepoint", "OldReclaim");
             super::diagnostic_hooks::site_set_full_site("safepoint_old_reclaim");
             // No `force_full_scan`: roots are precise at this safepoint.
-            gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
-                GcTriggerKind::OldGenBytes,
-            ))
-            .emit_after_current();
+            gc_collect_old_reclaim(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes))
+                .emit_after_current();
             super::record_safepoint_drain(super::SafepointDrainKind::OldReclaim);
             return true;
         }
@@ -397,21 +380,8 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
             _ => "ArenaBytes",
         },
     );
-    // #10241: when this minor's promotion can bring the promoted cohort to its
-    // bound, its promotion walk records the blocks it promotes for the cohort
-    // full that would follow at this safepoint (its survival probe).
-    let record_census = matches!(kind, GcTriggerKind::ArenaBytes)
-        && super::promoted_cohort::promotion_may_reach_bound(
-            crate::arena::copying_from_space_in_use_bytes(),
-        );
-    if record_census {
-        super::mark::promotion_record::begin_recording();
-    }
     // No `force_full_scan`: roots are precise at this safepoint.
     let outcome = super::gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(kind));
-    if record_census {
-        super::mark::promotion_record::finish_recording();
-    }
     match kind {
         GcTriggerKind::MallocCount => {
             gc_finish_malloc_trigger_collection(pre_malloc_count, pre_in_use, outcome);
@@ -428,91 +398,7 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
     if open_full {
         pace_open_full_after_minor();
     }
-    run_promoted_cohort_full_if_due();
-    super::mark::promotion_record::discard();
     true
-}
-
-/// #10182: run the promoted-cohort full (`gc::promoted_cohort`) if the nursery
-/// minor this precise safepoint just ran brought the cohort to its bound.
-///
-/// Same collection the OldReclaim safepoint arm runs — a synchronous full with
-/// `SkipDisabled` roots — at the same kind of point, and right after a minor,
-/// so an in-place promotion has left no young object for the remembered-set
-/// rebuild to find. Returns whether a full ran.
-pub(in crate::gc) fn run_promoted_cohort_full_if_due() -> bool {
-    // An open budgeted full verifies the cohort when it completes.
-    if !super::promoted_cohort::full_due()
-        || GC_OLD_RECLAIM_IN_PROGRESS.with(Cell::get)
-        || gc_budgeted_cycle_active()
-    {
-        return false;
-    }
-    let _reentry = OldReclaimReentryGuard::enter();
-    let cohort = super::promoted_cohort::promoted_since_full();
-    let bound = super::promoted_cohort::bound_bytes();
-    let before = old_gen_reclaimable_pressure_bytes().saturating_add(external_side_live_bytes());
-    super::diagnostic_hooks::site_trigger_decision("safepoint", "PromotedCohort");
-    super::diagnostic_hooks::site_set_full_site("safepoint_promoted_cohort");
-    // #10241: the full's sweep measures how much of what the minor at this
-    // safepoint promoted is still reachable (`promoted_cohort::PromotedSurvival`).
-    super::promoted_cohort::survival::arm_survival_probe(
-        super::mark::promotion_record::ready_blocks(),
-    );
-    // R-ARM-OWNS (TRIGFULL1 v2, row 5): the cohort's full is the budgeted
-    // full (arm cohort); its probe is read out when it completes.
-    if super::budgeted::gc_safepoint_try_open_cohort_full(cohort, bound, before) {
-        super::mark::promotion_record::discard();
-        return true;
-    }
-    // No `force_full_scan`: roots are precise at this safepoint.
-    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes))
-        .emit_after_current();
-    super::mark::promotion_record::discard();
-    finish_promoted_cohort_full(cohort, bound, before);
-    true
-}
-
-/// #10182/#10241: after the promoted-cohort full (synchronous, or the budgeted
-/// full at its completion): read its survival probe, price its yield.
-pub(in crate::gc) fn finish_promoted_cohort_full(cohort: usize, bound: usize, before: usize) {
-    let survival = super::promoted_cohort::survival::take_survival_probe();
-    #[cfg(test)]
-    let feed = !super::promoted_cohort::survival::sabotage::unfed();
-    #[cfg(not(test))]
-    let feed = true;
-    let survival_permille = survival.as_ref().and_then(|s| {
-        if feed && s.minor_view == super::promoted_cohort::survival::MinorView::Exact {
-            super::note_full_measured_promotion_survival(s.promoted_bytes, s.live_bytes)
-        } else {
-            s.permille()
-        }
-    });
-    let after = old_gen_reclaimable_pressure_bytes().saturating_add(external_side_live_bytes());
-    let reclaimed = before.saturating_sub(after);
-    let productive = super::promoted_cohort::record_full_yield(cohort, reclaimed);
-    if super::diagnostic_hooks::enabled() {
-        let (blocks, promoted_by_minor, live_of_promoted, minor_view) =
-            survival.as_ref().map_or((0, 0, 0, "none"), |s| {
-                (
-                    s.blocks,
-                    s.promoted_bytes,
-                    s.live_bytes,
-                    s.minor_view.as_str(),
-                )
-            });
-        eprintln!(
-            "[gc-promoted-cohort] full cohort={cohort} bound={bound} reclaimed={reclaimed} \
-             productive={productive} backoff_shift={} \
-             promoted_blocks={blocks} promoted_by_minor={promoted_by_minor} \
-             live_of_promoted={live_of_promoted} survival_permille={} minor_view={minor_view} \
-             predictor={}",
-            super::promoted_cohort::backoff_shift(),
-            survival_permille.map_or_else(|| "none".to_string(), |p| p.to_string()),
-            super::last_young_survival_permille()
-                .map_or_else(|| "none".to_string(), |p| p.to_string())
-        );
-    }
 }
 
 /// Arm the precise-safepoint poll for work owed there (a deferred collection,
@@ -526,6 +412,345 @@ pub(crate) fn arm_precise_safepoint() {
     set_safepoint_pending(true);
 }
 
+crate::perry_thread_local! {
+    /// True while [`serve_owed_at_allocation_point`] or
+    /// [`compiled_allocation_point`] runs owed releases: a release that
+    /// allocates does not start a second drain below the first.
+    static SERVING_OWED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The part of R-RELEASE-FREE (`native_handle::drain_foreign_releases`) the
+/// runtime can read: not inside an allocation, not inside a no-collect region
+/// and not under a root lock, each of which is a runtime frame above that
+/// holds state. That no OTHER runtime frame holds a borrow or a lock is not
+/// readable; it holds by where the callers of the foreign drain stand.
+pub(crate) fn foreign_release_point_is_free() -> bool {
+    GC_FLAGS.with(Cell::get) & (GC_FLAG_IN_ALLOC | GC_FLAG_SUPPRESSED) == 0
+        && GC_ROOT_LOCK_DEPTH.with(|depth| depth.get() == 0)
+}
+
+/// Leaf releases at a point where a foreign release may not run; what is left
+/// of either kind stays owed.
+pub(crate) fn drain_leaf_releases_and_rearm() {
+    crate::native_handle::drain_leaf_releases();
+    if crate::native_handle::deferred_releases_pending() {
+        arm_precise_safepoint();
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Sabotage for the scan-target fixtures: the runtime's own service points
+    /// ([`serve_owed_at_allocation_point`], [`external_birth_point`]) do nothing.
+    static SCAN_SERVICE_SABOTAGED: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn test_sabotage_scan_service(on: bool) {
+    SCAN_SERVICE_SABOTAGED.with(|sabotaged| sabotaged.set(on));
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Sabotage for the release-kind fixtures: every allocation slow path runs
+    /// foreign releases too, whatever frame entered it.
+    static RELEASE_KIND_SABOTAGED: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn test_sabotage_release_kind(on: bool) {
+    RELEASE_KIND_SABOTAGED.with(|sabotaged| sabotaged.set(on));
+}
+
+/// Fixtures: the allocation slow path as compiled code enters it
+/// (`js_inline_arena_slow_alloc`): the compiled entry's first statement, then
+/// one evaluated slow path.
+#[cfg(test)]
+pub(crate) fn test_compiled_allocation_slow_path() {
+    compiled_allocation_point();
+    super::gc_check_trigger_evaluate_from(crate::pheap::scan::from_entry);
+}
+
+/// Fixtures: is work owed to the precise safepoint on this thread?
+#[cfg(test)]
+pub(crate) fn test_safepoint_owed() -> bool {
+    GC_SAFEPOINT_PENDING.with(Cell::get)
+}
+
+/// Fixtures: a full is owed to the precise safepoint, as memory pressure and
+/// the handle registry owe it.
+#[cfg(any(test, all(feature = "wasm-image-selftest", target_family = "wasm")))]
+pub(crate) fn test_owe_full_to_safepoint() {
+    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+    arm_precise_safepoint();
+}
+
+/// Fixtures: one evaluated allocation slow path (no published watermark in
+/// the way).
+#[cfg(test)]
+pub(crate) fn test_allocation_slow_path() {
+    super::gc_check_trigger_evaluate_from(crate::pheap::scan::from_entry);
+}
+
+/// Scan targets (`pheap::scan::any_point()`: the scan reads every frame whole
+/// and compiled code holds no poll; wasm is not one). Work owed to the precise safepoint is
+/// served by the runtime, at the end of every evaluated allocation slow path:
+/// the collection the request asked for has run above (in scan mode the
+/// allocation point collects whatever the trigger ladder finds due, it never
+/// defers), so what is left is to retire the request and to run the releases
+/// collections queued (`native_handle::finalize_native_handle_for_gc`).
+///
+/// Only LEAF releases run here (`native_payload::ReleaseKind`): this slow path
+/// is entered by any runtime function that allocates (a JSON parse, a Map that
+/// grows, the closing brace of a no-collect region), and such a frame may hold
+/// a borrow, a lock or a half-updated table. A leaf release frees its own
+/// memory and cannot reach any of that; it runs outside the collection's
+/// entry, on the owning thread, and never inside an allocation, a no-collect
+/// region or under a root lock: then the request stays owed and the next slow
+/// path evaluates again. A FOREIGN release stays owed (the request stays
+/// armed) until a point with no runtime frame above: the microtask and
+/// event-loop boundaries, a runtime loop's safepoint, or the slow path
+/// compiled code enters itself ([`compiled_allocation_point`]).
+#[cold]
+#[inline(never)]
+pub(super) fn serve_owed_at_allocation_point(evaluated: bool) {
+    #[cfg(test)]
+    if SCAN_SERVICE_SABOTAGED.with(Cell::get) {
+        return;
+    }
+    let blocked = !evaluated
+        || GC_FLAGS.with(Cell::get) & (GC_FLAG_IN_ALLOC | GC_FLAG_SUPPRESSED) != 0
+        || GC_ROOT_LOCK_DEPTH.with(|depth| depth.get() != 0)
+        || SERVING_OWED.with(Cell::get);
+    if blocked {
+        crate::gc::trigger_watermark::retire_trigger_watermark();
+        return;
+    }
+    set_safepoint_pending(false);
+    // What a lifecycle hook asked for: a loop that reaches no microtask
+    // boundary has no other point for it here.
+    crate::pheap::scan::from_entry(super::hook_window::run_request_owed_to_safepoint);
+    SERVING_OWED.with(|serving| serving.set(true));
+    crate::native_handle::drain_leaf_releases();
+    #[cfg(test)]
+    if RELEASE_KIND_SABOTAGED.with(Cell::get) {
+        crate::native_handle::test_drain_foreign_releases_anywhere();
+    }
+    SERVING_OWED.with(|serving| serving.set(false));
+    // A remainder of the leaf batch, and every foreign release: still owed.
+    if crate::native_handle::deferred_releases_pending() {
+        arm_precise_safepoint();
+    }
+}
+
+/// Scan targets: the first statement of the allocation slow path that compiled
+/// code calls on an inline miss (`js_inline_arena_slow_alloc`). No runtime
+/// function calls that symbol (the runtime's own allocators enter
+/// `arena::inline::slow_alloc_shared` and the allocators below it), so the
+/// frame above is compiled code: it holds JS values, which the scan reads, and
+/// no runtime borrow, lock or half-made update. This is where the FOREIGN
+/// releases run for code that reaches no microtask boundary. Compiled code a
+/// runtime function called back (an array callback) is the case a compiled
+/// loop poll served before scan targets had none.
+///
+/// Where the scan cannot read the runtime's frames (wasm), this is a point
+/// where what is due runs (`gc::policy::owe_to_compiled_code`), as at a loop
+/// poll: the caller has stored what it holds, and a runtime function further
+/// up has let compiled code run.
+/// Precise targets: nothing; their compiled poll serves the request.
+#[inline(always)]
+pub(crate) fn compiled_allocation_point() {
+    if GC_SAFEPOINT_PENDING.with(Cell::get) {
+        if crate::pheap::scan::any_point() {
+            serve_foreign_at_compiled_allocation();
+        } else if crate::pheap::scan::compiled_points_only() {
+            js_gc_loop_safepoint();
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn serve_foreign_at_compiled_allocation() {
+    #[cfg(test)]
+    if SCAN_SERVICE_SABOTAGED.with(Cell::get) {
+        return;
+    }
+    if SERVING_OWED.with(Cell::get)
+        || !crate::native_handle::foreign_releases_pending()
+        || !foreign_release_point_is_free()
+    {
+        return;
+    }
+    SERVING_OWED.with(|serving| serving.set(true));
+    crate::native_handle::drain_foreign_releases();
+    SERVING_OWED.with(|serving| serving.set(false));
+    // The request stays armed: the slow path this call opens evaluates (the
+    // arming retired the watermark) and retires it when nothing is left.
+}
+
+/// Scan targets, R-RELEASE-ENTRY. A loop that creates foreign native handles
+/// without an inline allocation and without a microtask boundary owes their
+/// releases to no other point: the births are external births entered from
+/// runtime frames, which run leaf releases only. Two places therefore run the
+/// owed foreign releases before native code that can create a handle:
+///
+/// - compiled code, directly before it calls such a runtime symbol by name
+///   (`Entry::births_native` of the archive's effects table), through
+///   [`js_gc_native_entry`];
+/// - the runtime's one ladder for a call of a native function VALUE
+///   (`closure::dispatch::calln`), through [`value_call_point`]: a callback a
+///   built-in runs, a promise reaction, a bound or by-name method.
+///
+/// Why the first is free: the symbol is called by compiled code alone, so the
+/// frame above holds JS values, which the scan reads, and no runtime borrow,
+/// lock or half-made update; and the compiled caller already assumes that the
+/// call it is about to make runs arbitrary code, so it holds no fact a release
+/// could break.
+///
+/// Why the second is free: whoever calls a function value lets it run
+/// anything. Had the callee been a compiled function, the points in its body
+/// would have run the same releases under the same frames.
+///
+/// Both check a no-collect region and a root lock further up
+/// ([`foreign_release_point_is_free`]). What is owed here was queued by a
+/// collection that found the cell dead: no argument already evaluated for the
+/// call can name it. A release that allocates may collect; the arguments are
+/// in the frames the scan reads.
+///
+/// The request stays armed (other work may be owed to the precise safepoint):
+/// the next evaluated allocation slow path retires it.
+/// Precise targets: nothing; their compiled poll serves the request.
+///
+/// Where the scan cannot read the runtime's frames (wasm), the second place is
+/// also where what is due runs ([`collect_before_value_call`]): a native callee
+/// has no poll, and a runtime loop over one (`forEach` with a built-in) reaches
+/// no other point. `args` are the values the caller of this function still
+/// holds in its own locals, next to `callee` and `this`; it is evaluated only
+/// for a collection.
+#[inline(always)]
+pub(crate) fn value_call_point<A: AsRef<[f64]>>(
+    callee: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    args: impl FnOnce() -> A,
+) {
+    if GC_SAFEPOINT_PENDING.with(Cell::get) {
+        #[cfg(any(target_family = "wasm", test))]
+        if crate::pheap::scan::compiled_points_only() {
+            collect_before_value_call(callee, this, args().as_ref());
+            return;
+        }
+        let _ = (callee, this, args);
+        serve_foreign_at_value_call();
+    }
+}
+
+/// R-COMPILED-POINT for a callee that is not compiled: the collection a
+/// compiled callee would start at its entry, under the same frames. Whoever
+/// calls a function value lets it run anything, so each of those frames keeps
+/// what it needs in roots; the operands of this call are the callee's to keep,
+/// and it does so here. Nothing moves, so the caller's copies stay right.
+#[cfg(any(target_family = "wasm", test))]
+#[cold]
+#[inline(never)]
+fn collect_before_value_call(
+    callee: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    args: &[f64],
+) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let _callee = scope.root_raw_const_ptr(callee);
+    let _this = scope.root_nanbox_f64(this.as_f64());
+    let _args = scope.root_nanbox_f64_slice(args);
+    js_gc_loop_safepoint();
+}
+
+/// The out-of-line half of [`value_call_point`]. The effects analyzer finds
+/// the call ladder by this name (`perry-gc-effects`, `native_births.rs`).
+#[cold]
+#[inline(never)]
+fn serve_foreign_at_value_call() {
+    if crate::pheap::scan::any_point() {
+        serve_foreign_at_compiled_allocation();
+    }
+}
+
+/// See [`value_call_point`]. No runtime, stdlib or extension function calls
+/// this symbol: the frame above is compiled code.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_gc_native_entry() {
+    compiled_allocation_point();
+}
+
+/// Scan targets: the allocation slow path of an external birth (a byte store's
+/// backing, a JSON tape, a native payload's bytes, an addon's external
+/// memory). Such a birth bumps no page-heap window, so no cell slow path
+/// follows it; when work is owed to the precise safepoint (the external birth
+/// step, `external_side::gc_note_external_side_alloc`, owes it every
+/// `GC_EXTERNAL_SIDE_ALLOC_STEP` bytes; queued releases; an owed handle trace)
+/// the birth evaluates the trigger ladder here as a cell slow path does, and
+/// is served like one. Called AFTER the birth is complete and accounted: the
+/// newborn is an initialized cell whose address lives in the caller's frame
+/// (a spill slot or a callee-saved register), which the conservative scan
+/// reads from this entry's origin (`pheap::scan::from_entry`).
+/// Precise targets: nothing; their compiled poll serves the request.
+#[inline]
+pub(crate) fn external_birth_point() {
+    if GC_SAFEPOINT_PENDING.with(Cell::get) && crate::pheap::scan::any_point() {
+        evaluate_at_external_birth();
+    }
+}
+
+/// Scan targets: the allocation point of a cell that is old from birth. Its
+/// allocator never collects (`pheap::alloc_old`: it is legal inside a
+/// collection and under callers that hold unfinished cells), so the creator of
+/// such cells calls this AFTER the cell is complete, under the same terms as
+/// [`external_birth_point`]. It acts only when the birth took new memory. A
+/// program loop that creates nothing else (byte arrays, views) has no other
+/// allocation point.
+#[inline]
+pub(crate) fn old_birth_point() {
+    if crate::pheap::trigger_owed() && crate::pheap::scan::any_point() {
+        crate::pheap::trigger_asked();
+        // The birth counted itself against the published answer (`old_rose`).
+        if super::trigger_watermark::nothing_due() {
+            #[cfg(test)]
+            super::trigger_watermark::verify_nothing_due();
+            if crate::pheap::verifying() {
+                super::old_reclaim::verify_quiet();
+            }
+            return;
+        }
+        evaluate_at_external_birth();
+    }
+}
+
+/// One evaluated allocation slow path for a birth that has none of its own.
+#[cold]
+#[inline(never)]
+pub(crate) fn evaluate_at_external_birth() {
+    #[cfg(test)]
+    if SCAN_SERVICE_SABOTAGED.with(Cell::get) {
+        return;
+    }
+    super::gc_check_trigger_evaluate_from(crate::pheap::scan::from_entry);
+}
+
+/// The poll of a runtime loop that allocates without returning to compiled
+/// code (a native stream pump, the interpreter). Precise targets: the compiled
+/// poll's own entry, with this caller's frame. Scan targets: the same body,
+/// entered by the runtime (compiled code never enters it there, see
+/// [`js_gc_loop_safepoint_armed`]).
+pub(crate) fn runtime_loop_safepoint() {
+    if !crate::pheap::scan::any_point() {
+        js_gc_loop_safepoint();
+        return;
+    }
+    if super::PERRY_GC_POLL_ARMED.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+        loop_safepoint_armed(0, 0, 0);
+    }
+}
+
 /// The ONLY writer of `GC_SAFEPOINT_PENDING`.
 ///
 /// The flag has a process-global shadow, `gc::poll_arm::PERRY_GC_POLL_ARMED`,
@@ -537,6 +762,12 @@ pub(crate) fn arm_precise_safepoint() {
 /// transitions move it, so the count is threads-with-a-deferral rather than
 /// deferral-events.
 pub(crate) fn set_safepoint_pending(pending: bool) {
+    // Collection off (see `pheap::collection_off`). A
+    // deferral that no poll can ever drain would leave the back-edge poll
+    // armed for the rest of the run (every iteration takes the armed call).
+    if pending && crate::pheap::collection_off() {
+        return;
+    }
     GC_SAFEPOINT_PENDING.with(|flag| {
         if flag.get() == pending {
             return;
@@ -544,6 +775,13 @@ pub(crate) fn set_safepoint_pending(pending: bool) {
         flag.set(pending);
         if pending {
             super::arm_poll();
+            // Scan targets: no compiled poll reads the word. The next
+            // allocation slow path serves what is owed
+            // ([`serve_owed_at_allocation_point`]), so it evaluates instead of
+            // taking the published "nothing is due".
+            if crate::pheap::scan::any_point() {
+                crate::gc::trigger_watermark::retire_trigger_watermark();
+            }
         } else {
             super::disarm_poll();
         }
@@ -627,6 +865,19 @@ fn gc_safepoint_moving_minor_from(pc: usize, sp: usize, fp: usize) -> bool {
 /// registers, and `(0, 0, 0)` elsewhere.
 #[inline(never)]
 extern "C" fn js_gc_loop_safepoint_armed(pc: usize, sp: usize, fp: usize) {
+    // A scan target's compiled code holds no poll: what is owed to the precise
+    // safepoint is served by the runtime (`serve_owed_at_allocation_point`,
+    // `external_birth_point`, `runtime_loop_safepoint`, the microtask
+    // boundary), never from here.
+    debug_assert!(
+        !crate::pheap::scan::any_point(),
+        "js_gc_loop_safepoint reached on a scan target: its compiled code emits no poll"
+    );
+    loop_safepoint_armed(pc, sp, fp);
+}
+
+#[inline(always)]
+fn loop_safepoint_armed(pc: usize, sp: usize, fp: usize) {
     // Releases the startup seed unless a resolved seed wants the poll kept
     // reachable. Must run before the opt-in check below: a build with the polls
     // killed still has to get the word back to zero, or every back-edge keeps

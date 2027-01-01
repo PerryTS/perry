@@ -16,7 +16,7 @@ set -e
 # Both spellings count as "this object was heap-allocated". Layout-owned
 # classes now allocate through `perry_alloc_layout(@perry_layout_class_N)`; a
 # guard that only knew the older helpers would pass the scalar half vacuously.
-ALLOC_RE='call .*@(js_inline_arena_state|js_object_alloc|perry_alloc_layout)'
+ALLOC_RE='call .*@(js_inline_arena_state|js_pheap_states|js_object_alloc|perry_alloc_layout)'
 DISPATCH_RE='call .*@(js_native_call_value|js_native_call_method|perry_method_.*__getValue)'
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -36,6 +36,16 @@ else
     exit 0
   fi
 fi
+
+# The IR of a source function: its public entry and, when that only forwards,
+# the internal body `<name>$sig` that holds the code.
+fn_ir() {
+  awk -v entry="@perry_fn_$1(" -v body="@perry_fn_$1\$sig(" '
+    /^define / && (index($0, entry) || index($0, body)) { inside = 1 }
+    inside { print }
+    /^}/ { inside = 0 }
+  ' "$2"
+}
 
 TMPDIR=$(mktemp -d)
 trap "rm -rf $TMPDIR" EXIT
@@ -100,7 +110,7 @@ if [ "$COMPILE_STATUS" -ne 0 ] && ! grep -q "clang not found" "$COMPILE_LOG"; th
 fi
 
 MAIN_IR="$TMPDIR/main_fn.ll"
-awk '/^define double @perry_fn_main_ts__main\(/,/^}/' "$IR_FILE" > "$MAIN_IR"
+fn_ir main_ts__main "$IR_FILE" > "$MAIN_IR"
 
 if [ ! -s "$MAIN_IR" ] || ! grep -q '^define double @perry_fn_main_ts__main(' "$MAIN_IR"; then
   echo "FAIL: expected main() LLVM function was not found in emitted IR"
@@ -108,9 +118,9 @@ if [ ! -s "$MAIN_IR" ] || ! grep -q '^define double @perry_fn_main_ts__main(' "$
   exit 1
 fi
 
-if grep -Eq 'call .*@(js_inline_arena_state|js_object_alloc|js_object_alloc_class|perry_alloc_layout|perry_method_.*MyClass.*getValue|js_native_call_method)' "$MAIN_IR"; then
+if grep -Eq 'call .*@(js_inline_arena_state|js_pheap_states|js_object_alloc|js_object_alloc_class|perry_alloc_layout|perry_method_.*MyClass.*getValue|js_native_call_method)' "$MAIN_IR"; then
   echo "FAIL: scalar field-return method still allocates or dispatches"
-  grep -En 'call .*@(js_inline_arena_state|js_object_alloc|js_object_alloc_class|perry_alloc_layout|perry_method_.*MyClass.*getValue|js_native_call_method)' "$MAIN_IR" || true
+  grep -En 'call .*@(js_inline_arena_state|js_pheap_states|js_object_alloc|js_object_alloc_class|perry_alloc_layout|perry_method_.*MyClass.*getValue|js_native_call_method)' "$MAIN_IR" || true
   exit 1
 fi
 
@@ -290,7 +300,7 @@ for fn in \
   fieldInitializerPrototypeCall \
   setPrototypeMethod; do
   FN_IR="$TMPDIR/${fn}.ll"
-  awk "/^define double @perry_fn_unsafe_ts__${fn}\\(/,/^}/" "$UNSAFE_IR_FILE" > "$FN_IR"
+  fn_ir "unsafe_ts__${fn}" "$UNSAFE_IR_FILE" > "$FN_IR"
   if [ ! -s "$FN_IR" ] || ! grep -q "^define double @perry_fn_unsafe_ts__${fn}(" "$FN_IR"; then
     echo "FAIL: expected unsafe ${fn}() LLVM function was not found"
     grep -En "^define .*@perry_fn_unsafe_ts__${fn}\\(" "$UNSAFE_IR_FILE" || true

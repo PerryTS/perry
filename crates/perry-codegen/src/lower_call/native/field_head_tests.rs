@@ -179,7 +179,7 @@ fn a_computed_object_of_a_private_field_is_held_for_the_write_back() {
             .filter(|line| line.contains("call ") && line.contains(" @"));
         assert_eq!(calls.count(), 1, "{arm}");
         assert!(arm.contains("@js_array_field_head_store("), "{arm}");
-        let roots = arm.matches(" = load ptr addrspace(1), ptr %").count();
+        let roots = arm.matches(" = load i64, ptr %").count();
         assert_eq!(roots, 1, "the object's root is read, once:\n{arm}");
     }
 }
@@ -209,7 +209,7 @@ fn operand(value: &str) -> &str {
 }
 
 /// How a value is read from the slot that roots it.
-const ROOT_READ: &str = "load ptr addrspace(1), ptr %";
+const ROOT_READ: &str = "load i64, ptr %";
 
 /// Where the root that `register` comes from is read, and its slot.
 fn load_of<'ir>(ir: &'ir str, register: &'ir str) -> (usize, &'ir str) {

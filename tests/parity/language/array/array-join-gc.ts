@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=8434 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 
 const show = (label: string, value: string): void => {
   console.log(`${label}:${value}|${value.length}`);

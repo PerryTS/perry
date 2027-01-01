@@ -1,12 +1,24 @@
 //! A growing string is a tagged word that names a cell, and the cell names a
-//! buffer: both move, both are kept through the word alone, and a store of the
-//! word owes the same barriers as a store of a heap string.
+//! buffer: both are kept through the word alone, and a store of the word owes
+//! the same barriers as a store of a heap string. The page heap ages a cell in
+//! place: a collection that reached it leaves it a survivor or old, never new.
 
 use super::super::barrier::satb::satb_logged_for_tests;
 use super::super::*;
 use super::support::*;
+use crate::pheap::{Gen, cell_of};
 use crate::string::growing::{append, view};
 use crate::value::{heap_ref_addr, is_growing_string_bits};
+
+/// The generation of the allocated cell that holds `addr`; `None` once it is free.
+fn generation(addr: usize) -> Option<Gen> {
+    cell_of(addr).map(|cell| cell.generation)
+}
+
+/// A collection reached the cell that holds `addr` and aged it in place.
+fn reached(addr: usize) -> bool {
+    matches!(generation(addr), Some(Gen::Survivor | Gen::Old))
+}
 
 fn growing(parts: [&str; 2]) -> u64 {
     let [l, r] =
@@ -20,18 +32,26 @@ fn text(bits: u64) -> String {
 }
 
 #[test]
-fn a_minor_collection_moves_the_cell_and_its_buffer() {
+fn a_minor_collection_keeps_the_cell_and_its_buffer() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let before = growing(["kept by its ", "word alone"]);
     js_shadow_slot_set(0, before);
     let data = view(before).unwrap().0;
+    assert_eq!(generation(heap_ref_addr(before)), Some(Gen::New));
+    assert_eq!(generation(data as usize), Some(Gen::New));
     gc_collect_minor();
     let after = js_shadow_slot_get(0);
     assert!(is_growing_string_bits(after));
-    assert_ne!(heap_ref_addr(before), heap_ref_addr(after));
-    assert_ne!(data, view(after).unwrap().0);
+    assert!(
+        reached(heap_ref_addr(after)),
+        "the collection reached the cell"
+    );
+    assert!(
+        reached(view(after).unwrap().0 as usize),
+        "the collection reached the buffer"
+    );
     assert_eq!(text(after), "kept by its word alone");
     let more = append(
         f64::from_bits(after),
@@ -57,8 +77,12 @@ fn an_old_object_keeps_a_young_growing_string() {
         let word = growing(["held by an ", "old object"]);
         js_write_barrier_slot(ptr_bits(owner as usize), fields as u64, word);
         fields.write(word);
+        assert_eq!(generation(heap_ref_addr(word)), Some(Gen::New));
         gc_collect_minor();
-        assert_ne!(fields.read(), word, "the slot was rewritten");
+        assert!(
+            reached(heap_ref_addr(fields.read())),
+            "the collection reached the string through the old object's slot"
+        );
         assert_eq!(text(fields.read()), "held by an old object");
     }
 }

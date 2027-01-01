@@ -260,8 +260,7 @@ pub extern "C" fn js_object_set_field_by_name(
                         & crate::gc::GC_FLAG_ARENA
                         != 0
                 } else {
-                    crate::arena::classify_heap_generation(raw)
-                        != crate::arena::HeapGeneration::Unknown
+                    crate::arena::classify_cell_base(raw).is_some()
                 }
             {
                 let gc_hdr =

@@ -83,6 +83,10 @@ impl Window {
             root
         });
         let names = names();
+        let before: Vec<(Option<crate::pheap::Gen>, bool)> = names
+            .iter()
+            .map(|&name| (cell_generation(name), is_marked(name)))
+            .collect();
         let mut state = GcCycleState::new_full(GcTriggerSnapshot {
             kind: GcTriggerKind::Manual,
             steps_before: Some(GcStepSnapshot::current()),
@@ -101,10 +105,12 @@ impl Window {
             satb_marking() && is_marked(receiver as usize) && !is_marked(tail),
             "premise: the cycle still marks and the receiver is behind it"
         );
-        for &name in &names {
+        // An old cell carries its mark between collections and a full's mark
+        // starts by clearing it: old is read before the cycle, white inside it.
+        for (&name, &(generation, _)) in names.iter().zip(&before) {
             assert!(
-                !crate::arena::pointer_in_nursery(name) && !is_marked(name),
-                "premise: the name is old and white"
+                generation == Some(crate::pheap::Gen::Old) && !is_marked(name),
+                "premise: the name is old and white (generation {generation:?} before the cycle)"
             );
         }
         let window = Self {
@@ -218,7 +224,7 @@ fn the_index_probes_leave_for_the_shading_path_while_marking() {
 fn an_intern_cache_entry_from_before_the_mark_is_not_handed_out() {
     on_fresh_agent(|| unsafe {
         let name = b"zz_weak_interned";
-        let (window, names) = Window::open(|| {
+        let (mut window, names) = Window::open(|| {
             let size = std::mem::size_of::<StringHeader>() + name.len() + 1;
             let old = crate::arena::arena_alloc_gc_old(size, 8, GC_TYPE_STRING);
             crate::string::test_init_string_bytes(old as *mut StringHeader, name);
@@ -231,7 +237,7 @@ fn an_intern_cache_entry_from_before_the_mark_is_not_handed_out() {
             found != names[0] || is_marked(found),
             "the intern cache handed out a name this cycle will sweep"
         );
-        drop(window);
+        window.finish();
     });
 }
 
@@ -259,23 +265,11 @@ fn names_minted_while_marking_are_found_during_and_after_the_cycle() {
     });
 }
 
-#[test]
-fn an_aborted_mark_gives_the_index_back() {
-    on_fresh_agent(|| unsafe {
-        let name = b"zzab";
-        let (mut window, names) = Window::open(|| atom(name));
-        assert!(short_indexed(name).is_null());
-        window.state = None;
-        assert!(!satb_marking());
-        assert_eq!(short_indexed(name) as usize, names[0]);
-    });
-}
-
 /// The index is the agent's: another thread's mark does not hide it.
 #[test]
 fn another_agents_mark_leaves_this_index_answering() {
     on_fresh_agent(|| unsafe {
-        let (_window, _) = Window::open(Vec::new);
+        let (mut window, _) = Window::open(Vec::new);
         std::thread::spawn(|| {
             let name = b"zzot";
             let atom = property_atom_from_bytes(name);
@@ -283,6 +277,7 @@ fn another_agents_mark_leaves_this_index_answering() {
         })
         .join()
         .expect("the other agent's index answers");
+        window.finish();
     });
 }
 

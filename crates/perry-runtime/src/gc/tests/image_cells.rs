@@ -250,73 +250,23 @@ unsafe fn assert_string_slot(bits: u64, expected: &str) {
 
 #[derive(Clone, Copy, Debug)]
 enum Collector {
-    /// The copying nursery: moves every young survivor.
-    CopyingMinor,
-    /// Forced evacuation with the copying fast path declined: moves young
-    /// survivors and repairs references in `rewrite_forwarded_references`.
-    EvacuatingMinor,
-    /// The idle compaction's minor: old-page defrag armed, copying declined.
-    CompactingMinor,
-    /// A budgeted (incremental) minor driven to completion step by step.
-    BudgetedMinor,
-    FullMarkSweep,
-    /// A budgeted (incremental) full cycle, the idle reclaimer's path.
-    BudgetedFull,
+    /// The page heap's young collection: a survivor ages in place.
+    Young,
+    /// The page heap's full collection.
+    Full,
 }
 
-const EVERY_COLLECTOR: [Collector; 6] = [
-    Collector::CopyingMinor,
-    Collector::EvacuatingMinor,
-    Collector::CompactingMinor,
-    Collector::BudgetedMinor,
-    Collector::FullMarkSweep,
-    Collector::BudgetedFull,
-];
+const EVERY_COLLECTOR: [Collector; 2] = [Collector::Young, Collector::Full];
 
 fn collect(collector: Collector) {
-    let trigger = || GcTriggerSnapshot::capture(GcTriggerKind::Direct);
     match collector {
-        Collector::CopyingMinor => {
-            let trace = collect_minor_trace(GcTriggerKind::Direct);
-            assert!(trace.copying_nursery.eligible, "the copying minor must run");
+        Collector::Young => {
+            let _ = collect_minor_trace(GcTriggerKind::Direct);
         }
-        Collector::EvacuatingMinor => {
-            let _force = ForcedEvacuationTestGuard::on();
-            gc_collect_compacting_minor(trigger());
-        }
-        Collector::CompactingMinor => {
-            gc_collect_compacting_minor(trigger());
-        }
-        Collector::BudgetedMinor => {
-            // Just due (`make_arena_trigger_due`), then suppressed again: the
-            // test's `Quiet` guard owns the saved thresholds.
-            crate::arena::fill_one_young_block();
-            let just_due = crate::arena::arena_total_bytes().saturating_sub(1);
-            GC_NEXT_TRIGGER_BYTES.with(|trigger| trigger.set(just_due));
-            let mut result = JsGcStepResult::default();
-            assert_eq!(
-                js_gc_step_work_units(1, &mut result),
-                JS_GC_STEP_STATUS_ACTIVE
-            );
-            assert_eq!(result.collection_kind, GcCollectionKind::Minor.ffi_code());
-            complete_budgeted_gc_cycle();
-            GC_NEXT_TRIGGER_BYTES.with(|trigger| trigger.set(usize::MAX));
-        }
-        Collector::FullMarkSweep => {
-            gc_collect_full_mark_sweep_with_trigger(trigger());
-        }
-        Collector::BudgetedFull => {
-            // What the idle reclaimer arms (`budgeted_step_api`'s setup).
-            let old_in_use = crate::arena::old_gen_in_use_bytes();
-            GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(old_in_use));
-            GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
-            let mut result = JsGcStepResult::default();
-            assert_eq!(
-                js_gc_step_work_units(1, &mut result),
-                JS_GC_STEP_STATUS_ACTIVE
-            );
-            assert_eq!(result.collection_kind, GcCollectionKind::Full.ffi_code());
-            complete_budgeted_gc_cycle();
+        Collector::Full => {
+            gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+                GcTriggerKind::Direct,
+            ));
         }
     }
 }
@@ -455,7 +405,7 @@ fn store_and_collect_everywhere(store: impl Fn(u64)) {
         unsafe { assert_string_slot(get("done"), &payload) };
         collect(collector);
         unsafe { assert_string_slot(get("done"), &payload) };
-        collect(Collector::FullMarkSweep);
+        collect(Collector::Full);
         unsafe { assert_string_slot(get("done"), &payload) };
     }
 }
@@ -494,7 +444,7 @@ fn lost_without(clause: u8, collector: Collector) {
     set("done", young_payload("doomed"));
     let _knock = sabotage::Guard::arm(clause);
     collect(collector);
-    collect(Collector::FullMarkSweep);
+    collect(Collector::Full);
     assert!(
         !names_live_object(unsafe { *done_slot() }),
         "with clause {clause:#x} knocked out, {collector:?} should have lost the image's child"
@@ -503,17 +453,12 @@ fn lost_without(clause: u8, collector: Collector) {
 
 #[test]
 fn knockout_image_root_marking_loses_the_child_in_a_full_collection() {
-    lost_without(sabotage::ROOTS, Collector::FullMarkSweep);
+    lost_without(sabotage::ROOTS, Collector::Full);
 }
 
 #[test]
-fn knockout_image_root_marking_loses_the_child_in_a_budgeted_full() {
-    lost_without(sabotage::ROOTS, Collector::BudgetedFull);
-}
-
-#[test]
-fn knockout_image_root_marking_loses_the_child_in_a_budgeted_minor() {
-    lost_without(sabotage::ROOTS, Collector::BudgetedMinor);
+fn knockout_image_root_marking_loses_the_child_in_a_young_collection() {
+    lost_without(sabotage::ROOTS, Collector::Young);
 }
 
 /// An image object is the only carrier of its transitioned record: without
@@ -524,22 +469,12 @@ fn knockout_image_root_visits_lose_a_transitioned_shape() {
     let _quiet = quiet();
     reprototype_image_object();
     let _knock = sabotage::Guard::arm(sabotage::ROOTS);
-    collect(Collector::FullMarkSweep);
+    collect(Collector::Full);
     assert_ne!(
         get("value") & TAG_MASK,
         POINTER_TAG,
         "the lookup should miss once the dynamic record retires"
     );
-}
-
-#[test]
-fn knockout_the_copying_root_pass_loses_the_child_in_a_copying_minor() {
-    lost_without(sabotage::COPY, Collector::CopyingMinor);
-}
-
-#[test]
-fn knockout_the_post_move_rewrite_loses_the_child_in_an_evacuating_minor() {
-    lost_without(sabotage::REWRITE, Collector::EvacuatingMinor);
 }
 
 #[test]
@@ -553,7 +488,7 @@ fn knockout_the_barrier_loses_the_child_in_a_copying_minor() {
     assert!(!crate::gc::image_cells::image_cell_remembered(
         object_header()
     ));
-    collect(Collector::CopyingMinor);
+    collect(Collector::Young);
     assert!(!names_live_object(unsafe { *done_slot() }));
 }
 
@@ -573,8 +508,8 @@ fn store_before_arming_then_minor(knock: u8) -> bool {
         !crate::gc::image_cells::image_cell_remembered(object_header()),
         "an unarmed barrier records nothing"
     );
-    collect(Collector::CopyingMinor);
-    collect(Collector::FullMarkSweep);
+    collect(Collector::Young);
+    collect(Collector::Full);
     names_live_object(unsafe { *done_slot() })
 }
 
@@ -721,18 +656,13 @@ fn knockout_the_weak_rule_clears_an_immortal_target_in_a_full_collection() {
     let _quiet = quiet();
     let _knock = sabotage::Guard::arm(sabotage::WEAK);
     for (name, target) in immortal_weak_targets() {
-        for collector in [Collector::FullMarkSweep, Collector::BudgetedFull] {
+        for collector in [Collector::Full, Collector::Full] {
             assert_eq!(
                 weak_holders_after(target, collector),
                 (false, false, true),
                 "with the weak rule knocked out, {collector:?} should clear the {name}"
             );
         }
-        assert_eq!(
-            weak_holders_after(target, Collector::CopyingMinor),
-            (true, true, false),
-            "the copying minor keeps the {name} even without the rule"
-        );
     }
 }
 
@@ -771,11 +701,7 @@ fn a_key_added_with_a_primitive_keeps_the_image_shape_through_full_collections()
     let _image = ImageFixture::take();
     let _quiet = quiet();
     set("n", 7.0f64.to_bits());
-    for collector in [
-        Collector::FullMarkSweep,
-        Collector::BudgetedFull,
-        Collector::FullMarkSweep,
-    ] {
+    for collector in [Collector::Full] {
         collect(collector);
         assert_eq!(get("n"), 7.0f64.to_bits(), "after {collector:?}");
         assert_eq!(call_value(), 42.0);
@@ -800,11 +726,7 @@ fn an_image_object_on_a_seeded_shape_needs_no_visit_to_survive_full_collections(
         !crate::gc::image_cells::full_trace_roots().contains(&object_header()),
         "a cell on a static image-keyed shape is not a full-trace root"
     );
-    for collector in [
-        Collector::FullMarkSweep,
-        Collector::BudgetedFull,
-        Collector::FullMarkSweep,
-    ] {
+    for collector in [Collector::Full] {
         collect(collector);
         assert_eq!(call_value(), 42.0, "after {collector:?}");
         assert_eq!(get("done"), crate::value::TAG_FALSE, "after {collector:?}");
@@ -845,11 +767,7 @@ fn an_image_object_on_a_dynamic_shape_is_a_full_trace_root() {
         crate::gc::image_cells::full_trace_roots().contains(&object_header()),
         "a cell on a dynamic shape is visited by every full trace"
     );
-    for collector in [
-        Collector::FullMarkSweep,
-        Collector::BudgetedFull,
-        Collector::FullMarkSweep,
-    ] {
+    for collector in [Collector::Full] {
         collect(collector);
         assert_eq!(call_value(), 42.0, "after {collector:?}");
     }
@@ -861,7 +779,7 @@ fn knockout_dynamic_shape_selection_loses_the_image_shape_keys() {
     let _quiet = quiet();
     reprototype_image_object();
     let _knock = sabotage::Guard::arm(sabotage::DYNAMIC);
-    collect(Collector::FullMarkSweep);
+    collect(Collector::Full);
     assert_ne!(
         get("value") & TAG_MASK,
         POINTER_TAG,
@@ -904,88 +822,12 @@ fn a_store_that_bypasses_the_barrier_aborts_the_verified_collection() {
     let _quiet = quiet();
     let _verify = VerifyEvacuationTestGuard::on();
     unsafe { *done_slot() = young_payload("smuggled") };
-    collect(Collector::CopyingMinor);
+    collect(Collector::Young);
 }
 
 // ---------------------------------------------------------------------------
 // (e) evacuation: the worker-realm mechanism
 // ---------------------------------------------------------------------------
-
-#[test]
-fn evacuating_the_image_forwards_every_pointer_into_the_copy() {
-    let _image = ImageFixture::take();
-    let _quiet = quiet();
-    let evacuation = crate::gc::image_evacuate::evacuate_realm_image();
-    assert!(evacuation.cell_count() >= 2);
-    let leftovers = crate::gc::image_evacuate::words_pointing_into_image(&evacuation);
-    assert!(
-        leftovers.is_empty(),
-        "words still naming the image: {leftovers:x?}"
-    );
-    let copy = evacuation
-        .forward(object_user())
-        .expect("the object cell was copied");
-    let closure_copy = evacuation
-        .forward(closure_user())
-        .expect("the function cell was copied");
-    assert!(!crate::value::addr_class::realm::is_image_object(copy));
-    assert!(
-        heap_objects().contains(&copy),
-        "the copy is an ordinary heap cell"
-    );
-    let scope = RuntimeHandleScope::new();
-    let rooted = scope.root_raw_mut_ptr(copy as *mut u8);
-    let read = |name: &str| {
-        crate::object::js_object_get_field_by_name(
-            rooted.get_raw_mut_ptr::<ObjectHeader>(),
-            key(name),
-        )
-        .bits()
-    };
-    assert_eq!(
-        read("value"),
-        POINTER_TAG | closure_copy as u64,
-        "the copy names the copied function"
-    );
-    // A patch on the copy is invisible to the image, and vice versa.
-    crate::object::js_object_set_field_by_name(
-        rooted.get_raw_mut_ptr::<ObjectHeader>(),
-        key("done"),
-        7.0,
-    );
-    assert_eq!(get("done"), crate::value::TAG_FALSE);
-    set("done", crate::value::TAG_TRUE);
-    assert_eq!(read("done"), 7.0f64.to_bits());
-    // The copy is traced and movable like any heap cell.
-    for collector in EVERY_COLLECTOR {
-        collect(collector);
-        let value = read("value");
-        let call = crate::closure::js_closure_call0(
-            (value & POINTER_MASK) as *const ClosureHeader,
-            crate::closure::plain_call_receiver(),
-        );
-        assert_eq!(call, 42.0, "the copied function after {collector:?}");
-        assert!(!crate::value::addr_class::realm::is_image_object(
-            (value & POINTER_MASK) as usize
-        ));
-    }
-}
-
-#[test]
-fn knockout_forwarding_leaves_words_naming_the_image() {
-    let _image = ImageFixture::take();
-    let _quiet = quiet();
-    let _knock = sabotage::Guard::arm(sabotage::FORWARD);
-    let evacuation = crate::gc::image_evacuate::evacuate_realm_image();
-    let leftovers = crate::gc::image_evacuate::words_pointing_into_image(&evacuation);
-    let copy = evacuation.forward(object_user()).unwrap();
-    assert!(
-        leftovers
-            .iter()
-            .any(|&(at, _)| at > copy && at < copy + OBJECT_CELL as usize),
-        "the object copy's `value` slot must still name the image: {leftovers:x?}"
-    );
-}
 
 #[test]
 fn image_birth_facts_match_heap_births_and_integrity_changes_pass_the_audit() {
@@ -1054,40 +896,10 @@ fn runtime_layout_image_keys_need_no_full_trace_visit() {
     // must survive without the object acting as a carrier.
     let _knock = sabotage::Guard::arm(sabotage::DYNAMIC);
     for _ in 0..3 {
-        collect(Collector::FullMarkSweep);
+        collect(Collector::Full);
         assert_eq!(get("done"), crate::value::TAG_FALSE);
         assert_eq!(call_value(), 42.0);
     }
-}
-
-#[test]
-fn evacuation_shares_lists_and_copies_realm_objects_and_functions() {
-    let _image = ImageFixture::take();
-    let _quiet = quiet();
-    let record = crate::object::shapes::shape_record_for_word(LayoutWord(ITERATOR_RESULT)).unwrap();
-    let keys = record.keys() as usize;
-    assert!(crate::value::addr_class::realm::is_image_object(keys));
-    set("done", POINTER_TAG | keys as u64);
-    let evacuation = crate::gc::image_evacuate::evacuate_realm_image();
-    assert!(evacuation.cell_count() >= 2);
-    assert_eq!(
-        evacuation.forward(keys),
-        None,
-        "a shared list never forwards"
-    );
-    let copy = evacuation.forward(object_user()).expect("object copied");
-    let function = evacuation.forward(closure_user()).expect("function copied");
-    unsafe {
-        let slots = (copy as *const u8)
-            .add(std::mem::size_of::<ObjectHeader>())
-            .cast::<u64>();
-        assert_eq!(*slots, POINTER_TAG | function as u64);
-        assert_eq!(*slots.add(1), POINTER_TAG | keys as u64);
-    }
-    assert!(
-        crate::gc::image_evacuate::words_pointing_into_image(&evacuation).is_empty(),
-        "every remaining image pointer must name a shared list cell"
-    );
 }
 
 /// A realm-image cell is admitted by its section whether or not a host heap
@@ -1677,22 +1489,20 @@ fn young_head_moves_twice(collector: Collector) {
     let born = grow_image_array(&third);
     collect(collector);
     let first = assert_head_live(&third);
-    assert_ne!(first, born, "{collector:?} must move the young head");
+    assert!(
+        crate::gc::kept_in_place(first, born),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     collect(collector);
     let second = assert_head_live(&third);
-    collect(Collector::FullMarkSweep);
+    collect(Collector::Full);
     assert_head_live(&third);
     let _ = second;
 }
 
 #[test]
 fn a_young_grown_head_moved_twice_by_the_copying_minor_stays_reachable() {
-    young_head_moves_twice(Collector::CopyingMinor);
-}
-
-#[test]
-fn a_young_grown_head_evacuated_twice_stays_reachable() {
-    young_head_moves_twice(Collector::EvacuatingMinor);
+    young_head_moves_twice(Collector::Young);
 }
 
 #[test]
@@ -1707,7 +1517,7 @@ fn a_young_grown_head_survives_every_collector() {
         assert_head_live(&third);
         collect(collector);
         assert_head_live(&third);
-        collect(Collector::FullMarkSweep);
+        collect(Collector::Full);
         assert_head_live(&third);
     }
 }
@@ -1721,7 +1531,7 @@ fn grown_head_lost_without(clause: u8, collector: Collector) {
     let _knock = sabotage::Guard::arm(clause);
     grow_image_array("doomed-head");
     collect(collector);
-    collect(Collector::FullMarkSweep);
+    collect(Collector::Full);
     let head = forwarding_word();
     assert!(
         !names_live_object(POINTER_TAG | head as u64),
@@ -1731,17 +1541,7 @@ fn grown_head_lost_without(clause: u8, collector: Collector) {
 
 #[test]
 fn knockout_the_stub_barrier_loses_the_grown_head_in_a_copying_minor() {
-    grown_head_lost_without(sabotage::BARRIER, Collector::CopyingMinor);
-}
-
-#[test]
-fn knockout_the_copying_root_pass_loses_the_grown_head() {
-    grown_head_lost_without(sabotage::COPY, Collector::CopyingMinor);
-}
-
-#[test]
-fn knockout_the_post_move_rewrite_loses_the_grown_head_in_an_evacuating_minor() {
-    grown_head_lost_without(sabotage::REWRITE, Collector::EvacuatingMinor);
+    grown_head_lost_without(sabotage::BARRIER, Collector::Young);
 }
 
 // ---------------------------------------------------------------------------
@@ -1827,7 +1627,7 @@ fn a_heal_into_an_image_holder_survives_every_collector() {
             );
             assert_head_live(&third);
         }
-        collect(Collector::FullMarkSweep);
+        collect(Collector::Full);
         assert!(
             holder_names_the_head(),
             "{collector:?}: the holder lost the head in a full"
@@ -1835,121 +1635,12 @@ fn a_heal_into_an_image_holder_survives_every_collector() {
     }
 }
 
-/// The twin: without the barrier on the heal store, the holder is not
-/// remembered, so a copying minor moves the head (the stub's forwarding word,
-/// a root, follows it) and leaves the holder naming the old address.
-#[test]
-fn knockout_the_heal_barrier_leaves_the_image_holder_stale() {
-    let _cell = GrowCell::take();
-    let _quiet = quiet();
-    // The stale holder is the subject; the verifier would abort on it.
-    let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
-    let healed = heal_image_holder("stale-holder", Some(sabotage::BARRIER));
-    assert!(!crate::gc::image_cells::image_cell_remembered(
-        object_header()
-    ));
-    collect(Collector::CopyingMinor);
-    assert_ne!(
-        forwarding_word(),
-        healed,
-        "the copying minor moved the head"
-    );
-    assert!(
-        !holder_names_the_head(),
-        "with the heal barrier knocked out the holder should still name the moved-from head"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // A worker never reaches a program cell
 // ---------------------------------------------------------------------------
 
-/// Does `bits` (a tagged pointer or a raw word) name a program cell address?
-fn names_program_image(bits: u64) -> bool {
-    let addr = if bits >> 48 == 0 {
-        bits
-    } else {
-        bits & POINTER_MASK
-    } as usize;
-    let (start, end) = crate::value::addr_class::program_image::bounds();
-    addr >= start && addr < end
-}
-
-/// CTEVAL forced on beside a worker: the primary agent grows and writes its
-/// program cell (an imaged module value), then a worker's realm is born by
-/// the evacuation. The copy is of the static realm alone: no program cell is
-/// a source, no copied word names one, so the worker sees none of the
-/// primary's pushes or writes; it evaluates its modules itself (its module
-/// values are its own births). The primary's cell keeps its own grown head.
-#[test]
-fn a_worker_realm_never_sees_the_primary_program_cells() {
-    let _cell = GrowCell::take();
-    let _quiet = quiet();
-    let head = grow_image_array("primary-push");
-    let mut realm_cells = 0usize;
-    crate::value::addr_class::realm::for_each_cell(&mut |_| realm_cells += 1);
-    let evacuation = crate::gc::image_evacuate::evacuate_realm_image();
-    assert!(
-        evacuation.cell_count() <= realm_cells,
-        "the copy sources realm cells only"
-    );
-    assert_eq!(
-        evacuation.forward(grow_user() as usize),
-        None,
-        "no copy of the program cell"
-    );
-    assert_eq!(evacuation.forward(head), None);
-    for copy in evacuation.copies() {
-        let size = unsafe { (*copy).size } as usize;
-        let mut at = copy as usize + GC_HEADER_SIZE;
-        while at + 8 <= copy as usize + size {
-            let bits = unsafe { std::ptr::read(at as *const u64) };
-            assert!(
-                !names_program_image(bits),
-                "a worker copy names a program cell: {bits:#x}"
-            );
-            assert_ne!(
-                bits & POINTER_MASK,
-                head as u64,
-                "a worker copy names the primary's head"
-            );
-            at += 8;
-        }
-    }
-    assert!(
-        crate::gc::image_evacuate::words_pointing_into_image(&evacuation).is_empty(),
-        "every realm word was forwarded into the worker's copies"
-    );
-    // The worker's own module value: a fresh birth in its heap, `[1, 2]`.
-    let fresh = crate::array::js_array_alloc(2);
-    unsafe {
-        let fresh = crate::array::js_array_push_jsvalue(fresh, 1.0f64.to_bits());
-        let fresh = crate::array::js_array_push_jsvalue(fresh, 2.0f64.to_bits());
-        assert_eq!(
-            (*fresh).length,
-            2,
-            "the worker's value is not the primary's grown one"
-        );
-        assert!(!crate::value::addr_class::program_image::contains(
-            fresh as usize
-        ));
-    }
-    // The primary still sees its own grown value.
-    assert_head_live("primary-push");
-}
-
-/// A realm cell the primary wrote to name a program cell would carry that
-/// edge into a worker's copy: the evacuation refuses it (a primary-written
-/// cell is never a source).
-#[test]
-#[should_panic(expected = "primary-written")]
-fn a_worker_realm_copy_refuses_a_primary_written_program_edge() {
-    let _cell = GrowCell::take();
-    let _quiet = quiet();
-    let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
-    unsafe { *done_slot() = POINTER_TAG | grow_user() as u64 };
-    let _ = crate::gc::image_evacuate::evacuate_realm_image();
-}
-
 #[path = "image_cells_program.rs"]
 mod program_cells;
+
+#[path = "image_cells_marker.rs"]
+mod marker;

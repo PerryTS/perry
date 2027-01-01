@@ -29,6 +29,10 @@ static PUMP: NativePayloadFamily = NativePayloadFamily {
     install_prototype: |_| {},
 };
 struct DriverPump;
+/// No state.
+impl crate::native_payload::Payload for DriverPump {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Leaf;
+}
 #[derive(Default)]
 pub(super) struct State {
     origins: BTreeMap<u64, Origin>,

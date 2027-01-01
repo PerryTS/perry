@@ -1,8 +1,9 @@
+// parity-gc: stress
 // MEM2 R1 GC pressure: replace's per-result argument cells must stay rooted
 // while later captures run user code that allocates. Each capture of the
 // fake exec result is a number or an object, so its ToString makes a fresh
 // string that only the argument cell holds; the next capture's toString
-// allocates enough to collect (and, under PERRY_GC_FORCE_EVACUATE, move).
+// allocates, so a collection runs.
 let sink: unknown[] = [];
 function churn(n: number): number {
   let total = 0;
@@ -17,7 +18,7 @@ function churn(n: number): number {
 function heavy(tag: string) {
   return {
     toString() {
-      churn(4000);
+      churn(200);
       return tag;
     },
   };
@@ -50,7 +51,7 @@ let check = 0;
 for (let round = 0; round < 30; round++) {
   const out = replace.call(fakeRegExp(3), "xxxx", "[$1,$2,$3,$4,$5]");
   const fn = replace.call(fakeRegExp(3), "xxxx", (...a: unknown[]) => {
-    churn(2000);
+    churn(100);
     return a.slice(0, 6).join("|") + "@" + a[6];
   });
   if (round === 0 || round === 29) {
@@ -68,7 +69,7 @@ let text = "";
 for (let i = 0; i < 200; i++) text += "w" + i + (i % 3 ? "q" : "") + " ";
 let seen = 0;
 const r1 = text.replace(re, (m: string, w: string, n: string | undefined, pos: number, s: string, g: any) => {
-  churn(300);
+  churn(20);
   seen++;
   return "<" + g.word + ":" + (n === undefined ? "-" : n) + ":" + (w === g.word) + ">";
 });

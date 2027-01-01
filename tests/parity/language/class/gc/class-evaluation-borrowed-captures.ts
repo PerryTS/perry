@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=41
+// parity-gc: stress
 // The evaluation a borrowed method names, its captures and its accessor homes
 // move while the calls stay warm.
 function make(tag: string) {

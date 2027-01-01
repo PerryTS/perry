@@ -29,13 +29,25 @@ fn check_owned_all() {
     let _ = gc_collect_minor();
     let moved =
         (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as *mut crate::promise::Promise;
-    assert_ne!(owner, moved);
+    assert!(
+        crate::gc::kept_in_place(owner, moved),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let records = crate::promise::combinators::promise_all_take_all_handlers(moved);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].index, 1);
-    assert_ne!(records[0].result_promise, result);
-    assert_ne!(records[0].results_arr, results);
-    assert_ne!(records[0].state_arr, state);
+    assert!(
+        crate::gc::kept_in_place(records[0].result_promise, result),
+        "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(records[0].results_arr, results),
+        "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(records[0].state_arr, state),
+        "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it"
+    );
     assert!(crate::promise::combinators::promise_all_take_all_handlers(moved).is_empty());
     let fresh = crate::promise::js_promise_new();
     assert!(crate::promise::combinators::promise_all_take_all_handlers(fresh).is_empty());

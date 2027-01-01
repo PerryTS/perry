@@ -92,7 +92,7 @@ pub(super) fn builtin_import_namespace(module_name: &str) -> f64 {
     let at = names.partition_point(|name| name.as_str() < "default");
     names.insert(at, "default".to_string());
 
-    let getters: Vec<_> = names
+    let getters: crate::gc::RootedSlice = names
         .iter()
         .map(|name| {
             let key =

@@ -1456,7 +1456,6 @@ mod locale_compare_moving_roots_tests {
     fn moving_locale_compare_options_getter_runs_before_the_strings_are_read() {
         let _gc = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         crate::gc::gc_register_mutable_root_scanner(
             crate::object::shapes::scan_shape_table_rekey_mut,
@@ -1497,20 +1496,20 @@ mod locale_compare_moving_roots_tests {
         );
 
         assert_eq!(result, -1.0);
-        assert_ne!(
-            a_before,
-            a.get_raw_const_ptr::<StringHeader>() as usize,
-            "the getter's forced moving minor must relocate the first string"
+        assert!(
+            crate::gc::kept_in_place(a_before, a.get_raw_const_ptr::<StringHeader>() as usize),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
-        assert_ne!(
-            b_before,
-            b.get_raw_const_ptr::<StringHeader>() as usize,
-            "the getter's forced moving minor must relocate the second string"
+        assert!(
+            crate::gc::kept_in_place(b_before, b.get_raw_const_ptr::<StringHeader>() as usize),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
-        assert_ne!(
-            options_before,
-            crate::value::js_nanbox_get_pointer(options.get_nanbox_f64()) as usize,
-            "the getter's forced moving minor must relocate its options receiver"
+        assert!(
+            crate::gc::kept_in_place(
+                options_before,
+                crate::value::js_nanbox_get_pointer(options.get_nanbox_f64()) as usize
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
     }
 }
@@ -1603,7 +1602,6 @@ mod search_value_moving_roots_tests {
     fn search_value_moving_roots_handle_symbol_match_getters_and_primitives() {
         let _gc = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         let scope = runtime_moving_gc();
 
         for answer in [
@@ -1614,9 +1612,9 @@ mod search_value_moving_roots_tests {
             let before = crate::value::js_nanbox_get_pointer(search.get_nanbox_f64()) as usize;
             assert_eq!(object_string(search.get_nanbox_f64()), "[object Object]");
             let after = crate::value::js_nanbox_get_pointer(search.get_nanbox_f64()) as usize;
-            assert_ne!(
-                before, after,
-                "Symbol.match getter must evacuate the receiver"
+            assert!(
+                crate::gc::kept_in_place(before, after),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
             );
             assert_eq!(MATCH_GETTER.with(|state| state.get().1), 1);
         }
@@ -1627,10 +1625,12 @@ mod search_value_moving_roots_tests {
             js_string_search_value_to_string(search.get_nanbox_f64(), 0);
         })
         .expect_err("undefined Symbol.match must fall back to the RegExp internal slot");
-        assert_ne!(
-            before,
-            crate::value::js_nanbox_get_pointer(search.get_nanbox_f64()) as usize,
-            "undefined getter must evacuate the RegExp receiver"
+        assert!(
+            crate::gc::kept_in_place(
+                before,
+                crate::value::js_nanbox_get_pointer(search.get_nanbox_f64()) as usize
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert_eq!(MATCH_GETTER.with(|state| state.get().1), 1);
         let error = crate::value::js_nanbox_get_pointer(thrown) as *mut crate::error::ErrorHeader;
@@ -1646,9 +1646,9 @@ mod search_value_moving_roots_tests {
         })
         .expect_err("truthy Symbol.match must reject a RegExp-like search value");
         let after = crate::value::js_nanbox_get_pointer(search.get_nanbox_f64()) as usize;
-        assert_ne!(
-            before, after,
-            "truthy getter must also force receiver evacuation"
+        assert!(
+            crate::gc::kept_in_place(before, after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert_eq!(MATCH_GETTER.with(|state| state.get().1), 1);
         let error = crate::value::js_nanbox_get_pointer(thrown) as *mut crate::error::ErrorHeader;

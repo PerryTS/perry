@@ -307,6 +307,8 @@ pub(crate) fn lower_try(
     let counted = registered;
     ctx.try_depth += usize::from(counted);
     ctx.func.push_eh_scope_entry(scope);
+    let homes_before = ctx.func.record_payload_homes.len();
+    let walks_before = ctx.func.walks.begun();
     lower_stmts(ctx, body)?;
     ctx.func.pop_eh_scope();
     ctx.try_depth -= usize::from(counted);
@@ -320,6 +322,16 @@ pub(crate) fn lower_try(
     if ctx.target_triple.starts_with("wasm32") {
         pin_locals_in_memory(ctx, body, catch, finally);
     }
+    // A throw left the record loops of this body without their release. The
+    // cleanup handler of a loop is not such an exit: its record was entered
+    // before its `try`, and it still reads the payload to close it.
+    let mut left = ctx.func.record_payload_homes[homes_before..].to_vec();
+    left.sort_unstable();
+    left.dedup();
+    for home in &left {
+        crate::array_record_stack::clear_home(ctx, home);
+    }
+    super::walk_end::caught(ctx, walks_before);
     let outlined = catch
         .zip(finally)
         .filter(|_| !registered)
@@ -528,7 +540,7 @@ mod tests {
     }
     #[test]
     fn iterator_cleanup_ir_keeps_unwind_edge_without_hot_push_or_pop() {
-        let _pin = crate::codegen::helpers::NativeRootsPin::native();
+        let _pin = crate::codegen::helpers::NativeRootsPin::scan();
         let mut module = perry_hir::Module::new("iterret_cleanup");
         module.init.push(perry_hir::Stmt::Try {
             byte_offset: 0,
@@ -583,7 +595,7 @@ mod tests {
     /// continues. A `throw` with no handler in its function is transported.
     #[test]
     fn a_throw_under_its_own_handler_branches_to_it() {
-        let _pin = crate::codegen::helpers::NativeRootsPin::native();
+        let _pin = crate::codegen::helpers::NativeRootsPin::scan();
         let mut module = perry_hir::Module::new("local_throw");
         module.init.push(perry_hir::Stmt::Try {
             byte_offset: 0,
@@ -657,7 +669,7 @@ mod tests {
     /// entry only takes the exception.
     #[test]
     fn try_entry_is_free_and_the_pad_restores_by_stack_pointer() {
-        let _pin = crate::codegen::helpers::NativeRootsPin::native();
+        let _pin = crate::codegen::helpers::NativeRootsPin::scan();
         let mut module = perry_hir::Module::new("free_try");
         module.init.push(perry_hir::Stmt::Try {
             byte_offset: 0,
@@ -705,7 +717,7 @@ mod tests {
     #[test]
     fn a_pending_throw_is_reloaded_from_its_root_after_the_finally() {
         use perry_hir::{Expr, Stmt};
-        let _pin = crate::codegen::helpers::NativeRootsPin::native();
+        let _pin = crate::codegen::helpers::NativeRootsPin::scan();
         let user_code = || {
             Stmt::Expr(Expr::NativeMethodCall {
                 byte_offset: 0,
@@ -787,7 +799,7 @@ mod tests {
                 assert!(
                     lines
                         .iter()
-                        .any(|l| l.starts_with(&format!("{slot} = alloca ptr addrspace(1)"))),
+                        .any(|l| l.starts_with(&format!("{slot} = alloca i64"))),
                     "{slot} is a root slot: {main}"
                 );
                 slots.insert(slot);

@@ -1764,7 +1764,7 @@ fn tower_route_is_guarded_by_the_class_shape_id() {
 
 #[test]
 fn tower_receiver_word_is_a_native_scalar() {
-    let _native = crate::codegen::helpers::NativeRootsPin::native();
+    let _native = crate::codegen::helpers::NativeRootsPin::scan();
     let ir = emit_static(&tower_site_module(), false);
     // The tower selects by the receiver's class id against the prototype
     // constants: the header word (class_id | ShapeId) is an i64 scalar.

@@ -1,37 +1,6 @@
 use super::*;
 
-pub(super) const MIN_TENURED_NURSERY_BYTES: usize = 16 * 1024 * 1024;
-pub(super) const MIN_CANDIDATE_BYTES: usize = 8 * 1024 * 1024;
-pub(super) const MIN_CANDIDATE_RATIO_PCT: u64 = 25;
-pub(super) const RSS_PRESSURE_BYTES: u64 = 192 * 1024 * 1024;
-pub(super) const RSS_HARD_PRESSURE_BYTES: u64 = 256 * 1024 * 1024;
-pub(super) const MAX_PREVIOUS_PAUSE_US: u64 = 20_000;
-pub(super) const EVACUATION_POLICY_DISABLED_REASON: &str = "disabled";
-pub(super) const EVACUATION_POLICY_LOW_PAUSE_NON_MOVING_REASON: &str = "low_pause_non_moving";
-pub(super) const EVACUATION_POLICY_IMPRECISE_POINT_REASON: &str = "imprecise_point";
-
-/// Why a minor starting now may not move existing objects out of place, or
-/// `None` when it may. Every such move (tenured-nursery evacuation, old-page
-/// defrag, idle compaction) runs only under `EvacuationPolicyDecision::enabled`,
-/// which this veto keeps false.
-///
-/// - A budgeted cycle stays non-moving (`low_pause_non_moving`).
-/// - A move rewrites every root to the new address, so it is sound only where
-///   the root set is complete: at a precise point
-///   ([`super::roots::collection_point_is_precise`]). At an allocation-point
-///   valve on wasm the conservative scan was asked for and cannot run, so
-///   `CONS_PINNED` holds nothing and an old object held only in a runtime
-///   helper's local would move under it (`imprecise_point`).
-pub(super) fn evacuation_veto(budgeted: bool) -> Option<&'static str> {
-    if budgeted {
-        return Some(EVACUATION_POLICY_LOW_PAUSE_NON_MOVING_REASON);
-    }
-    if !super::roots::collection_point_is_precise() {
-        return Some(EVACUATION_POLICY_IMPRECISE_POINT_REASON);
-    }
-    None
-}
-
+#[cfg(any(test, perry_diagnostics))]
 #[derive(Clone, Copy, Default)]
 pub(super) struct EvacuationPolicySnapshot {
     pub(super) tenured_still_in_nursery_bytes: usize,
@@ -62,6 +31,7 @@ pub(super) struct EvacuationPolicySnapshot {
     pub(super) pre_evac_pause_us: u64,
 }
 
+#[cfg(any(test, perry_diagnostics))]
 impl EvacuationPolicySnapshot {
     #[inline]
     pub(super) fn candidate_ratio_pct(self) -> u64 {
@@ -79,52 +49,26 @@ impl EvacuationPolicySnapshot {
         ((self.reclaimable_candidate_bytes as u128 * 100)
             / self.tenured_still_in_nursery_bytes as u128) as u64
     }
-
-    #[inline]
-    pub(super) fn effective_candidate_bytes(self) -> usize {
-        self.candidate_bytes
-            .saturating_add(self.old_page_selected_live_bytes)
-    }
-
-    #[inline]
-    pub(super) fn effective_reclaimable_candidate_bytes(self) -> usize {
-        self.reclaimable_candidate_bytes
-            .saturating_add(self.old_page_reclaimable_bytes)
-    }
-
-    #[inline]
-    pub(super) fn effective_reclaimable_candidate_ratio_pct(self) -> u64 {
-        let denominator = self
-            .tenured_still_in_nursery_bytes
-            .saturating_add(self.old_page_selected_live_bytes)
-            .saturating_add(self.old_page_reclaimable_bytes);
-        if denominator == 0 {
-            return 0;
-        }
-        ((self.effective_reclaimable_candidate_bytes() as u128 * 100) / denominator as u128) as u64
-    }
 }
 
+#[cfg(any(test, perry_diagnostics))]
 #[derive(Clone, Copy)]
 pub(super) struct EvacuationPolicyDecision {
     pub(super) allowed: bool,
     pub(super) considered: bool,
     pub(super) force: bool,
-    /// This collection is the idle-time compaction (`gc/idle_compact.rs`),
-    /// which exempts it from the PAUSE-BUDGET gate below and nothing else.
-    pub(super) idle: bool,
     pub(super) enabled: bool,
     pub(super) reason: &'static str,
     pub(super) snapshot: EvacuationPolicySnapshot,
 }
 
+#[cfg(any(test, perry_diagnostics))]
 impl Default for EvacuationPolicyDecision {
     fn default() -> Self {
         Self {
             allowed: true,
             considered: false,
             force: false,
-            idle: false,
             enabled: false,
             reason: "not_evaluated",
             snapshot: EvacuationPolicySnapshot::default(),
@@ -171,372 +115,11 @@ pub(super) struct SweepTraceStats {
     /// [`LARGE_LIVE_MIN_BYTES`]: the large births a full found live, which
     /// bound the burst debt it leaves (`allocation_pacing::finish_full`).
     pub(super) arena_large_live_bytes: u64,
-    /// #7901: the share of `arena_live_bytes` sitting in the copying
-    /// collector's FROM-SPACE (Eden + active survivor). A following copied
-    /// minor replaces from-space wholesale and must remove exactly this — see
-    /// `arena::arena_live_from_space_bytes` for why the block high-water is the
-    /// wrong quantity to subtract.
-    pub(super) arena_live_from_space_bytes: u64,
     /// GCCOUNT1: objects this sweep reclaimed one by one (arena walk and
     /// malloc walk). Objects in wholly dead blocks reclaimed unwalked are not
     /// visited; their bytes are `dead_block_bytes`.
     pub(super) dead_objects: u64,
     pub(super) dead_block_bytes: u64,
-}
-
-pub(super) fn evacuation_policy_initial_decision(
-    tenured_still_in_nursery_bytes: usize,
-    rss_bytes: u64,
-    previous_pause_us: u64,
-    pre_evac_pause_us: u64,
-    allowed: bool,
-    force: bool,
-    idle: bool,
-    disabled_reason: &'static str,
-    old_to_young_tracking_complete: bool,
-    old_page_selected_pages: usize,
-) -> EvacuationPolicyDecision {
-    let snapshot = EvacuationPolicySnapshot {
-        tenured_still_in_nursery_bytes,
-        rss_bytes,
-        previous_pause_us,
-        pre_evac_pause_us,
-        ..EvacuationPolicySnapshot::default()
-    };
-    if !allowed {
-        return EvacuationPolicyDecision {
-            allowed,
-            force,
-            reason: disabled_reason,
-            snapshot,
-            ..EvacuationPolicyDecision {
-                idle,
-                ..EvacuationPolicyDecision::default()
-            }
-        };
-    }
-    if !old_to_young_tracking_complete {
-        return EvacuationPolicyDecision {
-            allowed,
-            force,
-            reason: "barriers_inactive",
-            snapshot,
-            ..EvacuationPolicyDecision {
-                idle,
-                ..EvacuationPolicyDecision::default()
-            }
-        };
-    }
-    if force {
-        return EvacuationPolicyDecision {
-            allowed,
-            considered: true,
-            force,
-            reason: "force_considered",
-            snapshot,
-            ..EvacuationPolicyDecision {
-                idle,
-                ..EvacuationPolicyDecision::default()
-            }
-        };
-    }
-    if tenured_still_in_nursery_bytes >= MIN_TENURED_NURSERY_BYTES {
-        return EvacuationPolicyDecision {
-            allowed,
-            considered: true,
-            force,
-            reason: "nursery_pressure",
-            snapshot,
-            ..EvacuationPolicyDecision {
-                idle,
-                ..EvacuationPolicyDecision::default()
-            }
-        };
-    }
-    if rss_bytes >= gc_rss_pressure_dyn_bytes() {
-        return EvacuationPolicyDecision {
-            allowed,
-            considered: true,
-            force,
-            reason: "rss_pressure",
-            snapshot,
-            ..EvacuationPolicyDecision {
-                idle,
-                ..EvacuationPolicyDecision::default()
-            }
-        };
-    }
-    if old_page_selected_pages > 0 {
-        return EvacuationPolicyDecision {
-            allowed,
-            considered: true,
-            force,
-            reason: "old_page_fragmentation",
-            snapshot,
-            ..EvacuationPolicyDecision {
-                idle,
-                ..EvacuationPolicyDecision::default()
-            }
-        };
-    }
-    EvacuationPolicyDecision {
-        allowed,
-        force,
-        reason: "low_pressure",
-        snapshot,
-        ..EvacuationPolicyDecision {
-            idle,
-            ..EvacuationPolicyDecision::default()
-        }
-    }
-}
-
-pub(super) fn evacuation_policy_snapshot_after_mark(
-    mut snapshot: EvacuationPolicySnapshot,
-    force: bool,
-    pre_evac_pause_us: u64,
-    old_page_selection: &OldPageDefragSelection,
-) -> EvacuationPolicySnapshot {
-    #[derive(Clone, Copy, Default)]
-    struct BlockCandidateState {
-        candidate_bytes: usize,
-        candidate_objects: usize,
-        retained_live: bool,
-    }
-
-    snapshot.tenured_still_in_nursery_bytes = 0;
-    snapshot.candidate_bytes = 0;
-    snapshot.candidate_objects = 0;
-    snapshot.reclaimable_candidate_bytes = 0;
-    snapshot.reclaimable_candidate_objects = 0;
-    snapshot.retained_forwarded_stub_bytes = 0;
-    snapshot.retained_forwarded_stub_objects = 0;
-    snapshot.conservative_pinned_bytes = 0;
-    snapshot.pre_evac_pause_us = pre_evac_pause_us;
-    snapshot.old_page_candidate_pages = old_page_selection.candidate_pages;
-    snapshot.old_page_selected_pages = old_page_selection.selected_pages;
-    snapshot.old_page_selected_live_bytes = old_page_selection.selected_live_bytes;
-    snapshot.old_page_reclaimable_bytes = old_page_selection.selected_reclaimable_bytes;
-    snapshot.old_page_skipped_pinned_pages = old_page_selection.skipped_pinned_pages;
-    snapshot.releasable_block_bytes = old_page_selection.selected_releasable_block_bytes;
-
-    let n_blocks = crate::arena::arena_block_count();
-    let general_n = crate::arena::general_block_count();
-    let mut blocks = vec![BlockCandidateState::default(); n_blocks];
-
-    crate::arena::arena_walk_objects_with_block_index(|header_ptr, block_idx| {
-        let header = header_ptr as *mut GcHeader;
-        unsafe {
-            let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
-            if !crate::arena::pointer_in_nursery(user_ptr as usize)
-                || crate::arena::is_large_storage(user_ptr as usize)
-            {
-                return;
-            }
-            let flags = crate::gc::mark_state::flags(header);
-            let total = (*header).size as usize;
-            if flags & GC_FLAG_FORWARDED != 0 {
-                if block_idx < general_n {
-                    snapshot.retained_forwarded_stub_objects += 1;
-                    snapshot.retained_forwarded_stub_bytes += total;
-                }
-                if let Some(block) = blocks.get_mut(block_idx) {
-                    block.retained_live = true;
-                }
-                return;
-            }
-            let is_tenured = flags & GC_FLAG_TENURED != 0;
-            if is_tenured {
-                snapshot.tenured_still_in_nursery_bytes += total;
-            }
-            if flags & GC_FLAG_MARKED == 0 {
-                if flags & GC_FLAG_PINNED != 0
-                    && let Some(block) = blocks.get_mut(block_idx)
-                {
-                    block.retained_live = true;
-                }
-                return;
-            }
-            if flags & GC_FLAG_PINNED != 0 {
-                if let Some(block) = blocks.get_mut(block_idx) {
-                    block.retained_live = true;
-                }
-                return;
-            }
-            if is_conservatively_pinned(header) {
-                snapshot.conservative_pinned_bytes += total;
-                if let Some(block) = blocks.get_mut(block_idx) {
-                    block.retained_live = true;
-                }
-                return;
-            }
-            if !force && !is_tenured {
-                if let Some(block) = blocks.get_mut(block_idx) {
-                    block.retained_live = true;
-                }
-                return;
-            }
-            snapshot.candidate_objects += 1;
-            snapshot.candidate_bytes += total;
-            if let Some(block) = blocks.get_mut(block_idx) {
-                block.candidate_objects += 1;
-                block.candidate_bytes += total;
-            }
-        }
-    });
-
-    let general_block_sizes = crate::arena::general_block_sizes();
-    for (block_idx, block) in blocks.iter().enumerate().take(general_n) {
-        if block.candidate_bytes > 0 && !block.retained_live {
-            snapshot.reclaimable_candidate_objects += block.candidate_objects;
-            snapshot.reclaimable_candidate_bytes += block.candidate_bytes;
-            // This block's reset is blocked ONLY by movable candidates:
-            // evacuating them frees the whole block granule. Exclude the
-            // caller-saved-register safety window — those blocks are not
-            // reset even when empty, so their granule can't be released
-            // this cycle regardless of what evacuation moves.
-            if !crate::arena::general_block_in_recent_window(block_idx) {
-                snapshot.releasable_block_bytes = snapshot
-                    .releasable_block_bytes
-                    .saturating_add(general_block_sizes.get(block_idx).copied().unwrap_or(0));
-            }
-        }
-    }
-    snapshot
-}
-
-pub(super) fn evacuation_policy_final_decision(
-    mut decision: EvacuationPolicyDecision,
-    snapshot: EvacuationPolicySnapshot,
-) -> EvacuationPolicyDecision {
-    decision.snapshot = snapshot;
-    decision.enabled = false;
-    if !decision.allowed {
-        if decision.reason == "not_evaluated" {
-            decision.reason = EVACUATION_POLICY_DISABLED_REASON;
-        }
-        return decision;
-    }
-    if !decision.considered {
-        decision.reason = "low_pressure";
-        return decision;
-    }
-    if snapshot.effective_candidate_bytes() == 0 {
-        decision.reason = "zero_candidates";
-        return decision;
-    }
-    if decision.force {
-        decision.enabled = true;
-        decision.reason = "force";
-        return decision;
-    }
-    // Hard RSS pressure bypasses every candidate-volume/ratio/pause gate:
-    // at 256 MB+ of RSS with ANY movable candidate (checked above), refusing
-    // to compact because the candidates look small is exactly backwards —
-    // the small scattered candidates are what's pinning the blocks.
-    let hard_rss_pressure = snapshot.rss_bytes >= gc_rss_hard_pressure_dyn_bytes();
-    if hard_rss_pressure {
-        decision.enabled = true;
-        decision.reason = "rss_hard_pressure";
-        return decision;
-    }
-    if snapshot.effective_reclaimable_candidate_bytes() == 0 && snapshot.releasable_block_bytes == 0
-    {
-        decision.reason = "zero_reclaimable_candidates";
-        return decision;
-    }
-    // Volume gate: pass when EITHER the candidate objects' own bytes OR the
-    // block/page granule bytes their evacuation releases clear the bar. The
-    // ratio gate stays object-bytes-scoped — the granule metric is an
-    // absolute-RSS argument, not a proportion of the tenured working set.
-    let object_bytes_pass = snapshot.effective_reclaimable_candidate_bytes() >= MIN_CANDIDATE_BYTES;
-    let block_bytes_pass = snapshot.releasable_block_bytes >= MIN_CANDIDATE_BYTES;
-    if !object_bytes_pass && !block_bytes_pass {
-        decision.reason = "reclaimable_candidate_bytes_below_threshold";
-        return decision;
-    }
-    if !block_bytes_pass
-        && snapshot.effective_reclaimable_candidate_ratio_pct() < MIN_CANDIDATE_RATIO_PCT
-    {
-        decision.reason = "reclaimable_candidate_ratio_below_threshold";
-        return decision;
-    }
-    // The pause-budget gate protects a WAITING mutator: a collection that
-    // already spent 20 ms must not also evacuate. The idle compaction has no
-    // waiting mutator by construction — the park hook refuses to start one
-    // with a wake pending — and the pause it is being judged on is the idle
-    // reducer's own full, which is long on purpose. Measured on the #9644
-    // fixture: `releasable_block_bytes=37642240` with the volume gate passed
-    // and `reason=pause_budget_exceeded` off a 149 ms previous pause, i.e.
-    // 37 MB refused because the collection before it did its job.
-    let pause_budget_exceeded = !decision.idle
-        && (snapshot.previous_pause_us > MAX_PREVIOUS_PAUSE_US
-            || snapshot.pre_evac_pause_us > MAX_PREVIOUS_PAUSE_US);
-    if pause_budget_exceeded {
-        decision.reason = "pause_budget_exceeded";
-        return decision;
-    }
-    decision.enabled = true;
-    decision.reason = if decision.idle {
-        "idle_compaction"
-    } else if !object_bytes_pass && block_bytes_pass {
-        // Only the granule metric cleared the bar — the new W3 path.
-        "releasable_block_bytes"
-    } else if snapshot.rss_bytes >= gc_rss_pressure_dyn_bytes() {
-        "rss_pressure"
-    } else if snapshot.old_page_selected_pages > 0
-        && snapshot.tenured_still_in_nursery_bytes < MIN_TENURED_NURSERY_BYTES
-    {
-        "old_page_fragmentation"
-    } else {
-        "nursery_pressure"
-    };
-    decision
-}
-
-pub(super) fn maybe_print_evacuation_policy_diag(
-    decision: EvacuationPolicyDecision,
-    evacuation: EvacuationTraceStats,
-) {
-    if !crate::gc::diagnostic_hooks::enabled() {
-        return;
-    }
-    if !decision.considered && decision.reason != "barriers_inactive" {
-        return;
-    }
-    let snapshot = decision.snapshot;
-    eprintln!(
-        "[gc-evac-policy] enabled={} reason={} tenured={} candidate_bytes={} candidate_objects={} candidate_ratio_pct={} reclaimable_candidate_bytes={} reclaimable_candidate_objects={} reclaimable_candidate_ratio_pct={} releasable_block_bytes={} old_page_candidate_pages={} old_page_selected_pages={} old_page_selected_live_bytes={} old_page_reclaimable_bytes={} old_page_skipped_pinned_pages={} policy_retained_forwarded_stub_bytes={} policy_retained_forwarded_stub_objects={} cons_pinned={} rss={} prev_pause_us={} pre_evac_pause_us={} moved_bytes={} moved_objects={} old_page_moved_bytes={} old_page_moved_objects={} released_original_bytes={} released_original_objects={} sweep_retained_forwarded_stub_bytes={} sweep_retained_forwarded_stub_objects={}",
-        decision.enabled,
-        decision.reason,
-        snapshot.tenured_still_in_nursery_bytes,
-        snapshot.candidate_bytes,
-        snapshot.candidate_objects,
-        snapshot.candidate_ratio_pct(),
-        snapshot.reclaimable_candidate_bytes,
-        snapshot.reclaimable_candidate_objects,
-        snapshot.reclaimable_candidate_ratio_pct(),
-        snapshot.releasable_block_bytes,
-        snapshot.old_page_candidate_pages,
-        snapshot.old_page_selected_pages,
-        snapshot.old_page_selected_live_bytes,
-        snapshot.old_page_reclaimable_bytes,
-        snapshot.old_page_skipped_pinned_pages,
-        snapshot.retained_forwarded_stub_bytes,
-        snapshot.retained_forwarded_stub_objects,
-        snapshot.conservative_pinned_bytes,
-        snapshot.rss_bytes,
-        snapshot.previous_pause_us,
-        snapshot.pre_evac_pause_us,
-        evacuation.moved_bytes,
-        evacuation.moved_objects,
-        evacuation.old_page_moved_bytes,
-        evacuation.old_page_moved_objects,
-        evacuation.released_original_bytes,
-        evacuation.released_original_objects,
-        evacuation.retained_forwarded_stub_bytes,
-        evacuation.retained_forwarded_stub_objects,
-    );
 }
 
 pub(super) fn copied_minor_malloc_sweep_due(trigger_kind: GcTriggerKind) -> bool {
@@ -603,6 +186,7 @@ pub(super) fn clear_malloc_mark_bits() {
 /// `objects[..unvisited]` is exactly what the sweep has left, and the entry a
 /// `swap_remove` moves down is one already visited or born since the start.
 struct MallocSweepCycleState {
+    /// The sweep frees; otherwise it only clears marks.
     sweep_malloc: bool,
     unvisited: usize,
     visited: usize,
@@ -613,6 +197,10 @@ struct MallocSweepCycleState {
 
 impl MallocSweepCycleState {
     fn new(sweep_malloc: bool) -> Self {
+        if sweep_malloc {
+            super::pheap_cycle::unlist_dead_malloc_parents();
+            super::pheap_cycle::verify_listed_parents(true);
+        }
         Self {
             sweep_malloc,
             unvisited: MALLOC_STATE.with(|s| s.borrow().objects.len()),
@@ -636,7 +224,10 @@ impl MallocSweepCycleState {
             unsafe {
                 if self.sweep_malloc && malloc_sweep_frees(header) {
                     self.free_at(self.unvisited, header);
+                } else if self.sweep_malloc {
+                    crate::gc::mark_state::clear_malloc_marks(header);
                 } else {
+                    // A young collection: the marking cycle's mark stays.
                     crate::gc::mark_state::clear_marked(header);
                 }
             }
@@ -739,28 +330,6 @@ pub(super) fn clear_dead_old_bits(dead: &[(usize, usize)]) {
         return;
     }
     crate::arena::remembered_runs_clear(dead);
-}
-
-#[cfg(test)]
-pub(super) fn sweep_with_age_bump_and_old_reclaim(
-    do_age_bump: bool,
-    reclaim_dead_old_blocks: bool,
-) -> SweepTraceStats {
-    sweep_with_age_bump_and_old_reclaim_targets(do_age_bump, reclaim_dead_old_blocks, None, true)
-}
-
-#[cfg(test)]
-pub(super) fn sweep_with_age_bump_and_targeted_old_reclaim_and_malloc(
-    do_age_bump: bool,
-    selected_old_blocks: &crate::fast_hash::PtrHashSet<usize>,
-    sweep_malloc: bool,
-) -> SweepTraceStats {
-    sweep_with_age_bump_and_old_reclaim_targets(
-        do_age_bump,
-        false,
-        Some(selected_old_blocks),
-        sweep_malloc,
-    )
 }
 
 #[cfg(test)]
@@ -1121,14 +690,12 @@ fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
         retained_forwarded_stub_objects,
         retained_forwarded_stub_bytes,
         // Legacy unbudgeted path, not reached in production and not wired to
-        // the #7598 seed nor to #7901's live census — the cycle stepper's
-        // `IncrementalSweepState` is the only publisher of either, so leaving
-        // these zero cannot feed a wrong number to `record_arena_live_census`.
+        // the #7598 seed: the cycle stepper's `IncrementalSweepState` is its
+        // only publisher.
         eden_live_bytes: 0,
         eden_dead_bytes: 0,
         arena_live_bytes,
         arena_large_live_bytes: 0,
-        arena_live_from_space_bytes: 0,
         dead_objects: 0,
         dead_block_bytes: 0,
     }
@@ -1259,12 +826,19 @@ impl IncrementalSweepState {
             }
             SweepCycleSubphase::Malloc => {
                 if self.malloc.step(budget) {
+                    super::pheap_cycle::verify_listed_parents(false);
                     self.subphase = SweepCycleSubphase::ArenaObjects;
                 }
                 false
             }
             SweepCycleSubphase::ArenaObjects => {
                 if self.arena.step(budget) {
+                    // The old arenas are empty; the page
+                    // heap's hook walk and page pass run here, after the
+                    // side-table prune, the tape release and the malloc sweep.
+                    let paged =
+                        super::pheap_cycle::finish_full(self.arena.full_dead_owners_pruned());
+                    self.arena.note_paged_full(paged);
                     self.arena.maybe_print_diag();
                     self.arena.push_live_block_holes();
                     // `PERRY_GC_PROTECT_OLD_SWEEP`: no block is reset or released,
@@ -1323,7 +897,6 @@ impl IncrementalSweepState {
                         eden_dead_bytes: self.arena.eden_dead_bytes,
                         arena_live_bytes: self.arena.arena_live_bytes,
                         arena_large_live_bytes: self.arena.arena_large_live_bytes,
-                        arena_live_from_space_bytes: self.arena.arena_live_from_space_bytes,
                         dead_objects: self
                             .malloc
                             .dead_objects
@@ -1414,318 +987,4 @@ fn add_reset_stats(
             .saturating_add(rhs.deallocated_blocks),
         deallocated_bytes: lhs.deallocated_bytes.saturating_add(rhs.deallocated_bytes),
     }
-}
-
-pub(super) fn pin_currently_marked_as_conservative() -> ConservativePinTraceStats {
-    let mut stats = ConservativePinTraceStats::default();
-    CONS_PINNED.with(|s| {
-        let mut pinned = s.borrow_mut();
-        crate::arena::arena_walk_objects(|header_ptr| {
-            let header = header_ptr as *mut GcHeader;
-            unsafe {
-                if crate::gc::mark_state::is_marked(header) && pinned.insert(header as usize) {
-                    stats.pinned_roots += 1;
-                    stats.pinned_bytes += (*header).size as usize;
-                }
-            }
-        });
-        MALLOC_STATE.with(|m| {
-            let m = m.borrow();
-            for &header in m.objects.iter() {
-                unsafe {
-                    if crate::gc::mark_state::is_marked(header) && pinned.insert(header as usize) {
-                        stats.pinned_roots += 1;
-                        stats.pinned_bytes += (*header).size as usize;
-                    }
-                }
-            }
-        });
-    });
-    stats
-}
-
-/// Gen-GC Phase C4b-β: walk arena nursery objects and copy
-/// non-pinned tenured ones into OLD_ARENA. Install a short-lived GC
-/// forwarding pointer at the original nursery slot's user-payload
-/// start. Returns evacuated object and byte counts (diagnostic only).
-///
-/// Candidate filter: the object must be
-/// - in the nursery arena (not OLD, not LONGLIVED)
-/// - MARKED (alive this cycle)
-/// - TENURED (survived ≥2 minor GCs), unless
-///   `PERRY_GC_FORCE_EVACUATE=1` is active for stress verification
-/// - NOT in CONS_PINNED (no conservative root reaches it)
-/// - NOT already FORWARDED (idempotent; duplicate evacuation is
-///   safe-skipped)
-///
-/// Phase C4b-γ-2/3: this function is paired with
-/// `rewrite_forwarded_references` and
-/// `release_evacuated_original_forwarding_stubs` — every reference
-/// site (heap fields, shadow stack, global roots) is rewalked AFTER
-/// this function returns and any pointer to a forwarded object is
-/// updated to the new address. The original's MARKED bit is cleared at
-/// evac time, then its FORWARDED bit is cleared after rewrite/verify so
-/// sweep treats the now-stale slot as dead and the nursery block can
-/// reset; the new copy is marked MARKED so the rewrite walk picks up
-/// its (copied) fields and so sweep keeps it alive.
-pub(super) fn evacuate_tenured_nursery_objects_collecting(
-    force_evacuation: bool,
-    evacuated_new_headers: &mut Vec<*mut GcHeader>,
-    evacuated_original_headers: &mut Vec<*mut GcHeader>,
-) -> EvacuationTraceStats {
-    let mut evacuated = EvacuationTraceStats::default();
-    crate::arena::arena_walk_objects(|header_ptr| {
-        let header = header_ptr as *mut GcHeader;
-        unsafe {
-            let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
-            // Skip if not in nursery (LONGLIVED + OLD have their own arenas).
-            if !crate::arena::pointer_in_nursery(user_ptr as usize) {
-                return;
-            }
-            let flags = crate::gc::mark_state::flags(header);
-            // Already evacuated (shouldn't happen — caller's filter
-            // should prevent — but defend against duplicate calls).
-            if flags & GC_FLAG_FORWARDED != 0 {
-                return;
-            }
-            // Must be alive and normally tenured. The force mode is
-            // evacuation stress only and is active exclusively when the
-            // outer evacuation gate is enabled.
-            if flags & GC_FLAG_MARKED == 0 {
-                return;
-            }
-            if !force_evacuation && flags & GC_FLAG_TENURED == 0 {
-                return;
-            }
-            if flags & GC_FLAG_PINNED != 0 {
-                return;
-            }
-            if !gc_type_is_movable((*header).obj_type) {
-                return;
-            }
-            // Conservative-pinning blocks evacuation.
-            if is_conservatively_pinned(header) {
-                return;
-            }
-            // Allocate the new home in OLD_ARENA. Same size +
-            // alignment as the original; same obj_type.
-            let total = (*header).size as usize;
-            let payload = total - GC_HEADER_SIZE;
-            let new_user = crate::arena::arena_alloc_gc_old(payload, 8, (*header).obj_type);
-            #[cfg(perry_gc_instruments)]
-            if crate::arena::alloc_life::on() {
-                crate::arena::alloc_life::evacuated(
-                    total,
-                    (*header).obj_type,
-                    user_ptr as usize,
-                    new_user as usize,
-                );
-            }
-            // Copy the user payload bytes verbatim. The new
-            // GcHeader was set up by arena_alloc_gc_old; we don't
-            // copy the OLD header (its flags / size match the
-            // new alloc by construction).
-            std::ptr::copy_nonoverlapping(user_ptr, new_user, payload);
-            // Install a GC-evacuation forwarding pointer at the original
-            // nursery location. It is load-bearing only until the
-            // rewrite/verify phase finishes.
-            set_forwarding_address(header, new_user);
-            // Clear MARKED on the original so, after the short-lived
-            // FORWARDED bit is released, sweep frees its (now-stale)
-            // nursery slot. The block can reset once every object in it
-            // is either a released evacuation original or unmarked dead.
-            crate::gc::mark_state::clear_marked(header);
-            // Mark the new copy so (a) the rewrite walk visits
-            // its fields and (b) sweep keeps it alive. The mark
-            // bit is cleared inline by sweep on surviving objects.
-            let new_header = new_user.sub(GC_HEADER_SIZE) as *mut GcHeader;
-            (*new_header)._reserved = (*header)._reserved;
-            layout_transfer(user_ptr, new_user);
-            crate::gc::mark_state::set_marked(new_header);
-            gc_type_after_payload_move((*header).obj_type, user_ptr as usize, new_user as usize);
-            evacuated_original_headers.push(header);
-            evacuated_new_headers.push(new_header);
-            evacuated.objects += 1;
-            evacuated.bytes += total;
-            evacuated.moved_objects += 1;
-            evacuated.moved_bytes += total;
-        }
-    });
-    evacuated
-}
-
-#[cfg(test)]
-pub(super) fn old_object_pages_all_selected(
-    header: *mut GcHeader,
-    total_size: usize,
-    selected_pages: &crate::fast_hash::PtrHashSet<usize>,
-) -> bool {
-    let overlaps = crate::arena::old_object_page_overlaps(header as usize, total_size);
-    !overlaps.is_empty()
-        && overlaps
-            .iter()
-            .all(|(page, _)| selected_pages.contains(page))
-}
-
-pub(super) fn old_object_pages_disjoint_from_selected(
-    header: *mut GcHeader,
-    total_size: usize,
-    selected_pages: &crate::fast_hash::PtrHashSet<usize>,
-) -> bool {
-    crate::arena::old_object_page_overlaps(header as usize, total_size)
-        .iter()
-        .all(|(page, _)| !selected_pages.contains(page))
-}
-
-pub(super) fn evacuate_selected_old_pages_collecting(
-    selected_pages: &crate::fast_hash::PtrHashSet<usize>,
-    evacuated_new_headers: &mut Vec<*mut GcHeader>,
-    evacuated_original_headers: &mut Vec<*mut GcHeader>,
-) -> EvacuationTraceStats {
-    let mut evacuated = EvacuationTraceStats::default();
-    if selected_pages.is_empty() {
-        return evacuated;
-    }
-
-    let source_blocks = crate::arena::old_arena_source_blocks_for_pages(selected_pages);
-    let excluded_pages = if source_blocks.pages.is_empty() {
-        selected_pages
-    } else {
-        &source_blocks.pages
-    };
-
-    // A minor trace deliberately does not establish old-generation liveness:
-    // an unmarked old object is normally live and merely unvisited. Reclaim is
-    // block-granular, so moving only the marked occupants of selected pages
-    // and then targeting their whole source block discards live unmarked
-    // neighbors (#7876). Snapshot every indexed occupant of the containing
-    // source blocks and evacuate the block all-or-nothing. Dead old objects
-    // remain indexed until a full trace proves them dead, so conservatively
-    // copying them here preserves the same minor-GC retention contract.
-    let mut source_headers = Vec::new();
-    crate::arena::old_arena_walk_objects_on_pages(excluded_pages, |header_ptr| {
-        source_headers.push(header_ptr as *mut GcHeader);
-    });
-    let source_block_is_movable = source_headers.iter().all(|&header| unsafe {
-        if header.is_null() {
-            return false;
-        }
-        let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
-        let flags = crate::gc::mark_state::flags(header);
-        crate::arena::pointer_in_old_gen(user_ptr as usize)
-            && flags != 0
-            && flags & (GC_FLAG_FORWARDED | GC_FLAG_PINNED | GC_FLAG_SHAPE_SHARED) == 0
-            && gc_type_is_movable((*header).obj_type)
-            && !is_conservatively_pinned(header)
-            && !super::never_move::blocks_evacuation(header)
-    });
-    if source_headers.is_empty() || !source_block_is_movable {
-        // #9772: a declined pass must not also DESTROY the free list. Dropping
-        // the excluded pages' holes is only justified by "this pass is about to
-        // empty and release these blocks"; doing it before the all-or-nothing
-        // movability check meant one immovable occupant anywhere in the
-        // selection cost the whole old-gen residue and returned nothing.
-        // Measured on the compiled claude-code TUI: `reusable` 40.7 MB ->
-        // 0.87 MB, `released=0`, 189 ms of pause, and the bytes were neither
-        // returned to the OS nor available to the next allocation.
-        return evacuated;
-    }
-
-    // Every hole on a page this pass is evacuating is unusable for the rest of
-    // it, and the block is released at the end. Drop them once, so the
-    // per-allocation exclusion scan in `old_free_take` has nothing to
-    // walk (see `old_free_filter_pages` for the #9644 measurement).
-    let dropped_holes = crate::gc::old_free_filter_pages(excluded_pages);
-    if crate::gc::diagnostic_hooks::enabled() && dropped_holes > 0 {
-        eprintln!("[gc-old-page-defrag] dropped_excluded_holes_bytes={dropped_holes}");
-    }
-
-    for header in source_headers {
-        unsafe {
-            let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
-            let flags = (*header).gc_flags;
-            let total = (*header).size as usize;
-
-            let payload = total - GC_HEADER_SIZE;
-            let new_user = crate::arena::arena_alloc_gc_old_excluding_pages(
-                payload,
-                8,
-                (*header).obj_type,
-                excluded_pages,
-            );
-            std::ptr::copy_nonoverlapping(user_ptr, new_user, payload);
-            set_forwarding_address(header, new_user);
-            crate::gc::mark_state::clear_marked(header);
-
-            let new_header = new_user.sub(GC_HEADER_SIZE) as *mut GcHeader;
-            debug_assert!(
-                old_object_pages_disjoint_from_selected(new_header, total, excluded_pages),
-                "old-page evacuation copy landed in a selected source block"
-            );
-            (*new_header)._reserved = (*header)._reserved;
-            layout_transfer(user_ptr, new_user);
-            (*new_header).gc_flags |= flags & (GC_FLAG_SHAPE_SHARED | GC_FLAG_INTERNED);
-            crate::gc::mark_state::set_marked(new_header);
-            gc_type_after_payload_move((*header).obj_type, user_ptr as usize, new_user as usize);
-
-            evacuated_original_headers.push(header);
-            evacuated_new_headers.push(new_header);
-            evacuated.objects = evacuated.objects.saturating_add(1);
-            evacuated.bytes = evacuated.bytes.saturating_add(total);
-            evacuated.moved_objects = evacuated.moved_objects.saturating_add(1);
-            evacuated.moved_bytes = evacuated.moved_bytes.saturating_add(total);
-            evacuated.old_page_moved_objects = evacuated.old_page_moved_objects.saturating_add(1);
-            evacuated.old_page_moved_bytes = evacuated.old_page_moved_bytes.saturating_add(total);
-        }
-    }
-
-    evacuated
-}
-
-pub(super) fn release_evacuated_original_forwarding_stubs(
-    evacuated_original_headers: &[*mut GcHeader],
-) -> EvacuationTraceStats {
-    crate::gc::heap_generation::debug_assert_heap_change_open();
-    let mut released = EvacuationTraceStats::default();
-    for &header in evacuated_original_headers {
-        if header.is_null() {
-            continue;
-        }
-        unsafe {
-            let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
-            let original_in_old = crate::arena::pointer_in_old_gen(user_ptr as usize);
-            let flags = (*header).gc_flags;
-            if flags & GC_FLAG_FORWARDED == 0 {
-                continue;
-            }
-            (*header).gc_flags = flags & !GC_FLAG_FORWARDED;
-            if original_in_old {
-                crate::arena::old_arena_page_index_remove_object(
-                    header as usize,
-                    (*header).size as usize,
-                );
-            }
-            released.released_original_objects += 1;
-            released.released_original_bytes += (*header).size as usize;
-        }
-    }
-    released
-}
-
-#[cfg(test)]
-pub(super) fn evacuate_tenured_nursery_objects_with_force(
-    force_evacuation: bool,
-) -> EvacuationTraceStats {
-    let mut evacuated_new_headers = Vec::new();
-    let mut evacuated_original_headers = Vec::new();
-    evacuate_tenured_nursery_objects_collecting(
-        force_evacuation,
-        &mut evacuated_new_headers,
-        &mut evacuated_original_headers,
-    )
-}
-
-#[cfg(test)]
-pub(super) fn evacuate_tenured_nursery_objects() -> EvacuationTraceStats {
-    evacuate_tenured_nursery_objects_with_force(gc_force_evacuate_enabled())
 }

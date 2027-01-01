@@ -32,8 +32,8 @@
 //!
 //! # Why this is a pass and not another fix
 //!
-//! Because the shape is not in one lowering. Measured over the two IR corpora
-//! (`scripts/gc/gc_root_dominance_corpus.sh`, `scripts/gc/gc_root_dominance_dep_corpus.sh`),
+//! Because the shape is not in one lowering. Measured over two IR corpora (hand-written
+//! programs, and an npm dependency) with `scripts/gc/gc_root_dominance_check.py`,
 //! `--stale-registers --moving-only` reports 116 and 370 stale uses; 102 and 271
 //! of them are this one shape, spread across the object-literal spread, the
 //! inline class-field store, the numeric element store, `new`, property

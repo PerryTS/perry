@@ -446,13 +446,13 @@ fn bind_error_code(err: &std::io::Error) -> &'static str {
     io_error_code(err)
 }
 
-/// Node's `ExceptionWithHostPort`: the address, `None` on a connected socket,
-/// and the port unless it is 0.
+/// Node's `ExceptionWithHostPort`: the address and the port unless it is 0.
+/// Without an address the message says `undefined`, except on a connected socket.
 fn host_port_error(error: NodeError, address: Option<&str>, port: u16) -> f64 {
     let mut message = error.message();
-    if let Some(address) = address {
+    if address.is_some() || port != 0 {
         message.push(' ');
-        message.push_str(address);
+        message.push_str(address.unwrap_or("undefined"));
         if port != 0 {
             message.push_str(&format!(":{port}"));
         }
@@ -566,19 +566,18 @@ fn configure_reuse_addr(socket: &Socket) -> std::io::Result<()> {
 
 /// The destination that the error of a failed send names.
 pub(crate) struct SendTarget {
-    /// `None` on a connected socket.
     pub(crate) address: Option<String>,
+    /// 0 on a connected socket, whose errors name neither.
     pub(crate) port: u16,
 }
 
 impl SendTarget {
     fn error(&self, error: NodeError) -> f64 {
-        let port = self.address.as_ref().map_or(0, |_| self.port);
         let error = NodeError {
             syscall: "send",
             ..error
         };
-        host_port_error(error, self.address.as_deref(), port)
+        host_port_error(error, self.address.as_deref(), self.port)
     }
 }
 
@@ -590,6 +589,7 @@ pub(crate) fn real_send_bytes(
     bytes: Vec<u8>,
     port: u16,
     address: String,
+    mut target: SendTarget,
 ) -> f64 {
     // A failed implicit bind or address lookup is `'error'`-worthy without a
     // callback; a failure of the send itself is not (lib/dgram.js `doSend`).
@@ -614,10 +614,6 @@ pub(crate) fn real_send_bytes(
     // fail with `EWOULDBLOCK` the moment the socket buffer filled (`dgram_reactor`'s module
     // note).
     let mut bytes = bytes;
-    let mut target = SendTarget {
-        address: (!is_truthy_hidden(socket, KEY_CONNECTED)).then_some(address),
-        port,
-    };
     if let Some(id) = reactor_id(socket) {
         let callback_bits = callback_from_args(args).map(f64::to_bits).unwrap_or(0);
         match crate::dgram_reactor::send_on_loop(id, bytes, dest, target, callback_bits) {

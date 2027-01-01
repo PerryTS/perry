@@ -1,3 +1,4 @@
+// parity-gc: stress
 // Native-i32 residency for integer-valued locals seeded by a possibly-OOB INT
 // typed-array element read (the bcryptjs `_encipher` Feistel-accumulator shape).
 // `collectors/int_valued_ta_locals.rs` promotes a `let l = lr[off]` local to a
@@ -8,7 +9,7 @@
 // only through bitwise ops must stay byte-exact, while an INELIGIBLE sibling
 // whose read is observed as `undefined` / `String()` / `console.log` must still
 // see `undefined`. Every line must match `node --experimental-strip-types`
-// with PERRY_INT_VALUED_LOCALS on AND off, and under PERRY_GC_FORCE_EVACUATE=1.
+// with PERRY_INT_VALUED_LOCALS on AND off.
 
 const S = new Int32Array(256);
 for (let i = 0; i < 256; i++) S[i] = ((i * 2654435761) ^ (i << 13) ^ 0x9e3779b9) | 0;

@@ -356,6 +356,7 @@ unsafe fn born(
 
 #[test]
 fn layout_holes_are_absent_for_every_reader() {
+    crate::pheap::scan::test_force_scan();
     crate::gc::initialize_runtime_fixture();
     for desc in [HOLEY::desc(), HOLEY_PERMUTED::desc()] {
         soft_ne!(
@@ -1469,6 +1470,7 @@ fn http_head_fields_leave_out_a_reserved_key_without_a_value() {
 /// next object in the same order follows the same edge.
 #[test]
 fn an_out_of_order_optional_fill_steps_to_the_fill_last_sibling() {
+    crate::pheap::scan::test_force_scan();
     crate::gc::initialize_runtime_fixture();
     for desc in [HOLEY::desc(), HOLEY_PERMUTED::desc()] {
         let scope = crate::gc::RuntimeHandleScope::new();

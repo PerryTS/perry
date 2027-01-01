@@ -413,6 +413,8 @@ pub extern "C" fn js_structured_clone_with_options(value: f64, options: f64) -> 
                 })
             })
     });
+    drop(value);
+    drop(options);
     drop(scope);
     match outcome {
         Ok(Ok(value)) => value,
@@ -508,9 +510,8 @@ fn queue_microtask_with_type(callback: i64, type_name: &str, args: Vec<f64>) {
         crate::async_hook_slots::init_scheduled_resource(type_name, resource, None)
     });
     // The queue entry owns the job's state; keep it reachable until queued.
-    if let Some(state) = crate::async_hook_slots::resource_state::get(ids.async_id) {
-        scope.root_raw_mut_ptr(state);
-    }
+    let _state = crate::async_hook_slots::resource_state::get(ids.async_id)
+        .map(|state| scope.root_raw_mut_ptr(state));
     crate::async_context::refresh_snapshot_from_roots(&mut context, &context_roots);
     if !context.prepare_job_enqueue() {
         return;
@@ -595,9 +596,8 @@ pub(crate) fn drain_queued_microtasks_count() -> i32 {
                 let scope = crate::gc::RuntimeHandleScope::new();
                 // The popped entry no longer owns the job's state: this scope
                 // does until its destroy.
-                if let Some(state) = crate::async_hook_slots::resource_state::get(async_id) {
-                    scope.root_raw_mut_ptr(state);
-                }
+                let _state = crate::async_hook_slots::resource_state::get(async_id)
+                    .map(|state| scope.root_raw_mut_ptr(state));
                 let resource_handle = scope.root_nanbox_f64(resource);
                 let callback_handle =
                     scope.root_raw_const_ptr(cb as *const crate::closure::ClosureHeader);
@@ -713,11 +713,11 @@ pub(crate) fn drain_queued_microtasks_count() -> i32 {
                     }
                 });
                 ran += 1;
-                drop(scope);
-                crate::gc::HookWindow::between_callbacks();
             }
             None => break,
         }
+        // The job's handles are gone.
+        crate::gc::HookWindow::between_callbacks();
     }
     ran
 }
@@ -844,33 +844,6 @@ pub(crate) fn test_seed_queued_microtask_previous_context(context_store: f64) {
         stack.clear();
         stack.push(context);
     });
-}
-
-#[cfg(test)]
-pub(crate) fn test_queued_microtask_snapshot() -> (usize, u64, u64) {
-    QUEUED_MICROTASKS.with(|q| {
-        let q = q.borrow();
-        let (callback, store_bits) = q
-            .front()
-            .map(|task| {
-                (
-                    task.callback as usize,
-                    crate::async_context::test_snapshot_first_store(&task.context)
-                        .map(f64::to_bits)
-                        .unwrap_or(0),
-                )
-            })
-            .unwrap_or((0, 0));
-        let previous_store_bits = QUEUED_MICROTASK_PREV_CONTEXTS.with(|stack| {
-            stack
-                .borrow()
-                .first()
-                .and_then(crate::async_context::test_snapshot_first_store)
-                .map(f64::to_bits)
-                .unwrap_or(0)
-        });
-        (callback, store_bits, previous_store_bits)
-    })
 }
 
 #[cfg(test)]

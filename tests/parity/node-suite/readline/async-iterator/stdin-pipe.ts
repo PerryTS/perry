@@ -1,3 +1,4 @@
+// parity-gc: stress
 // `for await (const line of rl)` over `readline.createInterface({ input:
 // process.stdin })` when stdin is a pipe.
 //

@@ -51,12 +51,15 @@ fn emit(handle: i64, event: &str, line: Option<&str>) -> i32 {
         return 1;
     }
     let scope = RuntimeHandleScope::new();
+    let mut callbacks_keep = perry_runtime::gc::RootedSlice::new();
     let callbacks: Vec<_> = with_interface(handle, |state| {
         let listeners = state.listeners.iter().filter(|l| l.event == event);
         listeners
             .map(|l| {
                 (
-                    scope.root_raw_const_ptr(l.callback as *const ClosureHeader),
+                    scope
+                        .root_raw_const_ptr(l.callback as *const ClosureHeader)
+                        .held(&mut callbacks_keep),
                     l.once,
                 )
             })

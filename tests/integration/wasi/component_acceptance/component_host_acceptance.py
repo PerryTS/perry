@@ -9,12 +9,13 @@ fixture itself; run it through the build host's normal concurrency gate.
 import argparse
 import json
 import os
-import re
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import time
+
+import gc_stress
 
 
 def main():
@@ -64,13 +65,10 @@ def main():
         if status == 0 and expected is not None:
             if expected not in log.read_text():
                 status = 1
-        if status == 0 and moving:
-            contents = log.read_text()
-            moved = sum(int(value) for value in re.findall(r"\[gc-copy-minor\][^\n]*\bcopied_objects=(\d+)", contents))
-            if moved == 0 or "[gc-fromspace-protect]" not in contents:
-                with log.open("a") as stream:
-                    stream.write("FAIL: moving-GC/quarantine witness was not observed\n")
-                status = 1
+        if status == 0 and moving and not gc_stress.collections(log.read_text())["passed"]:
+            with log.open("a") as stream:
+                stream.write("FAIL: the stress run did not collect\n")
+            status = 1
         results.append({"name": name, "exitCode": status,
                         "seconds": round(time.monotonic() - start, 3), "log": str(log)})
         (output / "results.json").write_text(json.dumps(results, indent=2) + "\n")
@@ -90,9 +88,7 @@ def main():
     run("run-host", [executable, component],
         expected="PASS Rust component: 51 calls, typed results, callback GC, disposal", timeout=60)
     if args.moving_gc:
-        for knob in ["PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION",
-                     "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_DIAG", "PERRY_GC_INSTRUMENTS"]:
-            env[knob] = "1"
+        env.update(gc_stress.ENV)
         instrumented = executable.with_name("host-moving" + executable.suffix)
         run("compile-host-moving", [args.perry.resolve(), "compile", work / "host.ts",
             "--no-auto-optimize", "--no-cache", "-o", instrumented])
@@ -115,9 +111,7 @@ def main():
         "--no-auto-optimize", "--no-cache", "-o", executable])
     run("resources-run", [executable, component], expected=marker, timeout=60)
     if args.moving_gc:
-        for knob in ["PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION",
-                     "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_DIAG", "PERRY_GC_INSTRUMENTS"]:
-            env[knob] = "1"
+        env.update(gc_stress.ENV)
         instrumented = executable.with_name("host-moving" + executable.suffix)
         run("resources-compile-moving", [args.perry.resolve(), "compile", resources / "host.ts",
             "--no-auto-optimize", "--no-cache", "-o", instrumented])
@@ -138,9 +132,7 @@ def main():
         env = normal_env.copy()
         suffix = "-moving" if moving else ""
         if moving:
-            for knob in ["PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION",
-                         "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_DIAG", "PERRY_GC_INSTRUMENTS"]:
-                env[knob] = "1"
+            env.update(gc_stress.ENV)
         executable = network / ("host" + suffix + (".exe" if sys.platform == "win32" else ""))
         run("network-compile" + suffix, [args.perry.resolve(), "compile", network / "host.ts",
             "--no-auto-optimize", "--no-cache", "-o", executable])
@@ -163,9 +155,7 @@ def main():
         "--no-auto-optimize", "--no-cache", "-o", executable])
     run("host-resources-run", [executable, component], expected=marker, timeout=60)
     if args.moving_gc:
-        for knob in ["PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION",
-                     "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_DIAG", "PERRY_GC_INSTRUMENTS"]:
-            env[knob] = "1"
+        env.update(gc_stress.ENV)
         instrumented = executable.with_name("host-moving" + executable.suffix)
         run("host-resources-compile-moving", [args.perry.resolve(), "compile", host_resources / "host.ts",
             "--no-auto-optimize", "--no-cache", "-o", instrumented])

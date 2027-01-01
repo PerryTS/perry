@@ -555,7 +555,7 @@ impl<'scope> DirectJoinBuilder<'scope> {
         unsafe { self.write_prepared_piece(bytes.as_ptr(), len, len, STRING_FLAG_WTF8_VALIDATED) };
     }
 
-    fn append_separator(&mut self, separator: RuntimeHandle<'scope>) {
+    fn append_separator(&mut self, separator: &RuntimeHandle<'_>) {
         let (byte_len, utf16_len, flags) =
             separator.with_const_ptr::<StringHeader, _>(|source| unsafe {
                 ((*source).byte_len, (*source).utf16_len, (*source).flags)
@@ -697,7 +697,7 @@ unsafe fn estimate_initial_capacity(
 /// element before the next Get. Even a hole must be read through a Proxy. A
 /// Get can run program code, so the receiver is entered before the first one.
 pub(super) fn join_array_like(
-    receiver: RuntimeHandle<'_>,
+    receiver: &RuntimeHandle<'_>,
     length: i64,
     separator: f64,
     get: impl Fn(i64) -> f64,
@@ -712,7 +712,7 @@ pub(super) fn join_array_like(
     let mut result = DirectJoinBuilder::new(&scope, 64);
     for index in 0..length {
         if index != 0 {
-            if let Some(separator) = separator {
+            if let Some(separator) = &separator {
                 result.append_separator(separator);
             } else {
                 result.append_static(b",");
@@ -757,7 +757,7 @@ fn join_values(
 
     for index in 0..length as usize {
         if index > 0 {
-            if let Some(separator) = separator_handle {
+            if let Some(separator) = &separator_handle {
                 result.append_separator(separator);
             } else {
                 result.append_static(b",");

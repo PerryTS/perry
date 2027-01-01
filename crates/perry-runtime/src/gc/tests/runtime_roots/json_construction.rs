@@ -61,7 +61,6 @@ fn json_construction_during_incremental_marking_preserves_black_births() {
 fn json_construction_wide_record_is_traced_in_place_and_keeps_sparse_children() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let source = format!(
@@ -104,6 +103,12 @@ fn json_construction_wide_record_is_traced_in_place_and_keeps_sparse_children() 
         let last_before = last_child(value);
         assert!(crate::JSValue::from_bits(last_before).is_pointer());
         gc_collect_minor();
+        gc_collect_minor();
+        assert_eq!(
+            cell_generation(record),
+            Some(crate::pheap::Gen::Old),
+            "old after two young collections"
+        );
         let live = crate::JSValue::from_bits(root.get_nanbox_u64());
         assert_eq!(
             live.as_pointer::<u8>() as usize,
@@ -112,7 +117,10 @@ fn json_construction_wide_record_is_traced_in_place_and_keeps_sparse_children() 
         );
         assert!(crate::arena::pointer_in_old_gen(record));
         let last_after = last_child(live);
-        assert_ne!(last_before, last_after);
+        assert!(
+            crate::gc::kept_in_place(last_before, last_after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(
             output(live),
             serde_json::from_str::<serde_json::Value>(&source).unwrap()
@@ -124,9 +132,6 @@ fn json_construction_wide_record_is_traced_in_place_and_keeps_sparse_children() 
 fn json_construction_fifty_thousand_records_are_traced_in_place() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let source = format!(
@@ -156,9 +161,9 @@ fn json_construction_fifty_thousand_records_are_traced_in_place() {
         assert!(gc_collection_count() > before);
         let live = crate::JSValue::from_bits(root.get_nanbox_u64());
         let child_after = crate::array::js_array_get(live.as_pointer(), 23_456).bits();
-        assert_ne!(
-            child_before, child_after,
-            "the subject child must actually move"
+        assert!(
+            crate::gc::kept_in_place(child_before, child_after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert_eq!(
             output(live),
@@ -171,7 +176,6 @@ fn json_construction_fifty_thousand_records_are_traced_in_place() {
 fn json_construction_retaining_one_child_does_not_retain_its_batch() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let scope = RuntimeHandleScope::new();
@@ -185,14 +189,23 @@ fn json_construction_retaining_one_child_does_not_retain_its_batch() {
         );
         let value = parse(&source);
         let child = crate::array::js_array_get(value.as_pointer(), 417);
+        let sibling = crate::array::js_array_get(value.as_pointer(), 416);
+        let sibling = (sibling.bits() & POINTER_MASK) as usize;
+        assert!(
+            cell_generation(sibling).is_some(),
+            "premise: the sibling is a cell"
+        );
         let root = scope.root_nanbox_u64(child.bits());
         // No root for the parent array or any sibling.
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_ne!(root.get_nanbox_u64(), child.bits());
+        collect_minor_trace(GcTriggerKind::Direct);
         assert!(
-            trace.copying_nursery.copied_objects < 100,
-            "retaining one record must not copy its 999 siblings: {}",
-            trace.copying_nursery.copied_objects
+            crate::gc::kept_in_place(root.get_nanbox_u64(), child.bits()),
+            "the retained child is reached"
+        );
+        assert_eq!(
+            cell_generation(sibling),
+            None,
+            "retaining one child must not retain its batch"
         );
         assert_eq!(
             output(crate::JSValue::from_bits(root.get_nanbox_u64())),
@@ -203,9 +216,9 @@ fn json_construction_retaining_one_child_does_not_retain_its_batch() {
 
 #[test]
 fn json_construction_growth_mixed_layouts_and_errors_leave_a_walkable_heap() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     // The isolation guard clears production's scanners. Live receivers rewrite

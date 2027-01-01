@@ -1,12 +1,12 @@
 //! Regression for #8654: direct updates of an imported class static must use
 //! the same initialized storage as reads in the defining and importing modules.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Once;
-
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
 
 const EXPECTED: &str = "primary:ok\nreads:ok\necs:ok\n";
 
@@ -16,8 +16,8 @@ const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GC_SCAVENGE_NURSERY_MB",
     "PERRY_GC_MOVING_SAFEPOINT",
     "PERRY_GC_MOVING_LOOP_POLLS",
-    "PERRY_GC_FORCE_EVACUATE",
-    "PERRY_GC_VERIFY_EVACUATION",
+    "PHEAP_STRESS",
+    "PHEAP_POISON",
     "PERRY_CONSERVATIVE_STACK_SCAN",
     "PERRY_WRITE_BARRIERS",
     "PERRY_GC_INCREMENTAL",
@@ -207,7 +207,6 @@ fn compile(dir: &Path, label: &str, prebuilt_runtime: bool) -> PathBuf {
         .env_remove("PERRY_NO_AUTO_OPTIMIZE")
         .env_remove("PERRY_RUNTIME_DIR");
     remove_gc_env_overrides(&mut command);
-    command.envs(gc_verify::COMPILE_ENV);
     if prebuilt_runtime {
         ensure_runtime_archive();
         command
@@ -232,8 +231,7 @@ fn run(binary: &Path, dir: &Path, label: &str, force_evacuation: bool) {
         command
             .env("PERRY_GC_SCAVENGE", "1")
             .env("PERRY_GC_SCAVENGE_NURSERY_MB", "1")
-            .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .envs(gc_verify::RUN_ENV)
+            .envs(gc_stress::ENV)
             .env("PERRY_GC_INCREMENTAL", "0");
     }
     let run = command.output().expect("run compiled fixture");
@@ -244,7 +242,7 @@ fn run(binary: &Path, dir: &Path, label: &str, force_evacuation: bool) {
         String::from_utf8_lossy(&run.stderr)
     );
     if force_evacuation {
-        gc_verify::assert_verified(&String::from_utf8_lossy(&run.stderr), label);
+        gc_stress::assert_ran(&String::from_utf8_lossy(&run.stderr), label);
     }
     assert_eq!(
         String::from_utf8_lossy(&run.stdout),

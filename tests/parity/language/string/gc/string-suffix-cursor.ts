@@ -1,5 +1,5 @@
 // #10061: the source remains rooted after its original binding is overwritten.
-// parity-env: PERRY_GC_SCHEDULE_SEED=10061 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 function parse(): number {
   let source = "ä中😀Ö".repeat(20);
   let s = source;

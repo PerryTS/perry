@@ -22,11 +22,14 @@ fn check_moved_guards(mode: usize) {
     with_interp_callee(f64::from_bits(ptr_bits(addr)), mode, || {
         interp_write_scope(holder_in_mode(addr, mode), || {
             let trace = collect_minor_trace(GcTriggerKind::Direct);
-            assert!(trace.copying_nursery.copied_objects > 0);
+            assert_young_collection(&trace);
             let (callee, target) = interp_words_take();
             let moved = target & !ADDS_ONLY;
             assert_ne!(moved, 0);
-            assert_ne!(moved, addr);
+            assert!(
+                crate::gc::kept_in_place(moved, addr),
+                "the guard word alone keeps the object"
+            );
             assert_eq!(target & ADDS_ONLY, mode);
             assert_eq!(callee, ptr_bits(moved) | mode as u64);
         });

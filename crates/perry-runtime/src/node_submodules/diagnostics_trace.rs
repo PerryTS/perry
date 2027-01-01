@@ -114,7 +114,7 @@ pub(crate) struct TracedCall<'scope> {
     fn_value: crate::gc::RuntimeHandle<'scope>,
     context: crate::gc::RuntimeHandle<'scope>,
     this_arg: crate::gc::RuntimeHandle<'scope>,
-    args: Vec<crate::gc::RuntimeHandle<'scope>>,
+    args: crate::gc::RootedSlice<'scope>,
 }
 
 impl<'scope> TracedCall<'scope> {
@@ -137,7 +137,7 @@ impl<'scope> TracedCall<'scope> {
     /// context, thisArg, ...args)` take a synthetic-arguments rest array:
     /// `fn`, `context`, `thisArg`, then every argument `fn` is called with
     /// (Node's `ReflectApply(fn, thisArg, args)`).
-    fn from_rest(scope: &'scope crate::gc::RuntimeHandleScope, all_args: f64) -> Self {
+    pub(super) fn from_rest(scope: &'scope crate::gc::RuntimeHandleScope, all_args: f64) -> Self {
         let all = unbox_arg_array(all_args);
         let at = |i: usize| all.get(i).copied().unwrap_or_else(undefined);
         Self::new(scope, at(0), at(1), at(2), all.get(3..).unwrap_or_default())
@@ -396,7 +396,7 @@ pub(crate) extern "C" fn diag_trace_callback(
         None
     };
     let scope = crate::gc::RuntimeHandleScope::new();
-    let mut traced = TracedCall::new(&scope, fn_value, context, this_arg, &args);
+    let traced = TracedCall::new(&scope, fn_value, context, this_arg, &args);
     let (events, active) = trace_events(closure);
     if !active {
         // Inactive fast path: forward every argument verbatim, no callback
@@ -423,7 +423,7 @@ pub(crate) extern "C" fn diag_trace_callback(
 
     // Splice the wrapped callback in at the resolved position, preserving all
     // surrounding arguments (#3086).
-    traced.args[i] = scope.root_nanbox_f64(boxed_ptr(wrapped));
+    traced.args[i].set_nanbox_f64(boxed_ptr(wrapped));
 
     traced.publish(events[0]);
     match catch_js(|| traced.call()) {

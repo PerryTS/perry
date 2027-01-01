@@ -354,6 +354,7 @@ pub unsafe extern "C" fn js_create_namespace_layout(
         std::slice::from_raw_parts(values, count).to_vec()
     };
     let value_handles = scope.root_nanbox_f64_slice(&raw);
+    let mut words_keep = crate::gc::RootedSlice::new();
     let mut words = Vec::with_capacity(count);
     for (key, value) in keys.iter().zip(value_handles.iter()) {
         if key.attrs & ENTRY_ACCESSOR != 0 {
@@ -361,9 +362,11 @@ pub unsafe extern "C" fn js_create_namespace_layout(
                 get: value.get_nanbox_u64(),
                 ..Default::default()
             });
-            words.push(Some(scope.root_nanbox_u64(
-                crate::value::js_nanbox_pointer(pair as i64).to_bits(),
-            )));
+            words.push(Some(
+                scope
+                    .root_nanbox_u64(crate::value::js_nanbox_pointer(pair as i64).to_bits())
+                    .held(&mut words_keep),
+            ));
         } else {
             words.push(None);
         }

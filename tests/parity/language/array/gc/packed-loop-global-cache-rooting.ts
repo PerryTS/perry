@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_SCHEDULE_SEED=11590 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=4 PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_VERIFY_EVACUATION=1
+// parity-gc: stress
 // #11590: a packed-f64 range loop at module scope caches every loop-invariant
 // module global it reads in an entry alloca, for both loop clones. When the
 // global holds a heap receiver — here an array grown from `[]` by `d[j] = v`,
@@ -6,7 +6,7 @@
 // back-edge and grows the array through `js_dyn_index_set_strict` — that copy
 // must be a GC root. It was a bare alloca: an evacuating minor rewrote the
 // global but not the cache, and the next store dereferenced from-space
-// (SIGSEGV under PERRY_GC_SCHEDULE_SEED + PERRY_GC_PROTECT_FROMSPACE=1).
+// (SIGSEGV with from-space protected).
 //
 // Each global is read BY NAME inside a function (`snapshot`), which is what
 // keeps it a module global instead of a main()-local. Every value printed is a checksum Node agrees on;

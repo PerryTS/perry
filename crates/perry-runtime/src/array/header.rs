@@ -454,10 +454,7 @@ pub(crate) fn clean_arr_ptr(arr: *const ArrayHeader) -> *const ArrayHeader {
         if bits >> 48 == 0
             && crate::value::addr_class::is_above_handle_band(addr)
             && addr.is_multiple_of(std::mem::align_of::<crate::gc::GcHeader>())
-            && !matches!(
-                crate::arena::classify_heap_generation(addr),
-                crate::arena::HeapGeneration::Unknown
-            )
+            && crate::arena::classify_cell_base(addr).is_some()
         {
             // SAFETY: the address is on an arena page this process owns and
             // is header-aligned; the header word precedes every arena block.

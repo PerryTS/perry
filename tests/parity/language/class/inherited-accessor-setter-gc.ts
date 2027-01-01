@@ -1,4 +1,5 @@
-// Run with PERRY_GC_FORCE_EVACUATE=1 to move live objects during the setter.
+// parity-gc: stress
+// Collections run during the setter.
 let calls = 0;
 class Base {
   saved: any = null;

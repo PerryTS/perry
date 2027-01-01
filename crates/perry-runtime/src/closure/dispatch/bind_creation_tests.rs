@@ -121,6 +121,7 @@ fn observable_length_uses_the_snapshot_layout() {
 
 #[test]
 fn compact_birth_traces_target_and_receiver_across_full_collection() {
+    crate::pheap::scan::test_force_scan();
     let _lock = crate::gc::global_side_table_test_lock();
     // The compact zero-argument bind performs no collecting entry that would
     // lazily initialize GC. Production installs scanners before closure birth.

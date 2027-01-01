@@ -1,0 +1,1 @@
+- A program that creates native handles (`Response`, `StringDecoder`, streams) no longer runs out of handle ids while the concurrent collector is at work: each new id pays for its share of the marking, a registry with no id left collects first, and a handle whose own properties or `WeakMap` value name it is released again.

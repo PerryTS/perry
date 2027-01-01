@@ -62,6 +62,13 @@ fn json_short_arrays_preserve_values_and_use_exact_completed_width() {
     }
 }
 
+/// Allocated cells of this thread's page heap.
+fn page_heap_cells() -> usize {
+    let mut cells = 0;
+    crate::pheap::for_each_cell(&mut |_| cells += 1);
+    cells
+}
+
 #[test]
 fn json_short_arrays_allocate_no_intermediate_array() {
     // Run the agent birth (it allocates the static atoms) before the first
@@ -71,12 +78,14 @@ fn json_short_arrays_allocate_no_intermediate_array() {
     for length in 0..=8 {
         let source = format!("[{}]", vec!["17"; length].join(","));
         let roots = parse_root_save_len();
-        let before = crate::arena::arena_in_use_bytes();
+        let before = page_heap_cells();
         let array = unsafe { parse(&source) };
         let header = unsafe { &*crate::gc::header_from_trusted_user_ptr(array.cast()) };
+        assert_eq!(header.obj_type, crate::gc::GC_TYPE_ARRAY);
         assert_eq!(
-            crate::arena::arena_in_use_bytes() - before,
-            header.size as usize
+            page_heap_cells() - before,
+            1,
+            "length {length}: one new cell, the array"
         );
         assert_eq!(parse_root_save_len(), roots);
     }

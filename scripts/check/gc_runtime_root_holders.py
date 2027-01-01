@@ -82,7 +82,7 @@ What it does
    must appear in `scripts/check/baselines/gc_runtime_root_holders.json` with a `verdict` and a
    `why`. A holder with no entry fails; an entry that matches no holder fails
    (a stale exemption is how these gates rot — same rule as
-   `scripts/gc/gc_root_dominance_allowlist.json`).
+   `scripts/gc/gc_root_dominance_check.py`).
 
 The identity-pinned frontier
 ----------------------------

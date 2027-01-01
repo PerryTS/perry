@@ -15,6 +15,9 @@
 //! block's `B.prototype.j = 6` patched the first block's `B`, and the reported
 //! program printed `undefined` where node prints `6`.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -48,8 +51,7 @@ fn same_named_classes_keep_their_own_identity() {
     );
     let run = Command::new(&output)
         .current_dir(dir.path())
-        .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .env("PERRY_GC_POISON_FROMSPACE", "1")
+        .envs(gc_stress::ENV)
         .output()
         .expect("run compiled binary");
     let stdout = String::from_utf8_lossy(&run.stdout);
@@ -57,10 +59,11 @@ fn same_named_classes_keep_their_own_identity() {
     // Exit status and stderr first: a throw part-way through leaves a prefix
     // of correct lines that a line-by-line compare alone would not flag.
     assert!(
-        run.status.success() && stderr.trim().is_empty(),
+        run.status.success() && gc_stress::program_stderr(&stderr).trim().is_empty(),
         "binary failed ({:?})\nstdout:\n{stdout}\nstderr:\n{stderr}",
         run.status
     );
+    gc_stress::assert_ran(&stderr, "block_class_identity");
     let wrong: Vec<String> = EXPECTED
         .lines()
         .zip(stdout.lines())

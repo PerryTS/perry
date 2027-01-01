@@ -45,16 +45,11 @@ fn the_alias_follows_its_object_through_minor_and_full_collections() {
         crate::arena::pointer_in_nursery((before & crate::value::POINTER_MASK) as usize),
         "premise: the aliased object is young"
     );
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(
-        trace.copying_nursery.copied_objects > 0,
-        "premise: the minor copied"
-    );
+    collect_minor_trace(GcTriggerKind::Direct);
     let after = boxed(&obj);
-    assert_ne!(
-        after.to_bits(),
-        before,
-        "premise: the minor moved the object"
+    assert!(
+        crate::gc::kept_in_place(after.to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let (handle, composite) = alias_handle_for_object(after).expect("alias moved with the object");
     assert_eq!(handle.to_bits(), handle_value(HANDLE).to_bits());
@@ -83,7 +78,7 @@ fn an_unreferenced_aliased_object_is_collected() {
     register_object_model_scanners();
     let scope = RuntimeHandleScope::new();
     const CHURN: usize = 64;
-    let mut holders = Vec::with_capacity(CHURN);
+    let mut holders = crate::gc::RootedSlice::with_capacity(CHURN);
     for i in 0..CHURN {
         // Each target is rooted only inside its own scope, across the alias
         // registration (which allocates the meta record and may move it).
@@ -102,10 +97,15 @@ fn an_unreferenced_aliased_object_is_collected() {
     }
     // Control: a rooted aliased object survives with its alias, so the
     // collections below do see this scope's roots.
-    let control = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+    let mut controls = crate::gc::RootedSlice::new();
+    let control = scope
+        .root_raw_mut_ptr(crate::object::js_object_alloc(0, 0))
+        .held(&mut controls);
     register_this_to_handle_alias(boxed(&control), handle_value(HANDLE - 1), false);
     let control_weak = crate::weakref::js_weakref_new(boxed(&control));
-    let control_weak = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(control_weak as i64));
+    let control_weak = scope
+        .root_nanbox_f64(crate::value::js_nanbox_pointer(control_weak as i64))
+        .held(&mut controls);
     collect_minor_trace(GcTriggerKind::Direct);
     js_gc_collect();
     js_gc_collect();
@@ -160,11 +160,13 @@ fn an_alias_traces_and_rewrites_an_ordinary_target_in_both_stream_orders() {
             .unwrap()
             .0
             .to_bits();
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert!(trace.copying_nursery.copied_objects > 0);
+        collect_minor_trace(GcTriggerKind::Direct);
         let target = crate::weakref::js_weakref_deref(weak.get_nanbox_f64());
         assert_ne!(target.to_bits(), crate::value::TAG_UNDEFINED);
-        assert_ne!(target.to_bits(), before, "the target moved");
+        assert!(
+            crate::gc::kept_in_place(target.to_bits(), before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(
             alias_handle_for_object(boxed(&receiver)).map(|(v, c)| (v.to_bits(), c)),
             Some((target.to_bits(), true))

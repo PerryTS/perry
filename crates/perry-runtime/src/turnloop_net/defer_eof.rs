@@ -247,7 +247,9 @@ fn deliver(parked: Parked) {
             }
         }
         // SAFETY: the parked EOF's ref pins the cell until this call.
-        Key::Link(cell) => unsafe { transport::deliver_parked_eof(OwnerLink(cell), parked.handle) },
+        Key::Link(cell) => unsafe {
+            transport::deliver_parked_eof(OwnerLink::of_token(cell), parked.handle)
+        },
     }
 }
 

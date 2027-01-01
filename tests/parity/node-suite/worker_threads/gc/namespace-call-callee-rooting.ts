@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=3 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 // GC witness for a console call the facts cannot prove native. A store under an
 // unknown key into a value from unmodeled code (a message clone) may replace
 // any console member, so each console call reads globalThis.console and its

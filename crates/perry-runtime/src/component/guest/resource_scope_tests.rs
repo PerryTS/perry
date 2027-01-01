@@ -17,7 +17,6 @@ unsafe extern "C" fn record_borrow_drop(
 fn canonical_return_expires_only_its_borrows_while_task_values_remain_rooted() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let _registry = Registry::new(&scope);
@@ -31,7 +30,10 @@ fn canonical_return_expires_only_its_borrows_while_task_values_remain_rooted() {
         let other = perry_component_frame_resource_lift(sibling, 4, 3, 0, 0);
         let before = abi::frame(task).get(borrowed).to_bits();
         crate::gc::gc_collect_minor();
-        assert_ne!(before, abi::frame(task).get(borrowed).to_bits());
+        assert!(crate::gc::testing::kept(
+            before,
+            abi::frame(task).get(borrowed).to_bits()
+        ));
         assert_eq!(abi::perry_component_frame_resource_scope_end(task), 0);
         for slot in [borrowed, local] {
             assert!(crate::exception::catch_js_throw(|| live(abi::frame(task).get(slot))).is_err());

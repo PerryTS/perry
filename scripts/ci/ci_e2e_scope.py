@@ -111,7 +111,7 @@ DEFAULT_CAP = 12
 #
 # Every entry is cross-checked against `tests/` on disk (see `select`): an entry
 # naming a suite that does not exist FAILS the scope step rather than silently
-# dropping out, the same rule `scripts/gc/gc_root_dominance_allowlist.json` uses.
+# dropping out, the same rule `scripts/gc/gc_root_dominance_check.py` uses.
 _CODEGEN_SRC = "crates/perry-codegen/src/"
 
 _CODEGEN_SUITES = [

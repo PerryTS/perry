@@ -91,10 +91,13 @@ pub(crate) fn registered_class_keys_array(
         .get(&class_id)
         .copied();
     match entry {
-        Some((addr, field_count, key_count, node)) if addr != 0 => Some((
-            crate::object::ObjectKeys::with_node(addr as *mut ArrayHeader, key_count, node),
-            field_count,
-        )),
+        Some((addr, field_count, key_count, node)) if addr != 0 => {
+            crate::object::canonical_keys::weak_list_read(addr);
+            Some((
+                crate::object::ObjectKeys::with_node(addr as *mut ArrayHeader, key_count, node),
+                field_count,
+            ))
+        }
         _ => class_record_keys(class_id).map(|(keys, field_count, _)| (keys, field_count)),
     }
 }
@@ -967,6 +970,13 @@ pub extern "C" fn js_object_alloc_class_with_keys(
         (*ptr).parent_class_id = parent_class_id;
         // GC_STORE_AUDIT(INIT): fresh object starts with no per-object meta record (#6759 B).
         *crate::meta_slot_of!(crate::meta_obj_runtime_born!(ptr)) = ptr::null_mut();
+        // The caller stores its fields one by one and allocates between them, and a collection
+        // reads every slot the shape counts.
+        let fields_ptr = crate::meta_slots_of!(crate::meta_obj_runtime_born!(ptr)) as *mut JSValue;
+        for i in 0..alloc_field_count {
+            // GC_STORE_AUDIT(INIT): fresh object field initialized to undefined.
+            ptr::write(fields_ptr.add(i), JSValue::undefined());
+        }
         crate::gc::layout_init_pointer_free(ptr as *mut u8);
         set_object_keys_with_live(ptr, keys_arr, field_count);
         // #6759 C3 rung 2, completed: birth-stamp here too. #8009 stamped the
@@ -1507,3 +1517,7 @@ pub(crate) unsafe extern "C" fn js_object_copy_own_fields(dst_i64: i64, src_f64:
         js_object_set_field_by_name(dst, key_ptr, field_f64);
     }
 }
+
+#[cfg(test)]
+#[path = "class_birth_slots_tests.rs"]
+mod class_birth_slots_tests;

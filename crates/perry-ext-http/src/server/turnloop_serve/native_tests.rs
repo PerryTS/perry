@@ -303,15 +303,10 @@ fn a_plain_answer_stays_on_its_object() {
         });
         for turn in 0..4 {
             turn_until(|| answered.try_recv().is_ok());
-            // The turns that finish the exchange: callbacks, 'close', the reaper.
-            for _ in 0..5 {
-                perry_runtime::event_pump::js_loop_turn_bounded(2);
-                crate::server::http_server::js_node_http_server_process_pending();
-                perry_runtime::promise::js_promise_run_microtasks();
-            }
+            // The peer can read the body before the loop hears that it was sent.
+            turn_until(|| !crate::server::http_server::has_in_flight_requests());
             let response = net::own_get(boxed(holder.get()), "response").to_bits();
             let handle = (response & crate::server::types::PTR_MASK) as i64;
-            assert!(!crate::server::http_server::has_in_flight_requests());
             assert!(
                 crate::server::response_lean::is_lean(handle),
                 "after the exchange, answer {turn}"

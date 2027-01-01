@@ -150,7 +150,6 @@ fn listener(ops: &[Op], node: i64, label: &str) -> i32 {
 fn button_emits_primitives_and_roots_its_callback_once() {
     let _nursery = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
     gc::register_runtime_handle_root_scanner_for_tests();
 
     let callback = value::js_nanbox_pointer(js_closure_alloc(&CLICK_INFO, 0) as i64);

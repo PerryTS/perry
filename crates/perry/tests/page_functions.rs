@@ -703,8 +703,11 @@ fn an_array_is_resolved_once_per_binding() {
 
 /// An array nothing but a resolved binding names, read behind a call that
 /// collects and allocates. The uses behind the calls keep it alive without
-/// the accesses' own reads of the binding; the control takes both away and
-/// has to give another result.
+/// the accesses' own reads of the binding. Two controls have to give another
+/// result. Without both reads the frame holds at most an address inside the
+/// array: that keeps a small array, which lies in one cell, but not a large
+/// one, whose elements lie outside its cell. And a collection that does not
+/// read the stack loses the small ones too.
 #[test]
 fn a_resolved_array_only_its_binding_names_stays_alive() {
     let source = r#"
@@ -773,6 +776,14 @@ console.log(parts.join("\n"));
     let dir = tempfile::tempdir().expect("tempdir");
     let (entry, bin) = (dir.path().join("alive.ts"), dir.path().join("alive"));
     std::fs::write(&entry, source).expect("write entry");
+    let ran = |sabotage: Option<&str>| {
+        let mut program = Command::new(&bin);
+        if let Some(word) = sabotage {
+            program.env("PHEAP_SABOTAGE", word);
+        }
+        let out = program.output().expect("run the program");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
     let run = |mode: &str| {
         let out = Command::new(env!("CARGO_BIN_EXE_perry"))
             .arg("compile")
@@ -784,18 +795,20 @@ console.log(parts.join("\n"));
             .expect("run perry compile");
         let text = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{mode}: compile failed\n{text}");
-        let ran = Command::new(&bin).output().expect("run the program");
-        String::from_utf8_lossy(&ran.stdout).into_owned()
+        ran(None)
     };
     let half = "set 10\nadd 13\narg 23\nkey 20\nset 15\nadd 21\narg 36\nkey 30\n";
     let want = format!("8001,45005,9,28 16002,54006,12,32 \n{half}{half}");
     for mode in ["none", "noreceiver", "refuse"] {
         assert_eq!(run(mode), want, "{mode}");
     }
-    // Every one of them reads an array that is gone.
+    let unread = ran(Some("nostack"));
+    assert!(!unread.starts_with("8001,"), "{unread}");
+    // Every one of the large arrays is gone when it is read.
     let gone = run("nouse");
     assert_eq!(gone.lines().count(), want.lines().count(), "{gone}");
-    for (at, (bad, good)) in gone.lines().zip(want.lines()).enumerate() {
+    let large = want.lines().count() - half.lines().count();
+    for (at, (bad, good)) in gone.lines().zip(want.lines()).enumerate().skip(large) {
         assert_ne!(bad, good, "line {at}");
     }
 }

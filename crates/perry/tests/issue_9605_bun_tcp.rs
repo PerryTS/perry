@@ -4,10 +4,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-#[path = "support/gc_schedule.rs"]
-mod gc_schedule;
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 const RUN_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -23,7 +21,6 @@ fn compile_and_run(source: &str) -> String {
 
     let compile = Command::new(perry_bin())
         .current_dir(dir.path())
-        .envs(gc_schedule::compile_env())
         .arg("compile")
         .arg(&entry)
         .arg("--no-cache")
@@ -42,10 +39,8 @@ fn compile_and_run(source: &str) -> String {
     let stderr = || std::fs::read_to_string(&stderr_path).expect("read stderr file");
     let mut child = Command::new(&output)
         .current_dir(dir.path())
-        .envs(gc_schedule::run_env(1))
-        // At rate 1 a run whose loops reach no poll exits with 70: these
-        // programs collect between the events of their sockets.
-        .env("PERRY_GC_SCHEDULE_RATE", "0.9")
+        .env("PERRY_GC_HEAP_LIMIT", "8")
+        .envs(gc_stress::ENV)
         .stdout(Stdio::piped())
         // The collector's records fill a pipe that is read only at the end.
         .stderr(std::fs::File::create(&stderr_path).expect("create stderr file"))
@@ -75,7 +70,7 @@ fn compile_and_run(source: &str) -> String {
         String::from_utf8_lossy(&run.stdout),
         stderr()
     );
-    gc_verify::assert_verified(&stderr(), "moving gc");
+    gc_stress::assert_ran(&stderr(), "moving gc");
     String::from_utf8_lossy(&run.stdout).into_owned()
 }
 
