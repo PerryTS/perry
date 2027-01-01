@@ -15,28 +15,7 @@
       "category": "untriaged",
       "reason": ""
     },
-    "language/function/builtin-native-function-text": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "language/function/builtin-own-key-order": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "language/function/dynb1-function-ctor-without-interpreter": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "language/function/function-ctor-inherits-proto": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",

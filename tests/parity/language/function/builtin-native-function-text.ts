@@ -50,10 +50,9 @@ for (const m of ["log", "error", "warn", "info", "debug", "dir", "table", "time"
 // aliases share one function object: the text names the original
 console.log(String(String.prototype.trimLeft), String(Set.prototype.keys));
 
-// a redefined or deleted `name`. The spec keeps [[InitialName]] ("push" in
-// node); perry follows the own `name` property until [[InitialName]] is
-// recorded at birth, so the expected output (tests/parity/expected) has
-// "renamed" and an anonymous text on these two rows.
+// a redefined or deleted `name`: the text keeps [[InitialName]]. Perry reads
+// that of a method such as `slice` from its own `name` property, so the expected
+// output (tests/parity/expected) has an anonymous text on the deleted row.
 const push: any = Array.prototype.push;
 Object.defineProperty(push, "name", { value: "renamed" });
 console.log("redefined", String(push), push.name);
