@@ -726,6 +726,40 @@ def codegen_birth_bodies():
         for m in re.finditer(r'publish\(\s*ctx,\s*(\w+),.*?r#"(.*?)"#', src, re.S):
             if m.group(1) in names:
                 bodies[names[m.group(1)]] = m.group(2)
+        bodies.update(_bodies_published_by_parameter(src, names))
+    return bodies
+
+
+def _bodies_published_by_parameter(src, names):
+    """Helpers whose builder takes the name to publish as a parameter.
+
+    `fn build(ctx, helper: &str, ..)` with `publish(ctx, helper, ..)` defines
+    every constant its callers pass. The body is the raw LLVM text of the
+    builder and of the argument-free functions it takes text from.
+    """
+    fns = {
+        m.group(1): (m.group(2), m.group(3))
+        for m in re.finditer(
+            r"^(?:pub(?:\([^)]*\))? )?fn (\w+)\((.*?)\)[^{;]*\{\n(.*?)^\}",
+            src, re.S | re.M)
+    }
+
+    def raw(text):
+        return "\n".join(re.findall(r'r#"(.*?)"#', text, re.S))
+
+    bodies = {}
+    for builder, (params, body) in fns.items():
+        published = re.search(r"\bpublish\(\s*ctx,\s*(\w+),", body)
+        if not published or f"{published.group(1)}: &str" not in params:
+            continue
+        text = raw(body) + "".join(
+            raw(fns[callee][1])
+            for callee in re.findall(r"\b(\w+)\(\)", body) if callee in fns)
+        if not text:
+            continue
+        for const in re.findall(rf"\b{builder}\(\s*ctx,\s*(\w+),", src):
+            if const in names:
+                bodies[names[const]] = text
     return bodies
 
 
@@ -779,12 +813,12 @@ _EXTERN_C_FN_RE = re.compile(r'extern\s+"C(?:-unwind)?"\s+fn\s+(js_\w+)')
 # macro family should fail loudly rather than silently.
 _MACRO_ITEM_OPEN_RE = re.compile(r'^(?:\w+::)*\w+!\s*[({]')
 _MACRO_ITEM_INLINE_RE = re.compile(
-    r'^(?:\w+::)*\w+!\s*[({]\s*(js_\w+)\s*(?:=>|[,)])')
+    r'^(?:\w+::)*\w+!\s*[({]\s*(js_\w+)\s*(?:=>|=(?!=)|[,)])')
 # Export declarations can put a receiver-kind token before a literal fn.
 # Read the declaration shape rather than listing the seven generated names.
 _MACRO_ITEM_FN_RE = re.compile(
     r'(?m)^(?:\w+::)*\w+!\s*[({]\s*(?:\w+\s*,\s*)?fn\s+(js_\w+)\s*\(')
-_MACRO_ITEM_ARG_RE = re.compile(r'^[ \t]+(js_\w+)\s*(?:=>|[,)])')
+_MACRO_ITEM_ARG_RE = re.compile(r'^[ \t]+(js_\w+)\s*(?:=>|=(?!=)|[,)])')
 # A checked/body declaration names two exports, with the shared operation
 # after '='. Recognize its syntax, independent of the macro or method name.
 _MACRO_ITEM_PAIR_RE = re.compile(
@@ -808,12 +842,15 @@ def _macro_declaration_code(text):
 def _macro_defined_symbols(text):
     """`js_*` names passed to an ITEM-POSITION macro invocation in `text`.
 
-    Three shapes occur in the tree, and all three define real exports:
+    These shapes occur in the tree, and all of them define real exports:
       regex_value!(js_string_replace_regex_fn, false);
       wasm_export_call_shim!(js_wasm_export_call_0);
       two_operand_value_entry!(
           /// doc
           js_path_basename_ext_value => super::js_path_basename_ext, ..);
+      concat_parts_fixed_entry! {
+          js_string_concat_parts_2 = 2,
+      }
     """
     out, lines, i = set(_MACRO_ITEM_FN_RE.findall(_macro_declaration_code(text))), _macro_declaration_code(text).split("\n"), 0
     while i < len(lines):
