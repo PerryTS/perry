@@ -374,7 +374,7 @@ pub(super) fn flow(
             return turn;
         };
         if length == 0.0 || length - at.units < limit {
-            if has_hook(stream.get_nanbox_f64()) && !ask_for_more(stream, limit) {
+            if has_hook(stream.get_nanbox_f64()) && !ask_for_more(stream) {
                 return turn;
             }
             turn = Turn::Read;
@@ -407,7 +407,7 @@ pub(super) fn flow(
 /// `invoke_read_once` for a side that [`delivers`] and has no `_read` in
 /// flight. False when nothing was called.
 #[inline(always)]
-fn ask_for_more(stream: &RuntimeHandle<'_>, limit: f64) -> bool {
+fn ask_for_more(stream: &RuntimeHandle<'_>) -> bool {
     let Some(read) = resolve_read_callback(stream.get_nanbox_f64()) else {
         return false;
     };
@@ -416,6 +416,12 @@ fn ask_for_more(stream: &RuntimeHandle<'_>, limit: f64) -> bool {
     };
     look.flag(Slot::ReadableReadInvoked, TAG_TRUE);
     look.flag(Slot::ReadableSync, TAG_TRUE);
+    // An accessor `_read` can change the mark while it is looked up.
+    let limit = look
+        .data(true)
+        .and_then(|state| state.number(StateData::ReadableHwm))
+        .or_else(|| get_hidden_value(stream.get_nanbox_f64(), hidden_hwm_key()))
+        .unwrap_or_else(|| default_hwm(false));
     call_read(stream, read, limit);
     true
 }
