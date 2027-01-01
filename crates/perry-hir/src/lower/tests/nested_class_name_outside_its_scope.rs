@@ -35,8 +35,7 @@ fn new_outside_the_declaring_function_resolves_the_global_name() {
     "#;
     let serve = lowered_function_debug(source, "serve");
     assert!(
-        serve.contains("js_global_get_or_throw_unresolved")
-            && serve.contains(r#"String("Reply")"#),
+        serve.contains("js_global_get_or_throw_unresolved") && serve.contains(r#"String("Reply")"#),
         "`new Reply()` outside the factory must resolve the global name:\n{serve}"
     );
     assert!(
