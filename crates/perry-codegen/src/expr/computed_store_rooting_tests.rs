@@ -639,7 +639,7 @@ fn collecting_native_view_operands_decline_the_cached_pointer_fast_path() {
     );
     // The index may dispose the arena, so the guarded tier must test that after
     // the index ran and before the element load.
-    let coerce = collecting_load.rfind("call double @js_number_coerce(");
+    let coerce = collecting_load.rfind("call double @js_number_from_value(");
     let detached = (u64::from(crate::runtime_abi::BYTES_DETACHED) << 16).to_string();
     let test = collecting_load.find(&format!(", {detached}\n"));
     let load = collecting_load.find("\npview.gget.load");
