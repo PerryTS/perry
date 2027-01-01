@@ -74,9 +74,9 @@ pub struct StringPool {
     /// `lower_expr` clears it for every subexpression, so only the call's own
     /// dispatch reads it, never a dispatch inside its receiver or arguments.
     pending_callee_text: std::cell::RefCell<Option<Box<str>>>,
-    /// The expression that a temporary of the iteration lowering holds, by
-    /// local id, for the not-iterable TypeError.
-    iterated_texts: std::cell::RefCell<std::collections::HashMap<u32, Box<str>>>,
+    /// How each local is written in a not-iterable TypeError, by id
+    /// (`expr::iterated_text::collect`).
+    pub(crate) iterated_texts: std::sync::Arc<HashMap<u32, Box<str>>>,
     /// Whether this module's literals are image-resident string objects
     /// (`output_type` not `dylib`/`staticlib`); see `string_pool.rs`.
     image_literals: bool,
@@ -263,14 +263,6 @@ impl StringPool {
     pub(crate) fn text_operand(&mut self, text: &str) -> String {
         let idx = self.intern(text);
         format!("@{}", self.entry(idx).bytes_global)
-    }
-
-    pub(crate) fn note_iterated_text(&self, temporary: u32, text: Box<str>) {
-        self.iterated_texts.borrow_mut().insert(temporary, text);
-    }
-
-    pub(crate) fn iterated_text(&self, temporary: u32) -> Option<Box<str>> {
-        self.iterated_texts.borrow().get(&temporary).cloned()
     }
 
     /// #5247: resolve a `Call`'s source byte offset to `(file_path, line)`,
@@ -722,6 +714,7 @@ pub(crate) struct CallableStringConfig {
     prefix: String,
     callback: String,
     tdz: HashMap<u32, String>,
+    iterated_texts: std::sync::Arc<HashMap<u32, Box<str>>>,
     tdz_seeded: std::collections::HashSet<u32>,
     thread_readable: std::collections::HashSet<u32>,
     link_function_bindings: HashMap<u32, (u32, String, String)>,
@@ -735,6 +728,7 @@ impl StringPool {
             prefix: self.module_prefix.clone(),
             callback: self.thread_literal_callback_prefix.clone(),
             tdz: self.tdz_binding_names.clone(),
+            iterated_texts: self.iterated_texts.clone(),
             tdz_seeded: self.tdz_seeded.clone(),
             thread_readable: self.thread_readable.clone(),
             link_function_bindings: self.link_function_bindings.clone(),
@@ -769,6 +763,7 @@ impl CallableStringConfig {
         pool.image_literals = self.image_literals;
         pool.thread_literal_callback_prefix = self.callback.clone();
         pool.tdz_binding_names = self.tdz.clone();
+        pool.iterated_texts = self.iterated_texts.clone();
         pool.tdz_seeded = self.tdz_seeded.clone();
         pool.thread_readable = self.thread_readable.clone();
         pool.link_function_bindings = self.link_function_bindings.clone();

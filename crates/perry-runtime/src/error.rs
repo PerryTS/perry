@@ -2173,6 +2173,9 @@ pub(crate) fn value_display_name(holder: f64) -> String {
     if crate::closure::is_closure_ptr(addr) {
         return shortened_source(crate::node_vm::function_source_for_closure(addr));
     }
+    if crate::regex::regexp_data_of(holder).is_some() {
+        return crate::object::render_incompatible_receiver(holder.to_bits());
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let holder = scope.root_nanbox_f64(holder);
     object_display_name(holder.get_nanbox_f64()).unwrap_or_else(|| {

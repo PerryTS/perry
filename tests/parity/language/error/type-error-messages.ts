@@ -14,9 +14,11 @@ run("i5", () => [1, ...obj]); run("i6", () => { const [a] = obj; a; }); run("i7"
 run("i8", () => { const [a] = nul; a; }); run("i9", () => { for (const [x] of obj.a) x; });
 run("i10", () => { for (const x of obj.missing) x; });
 run("i11", () => { const local = { b: 2 } as any; for (const x of local.b) x; });
+run("i12", () => ((p: any) => { for (const [x] of p.q.r) x; })({ q: { r: 1 } }));
 run("n0", () => new value()); run("n1", () => new obj()); run("n2", () => new obj.a()); run("n3", () => new und());
 run("n4", () => new nul()); const arrow: any = () => {}; run("n5", () => new arrow());
 run("n6", () => new ((() => {}) as any)()); run("n7", () => new obj.missing());
+run("n8", () => new (parseInt as any)("1"));
 class Z {}
 const fixed = (x: any) => () => Object.setPrototypeOf(Object.preventExtensions(x), x === null ? {} : Z.prototype);
 run("e0", fixed([1])); run("e1", fixed({})); run("e2", fixed(() => {})); run("e3", fixed(new Map()));

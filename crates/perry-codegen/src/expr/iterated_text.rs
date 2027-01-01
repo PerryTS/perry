@@ -1,46 +1,58 @@
 //! The operand of an iteration as V8 writes it in `obj.a is not iterable`.
 
+use std::collections::HashMap;
+
 use super::FnCtx;
-use perry_hir::Expr;
+use perry_hir::{Expr, Module, Param, Stmt};
 
 /// The names the iteration lowering gives the locals that hold its operand.
-const TEMPORARIES: [&str; 4] = [
-    "__forof_lit_",
-    "__iterator_record_",
-    "__iter_",
-    "__destruct_",
-];
+const TEMPORARIES: [&str; 3] = ["__forof_", "__iter", "__destruct_"];
 
-fn is_temporary(name: &str) -> bool {
-    TEMPORARIES.iter().any(|prefix| name.starts_with(prefix))
-}
-
-/// The text of a name or of a chain of names; `None` for any other operand.
-pub(crate) fn iterated_text(ctx: &FnCtx<'_>, operand: &Expr) -> Option<Box<str>> {
+/// A local and the properties read from it: `.b.c` of `a.b.c`.
+fn chain(operand: &Expr) -> Option<(u32, String)> {
     match operand {
-        Expr::LocalGet(id) => {
-            let name = ctx.local_id_to_name.get(id)?;
-            if is_temporary(name) {
-                ctx.strings.iterated_text(*id)
-            } else {
-                Some(name.as_str().into())
-            }
-        }
+        Expr::LocalGet(id) => Some((*id, String::new())),
         Expr::PropertyGet {
             object, property, ..
         } => {
-            let object = iterated_text(ctx, object)?;
-            Some(format!("{object}.{property}").into())
+            let (root, path) = chain(object)?;
+            Some((root, format!("{path}.{property}")))
         }
         _ => None,
     }
 }
 
-/// Keep the text of what the temporary `id` is made of.
-pub(crate) fn note_temporary(ctx: &FnCtx<'_>, id: u32, name: &str, init: Option<&Expr>) {
-    if is_temporary(name)
-        && let Some(text) = init.and_then(|init| iterated_text(ctx, init))
-    {
-        ctx.strings.note_iterated_text(id, text);
+/// How each local of `module` is written, by id: its name, or for a temporary
+/// the operand it holds. Locals are captured across functions, so one map
+/// serves them all.
+pub(crate) fn collect(module: &Module) -> HashMap<u32, Box<str>> {
+    let mut texts: HashMap<u32, Box<str>> = HashMap::new();
+    let mut held: Vec<(u32, (u32, String))> = Vec::new();
+    crate::scope_env::for_each_body(module, &mut |params: &[Param], body: &[Stmt]| {
+        texts.extend(params.iter().map(|p| (p.id, p.name.as_str().into())));
+        perry_hir::tdz_check::for_each_stmt_shallow(body, &mut |stmt| {
+            let Stmt::Let { id, name, init, .. } = stmt else {
+                return;
+            };
+            if !TEMPORARIES.iter().any(|prefix| name.starts_with(prefix)) {
+                texts.insert(*id, name.as_str().into());
+            } else if let Some(operand) = init.as_ref().and_then(chain) {
+                held.push((*id, operand));
+            }
+        });
+    });
+    // A temporary can hold the one declared before it.
+    for (id, (root, path)) in held {
+        if let Some(text) = texts.get(&root).map(|root| format!("{root}{path}")) {
+            texts.insert(id, text.into());
+        }
     }
+    texts
+}
+
+/// The text of a name or of a chain of names; `None` for any other operand.
+pub(crate) fn iterated_text(ctx: &FnCtx<'_>, operand: &Expr) -> Option<Box<str>> {
+    let (root, path) = chain(operand)?;
+    let root = ctx.strings.iterated_texts.get(&root)?;
+    Some(format!("{root}{path}").into())
 }
