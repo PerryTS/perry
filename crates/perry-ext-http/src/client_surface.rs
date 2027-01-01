@@ -148,16 +148,16 @@ pub extern "C" fn js_http_status_code(handle: Handle) -> f64 {
 
 /// `res.statusMessage`.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_http_status_message(handle: Handle) -> *mut StringHeader {
-    if let Some(s) = crate::server::request_payload::get_str(handle, b"statusMessage") {
-        return s;
+pub extern "C" fn js_http_status_message(handle: Handle) -> f64 {
+    if let Some(v) = crate::server::request_payload::get(handle, b"statusMessage") {
+        return v;
     }
     // Copied out: a collection scans the payload, so nothing is allocated
     // while it is borrowed.
     let text =
         with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| res.status_message.clone())
             .unwrap_or_default();
-    alloc_string(&text).as_raw()
+    f64::from_bits(JsValue::from_string_ptr(alloc_string(&text).as_raw()).bits())
 }
 
 /// `res.headers` — returns a NaN-boxed object (bits returned as f64).

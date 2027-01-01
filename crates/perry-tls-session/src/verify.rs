@@ -13,18 +13,40 @@ fn signature_algorithms() -> WebPkiSupportedAlgorithms {
     crate::client::SIGNATURE_ALGORITHMS
 }
 
+/// Node's code and text for the alert of a peer that refused the handshake.
+fn alert_of_node(alert: rustls::AlertDescription) -> Option<(&'static str, &'static str)> {
+    use rustls::AlertDescription::*;
+    Some(match alert {
+        NoApplicationProtocol => (
+            "ERR_SSL_TLSV1_ALERT_NO_APPLICATION_PROTOCOL",
+            "tlsv1 alert no application protocol",
+        ),
+        ProtocolVersion => (
+            "ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION",
+            "tlsv1 alert protocol version",
+        ),
+        CertificateRequired => (
+            "ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED",
+            "tlsv13 alert certificate required",
+        ),
+        _ => return None,
+    })
+}
+
 /// Node's `err.code` for a failed handshake.
 pub fn node_code(error: &rustls::Error) -> &'static str {
-    use rustls::{AlertDescription, Error, PeerIncompatible::*};
+    use rustls::{Error, PeerIncompatible::*};
+    if let Error::AlertReceived(alert) = error
+        && let Some((code, _)) = alert_of_node(*alert)
+    {
+        return code;
+    }
     match error {
         Error::NoCertificatesPresented => "ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE",
         Error::PeerIncompatible(
             Tls12NotOffered | Tls12NotOfferedOrEnabled | SupportedVersionsExtensionRequired,
         ) => "ERR_SSL_UNSUPPORTED_PROTOCOL",
         Error::NoApplicationProtocol => "ERR_SSL_NO_APPLICATION_PROTOCOL",
-        Error::AlertReceived(AlertDescription::NoApplicationProtocol) => {
-            "ERR_SSL_TLSV1_ALERT_NO_APPLICATION_PROTOCOL"
-        }
         _ => match (node_cause(error), name_mismatch(error)) {
             (Some((code, _)), _) => code,
             (None, Some(mismatch)) => turnloop_tls::node_error_code(&mismatch.error),
@@ -40,8 +62,10 @@ pub fn node_text(error: &rustls::Error) -> String {
     }
     match error {
         rustls::Error::NoApplicationProtocol => return "no application protocol".to_owned(),
-        rustls::Error::AlertReceived(rustls::AlertDescription::NoApplicationProtocol) => {
-            return "tlsv1 alert no application protocol".to_owned();
+        rustls::Error::AlertReceived(alert) => {
+            if let Some((_, text)) = alert_of_node(*alert) {
+                return text.to_owned();
+            }
         }
         _ => {}
     }

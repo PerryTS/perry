@@ -233,7 +233,7 @@ fn any_top_level_expr(
 /// — `own_data_field` in the runtime descriptor admits plain data properties
 /// only — so this needs a SECOND object whose accessor reaches the first.
 /// Tracked separately; the demonstrated bug class (explicit calls) is closed.
-fn expr_contains_call(e: &perry_hir::Expr) -> bool {
+pub(crate) fn expr_contains_call(e: &perry_hir::Expr) -> bool {
     use perry_hir::Expr;
     let here = !matches!(
         e,

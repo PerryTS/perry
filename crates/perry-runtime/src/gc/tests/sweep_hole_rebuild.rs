@@ -33,15 +33,17 @@ struct Planted {
     hole_user: usize,
 }
 
-/// Allocate 4.5 blocks of 64-byte old strings, root all of them, and turn one
-/// object in the second block into a hole. Its size is unique in the old arena
+/// Allocate 4.5 regions of 64-byte old strings, root all of them, and turn one
+/// object in the second region into a hole. Its size is unique in the old arena
 /// so the free list can be asked for exactly that hole.
 unsafe fn plant() -> Planted {
     let mut users = Vec::new();
     let mut bytes = 0usize;
     let mut hole_user = 0usize;
-    while bytes < 4 * crate::arena::BLOCK_SIZE + crate::arena::BLOCK_SIZE / 2 {
-        let payload = if hole_user == 0 && bytes > crate::arena::BLOCK_SIZE + 4096 {
+    // The page heap's region, not the block heap's: that one is smaller on some targets.
+    const REGION: usize = crate::pheap::REGION_BYTES;
+    while bytes < 4 * REGION + REGION / 2 {
+        let payload = if hole_user == 0 && bytes > REGION + 4096 {
             200
         } else {
             56
@@ -59,7 +61,7 @@ unsafe fn plant() -> Planted {
     assert_ne!(
         block_base(hole_user),
         block_base(users[0]),
-        "premise: interior block"
+        "premise: interior region"
     );
     super::super::invalidate_dead_old_arena_header(hole_header, hole_size);
     let roots = users

@@ -848,6 +848,8 @@ fn generate<'a>(
     g.m.stopown_sabotage = cfg.sabotage.as_deref() == Some("stopown");
     g.m.stopvisit_sabotage = cfg.sabotage.as_deref() == Some("stopvisit");
     g.m.forininst_sabotage = cfg.sabotage.as_deref() == Some("forininst");
+    g.m.enum_member_sabotage = cfg.sabotage.as_deref() == Some("forinmember");
+    g.m.enum_keys_sabotage = cfg.sabotage.as_deref() == Some("forinkeys");
     g.m.enumdefine_sabotage = cfg.sabotage.as_deref() == Some("enumdefine");
     g.m.namesdefine_sabotage = cfg.sabotage.as_deref() == Some("namesdefine");
     g.m.nsinherit_sabotage = cfg.sabotage.as_deref() == Some("nsinherit");
@@ -997,6 +999,11 @@ fn generate<'a>(
     g.m.view_species_sabotage = cfg.sabotage.as_deref() == Some("viewspecies");
     g.m.ns_tag_sabotage = sabotage_names(cfg, "nstag");
     g.m.null_end_sabotage = sabotage_names(cfg, "nullend");
+    g.m.plain_proto_sabotage = cfg
+        .sabotage
+        .as_deref()
+        .and_then(|s| s.strip_prefix("protoeq:"))
+        .map(str::to_string);
     g.m.ta_len_chain_sabotage = sabotage_names(cfg, "talenchain");
     g.m.reflect_define_sabotage = sabotage_names(cfg, "reflectdefine");
     g.m.desc_class_proto_sabotage = sabotage_names(cfg, "descclassproto");

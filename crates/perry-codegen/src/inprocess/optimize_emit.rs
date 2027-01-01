@@ -277,7 +277,8 @@ pub(super) fn optimize_and_emit(
         let scopes = super::inline_frames::inline_forwarders(module, &|| {
             early(crate::linker::EARLY_INLINE_PASS)
         })?;
-        let frames = super::inline_frames::prepare(module, scopes);
+        let frames =
+            super::inline_frames::prepare(module, scopes, super::inline_frames::HOST_EMITS);
         early(crate::linker::EARLY_INLINE_PASS)?;
         if super::stack_checks::prologue_cost_enabled() {
             super::stack_checks::apply(module);

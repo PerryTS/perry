@@ -800,6 +800,42 @@ mod tests {
     }
 
     #[test]
+    fn servers_and_histograms_reach_the_prototype_of_their_collection() {
+        // `uniqueHeaders` of a server is a Set, `percentiles` a Map.
+        for (source, layout) in [
+            (
+                "import { createServer } from 'node:http'; createServer({});",
+                "SET",
+            ),
+            ("import http from 'http'; new http.Server({});", "SET"),
+            (
+                "import * as https from 'node:https'; https.createServer({});",
+                "SET",
+            ),
+            (
+                "import { Server } from 'node:https'; new Server({});",
+                "SET",
+            ),
+            (
+                "import { createHistogram } from 'node:perf_hooks'; createHistogram();",
+                "MAP",
+            ),
+            (
+                "import * as perf from 'node:perf_hooks'; perf.monitorEventLoopDelay();",
+                "MAP",
+            ),
+        ] {
+            let plan = RealmPlan::from_reach(&reach(source)).unwrap();
+            let layout = format!("%Layout:{layout}_PROTOTYPE%");
+            assert!(plan.runtime_layouts.contains_key(&layout), "{source}");
+        }
+        let plan = RealmPlan::from_reach(&reach("console.log('hi');")).unwrap();
+        for layout in ["%Layout:MAP_PROTOTYPE%", "%Layout:SET_PROTOTYPE%"] {
+            assert!(!plan.runtime_layouts.contains_key(layout));
+        }
+    }
+
+    #[test]
     fn a_filehandle_reaches_the_streams_its_methods_mint() {
         // FileHandle.createReadStream/createWriteStream mint fs.ReadStream and
         // fs.WriteStream, whose constructor chains end at EventEmitter.

@@ -1,5 +1,5 @@
 use super::*;
-use crate::inprocess::{optimize_and_emit_module, parse_ir_text, single_piece};
+use crate::inprocess::parse_ir_text;
 use inkwell::context::Context;
 
 const HEAD: &str = "declare void @collects()\n\
@@ -100,6 +100,43 @@ join:\n  %at = phi i64 [ %xa, %a ], [ %ya, %b ]\n\
   %p = inttoptr i64 %at to ptr\n  %v = load i64, ptr %p\n  ret i64 %v\n}}"
     ));
     assert_eq!(marks(&ir), ["i64 %xb"], "{ir}");
+}
+
+/// A place for every call would make the pass cubic in a long sum of calls.
+/// The owner is made between two calls of block 0; block 1 is a loop with the
+/// use between two of its calls.
+#[test]
+fn only_the_last_call_of_a_stretch_gets_a_place() {
+    let function = Function {
+        blocks: Vec::new(),
+        insts: vec![vec![std::ptr::null_mut(); 9], vec![std::ptr::null_mut(); 7]],
+        at: vec![(0, 2)],
+        number: HashMap::new(),
+        values: Vec::new(),
+        words: Vec::new(),
+        addresses: Vec::new(),
+        joins: HashSet::new(),
+        states: HashSet::new(),
+        turn: vec![0, 1],
+        place: HashMap::new(),
+        pointer: 64,
+        layout: std::ptr::null_mut(),
+    };
+    let owner = Root::Value(0);
+    let calls = [vec![1, 3, 5, 7], vec![0, 2, 4, 5]];
+    let before = [vec![], vec![0, 1]];
+    let mut spots = HashSet::new();
+    // SAFETY: no block ends with a call, so no instruction is looked at.
+    unsafe {
+        function.behind_calls(owner, &HashMap::from([(1, 3)]), &calls, &before, &mut spots);
+    }
+    let want = [Spot::Before(0, 8), Spot::Before(1, 3), Spot::Before(1, 6)];
+    assert_eq!(spots, HashSet::from(want));
+    assert_eq!(
+        function.last(owner, spots, &before),
+        [Spot::Before(1, 6)],
+        "the loop comes back to its last call"
+    );
 }
 
 /// An address that goes on by a step from memory: the object stays its owner
@@ -303,16 +340,17 @@ fn numbers_get_no_mark() {
     assert!(marks(&ir).is_empty(), "{ir}");
 }
 
-const CHILD: &str = "PERRY_OWNER_WORDS_CHILD";
-const NAME: &str =
-    "inprocess::owner_words::tests::the_machine_code_keeps_the_owner_and_the_checker_sees_it";
-
 /// Through the pipeline and the back end, for the checker of the machine code
 /// (`owner_check.cpp`): nothing to report with the pass, and a report without.
 /// In a child process: both read the environment.
 #[cfg(not(windows))]
 #[test]
 fn the_machine_code_keeps_the_owner_and_the_checker_sees_it() {
+    use crate::inprocess::{optimize_and_emit_module, single_piece};
+    const CHILD: &str = "PERRY_OWNER_WORDS_CHILD";
+    const NAME: &str =
+        "inprocess::owner_words::tests::the_machine_code_keeps_the_owner_and_the_checker_sees_it";
+
     if let Ok(triple) = std::env::var(CHILD) {
         let context = Context::create();
         let source = format!("{HEAD}{}", loop_with(OUTSIDE, "@collects"));

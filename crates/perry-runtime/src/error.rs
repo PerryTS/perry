@@ -1535,6 +1535,14 @@ pub extern "C" fn js_throw_reference_error_this_before_super() -> f64 {
     )
 }
 
+crate::cteval!(pure);
+/// `super()` ran a second time in one derived constructor: `this` is already
+/// bound.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_throw_reference_error_super_called_twice() -> f64 {
+    throw_reference_error_message(b"Super constructor may only be called once")
+}
+
 fn throw_capture_stack_trace_target_type_error() -> ! {
     let message = b"The \"targetObject\" argument must be an object";
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
@@ -2051,6 +2059,17 @@ pub(crate) fn throw_refused_write(receiver: f64, key: f64) -> ! {
             "Cannot assign to property '{name}' of [object Deferred Module]"
         ));
     }
+    if crate::object::is_es_module_namespace(receiver.get_nanbox_f64()) {
+        let name = unsafe {
+            crate::object::object_ops::describe_value_for_type_error(key.get_nanbox_f64())
+        };
+        crate::collection_iter::throw_type_error(&format!(
+            "Cannot assign to property '{name}' of [object Module]"
+        ));
+    }
+    if let Some(holder) = getter_only_holder(receiver.get_nanbox_f64(), key.get_nanbox_f64()) {
+        throw_getter_only_of(holder, key.get_nanbox_f64());
+    }
     let is_new = crate::proxy_hooks::proxy_is_proxy(receiver.get_nanbox_f64()) == 0
         && crate::value::js_is_truthy(crate::object::js_object_is_extensible(
             receiver.get_nanbox_f64(),
@@ -2071,11 +2090,103 @@ pub(crate) fn throw_refused_write(receiver: f64, key: f64) -> ! {
     throw_immutable_write(u32::from(is_new), &name)
 }
 
+/// The TypeError of a strict write of `key` to `receiver` that an accessor
+/// without a setter refused.
+#[cold]
+pub(crate) fn throw_getter_only(receiver: f64, key: &str) -> ! {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(receiver);
+    let key = js_string_from_bytes(key.as_ptr(), key.len() as u32);
+    let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(key as i64));
+    let holder = getter_only_holder(receiver.get_nanbox_f64(), key.get_nanbox_f64())
+        .unwrap_or_else(|| receiver.get_nanbox_f64());
+    throw_getter_only_of(holder, key.get_nanbox_f64())
+}
+
+/// The object of `receiver`'s chain that holds `key`, when it holds it as an
+/// accessor without a setter. No user code runs: a Proxy ends the walk.
+#[cold]
+fn getter_only_holder(receiver: f64, key: f64) -> Option<f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cur = scope.root_nanbox_f64(receiver);
+    let key = scope.root_nanbox_f64(key);
+    for _ in 0..1000 {
+        if crate::proxy_hooks::proxy_is_proxy(cur.get_nanbox_f64()) != 0
+            || !crate::JSValue::from_bits(cur.get_nanbox_f64().to_bits()).is_pointer()
+        {
+            return None;
+        }
+        let own = crate::object::js_object_get_own_property_descriptor(
+            cur.get_nanbox_f64(),
+            key.get_nanbox_f64(),
+        );
+        if own.to_bits() != crate::value::TAG_UNDEFINED {
+            let own = scope.root_nanbox_f64(own);
+            let field = |name: &[u8]| {
+                unsafe {
+                    crate::value::js_get_property(
+                        own.get_nanbox_f64(),
+                        name.as_ptr() as i64,
+                        name.len() as i64,
+                    )
+                }
+                .to_bits()
+            };
+            return (field(b"get") != crate::value::TAG_UNDEFINED
+                && field(b"set") == crate::value::TAG_UNDEFINED)
+                .then(|| cur.get_nanbox_f64());
+        }
+        cur.set_nanbox_f64(crate::object::js_object_get_prototype_of(
+            cur.get_nanbox_f64(),
+        ));
+    }
+    None
+}
+
+#[cold]
+fn throw_getter_only_of(holder: f64, key: f64) -> ! {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let holder = scope.root_nanbox_f64(holder);
+    let name = unsafe { crate::object::object_ops::describe_value_for_type_error(key) };
+    let noun = accessor_holder_name(holder.get_nanbox_f64());
+    crate::collection_iter::throw_type_error(&format!(
+        "Cannot set property {name} of {noun} which has only a getter"
+    ))
+}
+
+/// The holder of an accessor as V8 names it: a function by its source text, an
+/// Array as `[object Array]`, any other object by [`object_display_name`].
+#[cold]
+fn accessor_holder_name(holder: f64) -> String {
+    if let Some(text) = crate::object::class_object_source_text(holder) {
+        return shortened_source(text);
+    }
+    let addr = crate::value::js_nanbox_get_pointer(holder) as usize;
+    if crate::closure::is_closure_ptr(addr) {
+        return shortened_source(crate::node_vm::function_source_for_closure(addr));
+    }
+    if crate::value::js_is_truthy(crate::array::js_array_is_array(holder)) != 0 {
+        return "[object Array]".to_string();
+    }
+    object_display_name(holder).unwrap_or_else(|| "#<Object>".to_string())
+}
+
+/// V8 keeps the first 111 and the last 2 units of a text over 128.
+fn shortened_source(text: String) -> String {
+    let count = text.chars().count();
+    if count <= 128 {
+        return text;
+    }
+    let head: String = text.chars().take(111).collect();
+    let tail: String = text.chars().skip(count - 2).collect();
+    format!("{head}...<omitted>...{tail}")
+}
+
 /// An ordinary object as Node names it: `#<Account>` by its class or the
 /// constructor it inherits, else, or with a `toString` of its own,
 /// `[object Tag]`; `None` for every other value. No user code runs.
 #[cold]
-fn object_display_name(receiver: f64) -> Option<String> {
+pub(crate) fn object_display_name(receiver: f64) -> Option<String> {
     use crate::object::property_ops::put_value::{
         class_instance_display_name, data_to_string_tag, has_default_to_string,
         inherited_constructor_name,

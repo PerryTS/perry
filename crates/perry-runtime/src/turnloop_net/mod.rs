@@ -77,7 +77,9 @@ mod write_queue;
 #[path = "tests.rs"]
 pub(crate) mod tests;
 
-pub(crate) use closing::{pending as close_queued, ready as close_ready, run as close_phase};
+pub(crate) use closing::{
+    is_queued_close, pending as close_queued, ready as close_ready, run as close_phase,
+};
 #[cfg(unix)]
 pub(crate) use defer_eof::deliver_parked_eof;
 pub(crate) use defer_eof::{

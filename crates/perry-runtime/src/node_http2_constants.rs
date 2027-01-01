@@ -8,17 +8,17 @@ thread_local! {
 }
 
 pub(crate) const HTTP2_NAMESPACE_KEYS: &[&[u8]] = &[
-    b"Http2ServerRequest",
-    b"Http2ServerResponse",
     b"connect",
     b"constants",
-    b"createSecureServer",
     b"createServer",
+    b"createSecureServer",
     b"getDefaultSettings",
     b"getPackedSettings",
     b"getUnpackedSettings",
     b"performServerHandshake",
     b"sensitiveHeaders",
+    b"Http2ServerRequest",
+    b"Http2ServerResponse",
 ];
 
 macro_rules! with_http2_constants {

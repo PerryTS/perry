@@ -34,6 +34,12 @@ fn connection(id: i64) -> H2Conn {
         shutdown_due: false,
         last_pending: 0,
         last_peer: 0,
+        last_own: 0,
+        said_goodbye: false,
+        said_farewell: false,
+        leaving: Default::default(),
+        idle: Default::default(),
+        goaway_last: u32::MAX,
         allow_http1: false,
         settings: Http2SettingsState::default(),
         preface_done: true,
@@ -473,7 +479,7 @@ fn a_body_nobody_reads_is_bounded_by_its_window() {
     );
     with_owned(f.conn, |c| on_data(c, 1, vec![1], false));
     let broken = peek(f.conn, |c| c.broken).flatten();
-    assert_eq!(broken, Some((3, "FLOW_CONTROL_ERROR")));
+    assert_eq!(broken, Some((3, "FLOW_CONTROL_ERROR", "")));
     assert_eq!(held(request), window);
     perry_ffi::drop_handle(request);
 }

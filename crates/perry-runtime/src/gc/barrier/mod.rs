@@ -1915,8 +1915,8 @@ pub(crate) use runtime_stores::*;
 // GCCONC slice 3: the SATB log (flag, per-thread chunk, drain).
 pub(crate) mod satb;
 pub(crate) use satb::{
-    clear_vacated_slots, satb_log_range, satb_marking, satb_pre_store, satb_pre_store_ptr,
-    satb_retire_run,
+    clear_vacated_slots, satb_log_id, satb_log_range, satb_marking, satb_pre_store,
+    satb_pre_store_ptr, satb_retire_run,
 };
 /// Gen-GC Phase C: read the current remembered set size — used
 /// by tests and `PERRY_GC_DIAG=1` output to confirm barrier

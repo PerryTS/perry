@@ -1300,6 +1300,10 @@ impl Model {
                 self.enum_lose(t);
             }
         }
+        // R-FORIN-ENUM: the definition may make any member enumerable.
+        if t != TOP && kind == Hard::E5DefineProperty {
+            self.enum_member_defined(t, None);
+        }
         self.arr_len_top(t);
         self.map_open(t);
         // A delete, a definition or a `with` may remove or redefine an

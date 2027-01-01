@@ -1,0 +1,1 @@
+The id of a native object that native code hands to the program while the collector is marking is reported to the marker, whatever native field it came from. Before, an object whose id only such a field held could be released although the program had just stored the id.

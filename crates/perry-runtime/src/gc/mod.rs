@@ -123,7 +123,7 @@ mod full_trace;
 pub(crate) use full_trace::*;
 pub use full_trace::{
     HandleRecordEdges, handle_birth_point, perry_ffi_gc_cycle_starts, perry_ffi_gc_free_handle_ids,
-    perry_ffi_gc_handle_born,
+    perry_ffi_gc_handle_born, perry_ffi_gc_handle_handed_out,
 };
 /// #7148: the census of conservative-scan fallbacks and the precise-safepoint
 /// drains that replace them. Declared next to `roots` because
@@ -717,6 +717,16 @@ fn cmark_before_full(trigger: GcTriggerSnapshot) {
         return;
     }
     if census::census_needs_exact_marks() {
+        cmark::abandon();
+        return;
+    }
+    if matches!(trigger.kind, GcTriggerKind::Manual)
+        && matches!(cmark::phase(), cmark::Phase::Marking | cmark::Phase::Done)
+    {
+        // R-GC-NOW: `gc()` judges what is reachable at the call. The open cycle would
+        // answer for its start: what the program let go since then would stay. The exact
+        // trace answers instead. A cycle that is only asked for has no snapshot yet, and
+        // one that starts below has it from now.
         cmark::abandon();
         return;
     }

@@ -10,6 +10,13 @@ unsafe extern "C" {
     fn js_abort_error_value() -> f64;
 }
 
+/// Whether `value` is an `AbortSignal`.
+pub(crate) fn is_signal(value: f64) -> bool {
+    // SAFETY: a live value.
+    JsValue::from_bits(value.to_bits()).is_pointer()
+        && unsafe { !js_abort_signal_resolve_ptr(value).is_null() }
+}
+
 fn abort_event_value() -> f64 {
     f64::from_bits(JsValue::from_string_ptr(alloc_string("abort").as_raw()).bits())
 }

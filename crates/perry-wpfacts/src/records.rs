@@ -288,6 +288,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::CallableValues { .. }
         | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
+        | Cons::PlainProto { .. }
         | Cons::NotInstance { .. }
         | Cons::MemberOf { .. }
         | Cons::Meet { .. }
@@ -428,6 +429,7 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         | Cons::CallableValues { .. }
         | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
+        | Cons::PlainProto { .. }
         | Cons::NotInstance { .. }
         | Cons::MemberOf { .. }
         | Cons::Meet { .. }
@@ -1375,6 +1377,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                                     | Cons::CallableValues { .. }
                                     | Cons::StackOverride { .. }
                                     | Cons::NotObjectProto { .. }
+                                    | Cons::PlainProto { .. }
                                     | Cons::NotInstance { .. }
                                     | Cons::MemberOf { .. }
                                     | Cons::Meet { .. }
@@ -1935,6 +1938,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
+                | Cons::PlainProto { .. }
                 | Cons::NotInstance { .. }
                 | Cons::MemberOf { .. }
                 | Cons::Meet { .. }

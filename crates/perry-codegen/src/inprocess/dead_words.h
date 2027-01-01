@@ -1,7 +1,9 @@
 #pragma once
 #include "llvm/Pass.h"
-/// The passes of `dead_words.cpp`: the first goes in ahead of frame lowering,
-/// the second right behind it.
+/// The passes of `dead_words.cpp`: the first stands in for LLVM's local stack
+/// slot allocation, the second goes in ahead of frame lowering, the third
+/// right behind it.
+llvm::Pass *perryLocalSlots();
 llvm::Pass *perryDeadWalkWords();
 llvm::Pass *perryDeadFrameGaps();
 /// The checker of `owner_check.cpp`, in front of the passes that remove phis.

@@ -203,6 +203,8 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("http", "_connectionListener", false, None),
     class("http", "Server"),
     class("http", "WebSocket"),
+    class("http", "CloseEvent"),
+    class("http", "MessageEvent"),
     class("http", "ClientRequest"),
     class("http", "IncomingMessage"),
     class("http", "OutgoingMessage"),

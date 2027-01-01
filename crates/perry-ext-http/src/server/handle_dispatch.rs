@@ -763,6 +763,15 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
             "getHeaderNames" => {
                 super::response_methods::get_header_names(response_root.get(), args)
             }
+            "getRawHeaderNames" => {
+                super::response::header_values::get_raw_names(response_root.get())
+            }
+            "writeInformation" => {
+                bool_value(super::response::turnloop_shape::write_information_checked(
+                    response_root.get(),
+                    args,
+                ))
+            }
             "appendHeader" if !args.is_empty() => {
                 super::response_methods::append_header(response_root.get(), args)
             }
@@ -1531,6 +1540,8 @@ fn server_response_method_bytes(name: &str) -> Option<&'static [u8]> {
         "hasHeader" => Some(b"hasHeader"),
         "getHeaders" => Some(b"getHeaders"),
         "getHeaderNames" => Some(b"getHeaderNames"),
+        "getRawHeaderNames" => Some(b"getRawHeaderNames"),
+        "writeInformation" => Some(b"writeInformation"),
         "appendHeader" => Some(b"appendHeader"),
         "setHeaders" => Some(b"setHeaders"),
         "writeHead" => Some(b"writeHead"),
@@ -1566,6 +1577,7 @@ fn server_response_method_bytes_for_handle(handle: i64, name: &str) -> Option<&'
             name,
             "writeHead"
                 | "_implicitHeader"
+                | "writeInformation"
                 | "writeEarlyHints"
                 | "writeContinue"
                 | "writeProcessing"

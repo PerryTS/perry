@@ -112,6 +112,28 @@ fn inherited_unix_fds() -> Vec<i32> {
     fds
 }
 
+/// The descriptors above stderr this process was started with: the open slots
+/// of the CRT table its parent passed. `libc::get_osfhandle` cannot be asked
+/// instead, since it ends the process at a closed descriptor. The fork channel
+/// is the transport's, which has closed the slot.
+#[cfg(windows)]
+fn inherited_crt_handles() -> Vec<(i32, std::os::windows::io::RawHandle)> {
+    use windows_sys::Win32::System::Threading::{GetStartupInfoW, STARTUPINFOW};
+    // SAFETY: the call fills `info`, and its table stays valid for the process.
+    let table = unsafe {
+        let mut info: STARTUPINFOW = std::mem::zeroed();
+        GetStartupInfoW(&mut info);
+        if info.lpReserved2.is_null() {
+            return Vec::new();
+        }
+        std::slice::from_raw_parts(info.lpReserved2, info.cbReserved2 as usize)
+    };
+    crate::child_process::windows_fork::crt_descriptors(table)
+        .into_iter()
+        .filter(|(fd, _)| *fd > 2 && Some(*fd) != crate::process::ipc_channel_fd())
+        .collect()
+}
+
 /// Seed the registry with the process-standard descriptors.
 ///
 /// `allocate_synthetic_fd` hands out ids from 100 up, so 0/1/2 were never
@@ -137,7 +159,7 @@ fn std_fd_registry() -> FdTable {
     }
     #[allow(unused_mut)] // populated only by the Unix descriptor-duplication arm
     let mut map = FdTable::default();
-    // Unix: descriptors above stderr that the process inherited across exec
+    // Descriptors above stderr that the process inherited across exec
     // are the program's fds 3.., as in Node (a parent's `stdio[3]` pipe, a
     // shell's `3<file`). Their entries are `FdEntry::Adopted`: they name the
     // descriptor itself, with no duplicate, but never close it on drop (thread
@@ -176,6 +198,9 @@ fn std_fd_registry() -> FdTable {
                 map.insert(fd, fs::File::from(duplicate));
             }
         }
+        if !INHERITED_FDS_CLAIMED.swap(true, Ordering::AcqRel) {
+            adopt_inherited_fds(&mut map);
+        }
     }
     // WASI has no `dup`: the registry entry wraps the descriptor itself, so
     // `closeSync(1)` closes stdout, as it does in Node. The single-threaded
@@ -207,6 +232,27 @@ fn adopt_inherited_fds(map: &mut FdTable) {
     }
     if let Some(&highest) = inherited.iter().max() {
         NEXT_FD.fetch_max(highest + 1, Ordering::Relaxed);
+    }
+}
+
+/// As on unix, for the slots of the CRT table.
+#[cfg(windows)]
+fn adopt_inherited_fds(map: &mut FdTable) {
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    for (fd, handle) in inherited_crt_handles() {
+        // A child gets only what its `stdio` names; a stray copy in it would
+        // keep the peer of a pipe from its EOF.
+        // SAFETY: the handle is one this process was started with. The entry is
+        // `Adopted`, so it never closes it by itself.
+        let file = unsafe {
+            if SetHandleInformation(handle.cast(), HANDLE_FLAG_INHERIT, 0) == 0 {
+                continue;
+            }
+            fs::File::from_raw_handle(handle)
+        };
+        map.insert(fd, FdEntry::Adopted(std::mem::ManuallyDrop::new(file)));
+        NEXT_FD.fetch_max(fd + 1, Ordering::Relaxed);
     }
 }
 
@@ -242,7 +288,7 @@ thread_local! {
 }
 
 static NEXT_FD: AtomicI32 = AtomicI32::new(100);
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 static INHERITED_FDS_CLAIMED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
@@ -291,6 +337,14 @@ pub(crate) fn fd_is_registered(fd: i32) -> bool {
 /// must never reach a syscall.
 pub(crate) fn fd_is_embedded(fd: i32) -> bool {
     FD_REGISTRY.with(|r| r.borrow().get(&fd).is_some_and(FdEntry::is_embedded))
+}
+
+/// Give `file` a descriptor number of its own.
+#[cfg(windows)]
+pub(crate) fn register_file(file: fs::File) -> i32 {
+    let fd = allocate_synthetic_fd();
+    FD_REGISTRY.with(|r| r.borrow_mut().insert(fd, file));
+    fd
 }
 
 /// Move a program descriptor out of the registry to a new owner (a
@@ -643,35 +697,18 @@ fn read_file_open_options(options_value: f64) -> fs::OpenOptions {
         return open_options_from_flag_str("r").0;
     }
     let flag = unsafe { options_field_value(options_value, b"flag") };
-    let flag = match flag.filter(|flag| !flag.is_null() && !flag.is_undefined()) {
+    match flag.filter(|flag| !flag.is_null() && !flag.is_undefined()) {
         Some(flag) => {
             let given = f64::from_bits(flag.bits());
-            let text = checked_flag(given, "r");
-            if flag.is_number() {
-                return open_options_from_flags(given).0;
+            // `fs.promises` reads an empty one as "r"; the other two refuse it.
+            if js_string_value(given).is_some_and(|text| text.is_empty()) {
+                return open_options_from_flag_str("r").0;
             }
-            text
+            require_open_flag(given);
+            open_options_from_flags(given).0
         }
-        None => file_options_flag(options_value, "r"),
-    };
-    open_options_from_flag_str(&flag).0
-}
-
-/// A `flag` option that is present. As in node's `stringToFlags`, a value that
-/// is neither a string nor an integer throws.
-fn checked_flag(flag: f64, default_flag: &str) -> String {
-    if let Some(text) = js_string_value(flag) {
-        return if text.is_empty() {
-            default_flag.to_string()
-        } else {
-            text
-        };
+        None => open_options_from_flag_str(&file_options_flag(options_value, "r")).0,
     }
-    if crate::value::JSValue::from_bits(flag.to_bits()).is_number() {
-        crate::validators::validate_int32(flag, "flags", i32::MIN, i32::MAX);
-        return default_flag.to_string();
-    }
-    crate::validators::throw_invalid_arg_value_inspected("flags", "is invalid", flag)
 }
 
 // node writeFileSync: getOptions (encoding, signal), validateBoolean(flush),
@@ -1489,24 +1526,37 @@ fn open_file_for_write(
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options_value);
     let mode = write_mode_from_options(options.get_nanbox_f64());
-    let given = |name: &[u8]| {
-        unsafe { options_field_value(options.get_nanbox_f64(), name) }
-            .map(|flag| f64::from_bits(flag.bits()))
-            .filter(|flag| crate::value::js_is_truthy(*flag) != 0)
-    };
-    let (mut open, _) = match given(b"flag").or_else(|| given(b"flags")) {
+    let (mut open, _) = match given_flag(options.get_nanbox_f64()) {
         Some(flag) => {
-            let known = js_string_value(flag).is_none_or(|text| is_open_flag(&text));
-            if !known {
-                crate::validators::throw_invalid_arg_value_inspected("flags", "is invalid", flag);
-            }
-            checked_flag(flag, default_flag);
+            require_open_flag(flag);
             open_options_from_flags(flag)
         }
         None => open_options_from_flag_str(default_flag),
     };
     apply_open_mode(&mut open, mode);
     fs::open_with(&mut open, path)
+}
+
+/// The `flag` option of a whole-file operation; a falsy one is the default.
+pub(crate) fn given_flag(options_value: f64) -> Option<f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options_value);
+    let given = |name: &[u8]| {
+        unsafe { options_field_value(options.get_nanbox_f64(), name) }
+            .map(|flag| f64::from_bits(flag.bits()))
+            .filter(|flag| crate::value::js_is_truthy(*flag) != 0)
+    };
+    given(b"flag").or_else(|| given(b"flags"))
+}
+
+/// Throws, as node's `stringToFlags`, for a flag that is neither one of its
+/// strings nor an integer.
+pub(crate) fn require_open_flag(flag: f64) {
+    if crate::value::JSValue::from_bits(flag.to_bits()).is_number() {
+        crate::validators::validate_int32(flag, "flags", i32::MIN, i32::MAX);
+    } else if !js_string_value(flag).is_some_and(|text| is_open_flag(&text)) {
+        crate::validators::throw_invalid_arg_value_inspected("flags", "is invalid", flag)
+    }
 }
 
 /// The strings node's `stringToFlags` knows.

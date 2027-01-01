@@ -242,7 +242,14 @@ pub(super) unsafe fn der_input_pem(
                 "ERR_MISSING_PASSPHRASE",
             )
         };
-        decrypt_private_der(&der, &passphrase).map(Zeroizing::new)
+        if passphrase.len() > MAX_PASSPHRASE {
+            Err((
+                "error:04800068:PEM routines::bad password read",
+                "ERR_OSSL_PEM_BAD_PASSWORD_READ",
+            ))
+        } else {
+            decrypt_private_der(&der, &passphrase).map(Zeroizing::new)
+        }
     } else {
         drop(passphrase);
         let known = labels.iter().find_map(|label| {

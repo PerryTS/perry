@@ -50,12 +50,12 @@ fn exec_sync(cmd_ptr: *const StringHeader, options: f64) -> Result<f64, CpSyncTh
     validate::cp_validate_exec_kill_signal(opts.get_nanbox_f64());
 
     // Execute the command using the shell, honoring `cwd`/`env` options.
-    let (mut command, _) = options::cp_shell_command(&cmd_str, opts.get_nanbox_f64());
+    let (mut command, file) = options::cp_shell_command(&cmd_str, opts.get_nanbox_f64());
     cp_apply_options(&mut command, opts.get_nanbox_f64());
 
     let run_options = cp_read_sync_stdio_run_options(opts.get_nanbox_f64());
     let run = cp_run_to_completion(command, &run_options);
-    cp_sync_result(&run, &cmd_str, &mode)
+    cp_sync_result(&run, (&cmd_str, &file), &mode)
 }
 
 /// The bytes of the command string `cmd_ptr` names, or `None` for a null
@@ -74,18 +74,29 @@ unsafe fn cp_read_command(cmd_ptr: *const StringHeader) -> Option<String> {
 /// Box a finished sync run's output and settle it: stdout, or the failure
 /// error. Node decodes both streams first, so either one too long to be a
 /// string throws `ERR_STRING_TOO_LONG` whatever the exit status.
-fn cp_sync_result(run: &sync_run::CpRun, cmd: &str, mode: &CpOutput) -> Result<f64, CpSyncThrow> {
+fn cp_sync_result(
+    run: &sync_run::CpRun,
+    command: (&str, &str),
+    mode: &CpOutput,
+) -> Result<f64, CpSyncThrow> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stdout_box = scope.root_nanbox_f64(cp_box_run_output(&run.stdout, run.stdout_piped, mode)?);
     let stderr_box = scope.root_nanbox_f64(cp_box_run_output(&run.stderr, run.stderr_piped, mode)?);
     if run.success() {
         return Ok(stdout_box.get_nanbox_f64());
     }
-    Err(CpSyncThrow::Error(cp_sync_error(
-        run,
-        cmd,
+    let output = cp_output_array(
         stdout_box.get_nanbox_f64(),
         stderr_box.get_nanbox_f64(),
+        &run.extra,
+        mode,
+    )?;
+    Err(CpSyncThrow::Error(cp_sync_error(
+        run,
+        command,
+        stdout_box.get_nanbox_f64(),
+        stderr_box.get_nanbox_f64(),
+        output,
     )))
 }
 
@@ -169,7 +180,7 @@ fn spawn_sync(
     } else {
         let stdout_box = f64::from_bits(result.get(slot::STDOUT).bits());
         let stderr_box = f64::from_bits(result.get(slot::STDERR).bits());
-        cp_output_array(stdout_box, stderr_box)
+        cp_output_array(stdout_box, stderr_box, &run.extra, &mode)?
     };
     set(slot::OUTPUT, output);
     let status = match run.code {
@@ -189,28 +200,14 @@ fn spawn_sync(
     };
     set(slot::PID, pid);
 
-    if let Some((code, msg)) = &run.spawn_error {
-        let syscall = format!("spawnSync {cmd_str}");
-        let err = cp_make_error(
-            msg,
-            &[
-                ("code", CpErrField::Str(code)),
-                ("errno", CpErrField::Value(cp_errno_number(code))),
-                ("syscall", CpErrField::Str(&syscall)),
-                ("path", CpErrField::Str(&cmd_str)),
-            ],
-        );
-        set(slot::ERROR, err);
-    } else if let Some(run_error) = run.run_error {
-        let code = run_error.code();
-        let syscall = format!("spawnSync {cmd_str}");
-        let message = format!("{syscall} {code}");
+    if let Some((code, syscall, message)) = run.error_text(&cmd_str) {
         let err = cp_make_error(
             &message,
             &[
                 ("code", CpErrField::Str(code)),
                 ("errno", CpErrField::Value(cp_errno_number(code))),
                 ("syscall", CpErrField::Str(&syscall)),
+                ("path", CpErrField::Str(&cmd_str)),
             ],
         );
         set(slot::ERROR, err);
@@ -427,12 +424,13 @@ fn exec_file_sync(file_ptr: i64, args_val: f64, opts_val: f64) -> Result<f64, Cp
         return Ok(cp_box_output(b"", &mode));
     }
     validate::cp_validate_exec_kill_signal(opts.get_nanbox_f64());
-    let (mut command, _) = options::cp_file_command(&file_str, &arg_strs, opts.get_nanbox_f64());
+    let (mut command, file) = options::cp_file_command(&file_str, &arg_strs, opts.get_nanbox_f64());
     cp_apply_argv0(&mut command, opts.get_nanbox_f64());
     cp_apply_options(&mut command, opts.get_nanbox_f64());
     let run_options = cp_read_sync_stdio_run_options(opts.get_nanbox_f64());
     let run = cp_run_to_completion(command, &run_options);
-    cp_sync_result(&run, &cp_file_cmd_display(&file_str, &arg_strs), &mode)
+    let cmd = cp_file_cmd_display(&file_str, &arg_strs);
+    cp_sync_result(&run, (&cmd, &file), &mode)
 }
 
 // ============================================================================

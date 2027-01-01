@@ -64,7 +64,7 @@ pub(crate) fn inherited_field(
     }
     .to_vec();
     let mut proto = scope.root_nanbox_f64(of_handle(handle_id)?);
-    let receiver = f64::from_bits(crate::value::HANDLE_TAG | handle_id as u64);
+    let receiver = f64::from_bits(crate::value::JSValue::handle(handle_id).bits());
     loop {
         let value = proto.get_nanbox_f64();
         if !JSValue::from_bits(value.to_bits()).is_pointer() {
@@ -210,7 +210,7 @@ pub(crate) fn constructor_or_stub(handle_id: usize, dispatched: f64) -> JSValue 
     {
         return value;
     }
-    let handle = f64::from_bits(crate::value::HANDLE_TAG | handle_id as u64);
+    let handle = f64::from_bits(crate::value::JSValue::handle(handle_id).bits());
     let scope = crate::gc::RuntimeHandleScope::new();
     let proto = scope.root_nanbox_f64(super::object_ops::get_prototype_of_resolved(handle));
     if JSValue::from_bits(proto.get_nanbox_u64()).is_pointer() {

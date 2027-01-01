@@ -135,6 +135,17 @@ pub fn is_stream_id_band(id: usize) -> bool {
 const _: () = assert!(UI_STATE_ID_BAND_END == STREAM_ID_BAND_START);
 const _: () = assert!(HANDLE_BAND_MAX == STREAM_ID_BAND_END);
 
+/// The first address no allocation of this target can have: 48 address bits on
+/// Linux and Android AArch64, 47 elsewhere.
+pub(crate) const HEAP_ADDR_END: u64 = if cfg!(all(
+    target_arch = "aarch64",
+    any(target_os = "android", target_os = "linux")
+)) {
+    0x1_0000_0000_0000
+} else {
+    0x8000_0000_0000
+};
+
 /// Check if a pointer is a valid heap object (safe to dereference GcHeader).
 /// Values below `HANDLE_BAND_MAX` (2 MiB) are likely INTERNAL_WORD_TAG extracts, small handles,
 /// or null. The upper bound filters out NaN-box tag bits that leaked through.
@@ -211,17 +222,7 @@ pub fn is_valid_obj_ptr(ptr: *const u8) -> bool {
         target_os = "wasi",
     )))]
     const HEAP_MIN: u64 = 0x200_0000_0000;
-    #[cfg(all(
-        target_arch = "aarch64",
-        any(target_os = "android", target_os = "linux")
-    ))]
-    const HEAP_MAX: u64 = 0x1_0000_0000_0000;
-    #[cfg(not(all(
-        target_arch = "aarch64",
-        any(target_os = "android", target_os = "linux")
-    )))]
-    const HEAP_MAX: u64 = 0x8000_0000_0000;
-    (HEAP_MIN..HEAP_MAX).contains(&addr)
+    (HEAP_MIN..HEAP_ADDR_END).contains(&addr)
 }
 
 /// True when `addr` is outside every id band ([`is_handle_band`]: the handle band

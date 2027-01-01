@@ -174,27 +174,74 @@ fn one_by_one(cm: &mut Cm, ty: u8, header: usize, cost: &mut usize) -> Option<Ru
     if cm.sab2 & S2_OUTSIDEWORDS != 0 && crate::gc::gc_type_has_outside_slots(ty) {
         return None;
     }
-    let mut run = None;
-    let mut take = |slots: CellSlots| {
-        let (first, count) = match slots {
-            CellSlots::One(_, word) => {
-                *cost += 1;
-                return visit_word(cm, word);
-            }
-            CellSlots::Run(first, count) => (first, count),
-            CellSlots::Numbers(first, count) if cm.ids_on => (first, count),
-            CellSlots::Numbers(..) => return,
-        };
-        if run.is_none() {
-            run = Some((first, first + count * 8));
-            return;
-        }
-        *cost += count;
-        (0..count).for_each(|i| visit_word(cm, load_word(first + i * 8)));
+    let mut sink = CellSink::Mark {
+        cm,
+        run: None,
+        cost: 0,
     };
     // SAFETY: a popped cell, on its thread.
-    unsafe { crate::gc::cmark_cell_slots(header, &mut take) };
-    run
+    unsafe { crate::gc::cmark_cell_slots(header, &mut sink) };
+    if let CellSink::Mark {
+        run, cost: words, ..
+    } = sink
+    {
+        *cost += words;
+        return run;
+    }
+    None
+}
+
+/// Who takes the slots of a cell ([`crate::gc::cmark_cell_slots`]).
+pub(crate) enum CellSink<'a> {
+    /// The marker: the first run is left to its loop, the other words are visited and counted.
+    Mark {
+        cm: &'a mut Cm,
+        run: Option<Run>,
+        cost: usize,
+    },
+    /// The detector's list: a slot, and whether it holds a reference ([`check::decide`]).
+    Decide(&'a mut Vec<(usize, bool)>),
+    /// The t0 copy of the check: a slot and its word ([`copy`]).
+    Copy(&'a mut Vec<(usize, u64)>),
+}
+
+impl CellSink<'_> {
+    #[inline]
+    pub(crate) fn take(&mut self, slots: CellSlots) {
+        match self {
+            CellSink::Mark { cm, run, cost } => {
+                let (first, count) = match slots {
+                    CellSlots::One(_, word) => {
+                        *cost += 1;
+                        return visit_word(cm, word);
+                    }
+                    CellSlots::Run(first, count) => (first, count),
+                    CellSlots::Numbers(first, count) if cm.ids_on => (first, count),
+                    CellSlots::Numbers(..) => return,
+                };
+                if run.is_none() {
+                    *run = Some((first, first + count * 8));
+                    return;
+                }
+                *cost += count;
+                (0..count).for_each(|i| visit_word(cm, load_word(first + i * 8)));
+            }
+            CellSink::Decide(list) => match slots {
+                CellSlots::One(slot, _) => list.push((slot, true)),
+                CellSlots::Run(first, n) => list.extend((0..n).map(|i| (first + i * 8, true))),
+                CellSlots::Numbers(first, n) => list.extend((0..n).map(|i| (first + i * 8, false))),
+            },
+            CellSink::Copy(list) => match slots {
+                CellSlots::One(slot, word) => list.push((slot, word)),
+                CellSlots::Run(first, n) => list.extend(
+                    (0..n)
+                        .map(|i| first + i * 8)
+                        .map(|slot| (slot, load_word(slot))),
+                ),
+                CellSlots::Numbers(..) => {}
+            },
+        }
+    }
 }
 
 /// The sabotage words of R-SLOTS, and the detector's list of what is a slot.
@@ -240,22 +287,17 @@ fn more(cm: &Cm, header: usize, (mut cur, mut end): Run, stop: usize) -> Run {
 
 /// The slots of the cell at `header` and their words, for the t0 copy of the check: what
 /// the marker owes. Of an array that grew, the words [`open`] reads.
-pub(super) fn for_each(header: usize, visit: &mut dyn FnMut(usize, u64)) {
+pub(super) fn copy(header: usize, list: &mut Vec<(usize, u64)>) {
     // SAFETY: an allocated cell of this heap, on its thread.
     let cell = unsafe { head(header) };
     if cell.gc_flags & GC_FLAG_FORWARDED != 0 {
         let end = header + (cell.size as usize & !7);
-        (header + HEADER..end)
-            .step_by(8)
-            .for_each(|slot| visit(slot, load_word(slot)));
+        list.extend(
+            (header + HEADER..end)
+                .step_by(8)
+                .map(|slot| (slot, load_word(slot))),
+        );
         return;
     }
-    let mut take = |slots: CellSlots| match slots {
-        CellSlots::One(slot, word) => visit(slot, word),
-        CellSlots::Run(first, count) => (0..count)
-            .map(|i| first + i * 8)
-            .for_each(|slot| visit(slot, load_word(slot))),
-        CellSlots::Numbers(..) => {}
-    };
-    unsafe { crate::gc::cmark_cell_slots(header, &mut take) };
+    unsafe { crate::gc::cmark_cell_slots(header, &mut CellSink::Copy(list)) };
 }

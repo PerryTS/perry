@@ -242,8 +242,7 @@ fn closed_position(names: f64, lower: &str) -> Option<u32> {
     (0..array_len(names)).find(|i| {
         JsValue::from_bits(array_get(names, *i).to_bits())
             .to_owned_string()
-            .as_deref()
-            == Some(lower)
+            .is_some_and(|name| name.eq_ignore_ascii_case(lower))
     })
 }
 pub(crate) fn set(handle: i64, name: &str, value: f64) {
@@ -325,7 +324,7 @@ pub(crate) fn set(handle: i64, name: &str, value: f64) {
                 );
             }
         } else {
-            let key = scope.root_nanbox(string_value(lower));
+            let key = scope.root_nanbox(string_value(name));
             let updated = boxed(unsafe {
                 perry_ffi::js_array_push(ptr(names.get()), JsValue::from_bits(key.get().to_bits()))
             });
@@ -462,11 +461,19 @@ pub(crate) fn key_array(names: &[String]) -> f64 {
     keys.get()
 }
 fn lower_names(handle: i64) -> Vec<String> {
+    let mut names = raw_names(handle);
+    names
+        .iter_mut()
+        .for_each(|name| name.make_ascii_lowercase());
+    names
+}
+/// The names as the program wrote them.
+fn raw_names(handle: i64) -> Vec<String> {
     if let Some(s) = response_state(handle) {
         return s
             .header_fields
             .as_ref()
-            .map(|f| f.names.iter().map(|n| n.to_ascii_lowercase()).collect())
+            .map(|f| f.names.clone())
             .unwrap_or_default();
     }
     let keys = closed_names(handle);
@@ -534,6 +541,9 @@ pub(crate) fn get_names(handle: i64) -> f64 {
     });
     key_array(&names)
 }
+pub(crate) fn get_raw_names(handle: i64) -> f64 {
+    key_array(&raw_names(handle))
+}
 /// Native metadata is released; names now become part of the owned JS state.
 /// The value array itself, and every original value in it, stay in place.
 pub(crate) fn close_headers(handle: i64) {
@@ -542,8 +552,7 @@ pub(crate) fn close_headers(handle: i64) {
     }
     let scope = TransientRootScope::enter();
     let owner = scope.root_addr(handle);
-    let names = lower_names(owner.get());
-    let keys = key_array(&names);
+    let keys = key_array(&raw_names(owner.get()));
     heap::set(owner.get(), Key::HeaderNames, keys);
 }
 

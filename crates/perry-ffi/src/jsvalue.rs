@@ -131,8 +131,10 @@ impl JsValue {
 
     /// A native registry id, distinct from heap addresses and V8 handles.
     #[inline]
-    pub const fn from_handle(id: u64) -> Self {
-        Self(perry_abi::HANDLE_TAG | (id & POINTER_MASK))
+    pub fn from_handle(id: u64) -> Self {
+        let word = perry_abi::HANDLE_TAG | (id & POINTER_MASK);
+        crate::handle_lifecycle::note_handed_out(word);
+        Self(word)
     }
 
     /// True when the value carries a native registry id.

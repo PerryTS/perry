@@ -106,6 +106,15 @@ pub(crate) fn lower<'f>(
         };
         let recv = group.reread(ctx, recv_i)?;
         let id = match key {
+            // As a key value, the read answers a built-in's function too: the
+            // by-name half would look the name up again. A spread keeps the
+            // built-in's own entry.
+            Key::Name(name) if matches!(args, Args::List(_)) => {
+                let key_idx = ctx.strings.intern(name);
+                let handle = format!("@{}", ctx.strings.entry(key_idx).handle_global);
+                let key = ctx.block().load(DOUBLE, &handle);
+                ctx.block().bitcast_double_to_i64(&key)
+            }
             Key::Name(name) => {
                 let key_idx = ctx.strings.intern(name);
                 let dispatch_global = ctx.strings.static_dispatch_global(key_idx);

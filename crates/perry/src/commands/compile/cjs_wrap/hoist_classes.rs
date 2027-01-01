@@ -173,17 +173,21 @@ pub(super) fn extract_top_level_class_decls_with_exports(
     // Newlines stay, for line-number stability. The `;` keeps the statements
     // around the class apart: `f()\nclass K {}\n(g)()` is no call of `f()`.
     for class in hoisted.iter().rev() {
-        let blanked: String = (source[class.range.clone()].char_indices())
-            .map(|(i, c)| match c {
-                '\n' => '\n',
-                _ if i == 0 => ';',
-                _ => ' ',
-            })
-            .collect();
-        rest.replace_range(class.range.clone(), &blanked);
+        // The text starts with `class`.
+        let mut blank = blanked(&source[class.range.clone()]);
+        blank.replace_range(..1, ";");
+        rest.replace_range(class.range.clone(), &blank);
     }
     let names = hoisted.iter().map(|class| class.name.clone()).collect();
     (blocks.join("\n"), names, rest, copied_const_names)
+}
+
+/// `text` as spaces, newlines kept. One space a byte, not a character: later
+/// edits of the body use byte positions of the source.
+pub(super) fn blanked(text: &str) -> String {
+    text.bytes()
+        .map(|b| if b == b'\n' { '\n' } else { ' ' })
+        .collect()
 }
 
 /// R-LITCONST (CJSGAP C1): the literal consts of the factory whose module-scope

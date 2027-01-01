@@ -145,6 +145,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_FNBIRTH",
     "PERRY_FACTS_FNPROTO",
     "PERRY_FACTS_FN_BASES",
+    "PERRY_FACTS_FORIN_ENUM",
     "PERRY_FACTS_FORIN_HEADKEY",
     "PERRY_FACTS_FORIN_NARROW",
     "PERRY_FACTS_FORIN_SAMEKEY",
@@ -211,6 +212,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_OWNLESS",
     "PERRY_FACTS_PAIR_PARTNERS",
     "PERRY_FACTS_PARAM_ENTRY",
+    "PERRY_FACTS_PROTO_EQ",
     "PERRY_FACTS_PSYM",
     "PERRY_FACTS_QUIET_SITES",
     "PERRY_FACTS_QUIET_STRINGS",
@@ -384,6 +386,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_OUTLINE_ENTRY",
     "PERRY_OUTLINE_ENTRY_CHUNK_STMTS",
     "PERRY_OWNED_PUSH_ARRAYS",
+    "PERRY_OWNER_SABOTAGE",
     "PERRY_PIP_SABOTAGE",
     "PERRY_PRECOMPILE_CAPTURE",
     "PERRY_PROBE_VERIFY",
@@ -1239,6 +1242,14 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_OUTLINE_ENTRY_REPORT",
         "Writes IR/report files or diagnostic output without changing emitted objects.",
+    ),
+    (
+        "PERRY_OWNER_CHECK",
+        "Report file of addresses without a named object; forces the uncached path (as PERRY_NO_CACHE=1) and does not change emitted code.",
+    ),
+    (
+        "PERRY_OWNER_WORDS_CHILD",
+        "Marks the child process of a unit test; no compile reads it.",
     ),
     (
         "PERRY_PACKED_LOOP_TRACE",

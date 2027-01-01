@@ -272,26 +272,21 @@ fn implied_w<'p>(
             if let (true, Some(Bound::Local(id))) = (holds, bound_of(x, subst)) {
                 out.push(Implied::Present(id, Presence::NotObjectProto));
             }
-        }
-        // Rule T7: `local !== Object.prototype` true (`===` false; `!=`
-        // true, `==` false), the right-hand side the `prototype` read of the
-        // bare global `Object`: the local is not `%Object.prototype%`. The
-        // intrinsic constructor's `prototype` is non-writable and
-        // non-configurable (ECMA-262 20.1.2.21); an object equals an object
-        // only when it is that object (7.2.15 step 1, 7.2.16 step 2). The
-        // global's other values let every value through
-        // (`guard::NOT_OBJECT_CTOR`).
-        Expr::Compare {
-            op, left, right, ..
-        } if object_prototype(left) || object_prototype(right) => {
-            let x = if object_prototype(right) { left } else { right };
-            let holds = matches!(
+            // Rule PROTO-EQ: `Object.getPrototypeOf(local) === Object.prototype`
+            // true (`!==` false; `==`, `!=` the same, 7.2.15 step 1), also
+            // `Reflect.getPrototypeOf`: the call answers
+            // `local.[[GetPrototypeOf]]()` (20.1.2.12, 28.1.7), and an object
+            // equals an object only when it is that object. The other side
+            // removes nothing.
+            let equal = matches!(
                 (op, positive),
-                (CompareOp::Ne | CompareOp::LooseNe, true)
-                    | (CompareOp::Eq | CompareOp::LooseEq, false)
+                (CompareOp::Eq | CompareOp::LooseEq, true)
+                    | (CompareOp::Ne | CompareOp::LooseNe, false)
             );
-            if let (true, Some(Bound::Local(id))) = (holds, bound_of(x, subst)) {
-                out.push(Implied::Present(id, Presence::NotObjectProto));
+            if let (true, true, Some((ns, of))) = (equal, proto_eq_on(), prototype_read(x))
+                && let Some(Bound::Local(id)) = bound_of(of, subst)
+            {
+                out.push(Implied::Present(id, Presence::PlainProto(ns)));
             }
         }
         // A truthy local is neither `null` nor `undefined`.
@@ -1437,8 +1432,14 @@ impl<'a> Gen<'a> {
                     },
                 );
             }
-            Presence::NotObjectProto => {
-                self.m.cons(src, Cons::NotObjectProto { dst });
+            Presence::NotObjectProto | Presence::PlainProto(_) => {
+                match presence {
+                    Presence::PlainProto(ns) => self.m.cons(src, Cons::PlainProto { ns, dst }),
+                    _ => self.m.cons(src, Cons::NotObjectProto { dst }),
+                }
+                if matches!(presence, Presence::PlainProto(_)) && self.m.plain_proto_off("member") {
+                    return;
+                }
                 // The global's value (`globalThis.Object`, the read the
                 // right-hand side makes): any value but the intrinsic
                 // constructor lets every value through.
@@ -1962,5 +1963,21 @@ fn prim_valued(e: &Expr, only: Option<u32>) -> bool {
             ..
         } => prim_valued(then_expr, only) && prim_valued(else_expr, only),
         _ => false,
+    }
+}
+
+/// The namespace and the operand of `Object.getPrototypeOf(x)` or
+/// `Reflect.getPrototypeOf(x)`, also as the pair the HIR writes for the call,
+/// `NamespacePatched(ns) ? <member call> : <intrinsic>`.
+fn prototype_read(e: &Expr) -> Option<(BuiltinNs, &Expr)> {
+    match e {
+        Expr::ObjectGetPrototypeOf(x) => Some((BuiltinNs::Object, x)),
+        Expr::ReflectGetPrototypeOf(x) => Some((BuiltinNs::Reflect, x)),
+        Expr::Conditional {
+            condition,
+            else_expr,
+            ..
+        } if matches!(condition.as_ref(), Expr::NamespacePatched(_)) => prototype_read(else_expr),
+        _ => None,
     }
 }

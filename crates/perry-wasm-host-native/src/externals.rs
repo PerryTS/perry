@@ -316,6 +316,17 @@ pub extern "C" fn perry_wasm_host_table_grow(
     .unwrap_or(0)
 }
 
+/// The number of a function: every handle to one function gives the same.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_wasm_host_func_id(handle: *mut c_void) -> u64 {
+    let Some(Extern::Func(function)) = extern_from_handle(handle) else {
+        return u64::MAX;
+    };
+    // SAFETY: a `Func` is the index of its store and its own index there, two
+    // 32-bit words without padding. wasmi compares no functions itself.
+    unsafe { std::mem::transmute::<wasmi::Func, u64>(function) }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_func_arity(handle: *mut c_void) -> usize {
     let Some(Extern::Func(function)) = extern_from_handle(handle) else {
