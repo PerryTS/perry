@@ -227,23 +227,38 @@ pub(crate) unsafe fn maybe_sync_params_to_owner(params: *mut ObjectHeader) {
     let Some(owner) = object_from_f64(owner_f) else {
         return;
     };
-    let serialized = serialize_entries(&get_url_search_params_entries(params));
+    let serialized = serialize_entries(params);
     let query = (!serialized.is_empty()).then_some(serialized.as_str());
     let _ = super::href::set(owner, super::href::Setter::Query(query));
 }
 
-/// `application/x-www-form-urlencoded` serialization of a list.
-fn serialize_entries(entries: &[(String, String)]) -> String {
+/// `application/x-www-form-urlencoded` serialization of the list of `params`.
+fn serialize_entries(params: *mut ObjectHeader) -> String {
+    let list = entries_value(entries_array(params));
     let mut out = String::new();
-    for (i, (k, v)) in entries.iter().enumerate() {
+    for i in 0..list_length(list) {
+        let pair = element(list, i);
         if i > 0 {
             out.push('&');
         }
-        out.push_str(&url_encode(k));
+        push_encoded(&mut out, element(pair, 0));
         out.push('=');
-        out.push_str(&url_encode(v));
+        push_encoded(&mut out, element(pair, 1));
     }
     out
+}
+
+fn push_encoded(out: &mut String, text: f64) {
+    let ascii = crate::string::with_string_value_bytes(text, |bytes| {
+        // An ASCII payload is the text; any other is read as UTF-8 first.
+        let ascii = std::str::from_utf8(bytes)
+            .ok()
+            .filter(|text| text.is_ascii());
+        ascii.map(|text| push_url_encoded(out, text)).is_some()
+    });
+    if ascii != Some(true) {
+        push_url_encoded(out, &get_string_content(text));
+    }
 }
 
 /// `url.searchParams`: the URL's URLSearchParams object, made from its query
@@ -373,14 +388,29 @@ fn coerce_method_args<const N: usize>(
     args: [f64; N],
 ) -> (*mut ObjectHeader, [String; N]) {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let params = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(params as i64));
+    let (params, args) = root_method_args(&scope, params, args);
+    let texts = args.map(|arg| get_string_content(arg.get_nanbox_f64()));
+    (params.with_mut_ptr(|params| params), texts)
+}
+
+/// [`coerce_method_args`] as the strings an entry stores, each in its root.
+fn root_method_args<'s, const N: usize>(
+    scope: &'s crate::gc::RuntimeHandleScope,
+    params: *mut ObjectHeader,
+    args: [f64; N],
+) -> (
+    crate::gc::RuntimeHandle<'s>,
+    [crate::gc::RuntimeHandle<'s>; N],
+) {
+    let params = scope.root_raw_mut_ptr(params);
     let args = args.map(|arg| scope.root_nanbox_f64(arg));
     for arg in &args {
-        arg.set_nanbox_f64(usv_string_value(arg.get_nanbox_f64()));
+        let text = usv_string_value(arg.get_nanbox_f64());
+        // An entry can share it with a variable that `+=` would extend in place.
+        crate::string::addref_heap_string_bits(text.to_bits());
+        arg.set_nanbox_f64(text);
     }
-    let texts = args.map(|arg| get_string_content(arg.get_nanbox_f64()));
-    let params = crate::value::js_nanbox_get_pointer(params.get_nanbox_f64()) as *mut ObjectHeader;
-    (params, texts)
+    (params, args)
 }
 
 /// WebIDL USVString: `String(value)` with a lone surrogate read as one U+FFFD,
@@ -542,6 +572,15 @@ fn element(array: f64, index: u32) -> f64 {
     crate::array::js_array_get_f64(array.to_bits() as *const ArrayHeader, index)
 }
 
+/// The length of the entries array `list`; 0 for a value that is none.
+fn list_length(list: f64) -> u32 {
+    let list = entries_array_of(list);
+    if list.is_null() {
+        return 0;
+    }
+    unsafe { (*list).length }
+}
+
 /// The stored `[name, value]` strings at `index` of the list of the native
 /// params `params` as it is now, or `None` past its end.
 pub(crate) fn stored_pair_at(params: *mut ObjectHeader, index: u32) -> Option<(f64, f64)> {
@@ -690,6 +729,13 @@ fn set_list(params: &crate::gc::RuntimeHandle<'_>, entries: f64) {
     params.with_mut_ptr::<ObjectHeader, _>(|params| {
         js_object_set_field_f64(params, URL_SEARCH_PARAMS_ENTRIES, entries)
     });
+}
+
+/// Make `params` root the object that holds the list; false when it has none.
+fn keep_native_params(params: &crate::gc::RuntimeHandle<'_>) -> bool {
+    let native = params.with_mut_ptr(resolve_search_params_receiver);
+    params.set_raw_mut_ptr(native);
+    !native.is_null()
 }
 
 /// Append `[name, value]` to the list `params` has now: user code that ran
@@ -993,24 +1039,51 @@ fn push_record_entries(params: &crate::gc::RuntimeHandle<'_>, record: f64) {
             key.get_nanbox_f64(),
             record.get_nanbox_f64(),
         ));
-        if names_can_collide && replace_entry_value(params, name.get_nanbox_f64(), value) {
+        if names_can_collide && replace_entry_value(params, name.get_nanbox_f64(), value).is_some()
+        {
             continue;
         }
         append_pair(params, name.get_nanbox_f64(), value);
     }
 }
 
-/// Give the entry named `name` the value `value`; false when there is none.
-fn replace_entry_value(params: &crate::gc::RuntimeHandle<'_>, name: f64, value: f64) -> bool {
-    let entries = params.with_mut_ptr::<ObjectHeader, _>(entries_array);
-    for i in 0..crate::array::js_array_length(entries) {
-        let pair = entries_array_of(crate::array::js_array_get_f64(entries, i));
-        if crate::value::js_jsvalue_equals(crate::array::js_array_get_f64(pair, 0), name) != 0 {
-            crate::array::js_array_set_f64(pair, 1, value);
-            return true;
+/// Give the first entry named `name` the value `value`: its index, or `None`
+/// when there is none.
+fn replace_entry_value(
+    params: &crate::gc::RuntimeHandle<'_>,
+    name: f64,
+    value: f64,
+) -> Option<u32> {
+    let list = entries_value(params.with_mut_ptr::<ObjectHeader, _>(entries_array));
+    let index = (0..list_length(list)).find(|&i| names(element(list, i), name))?;
+    crate::array::js_array_set_f64(entries_array_of(element(list, index)), 1, value);
+    Some(index)
+}
+
+/// Whether the stored `pair` has the name `name`.
+fn names(pair: f64, name: f64) -> bool {
+    crate::value::js_jsvalue_equals(element(pair, 0), name) != 0
+}
+
+/// Take the entries from `from` on that are `gone` out of the list, in place.
+/// Nothing is allocated, and `gone` runs no user code.
+fn remove_entries(params: *mut ObjectHeader, from: u32, gone: impl Fn(f64) -> bool) {
+    let list = entries_value(entries_array(params));
+    let length = list_length(list);
+    let mut kept = from;
+    for i in from..length {
+        let pair = element(list, i);
+        if gone(pair) {
+            continue;
         }
+        if kept != i {
+            crate::array::js_array_set_f64(entries_array_of(list), kept, pair);
+        }
+        kept += 1;
     }
-    false
+    if kept < length {
+        crate::array::js_array_set_length(entries_array_of(list), kept as f64);
+    }
 }
 
 /// Get a value by name
@@ -1044,28 +1117,20 @@ pub extern "C" fn js_url_search_params_set(
     name_value: f64,
     value_value: f64,
 ) {
-    let (params, [name, value]) = coerce_method_args(params, [name_value, value_value]);
-
-    let entries = get_url_search_params_entries(params);
-
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let (params, [name, value]) = root_method_args(&scope, params, [name_value, value_value]);
+    if !keep_native_params(&params) {
+        return;
+    }
     // Node replaces the first existing entry in place and removes the
     // remaining duplicates; if absent, it appends at the end.
-    let mut replaced = false;
-    let mut next = Vec::with_capacity(entries.len().max(1));
-    for (key, val) in entries {
-        if key == name {
-            if !replaced {
-                next.push((name.clone(), value.clone()));
-                replaced = true;
-            }
-        } else {
-            next.push((key, val));
-        }
+    let (name, value) = (name.get_nanbox_f64(), value.get_nanbox_f64());
+    match replace_entry_value(&params, name, value) {
+        Some(first) => params
+            .with_mut_ptr(|params| remove_entries(params, first + 1, |pair| names(pair, name))),
+        None => append_pair(&params, name, value),
     }
-    if !replaced {
-        next.push((name, value));
-    }
-    update_entries(params, next);
+    unsafe { params.with_mut_ptr(|params| maybe_sync_params_to_owner(params)) };
 }
 
 /// Append a value (adds even if name already exists)
@@ -1076,24 +1141,26 @@ pub extern "C" fn js_url_search_params_append(
     name_value: f64,
     value_value: f64,
 ) {
-    let (params, [name, value]) = coerce_method_args(params, [name_value, value_value]);
-
-    let mut entries = get_url_search_params_entries(params);
-    entries.push((name, value));
-
-    update_entries(params, entries);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let (params, [name, value]) = root_method_args(&scope, params, [name_value, value_value]);
+    if !keep_native_params(&params) {
+        return;
+    }
+    append_pair(&params, name.get_nanbox_f64(), value.get_nanbox_f64());
+    unsafe { params.with_mut_ptr(|params| maybe_sync_params_to_owner(params)) };
 }
 
 /// Delete all entries with a name
 /// js_url_search_params_delete(params, name) -> void
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_delete(params: *mut ObjectHeader, name_value: f64) {
-    let (params, [name]) = coerce_method_args(params, [name_value]);
-
-    let mut entries = get_url_search_params_entries(params);
-    entries.retain(|(key, _)| key != &name);
-
-    update_entries(params, entries);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let (params, [name]) = root_method_args(&scope, params, [name_value]);
+    let name = name.get_nanbox_f64();
+    params.with_mut_ptr(|params| {
+        remove_entries(params, 0, |pair| names(pair, name));
+        unsafe { maybe_sync_params_to_owner(params) };
+    });
 }
 
 /// Node 19+: `URLSearchParams.has(name, value)` returns true only when both
@@ -1121,15 +1188,15 @@ pub extern "C" fn js_url_search_params_delete2(
     name_value: f64,
     value_value: f64,
 ) {
-    let (params, [name, value_filter]) = coerce_method_args(params, [name_value, value_value]);
-    let mut entries = get_url_search_params_entries(params);
-    entries.retain(|(k, v)| {
-        if k != &name {
-            return true;
-        }
-        v != &value_filter
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let (params, [name, value]) = root_method_args(&scope, params, [name_value, value_value]);
+    let (name, value) = (name.get_nanbox_f64(), value.get_nanbox_f64());
+    params.with_mut_ptr(|params| {
+        remove_entries(params, 0, |pair| {
+            names(pair, name) && crate::value::js_jsvalue_equals(element(pair, 1), value) != 0
+        });
+        unsafe { maybe_sync_params_to_owner(params) };
     });
-    update_entries(params, entries);
 }
 
 /// Issue #650: `URLSearchParams.size` getter — returns the number of
@@ -1156,20 +1223,8 @@ pub extern "C" fn js_url_search_params_size(params: *mut ObjectHeader) -> i32 {
 pub extern "C" fn js_url_search_params_to_string(
     params: *mut ObjectHeader,
 ) -> *mut crate::StringHeader {
-    let entries = get_url_search_params_entries(params);
-
-    if entries.is_empty() {
-        return js_string_from_bytes(b"".as_ptr(), 0);
-    }
-
-    let result: Vec<String> = entries
-        .iter()
-        .map(|(key, value)| format!("{}={}", url_encode(key), url_encode(value)))
-        .collect();
-
-    let joined = result.join("&");
-    let bytes = joined.as_bytes();
-    js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32)
+    let text = serialize_entries(params);
+    js_string_from_bytes(text.as_ptr(), text.len() as u32)
 }
 
 /// `params.entries()` — returns an array of `[key, value]` pair arrays. Used
@@ -1629,9 +1684,7 @@ fn call_method(
             }
             undefined
         }
-        Method::ToString => {
-            create_string_f64(&serialize_entries(&get_url_search_params_entries(params)))
-        }
+        Method::ToString => create_string_f64(&serialize_entries(params)),
         // WHATWG: entries/keys/values (and [Symbol.iterator], the same
         // function as entries) return a URLSearchParams Iterator over the
         // live list.
@@ -1690,6 +1743,32 @@ mod constructor_list_tests {
         let list = params.with_mut_ptr(get_url_search_params_entries);
         let pair = |name: &str, value: &str| (name.to_string(), value.to_string());
         assert_eq!(list, [pair("mid", "1"), pair("b", "2")]);
+    }
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+
+    /// `set` and `delete` keep the array and the pairs of the list.
+    #[test]
+    fn an_edit_keeps_the_list_and_its_pairs() {
+        let _live = crate::gc::GcSuppressScope::new();
+        let text = |text: &str| create_string_f64(text);
+        let params = params_over_entries(entries_value(entries_array_of_query("a=1&b=2&a=3&c=4")));
+        let list = entries_array(params);
+        let first = element(entries_value(list), 0);
+        js_url_search_params_set(params, text("a"), text("new value"));
+        js_url_search_params_delete2(params, text("b"), text("other"));
+        assert_eq!(serialize_entries(params), "a=new+value&b=2&c=4");
+        js_url_search_params_delete(params, text("b"));
+        assert_eq!(serialize_entries(params), "a=new+value&c=4");
+        assert_eq!(entries_array(params), list);
+        assert_eq!(
+            element(entries_value(list), 0).to_bits(),
+            first.to_bits(),
+            "the replaced entry keeps its pair"
+        );
     }
 }
 
@@ -1756,4 +1835,4 @@ mod backing_probe_gate_tests {
     }
 }
 
-pub(crate) use crate::string::form_codec::{url_decode, url_encode};
+pub(crate) use crate::string::form_codec::{push_url_encoded, url_decode};
