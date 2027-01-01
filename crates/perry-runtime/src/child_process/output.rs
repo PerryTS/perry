@@ -444,7 +444,7 @@ pub(crate) fn cp_sync_error(
     };
     let pid = match run.pid {
         Some(p) => p as f64,
-        None => TAG_NULL_F64,
+        None => 0.0,
     };
     let output = scope.root_nanbox_f64(output);
     if let Some((code, syscall, message)) = run.error_text(file) {

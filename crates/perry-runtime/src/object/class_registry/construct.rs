@@ -186,6 +186,9 @@ pub(super) unsafe fn construct_function_impl(
             capture_slot,
         );
     }
+    super::super::global_this::refuse_function_kind_constructor(
+        crate::value::js_nanbox_get_pointer(func_value) as usize,
+    );
     // `new <primitive>()` is a TypeError — a primitive is never a constructor
     // (`new undefined()`, `new 5n()`, `new "s"()`, `new true()`). Checked via
     // the unambiguous NaN-box tags only (NOT `is_number`, whose f64 range
@@ -1139,6 +1142,9 @@ unsafe fn new_function_construct_with_new_target_impl(
     if is_class_object_value(func_value) {
         return construct_class_object_with_new_target(func_value, args_ptr, args_len, nt);
     }
+    super::super::global_this::refuse_function_kind_constructor(
+        crate::value::js_nanbox_get_pointer(func_value) as usize,
+    );
     if let Some(identity) = super::super::global_this_tables::constructor_identity(func_value) {
         let args = if args_ptr.is_null() {
             &[][..]

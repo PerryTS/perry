@@ -4,7 +4,7 @@
 // arguments to strings (running their toString) and throws a TypeError,
 // running no program code (six arguments of the depd wrapfunction shape make
 // a runtime function instead); the async and generator function constructors
-// run no program code either (wpfacts: "without an interpreter the Function
+// throw it at once and run no program code either (wpfacts: "without an interpreter the Function
 // constructor runs nothing").
 function pick(o: any, k: string): any {
   return o[k];

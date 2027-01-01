@@ -531,11 +531,12 @@ extern "C" fn ns_writable_finish_microtask(
         }
         let finish = literal_string_value(b"finish");
         emit_stream_event_via_method(rooted.get_nanbox_f64(), finish);
-        // `destroy()` has queued its own `close`.
-        if destroyed {
+        let stream = rooted.get_nanbox_f64();
+        // `destroy()` has queued its own `close`, also one that a listener of
+        // `finish` called.
+        if destroyed || writable_destroyed(stream) {
             return f64::from_bits(TAG_UNDEFINED);
         }
-        let stream = rooted.get_nanbox_f64();
         let readable_done = get_hidden_value(stream, hidden_readable_flag_key()).is_none()
             || has_truthy_hidden(stream, hidden_end_emitted_key());
         if readable_done && stream_auto_destroy_enabled(stream) {
@@ -1494,6 +1495,14 @@ pub(crate) fn writable_write_after_end_error() -> f64 {
     let msg = b"write after end";
     let s = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
     crate::node_submodules::register_error_code_pub(s, "ERR_STREAM_WRITE_AFTER_END");
+    let err = crate::error::js_error_new_with_message(s);
+    crate::value::js_nanbox_pointer(err as i64)
+}
+
+fn multiple_callback_error() -> f64 {
+    let msg = b"Callback called multiple times";
+    let s = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
+    crate::node_submodules::register_error_code_pub(s, "ERR_MULTIPLE_CALLBACK");
     let err = crate::error::js_error_new_with_message(s);
     crate::value::js_nanbox_pointer(err as i64)
 }

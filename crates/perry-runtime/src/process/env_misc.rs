@@ -1146,6 +1146,9 @@ pub extern "C" fn js_setenv(name_ptr: *const StringHeader, value: f64) {
     crate::effect!(host_write, env);
     use crate::value::js_jsvalue_to_string;
     unsafe {
+        if crate::symbol::js_is_symbol(value) != 0 {
+            refuse_env_symbol();
+        }
         let name = match env_name_from_header(name_ptr) {
             Some(name) => name,
             None => return,
@@ -1491,6 +1494,18 @@ fn env_cache_name_for_remove(name: &str) -> String {
 #[cfg(not(windows))]
 fn env_cache_name_for_remove(name: &str) -> String {
     name.to_string()
+}
+
+/// Node's `process.env` refuses to be made less than extensible.
+pub(crate) fn refuse_env_integrity(value: f64, message: &str) {
+    if is_process_env_ptr(value.to_bits() as usize) {
+        crate::collection_iter::throw_type_error(message);
+    }
+}
+
+/// A variable's name and its value are strings: a Symbol converts to none.
+pub(crate) fn refuse_env_symbol() -> ! {
+    crate::collection_iter::throw_type_error("Cannot convert a Symbol value to a string")
 }
 
 /// Is `value` the live `process.env` object? Writes to it must reach the real

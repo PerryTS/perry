@@ -748,11 +748,12 @@ pub(crate) unsafe extern "C" fn js_global_or_console_property_by_name(
 #[unsafe(no_mangle)]
 #[inline(never)]
 pub(crate) extern "C" fn global_this_builtin_noop_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     _arg: f64,
 ) -> f64 {
     std::hint::black_box(global_this_builtin_noop_thunk as *const u8);
+    super::generator::refuse_function_kind_constructor(closure as usize);
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 

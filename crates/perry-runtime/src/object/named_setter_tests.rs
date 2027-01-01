@@ -141,8 +141,9 @@ fn apart(test: fn()) {
     std::thread::spawn(test).join().unwrap();
 }
 
-/// The host takes the store when its mirror is frozen (node refuses the
-/// freeze), and the next ones, of the other area too.
+/// A storage area takes the store when its mirror is frozen (node refuses the
+/// freeze), and the next ones, of the other area too. `process.env` refuses the
+/// freeze and takes them.
 #[test]
 fn a_frozen_mirror_stops_no_store() {
     apart(|| {
@@ -175,7 +176,10 @@ fn a_frozen_mirror_stops_no_store() {
         }
 
         let env = scope.root_nanbox_f64(crate::process::js_process_env());
-        crate::object::js_object_freeze(env.get_nanbox_f64());
+        let frozen = crate::exception::catch_js_throw(|| {
+            crate::object::js_object_freeze(env.get_nanbox_f64())
+        });
+        assert!(frozen.is_err());
         let name = "PERRY_NAMED_SETTER_FROZEN";
         for value in ["a", "b"] {
             assert!(put(env.get_nanbox_f64(), name, value).is_ok());

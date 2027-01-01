@@ -93,11 +93,14 @@ pub(crate) unsafe fn try_define(
             (target.to_bits() & crate::value::POINTER_MASK) as usize,
         )
         || !flagged_takes_store((target.to_bits() & crate::value::POINTER_MASK) as usize)
-        || crate::symbol::js_is_symbol(key.get_nanbox_f64()) != 0
     {
         return None;
     }
     let is_env = crate::process::is_process_env_object(target);
+    let is_symbol = crate::symbol::js_is_symbol(key.get_nanbox_f64()) != 0;
+    if is_symbol && !is_env {
+        return None;
+    }
     if is_env {
         if descriptor.has(DESC_GET) || descriptor.has(DESC_SET) {
             refuse_env_definition(
@@ -119,6 +122,9 @@ pub(crate) unsafe fn try_define(
         }
     } else if !descriptor.has(DESC_VALUE) {
         return Some(true);
+    }
+    if is_symbol {
+        crate::process::refuse_env_symbol();
     }
     // The header is read after the key's own conversion, which can collect.
     let name = crate::builtins::js_string_coerce(key.get_nanbox_f64());

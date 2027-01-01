@@ -288,6 +288,9 @@ pub extern "C" fn js_reflect_prevent_extensions(target: f64) -> f64 {
     if !reflect_value_is_object(target) {
         return reflect_non_object_typeerror("preventExtensions");
     }
+    if crate::process::is_process_env_object(target) {
+        return nanbox_bool(false);
+    }
     crate::object::js_object_prevent_extensions(target);
     nanbox_bool(true)
 }
