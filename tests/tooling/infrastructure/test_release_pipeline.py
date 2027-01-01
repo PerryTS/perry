@@ -197,7 +197,7 @@ where.exe() { :; }
                         'target_triple': triple,
                         'files': [{'path': lib, 'sha256': hashlib.sha256(files[lib]).hexdigest(),
                                    'size': len(files[lib])} for lib in [*common, ui]]})
-                    self.assertEqual(set(files), {*common, ui})
+                    self.assertEqual(files, {lib: f'{triple} {lib}'.encode() for lib in [*common, ui]})
 
     def test_stdlib_runtime_check_refuses_a_runtime_without_a_function(self):
         runtime = '0 T _js_gc_init\n0 T _js_regexp_literal\n0 T _rust_private\n'
