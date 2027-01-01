@@ -1758,6 +1758,28 @@ mod tests {
         );
     }
 
+    /// The runtime keys a Map with the number as an `f64`, which is exact while
+    /// the upper word is the store, of which a process makes few.
+    #[test]
+    fn a_function_has_one_number() {
+        let module = compile(LIVE_MEMORY_MULTI_WASM).expect("compile");
+        let mut inst = instantiate(&module).expect("instantiate");
+        let mut number = |name: &std::ffi::CStr| {
+            let function = perry_wasm_host_instance_export_extern(
+                &mut inst,
+                name.as_ptr(),
+                name.to_bytes().len(),
+            );
+            let id = perry_wasm_host_func_id(function);
+            perry_wasm_host_extern_drop(function);
+            id
+        };
+        let (load, store) = (number(c"load"), number(c"store"));
+        assert_eq!(load, number(c"load"));
+        assert_ne!(load as u32, store as u32);
+        assert_eq!(load >> 32, store >> 32);
+    }
+
     #[test]
     fn exported_externref_table_round_trips_host_values() {
         let module = compile(EXTERNREF_TABLE_WASM).expect("compile");

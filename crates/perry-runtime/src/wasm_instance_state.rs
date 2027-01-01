@@ -19,6 +19,8 @@ const MEMORIES: u32 = 1;
 /// The contexts this one can pass control or function references to.
 const LINKS: u32 = 2;
 /// A Map from the host's number of a wasm function to its one function object.
+/// The key is an `f64`. The upper word of a number is its store, so it is exact
+/// until a process has made 2^21 stores (a thread has one, or one per page reload).
 const FUNCTIONS: u32 = 3;
 pub(crate) fn new(imports: f64) -> f64 {
     let _no_move = crate::gc::GcSuppressScope::new();
