@@ -37,7 +37,10 @@
 //!   module besides its declaration is a plain read in the body, outside
 //!   every closure. The module-wide census counts capture lists, box
 //!   preallocations, `arguments` mappings and id-carrying intrinsics, so any
-//!   other use makes the counts differ and the parameter is left alone.
+//!   other use makes the counts differ and the parameter is left alone;
+//! * the function is no clamp helper: codegen replaces a call of one by two
+//!   integer compares, and knows it by its exact three statements
+//!   (`perry-codegen/src/collectors/clamp_detect.rs`).
 //!
 //! The binding goes right after the last such guard, into the body's own
 //! statement list: no loop, branch or nested list changes its shape. The pass
@@ -54,6 +57,7 @@ use perry_hir::types::{LocalId, Type};
 use perry_hir::walker::walk_expr_children;
 use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Stmt};
 
+use crate::inline::{is_clamp_u8, is_clamp3};
 use crate::local_occurrences::{count_module, count_module_occurrences};
 use crate::scoped_copies::{reads_in_stmts, rename_in_stmt};
 
@@ -78,7 +82,7 @@ pub fn run(module: &mut Module) {
             eprintln!("[guard-bind] {} {}", f.name, n);
         }
     };
-    for f in &mut module.functions {
+    for f in module.functions.iter_mut().filter(|f| !is_clamp(f)) {
         each(f);
     }
     for class in &mut module.classes {
@@ -86,6 +90,19 @@ pub fn run(module: &mut Module) {
             each(f);
         }
     }
+}
+
+/// A body codegen's clamp detectors take. `is_clamp_u8` does not look at the
+/// tail, and behind another one (`return table[v]`) the binding is wanted.
+fn is_clamp(f: &Function) -> bool {
+    is_clamp3(f)
+        || is_clamp_u8(f)
+            && matches!(
+                &f.body[2],
+                Stmt::Return(Some(Expr::Binary { op: BinaryOp::BitOr, left, right, .. }), _)
+                    if matches!(left.as_ref(), Expr::LocalGet(id) if *id == f.params[0].id)
+                        && matches!(right.as_ref(), Expr::Integer(0))
+            )
 }
 
 /// Binds the guarded parameters of `f`; how many.

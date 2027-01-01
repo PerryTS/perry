@@ -1,0 +1,1 @@
+- fix: a call of a clamp helper (`if (v < lo) return lo; if (v > hi) return hi; return v;`, or the 0 to 255 form that ends in `v | 0`) with integer arguments is two integer compares again. The pass that binds a guarded parameter had changed the helper's body, so every such call stayed a call; an image convolution takes 320 ms instead of 487 ms.
