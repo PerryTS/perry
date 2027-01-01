@@ -299,12 +299,12 @@ fn a_head_without_host_is_refused_unless_it_tunnels() {
 fn an_http2_server_keeps_the_limits_of_its_http1_connections() {
     use crate::server::http2_server::{Http2SecureServer, set_http1_limit};
     let server = perry_ffi::register_handle(Http2SecureServer {
-        handler: 0,
         tls_config: None,
         tls_callbacks: [f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()); 2],
         plaintext: false,
         base: crate::server::http_server::HttpServer::with_handler(0),
         settings: Default::default(),
+        settings_error: f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
         allow_http1: true,
         budget: Default::default(),
         origins: Vec::new(),

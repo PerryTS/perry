@@ -185,8 +185,10 @@ fn computed_length_spec_clone_element_access_and_arithmetic_have_no_runtime_call
     let (symbol, clone) = function_body(&ir, "perry_fn_nbodycomp_ts__advance$spec_ta7_")
         .unwrap_or_else(|| panic!("no $spec_ta7_ clone of advance in:\n{ir}"));
 
+    // `tael.rmw` is the store in place; its exit for an index outside the
+    // array is the one runtime call left.
     assert!(
-        clone.contains("load double, ptr") && clone.contains("store double"),
+        clone.contains("tael.get.load") && clone.contains("tael.rmw"),
         "{symbol}: no native element access:\n{clone}"
     );
     for helper in [
@@ -195,7 +197,6 @@ fn computed_length_spec_clone_element_access_and_arithmetic_have_no_runtime_call
         "@js_number_coerce(",
         "@js_typed_array_index_get_dynamic(",
         "@lookup_registered_typed_array_kind(",
-        "@js_dyn_index_set_strict(",
         "@js_dynamic_mul(",
         "@js_dynamic_sub(",
         "@js_dynamic_string_or_number_add(",

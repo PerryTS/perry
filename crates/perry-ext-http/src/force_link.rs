@@ -28,7 +28,6 @@
 #[cfg(not(test))]
 #[used(compiler)]
 static FORCE_LINK_HTTP_SERVER: &[unsafe extern "C" fn()] = {
-    use crate::server::http2_server::dispatch::*;
     use crate::server::http2_settings::*;
     use crate::server::response::turnloop_shape::*;
     use crate::server::response_cork::*;
@@ -123,10 +122,6 @@ static FORCE_LINK_HTTP_SERVER: &[unsafe extern "C" fn()] = {
         anchor(js_node_https_create_server as *const ()),
         anchor(js_node_https_server_new as *const ()),
         anchor(js_node_http2_create_secure_server as *const ()),
-        anchor(js_node_http2_server_listen as *const ()),
-        anchor(js_node_http2_server_close as *const ()),
-        anchor(js_node_http2_server_on as *const ()),
-        anchor(js_node_http2_server_address_json as *const ()),
         anchor(js_node_http2_get_default_settings as *const ()),
         anchor(js_node_http2_get_packed_settings as *const ()),
         anchor(js_node_http2_get_unpacked_settings as *const ()),

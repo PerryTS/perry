@@ -16,6 +16,10 @@ pub(crate) fn lower_class_expr(
     let source_inner_name = class_expr.ident.as_ref().map(|i| i.sym.to_string());
     let at_module_top = ctx.scope_depth == 0 && ctx.inside_block_scope == 0;
     let ident_name = class_expr.ident.as_ref().map(|i| i.sym.to_string());
+    // A registry key holds for the whole module: a class of a function may not
+    // take the name of a built-in that `extends` outside it still means.
+    let shadows_builtin_parent =
+        |name: &str| !at_module_top && crate::ir::is_name_keyed_builtin_parent(name);
     // A NAMED class EXPRESSION used as a VALUE whose name collides
     // with an existing module-scope class — a TOP-LEVEL `class X`
     // declaration OR an imported class binding — must NOT reuse that
@@ -42,6 +46,7 @@ pub(crate) fn lower_class_expr(
     let (ident_name, named_display_override) = match ident_name {
         Some(n)
             if (ctx.module_class_decl_names.contains(&n)
+                || shadows_builtin_parent(&n)
                 || ctx.lookup_class(&n).is_some()
                 || ctx.names_import(&n)
                 // A named class expression's identifier is visible only in
@@ -87,7 +92,11 @@ pub(crate) fn lower_class_expr(
                 // First class expression to claim this inferred binding name —
                 // reuse it directly as the registration key (and thus `.name`).
                 // An imported name stays the import's outside this binding's scope.
-                Some(name) if ctx.lookup_class(&name).is_none() && !ctx.names_import(&name) => {
+                Some(name)
+                    if ctx.lookup_class(&name).is_none()
+                        && !ctx.names_import(&name)
+                        && !shadows_builtin_parent(&name) =>
+                {
                     // Record that this binding's local holds ITS OWN class, so
                     // `new <name>()` keeps the exact static construct path
                     // (see `inferred_class_bindings`).

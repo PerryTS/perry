@@ -299,78 +299,6 @@ fn is_server_response_member(name: &str) -> bool {
     )
 }
 
-fn is_h2_session_member(name: &str) -> bool {
-    matches!(
-        name,
-        "request"
-            | "on"
-            | "addListener"
-            | "close"
-            | "destroy"
-            | "ref"
-            | "unref"
-            | "setTimeout"
-            | "setLocalWindowSize"
-            | "ping"
-            | "settings"
-            | "goaway"
-            | "origin"
-            | "altsvc"
-            | "type"
-            | "encrypted"
-            | "connecting"
-            | "closed"
-            | "destroyed"
-            | "alpnProtocol"
-            | "originSet"
-            | "pendingSettingsAck"
-            | "localSettings"
-            | "remoteSettings"
-            | "state"
-            | "socket"
-    )
-}
-
-fn is_h2_stream_member(name: &str) -> bool {
-    matches!(
-        name,
-        "on" | "addListener"
-            | "setEncoding"
-            | "pushAllowed"
-            | "respond"
-            | "end"
-            | "close"
-            | "setTimeout"
-            | "priority"
-            | "additionalHeaders"
-            | "pushStream"
-            | "respondWithFD"
-            | "respondWithFile"
-            | "sendTrailers"
-            | "id"
-            | "pending"
-            | "closed"
-            | "destroyed"
-            | "aborted"
-            | "readable"
-            | "readableEnded"
-            | "@@readableFinished"
-            | "writable"
-            | "writableEnded"
-            | "writableFinished"
-            | "errored"
-            | "rstCode"
-            | "headersSent"
-            | "sentHeaders"
-            | "sentTrailers"
-            | "sentInfoHeaders"
-            | "session"
-            | "state"
-            | "bufferSize"
-            | "endAfterHeaders"
-    )
-}
-
 /// Run `name` when it is an emitter member of an HTTP/2 object.
 unsafe fn emitter(handle: i64, name: &str, args_ptr: *const f64, args_len: usize) -> Option<f64> {
     let args = match args_ptr.is_null() {
@@ -441,23 +369,6 @@ unsafe extern "C" fn http_server_method_dispatch_ext(
                     handle, method_ptr, method_len, args_ptr, args_len,
                 ),
             )
-        } else if is_h2_session_member(name)
-            && crate::server::http2_server::dispatch::js_ext_http2_session_is_handle(handle) != 0
-        {
-            Some(
-                crate::server::http2_server::dispatch::js_ext_http2_session_dispatch_method(
-                    handle, method_ptr, method_len, args_ptr, args_len,
-                ),
-            )
-        } else if (is_h2_stream_member(name)
-            && crate::server::http2_server::dispatch::js_ext_http2_stream_is_handle(handle) != 0)
-            || crate::server::http2_stream_props::server_method(handle, name).is_some()
-        {
-            Some(
-                crate::server::http2_server::dispatch::js_ext_http2_stream_dispatch_method(
-                    handle, method_ptr, method_len, args_ptr, args_len,
-                ),
-            )
         } else {
             None
         };
@@ -498,7 +409,9 @@ unsafe extern "C" fn http_server_property_dispatch_ext(
                 ),
             )
         } else if let Some(method) = http2_server::emitter::method(handle, name) {
-            Some(http2_server::bind_handle_method(handle, method))
+            Some(crate::server::handle_dispatch::bind_handle_method(
+                handle, method,
+            ))
         } else if let Some(stream) = (name == "stream")
             .then_some(handle)
             .and_then(http2_server::server_stream::of_compat)
@@ -524,27 +437,12 @@ unsafe extern "C" fn http_server_property_dispatch_ext(
                     property_len,
                 ),
             )
-        } else if is_h2_session_member(name)
-            && crate::server::http2_server::dispatch::js_ext_http2_session_is_handle(handle) != 0
+        } else if name == "@@readableFinished"
+            && perry_ffi::get_handle::<http2_server::Http2StreamHandle>(handle).is_some()
         {
-            Some(
-                crate::server::http2_server::dispatch::js_ext_http2_session_dispatch_property(
-                    handle,
-                    property_ptr,
-                    property_len,
-                ),
-            )
-        } else if (is_h2_stream_member(name)
-            && crate::server::http2_server::dispatch::js_ext_http2_stream_is_handle(handle) != 0)
-            || crate::server::http2_stream_props::server_method(handle, name).is_some()
-        {
-            Some(
-                crate::server::http2_stream_props::js_ext_http2_stream_dispatch_property(
-                    handle,
-                    property_ptr,
-                    property_len,
-                ),
-            )
+            Some(crate::server::http2_stream_props::stream_property(
+                handle, name,
+            ))
         } else {
             None
         };
@@ -595,9 +493,6 @@ unsafe extern "C" fn http_server_property_set_dispatch_ext(
             property_len,
             value,
         );
-        }
-        if crate::server::http2_server::set_http1_limit(handle, name, value) {
-            return 1;
         }
         if matches!(name, "socket" | "connection")
             && crate::server::handle_dispatch::js_ext_http_incoming_message_is_handle(handle) != 0

@@ -99,7 +99,7 @@ fn module_global_float64array_read_is_inlined_and_bit_exact() {
         .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
         .collect();
     assert!(
-        ir.contains("ta.read.load"),
+        ir.contains("tael.get.load"),
         "the inline checked-f64 load must fire for the module-global read"
     );
     assert!(
@@ -148,7 +148,7 @@ fn module_global_int32array_read_is_inlined_and_bit_exact() {
         .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
         .collect();
     assert!(
-        ir.contains("cta.get.load"),
+        ir.contains("tael.get.load"),
         "the inline checked-i32 load must fire for the module-global Int32Array read"
     );
     assert!(

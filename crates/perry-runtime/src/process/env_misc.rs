@@ -1041,6 +1041,15 @@ pub extern "C" fn js_getenv_value(name_ptr: *const StringHeader) -> f64 {
 }
 
 fn getenv_value(name_ptr: *const StringHeader) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let name = scope.root_string_ptr(name_ptr);
+    match replaced_env() {
+        Some(env) => crate::value::js_dyn_index_get(env, boxed_name(&name)),
+        None => name.with_const_ptr(environment_value),
+    }
+}
+
+fn environment_value(name_ptr: *const StringHeader) -> f64 {
     // The env read is `js_getenv`'s (`snap_census::env_var`).
     let ptr = js_getenv(name_ptr);
     let val = if ptr.is_null() {
@@ -1143,6 +1152,20 @@ static KEEP_PROCESS_PENDING_EXIT_CODE: extern "C" fn() -> i32 = js_process_pendi
 /// `js_removeenv` below, which the delete path can call directly).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_setenv(name_ptr: *const StringHeader, value: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let name = scope.root_string_ptr(name_ptr);
+    let value = scope.root_nanbox_f64(value);
+    match replaced_env() {
+        Some(env) => {
+            let name = boxed_name(&name);
+            crate::value::js_dyn_index_set_strict(env, name, value.get_nanbox_f64(), 1);
+        }
+        None => name.with_const_ptr(|name| set_environment(name, value.get_nanbox_f64())),
+    }
+}
+
+/// [`js_setenv`] for the environment, whatever `process.env` names.
+pub(crate) fn set_environment(name_ptr: *const StringHeader, value: f64) {
     crate::effect!(host_write, env);
     use crate::value::js_jsvalue_to_string;
     unsafe {
@@ -1309,6 +1332,17 @@ static KEEP_JS_MODULE_RESOLVE_LOOKUP_PATHS: extern "C" fn(f64, f64) -> f64 =
 /// Unset an environment variable. Backs `delete process.env.X` (#1344).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_removeenv(name_ptr: *const StringHeader) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let name = scope.root_string_ptr(name_ptr);
+    match replaced_env() {
+        Some(env) => {
+            crate::object::delete_dynamic_value(env, boxed_name(&name));
+        }
+        None => name.with_const_ptr(remove_from_environment),
+    }
+}
+
+fn remove_from_environment(name_ptr: *const StringHeader) {
     crate::effect!(host_write, env);
     unsafe {
         let name = match env_name_from_header(name_ptr) {
@@ -1352,6 +1386,38 @@ pub extern "C" fn js_removeenv(name_ptr: *const StringHeader) {
 /// it straight to subsequent PropertyGet dispatch.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_env() -> f64 {
+    replaced_env().unwrap_or_else(environment_object)
+}
+
+/// Reads the property `env` of `process` once the program wrote it. A slot, so
+/// that a program without the object `process` does not link its module tables.
+static REPLACED_ENV_READ: std::sync::atomic::AtomicPtr<()> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// The program assigned, defined or deleted `process.env`. `read` answers
+/// `None` on a thread that did not.
+pub(crate) fn note_env_replaced(read: fn() -> Option<f64>) {
+    REPLACED_ENV_READ.store(std::hint::black_box(read as *mut ()), Ordering::Release);
+    super::env_cache::note_replaced();
+}
+
+/// What `process.env` names on this thread, when that is not [`environment_object`].
+pub(crate) fn replaced_env() -> Option<f64> {
+    let read = REPLACED_ENV_READ.load(Ordering::Acquire);
+    if read.is_null() {
+        return None;
+    }
+    // SAFETY: only `note_env_replaced` stores here, and it stores this type.
+    let read: fn() -> Option<f64> = unsafe { std::mem::transmute(read) };
+    read()
+}
+
+fn boxed_name(name: &crate::gc::RuntimeHandle<'_>) -> f64 {
+    name.with_const_ptr::<StringHeader, _>(|name| crate::value::js_nanbox_string(name as i64))
+}
+
+/// The object over the environment that `process.env` names at the start.
+pub(crate) fn environment_object() -> f64 {
     // SNAP census: the env object and the IPC probe are the runtime's own
     // population (init 0); the program taking the object is
     // `snap_census::env_object`, not a host read (design §2.10.3).
@@ -1593,7 +1659,7 @@ pub(crate) fn process_env_set_field(
     if env_cache_mutation_active() || !is_process_env_ptr(obj as usize) {
         return false;
     }
-    js_setenv(key, value);
+    set_environment(key, value);
     true
 }
 
@@ -1611,7 +1677,7 @@ pub(crate) fn process_env_delete_field(
     if env_cache_mutation_active() || !is_process_env_ptr(obj as usize) {
         return None;
     }
-    js_removeenv(key);
+    remove_from_environment(key);
     Some(1)
 }
 

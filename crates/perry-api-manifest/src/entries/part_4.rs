@@ -1169,10 +1169,6 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     class("https", "Server"),
     // --- node:http2 server (issue #577 Phase 3) ---
     method("http2", "createSecureServer", false, None),
-    method("http2", "listen", true, Some("Http2SecureServer")),
-    method("http2", "close", true, Some("Http2SecureServer")),
-    method("http2", "on", true, Some("Http2SecureServer")),
-    method("http2", "address", true, Some("Http2SecureServer")),
     // --- node:http2 settings helpers (issue #3168) ---
     method("http2", "getDefaultSettings", false, None),
     method("http2", "getPackedSettings", false, None),
@@ -1190,7 +1186,6 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("http2", "createServer", false, None),
     method("http2", "connect", false, None),
     property("http2", "default"),
-    internal_class("http2", "Http2SecureServer"),
     class("http2", "Http2ServerRequest"),
     class("http2", "Http2ServerResponse"),
     // `http2.constants` — the object of HTTP2_HEADER_* / NGHTTP2_* /

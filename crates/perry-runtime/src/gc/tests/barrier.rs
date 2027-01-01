@@ -254,7 +254,7 @@ fn test_write_barrier_non_pointer_child_skipped() {
     for child in [
         0x7FFE_0000_0000_002A_u64,
         0x7FF9_0500_0000_0000_u64,
-        3.14_f64.to_bits(),
+        1.5_f64.to_bits(),
     ] {
         js_write_barrier(ptr_bits(old as usize), child);
         assert_eq!(

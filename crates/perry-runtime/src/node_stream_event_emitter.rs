@@ -332,6 +332,46 @@ pub unsafe extern "C" fn js_node_stream_listener_count_fast(
         .map_or(-1, |list| listener_list_len(list) as i64)
 }
 
+/// Write the first `room` listeners of `event` to `out` as they are stored, a
+/// `once` one as its wrapper, and return how many there are.
+/// # Safety
+/// `event` is readable for `len` bytes, `out` is writable for `room` values,
+/// and `emitter` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_stream_listeners(
+    emitter: f64,
+    event: *const u8,
+    len: usize,
+    out: *mut f64,
+    room: usize,
+) -> usize {
+    let name = std::slice::from_raw_parts(event, len);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let emitter = scope.root_nanbox_f64(emitter);
+    let event = JSValue::try_short_string(name)
+        .map_or_else(|| name_key(name), |event| f64::from_bits(event.bits()));
+    let put = |at: usize, listener: f64| {
+        if at < room {
+            // GC_STORE_AUDIT(STACK): `out` is a buffer of the caller, never a heap cell.
+            out.add(at).write(listener);
+        }
+    };
+    match listeners_of_fast(emitter.get_nanbox_f64(), event) {
+        Some(list) if is_undefined(list) => 0,
+        Some(list) if is_callable_value(list) => {
+            put(0, list);
+            1
+        }
+        _ => {
+            let stored = stored_listeners(emitter.get_nanbox_f64(), event);
+            for (at, listener) in stored.iter().enumerate() {
+                put(at, *listener);
+            }
+            stored.len()
+        }
+    }
+}
+
 pub(super) extern "C" fn ns_event_names(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -2318,7 +2358,7 @@ pub(super) fn emit_stream_event_from_array(
 
 #[path = "node_stream_event_emitter/fresh_init.rs"]
 mod fresh_init;
-pub(crate) use fresh_init::init_fresh_emitter;
+pub(crate) use fresh_init::{init_fresh_emitter, init_newborn_emitter};
 
 #[path = "node_stream_event_emitter/listener_array.rs"]
 mod listener_array;

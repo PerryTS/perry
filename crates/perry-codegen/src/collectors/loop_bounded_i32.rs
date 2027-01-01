@@ -212,28 +212,60 @@ pub fn collect_loop_bounded_i32_locals(
     out
 }
 
-/// #9363: accumulators whose `acc = acc + <byte read>` chain provably stays
-/// below 2^53, so the update's `fadd` may carry `reassoc`.
-///
-/// Same proof, same trip-count machinery, weaker conclusion — see
-/// [`AccumulatorMode`]. Consumed only by the emitter that adds the flag; it
-/// changes no storage decision, so a wrong `true` cannot produce a wrapped or
-/// mistyped value, only a differently-grouped sum (which the bound proves is
-/// bit-identical anyway).
+/// #9363: accumulators whose `acc = acc + <byte read>` chain stays below
+/// [`REASSOC_LIMIT`], so the update's `fadd` may carry `reassoc`, IF every
+/// receiver listed with the accumulator really holds bytes. A receiver is a
+/// byte read's here by its declaration only: an emitter must prove each one,
+/// or test the accumulator (`stmt/indexed_owner_sum.rs`). `None` is a receiver
+/// that is no local.
 pub fn collect_reassociable_f64_accumulators(
     stmts: &[Stmt],
     compile_time_constants: &HashMap<u32, f64>,
     written_elsewhere: &HashSet<u32>,
-) -> HashSet<u32> {
+) -> HashMap<u32, HashSet<Option<u32>>> {
     let st = analysed_state(stmts, compile_time_constants, written_elsewhere);
     let induction_intervals = induction_intervals(&st);
-    collect_bounded_accumulator_locals(
+    let mut found: HashMap<u32, HashSet<Option<u32>>> = collect_bounded_accumulator_locals(
         stmts,
         &st,
         &induction_intervals,
         AccumulatorMode::ReassocF64,
     )
+    .into_iter()
+    .map(|id| (id, HashSet::new()))
+    .collect();
+    if found.is_empty() {
+        return found;
+    }
+    perry_hir::tdz_check::for_each_stmts_expr(stmts, &mut |e| {
+        if let Expr::LocalSet(id, value) = e
+            && let Some(receivers) = found.get_mut(id)
+            && let Expr::Binary { left, right, .. } = value.as_ref()
+        {
+            let read = [left, right].into_iter().find_map(|e| byte_receiver(e));
+            receivers.extend(read.map(|object| match object {
+                Expr::LocalGet(id) => Some(*id),
+                _ => None,
+            }));
+        }
+    });
+    found
 }
+
+/// The receiver of a read the HIR spells as a byte's.
+pub(crate) fn byte_receiver(e: &Expr) -> Option<&Expr> {
+    match e {
+        Expr::Uint8ArrayGet { array: object, .. } | Expr::BufferIndexGet { buffer: object, .. } => {
+            Some(object)
+        }
+        _ => None,
+    }
+}
+
+/// The greatest magnitude a [`collect_reassociable_f64_accumulators`] chain
+/// adds up to. Half of the exact range, so that an accumulator tested to be an
+/// integer of at most this magnitude stays exact through any part of the chain.
+pub(crate) const REASSOC_LIMIT: u64 = 1 << 52;
 
 /// What the induction proof knows about integer values, for a consumer that
 /// needs the numbers rather than the i32 verdict: `concat_site_cache.rs`
@@ -1086,7 +1118,7 @@ enum AccumulatorMode {
     ///    care: NaN propagates through every grouping alike, so a chain
     ///    containing one is NaN under any association, and a chain without one
     ///    is a sum of exact integers.
-    ///  * the limit is 2^53 rather than `i32::MAX`, because the claim is only
+    ///  * the limit is [`REASSOC_LIMIT`], not `i32::MAX`: the claim is only
     ///    that every partial sum is exactly representable as an f64 (where
     ///    addition is associative), not that it fits an integer register.
     ReassocF64,
@@ -1095,10 +1127,10 @@ enum AccumulatorMode {
 impl AccumulatorMode {
     fn limit(self) -> u128 {
         match self {
-            // Below 2^53 every integer is exactly representable, so f64
+            // There every integer is exactly representable, so f64
             // addition is exact and therefore associative: any grouping of the
             // same addends yields bit-identical results.
-            Self::ReassocF64 => 1u128 << 53,
+            Self::ReassocF64 => u128::from(REASSOC_LIMIT),
             Self::I32Storage => i32::MAX as u128,
         }
     }
@@ -1237,9 +1269,7 @@ fn step_magnitude_bound(
     // in arithmetic, which is not an integer value and must never reach an i32
     // slot. Reassociation tolerates it because NaN propagates identically
     // through every grouping. See `AccumulatorMode`.
-    if mode == AccumulatorMode::ReassocF64
-        && matches!(e, Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. })
-    {
+    if mode == AccumulatorMode::ReassocF64 && byte_receiver(e).is_some() {
         return Some(255);
     }
     if let Some(value) = integer_literal(e) {

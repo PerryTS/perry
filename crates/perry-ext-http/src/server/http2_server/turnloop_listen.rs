@@ -155,10 +155,11 @@ pub(super) fn listen_posted(server_handle: i64, target: &H2Target, closes: Optio
 ///
 /// `settings` merges over the RFC 9113 defaults the same way
 /// `session.settings()` merges.
-pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, PeerBudget, Vec<u8>) {
+pub(super) fn server_options(opts: f64) -> (Http2SettingsState, f64, bool, PeerBudget, Vec<u8>) {
     let scope = perry_ffi::TransientRootScope::enter();
     let opts = scope.root_nanbox(opts);
     let mut settings = Http2SettingsState::default();
+    let mut settings_error = scope.root_nanbox(f64::from_bits(crate::server::types::TAG_UNDEFINED));
     let mut allow_http1 = false;
     let mut budget = PeerBudget::default();
     let mut origins = Vec::new();
@@ -167,9 +168,12 @@ pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, PeerBudget
     }
     let value = perry_ffi::JsValue::from_bits(opts.get().to_bits());
     if value.is_pointer() {
-        let settings = perry_ffi::object_field_by_name(value, "settings");
-        let settings = f64::from_bits(settings.bits());
-        super::server_stream::assert_object("options.settings", settings);
+        let given = perry_ffi::object_field_by_name(value, "settings");
+        let given = f64::from_bits(given.bits());
+        super::server_stream::assert_object("options.settings", given);
+        let thrown;
+        (settings, thrown) = super::session::given_settings(opts.get());
+        settings_error = scope.root_nanbox(thrown);
         let value = perry_ffi::JsValue::from_bits(opts.get().to_bits());
         let most = perry_ffi::object_field_by_name(value, "maxSessionInvalidFrames");
         let most = f64::from_bits(most.bits());
@@ -182,9 +186,6 @@ pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, PeerBudget
         && let Some(json) = perry_ffi::json_stringify(value)
         && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json)
     {
-        if let Some(inner) = parsed.get("settings") {
-            settings.apply_json(inner);
-        }
         allow_http1 = parsed
             .get("allowHTTP1")
             .and_then(|v| v.as_bool())
@@ -202,7 +203,7 @@ pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, PeerBudget
         let refusals = number("maxSessionRejectedStreams").map_or(100, |n| n as u32);
         budget.memory = SessionMemory::new(megabytes, refusals);
     }
-    (settings, allow_http1, budget, origins)
+    (settings, settings_error.get(), allow_http1, budget, origins)
 }
 
 #[cfg(test)]
@@ -214,7 +215,9 @@ mod tests {
         crate::test_runtime::install();
         let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
         // SAFETY: no options and no handler.
-        let server = unsafe { super::super::js_node_http2_create_server(undefined, undefined) };
+        let server = super::super::object::handle_of(unsafe {
+            super::super::js_node_http2_create_server(undefined, undefined)
+        });
         let target = H2Target {
             path: None,
             host: Some("127.0.0.1".to_string()),
@@ -252,8 +255,15 @@ mod tests {
             let server = unsafe {
                 let args = perry_runtime::json::js_json_parse_or_null(text.as_raw().cast());
                 let args = scope.root_addr(args.as_pointer::<u8>() as i64);
-                let server = super::super::js_node_http2_create_server(undefined, undefined);
-                super::super::js_node_http2_server_listen(server, args.get())
+                let server = super::super::object::handle_of(
+                    super::super::js_node_http2_create_server(undefined, undefined),
+                );
+                let args = args.get() as *const perry_ffi::ArrayHeader;
+                let args: Vec<_> = (0..(*args).length)
+                    .map(|at| f64::from_bits(perry_ffi::js_array_get(args, at).bits()))
+                    .collect();
+                super::super::listen_http2_server(server, &args);
+                server
             };
             let host = |server: &Http2SecureServer| server.base.bound_host.clone();
             let bound = get_handle::<Http2SecureServer>(server).map(host);

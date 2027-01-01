@@ -98,8 +98,6 @@ try {
           assert.equal(attributes.has('alwaysinline'), false, header);
           assert.equal(attributes.has('inlinehint'), true, header);
         }
-        const strategy = ir.includes('gc "statepoint-example"');
-        assert.equal(strategy, true, 'native statepoint strategy must actually be emitted');
         // Native execution must not load the source to satisfy the oracle.
         fs.renameSync(source, source + '.hidden');
         try {

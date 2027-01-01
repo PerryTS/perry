@@ -178,7 +178,10 @@ fn origin_set(handle: i64) -> Option<&'static mut OriginSet> {
     let session = get_handle::<Http2SessionHandle>(handle).filter(|session| open(session))?;
     if session.origins.origins.is_none() {
         let scope = perry_ffi::TransientRootScope::enter();
-        let socket = scope.root_nanbox(dispatch::session_socket(handle));
+        let socket = scope.root_nanbox(match socket_of_session(handle) {
+            none if none.to_bits() == TAG_UNDEFINED => dispatch::client_connection(handle),
+            socket => socket,
+        });
         // SAFETY: a live socket, or the object that stands for it.
         let read = |name: &'static [u8]| {
             let value = unsafe { perry_ffi::runtime_get(socket.get(), name) };
@@ -343,7 +346,7 @@ pub(super) fn emit_received(handle: i64, received: &Received) {
     if get_handle::<Http2SessionHandle>(handle).is_none_or(|session| session.destroyed) {
         return;
     }
-    let owner = handle_to_pointer_f64(handle);
+    let owner = object::value(handle);
     match received {
         Received::Origin(origins) => {
             // Node believes only a server that proved who it is.

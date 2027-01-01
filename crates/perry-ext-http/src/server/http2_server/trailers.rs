@@ -24,13 +24,10 @@ pub(super) fn want(handle: i64, stalled: bool) {
     }
     transition(handle, |state| state.trailers = Trailers::Wanted);
     if state_of(handle).is_some_and(|state| state.life() == Life::Open) {
-        let listens = get_handle::<Http2StreamHandle>(handle)
-            .and_then(|stream| stream.listeners.get("wantTrailers"))
-            .is_some_and(|listeners| !listeners.is_empty());
-        if listens {
-            server_stream::emit_own(handle, "wantTrailers");
-        } else {
+        if object::listeners(handle, "wantTrailers").is_empty() {
             send(handle, server_stream::writer(handle), None);
+        } else {
+            server_stream::emit_own(handle, "wantTrailers");
         }
     }
     if asks_first {

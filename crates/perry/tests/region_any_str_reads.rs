@@ -153,7 +153,7 @@ console.log(run(4, o), o.d);
     assert!(
         tests
             .iter()
-            .any(|block| block.contains("load double") && block.contains("9221401712017801216")),
+            .any(|block| block.contains("load double") && block.contains("9221401712017801215")),
         "the guard must load each R slot and compare it below the tag band:\n{tests:#?}\n{ir}"
     );
 }
@@ -216,11 +216,10 @@ console.log(run(10));
     );
 }
 
-/// A method call on a receiver whose exact class is proven (Ptr<Shape>)
-/// stays the guard-free direct call inside an admitted region: the region
-/// owns its receivers' slot accesses, not a call's dispatch.
+/// A loop over a receiver whose exact class is proven needs no region: its
+/// field store and its method call are direct, with no guard.
 #[test]
-fn a_proven_receiver_method_call_stays_guard_free_inside_a_region() {
+fn a_loop_over_a_proven_receiver_has_no_guard() {
     let (ir, stdout) = compile(
         r#"
 class C {
@@ -243,9 +242,12 @@ console.log(run(10));
 "#,
     );
     assert_eq!(stdout, "39\n");
-    assert!(ir.contains("rloop.fast"), "the region must form:\n{ir}");
     assert!(
-        !ir.contains("@js_typed_feedback_method_direct_call_guard("),
+        ir.contains("call double @perry_method_main_ts__C__m("),
+        "the method call must be direct:\n{ir}"
+    );
+    assert!(
+        !ir.contains("rloop.guard") && !ir.contains("perry_probe"),
         "the proven receiver's call must not take the guarded dispatch:\n{ir}"
     );
 }

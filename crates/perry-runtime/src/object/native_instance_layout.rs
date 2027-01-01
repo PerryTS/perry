@@ -18,7 +18,8 @@ use crate::value::JSValue;
 /// is the word, never the descriptor: a program that does not reach a layout
 /// defines no descriptor for it, and naming one is a birth (`desc()` aborts).
 /// A matching word proves the layout was born, so `desc()` cannot abort there.
-type InstanceLayout = (u32, fn() -> *mut PerryLayoutDesc);
+type InstanceLayout = (u32, LayoutOf);
+type LayoutOf = fn() -> *mut PerryLayoutDesc;
 
 /// The declared layout of the sealed node prototype of intrinsic `serial`.
 fn prototype_layout(serial: u64) -> Option<InstanceLayout> {
@@ -312,23 +313,55 @@ pub(crate) unsafe fn hole_fills_in_place(obj: *const ObjectHeader, slot: u32) ->
         .any(|k| *fields.add(k.slot as usize) != crate::value::TAG_HOLE)
 }
 
-/// Every runtime instance layout of a node constructor: its fixed word, and
-/// the descriptor a match reads. Identity is the word, never the descriptor:
-/// a program that does not reach a layout defines no descriptor for it, and
+/// Every runtime instance layout of a node constructor: its fixed word, the
+/// descriptor a match reads, and how many keys it has. Identity is the word,
+/// never the descriptor: a program that does not reach a layout defines no descriptor for it, and
 /// naming one is a birth (`desc()` aborts). A matching word proves the layout
 /// was born, so its descriptor is defined and `desc()` cannot abort there.
-const INSTANCE_LAYOUTS: [InstanceLayout; 9] = {
+const INSTANCE_LAYOUTS: [(u32, LayoutOf, usize); 9] = {
     use crate::object::runtime_layouts as rl;
     [
-        (rl::EVENT_EMITTER::WORD, rl::EVENT_EMITTER::desc),
-        (rl::LEGACY_STREAM::WORD, rl::LEGACY_STREAM::desc),
-        (rl::READABLE::WORD, rl::READABLE::desc),
-        (rl::WRITABLE::WORD, rl::WRITABLE::desc),
-        (rl::DUPLEX::WORD, rl::DUPLEX::desc),
-        (rl::TRANSFORM::WORD, rl::TRANSFORM::desc),
-        (rl::PASSTHROUGH::WORD, rl::PASSTHROUGH::desc),
-        (rl::SERVER_RESPONSE::WORD, rl::SERVER_RESPONSE::desc),
-        (rl::INCOMING_MESSAGE::WORD, rl::INCOMING_MESSAGE::desc),
+        (
+            rl::EVENT_EMITTER::WORD,
+            rl::EVENT_EMITTER::desc,
+            rl::EVENT_EMITTER::SLOT_COUNT,
+        ),
+        (
+            rl::LEGACY_STREAM::WORD,
+            rl::LEGACY_STREAM::desc,
+            rl::LEGACY_STREAM::SLOT_COUNT,
+        ),
+        (
+            rl::READABLE::WORD,
+            rl::READABLE::desc,
+            rl::READABLE::SLOT_COUNT,
+        ),
+        (
+            rl::WRITABLE::WORD,
+            rl::WRITABLE::desc,
+            rl::WRITABLE::SLOT_COUNT,
+        ),
+        (rl::DUPLEX::WORD, rl::DUPLEX::desc, rl::DUPLEX::SLOT_COUNT),
+        (
+            rl::TRANSFORM::WORD,
+            rl::TRANSFORM::desc,
+            rl::TRANSFORM::SLOT_COUNT,
+        ),
+        (
+            rl::PASSTHROUGH::WORD,
+            rl::PASSTHROUGH::desc,
+            rl::PASSTHROUGH::SLOT_COUNT,
+        ),
+        (
+            rl::SERVER_RESPONSE::WORD,
+            rl::SERVER_RESPONSE::desc,
+            rl::SERVER_RESPONSE::SLOT_COUNT,
+        ),
+        (
+            rl::INCOMING_MESSAGE::WORD,
+            rl::INCOMING_MESSAGE::desc,
+            rl::INCOMING_MESSAGE::SLOT_COUNT,
+        ),
     ]
 };
 
@@ -342,7 +375,10 @@ const INSTANCE_LAYOUTS: [InstanceLayout; 9] = {
 /// `obj` is a live object header.
 pub(crate) unsafe fn instance_layout(obj: *const ObjectHeader) -> Option<*const PerryLayoutDesc> {
     let word = (*obj).parent_class_id;
-    if let Some(&(_, desc)) = INSTANCE_LAYOUTS.iter().find(|&&(layout, _)| layout == word) {
+    if let Some(&(_, desc, _)) = INSTANCE_LAYOUTS
+        .iter()
+        .find(|&&(layout, ..)| layout == word)
+    {
         return Some(desc() as *const PerryLayoutDesc);
     }
     derived_instance_layout(LayoutWord(word))
@@ -367,12 +403,13 @@ unsafe fn derived_instance_layout(word: LayoutWord) -> Option<*const PerryLayout
     }
     INSTANCE_LAYOUTS
         .iter()
-        .find(|&&(layout, _)| {
+        .filter(|&&(.., slots)| slots == count as usize)
+        .find(|&&(layout, ..)| {
             crate::object::shapes::shape_keys_and_proto_for_word(LayoutWord(layout)).is_some_and(
                 |(layout_keys, layout_count, _)| layout_count == count && layout_keys == keys,
             )
         })
-        .map(|&(_, desc)| desc() as *const PerryLayoutDesc)
+        .map(|&(_, desc, _)| desc() as *const PerryLayoutDesc)
 }
 
 /// The storage slot of own key `bytes` (hash `hash`, computed here when
@@ -422,9 +459,9 @@ pub(crate) unsafe fn runtime_base_slot(
     if base == 0 || base == word {
         return None;
     }
-    let &(_, desc) = INSTANCE_LAYOUTS
+    let &(_, desc, _) = INSTANCE_LAYOUTS
         .iter()
-        .find(|&&(layout, _)| layout == base)?;
+        .find(|&&(layout, ..)| layout == base)?;
     let layout = &*desc();
     Some(
         crate::object::layout_desc::desc_position_hashed(layout, bytes, hash).and_then(|pos| {

@@ -980,12 +980,11 @@ impl LoweringContext {
     /// and is still scope-blind. That arm is kept because dropping it would
     /// regress genuine proxies reached through those paths.
     pub(crate) fn is_proxy_local(&self, name: &str) -> bool {
-        match self.lookup_local(name) {
-            Some(id) => {
-                self.proxy_local_ids.contains(&id) && !self.mixed_class_locals.contains(&id)
-            }
-            None => self.proxy_locals.contains(name),
+        if self.lookup_local(name).is_none() {
+            return self.proxy_locals.contains(name);
         }
+        self.single_class_local(name)
+            .is_some_and(|id| self.proxy_local_ids.contains(&id))
     }
 
     /// Like `lookup_local`, but only searches locals defined in the CURRENT
@@ -1746,10 +1745,7 @@ impl LoweringContext {
     /// of the module finds about a declarator is stored by this position,
     /// because a name alone can denote another binding.
     fn declaration_position(&self, name: &str) -> Option<u32> {
-        let id = self.lookup_local(name)?;
-        if self.mixed_class_locals.contains(&id) {
-            return None;
-        }
+        let id = self.single_class_local(name)?;
         self.local_source_spans.get(&id).map(|span| span.start)
     }
 
@@ -1816,6 +1812,13 @@ impl LoweringContext {
     pub(super) fn tag_owner(&self, name: &str) -> TagOwner {
         self.lookup_local(name)
             .map_or(TagOwner::Global, TagOwner::Local)
+    }
+
+    /// The local `name` denotes here, when a fact about one of its values holds
+    /// for all of them. Each table of such facts is read through this.
+    pub(crate) fn single_class_local(&self, name: &str) -> Option<LocalId> {
+        self.lookup_local(name)
+            .filter(|id| !self.mixed_class_locals.contains(id))
     }
 
     /// The variable `name` denotes here can hold values of other classes than

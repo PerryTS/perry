@@ -6,10 +6,8 @@
 //! checked and guarded tiers all require the proof. The guarded load used to
 //! refuse any receiver with a tracked view, so a demoted view fell to the
 //! unconditional `js_typed_array_get` call plus a `js_number_coerce`: worse
-//! than having no view at all. One exception stays on that call: a view whose
-//! `.buffer` was exposed. Its elements move out of line, every guarded read
-//! would miss the kind cache, and the helper behind the miss costs more than
-//! the plain call.
+//! than having no view at all. The load asks the cell where its elements are,
+//! so a view whose `.buffer` was exposed takes it too.
 //!
 //! The behavioural half (in-bounds, out-of-bounds, callee writes, `.buffer`,
 //! detach and reassignment, against node) is
@@ -112,7 +110,7 @@ fn a_demoted_view_reads_through_the_guarded_inline_load() {
         "escaped(): the typed array is no longer allocated here:\n{escaped}"
     );
     assert!(
-        escaped.contains("ctaf.get.load"),
+        escaped.contains("tael.get.load"),
         "escaped(): the demoted view's reads did not take the guarded load:\n{escaped}"
     );
     assert!(
@@ -132,22 +130,18 @@ fn a_view_detached_by_its_callee_reads_through_the_guarded_load() {
     let detached = function_body(&ir, "dvread_ts__detachedLater")
         .unwrap_or_else(|| panic!("no detachedLater() in:\n{ir}"));
     assert!(
-        detached.contains("ctaf.get.load"),
+        detached.contains("tael.get.load"),
         "detachedLater(): the reads did not take the guarded load:\n{detached}"
     );
 }
 
 #[test]
-fn an_exposed_buffer_view_keeps_the_plain_call() {
+fn an_exposed_buffer_view_reads_through_the_guarded_load() {
     let ir = compile_ir();
     let exposed = function_body(&ir, "dvread_ts__exposed")
         .unwrap_or_else(|| panic!("no exposed() in:\n{ir}"));
     assert!(
-        exposed.contains("@js_typed_array_get("),
-        "exposed(): witness lost, the read no longer takes the plain call:\n{exposed}"
-    );
-    assert!(
-        !exposed.contains("ctaf.get.load"),
-        "exposed(): an out-of-line view took the guarded load, which always misses:\n{exposed}"
+        exposed.contains("tael.get.load") && !exposed.contains("@js_typed_array_get("),
+        "exposed(): the reads did not take the guarded load:\n{exposed}"
     );
 }

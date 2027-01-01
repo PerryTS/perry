@@ -440,6 +440,64 @@ fn nested_numeric_loops_keep_scalar_recurrences_in_native_slots() {
         .unwrap();
 }
 
+/// `for (v3..) { let acc = 0; for (i < 4) acc += a[i]; lo(acc) }`: the call keeps
+/// the outer loop out of the region, so `acc` enters the inner one as a double.
+#[test]
+fn a_bounded_byte_sum_is_reassociable_in_the_region() {
+    let sum = |receiver: &str, read: Expr| {
+        let inner = Stmt::For {
+            init: Some(Box::new(lexical(let_(20, Expr::Integer(0), true)))),
+            condition: Some(Expr::Compare {
+                byte_offset: 0,
+                op: CompareOp::Lt,
+                left: Box::new(get(20)),
+                right: Box::new(Expr::Integer(4)),
+            }),
+            update: Some(Expr::Update {
+                id: 20,
+                op: UpdateOp::Increment,
+                prefix: false,
+            }),
+            body: vec![Stmt::Expr(Expr::LocalSet(
+                21,
+                Box::new(bin(BinaryOp::Add, get(21), read)),
+            ))],
+        };
+        let text = ir(
+            receiver,
+            vec![
+                lexical(let_(21, Expr::Integer(0), true)),
+                inner,
+                Stmt::Expr(Expr::Call {
+                    byte_end: 0,
+                    callee: Box::new(get(8)),
+                    args: vec![get(21)],
+                    type_args: vec![],
+                    byte_offset: 0,
+                    callee_text: None,
+                }),
+            ],
+        );
+        (fast_blocks(&text).concat(), text)
+    };
+    let byte = || Expr::Uint8ArrayGet {
+        element_offset: 0,
+        array: Box::new(get(1)),
+        index: Box::new(get(20)),
+    };
+    let (bytes, text) = sum("Uint8Array", byte());
+    assert!(bytes.contains("fadd reassoc double"), "{bytes}");
+    // A parameter's declaration proves no bytes: the entry tests the sum.
+    assert!(text.contains("call double @llvm.floor.f64"), "{text}");
+    for (other, _) in [
+        sum("Float64Array", index(1, get(20))),
+        sum("Float64Array", byte()),
+    ] {
+        assert!(other.contains("fadd double"), "{other}");
+        assert!(!other.contains("reassoc"), "{other}");
+    }
+}
+
 #[test]
 fn certified_numeric_leaf_calls_are_emitted_without_a_call_in_the_region() {
     let mut facts = crate::codegen::ElisionFacts::default();

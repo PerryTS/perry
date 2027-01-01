@@ -84,6 +84,8 @@ struct Plan {
     unreached: bool,
     /// R-REGION-SUM: scalars held as exact i64 sums, with their interval.
     sums: BTreeMap<u32, (f64, f64)>,
+    /// Scalars whose additions of bytes may be reordered ([`sum::byte_sums`]).
+    byte_sums: BTreeSet<u32>,
     /// R-REGION-BISECT: the body has one step, so no two accesses of an
     /// iteration share their varying terms ([`window::linear_address`]).
     single_step: bool,
@@ -1357,6 +1359,12 @@ fn numeric(
             let l = l.f64(ctx);
             let r = r.f64(ctx);
             let value = match op {
+                BinaryOp::Add
+                    if crate::expr::binary::byte_sum_add(ctx, left, right)
+                        .is_some_and(|acc| p.byte_sums.contains(&acc)) =>
+                {
+                    ctx.block().fadd_reassoc(&l, &r)
+                }
                 BinaryOp::Add => ctx.block().fadd(&l, &r),
                 BinaryOp::Sub => ctx.block().fsub(&l, &r),
                 BinaryOp::Mul => ctx.block().fmul(&l, &r),

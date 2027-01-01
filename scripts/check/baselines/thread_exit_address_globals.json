@@ -558,6 +558,14 @@
    "why": "Code address of module_constructor_identity_value, stored by arm_module_cjs_constructor_hook (native_module.rs:1093); function pointer."
   },
   {
+   "file": "crates/perry-runtime/src/process/env_misc.rs",
+   "names": [
+    "REPLACED_ENV_READ"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Code address of the reader of the property process.env, stored by note_env_replaced (env_misc.rs); function pointer."
+  },
+  {
    "file": "crates/perry-runtime/src/dgram_reactor.rs",
    "names": [
     "REFED"

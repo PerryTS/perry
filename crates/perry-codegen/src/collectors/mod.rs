@@ -42,7 +42,9 @@ pub(crate) mod life_claims;
 mod literal_method_home;
 mod local_refs;
 mod loop_bounded_i32;
-pub(crate) use loop_bounded_i32::{collect_written_locals, with_set_fallback_local};
+pub(crate) use loop_bounded_i32::{
+    REASSOC_LIMIT, byte_receiver, collect_written_locals, with_set_fallback_local,
+};
 mod loop_pushed_arrays;
 #[cfg(test)]
 mod loop_pushed_arrays_tests;
@@ -131,9 +133,7 @@ pub(crate) use integer_locals::{
 pub(crate) use literal_method_home::literal_method_home_classes;
 pub(crate) use local_refs::{expr_contains_local_get, mark_all_candidate_refs_in_expr};
 pub(crate) use loop_pushed_arrays::{PushedArrays, loop_pushed_arrays};
-pub(crate) use mutation::{
-    body_contains_closure, declares_local, expr_contains_call, has_any_mutation,
-};
+pub(crate) use mutation::{body_contains_closure, declares_local, has_any_mutation};
 pub(crate) use number_by_construction::collect_number_by_construction_locals;
 pub(crate) use object_create_proto::{ObjectCreateProtos, object_create_protos};
 pub(crate) use object_literal_exports::object_literal_facts;

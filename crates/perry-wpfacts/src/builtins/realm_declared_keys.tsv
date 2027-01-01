@@ -717,6 +717,38 @@ accessor	node:http.OutgoingMessage.prototype	writableObjectMode	node:http.Outgoi
 accessor	node:http.STATUS_CODES	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:http.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:http.globalAgent	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	node:http2.Http2ServerRequest.prototype	aborted	node:http2.Http2ServerRequest.prototype.aborted.<get>
+accessor	node:http2.Http2ServerRequest.prototype	authority	node:http2.Http2ServerRequest.prototype.authority.<get>
+accessor	node:http2.Http2ServerRequest.prototype	complete	node:http2.Http2ServerRequest.prototype.complete.<get>
+accessor	node:http2.Http2ServerRequest.prototype	connection	node:http2.Http2ServerRequest.prototype.connection.<get>
+accessor	node:http2.Http2ServerRequest.prototype	headers	node:http2.Http2ServerRequest.prototype.headers.<get>
+accessor	node:http2.Http2ServerRequest.prototype	httpVersion	node:http2.Http2ServerRequest.prototype.httpVersion.<get>
+accessor	node:http2.Http2ServerRequest.prototype	httpVersionMajor	node:http2.Http2ServerRequest.prototype.httpVersionMajor.<get>
+accessor	node:http2.Http2ServerRequest.prototype	httpVersionMinor	node:http2.Http2ServerRequest.prototype.httpVersionMinor.<get>
+accessor	node:http2.Http2ServerRequest.prototype	method	node:http2.Http2ServerRequest.prototype.method.<get>	node:http2.Http2ServerRequest.prototype.method.<set>
+accessor	node:http2.Http2ServerRequest.prototype	rawHeaders	node:http2.Http2ServerRequest.prototype.rawHeaders.<get>
+accessor	node:http2.Http2ServerRequest.prototype	rawTrailers	node:http2.Http2ServerRequest.prototype.rawTrailers.<get>
+accessor	node:http2.Http2ServerRequest.prototype	scheme	node:http2.Http2ServerRequest.prototype.scheme.<get>
+accessor	node:http2.Http2ServerRequest.prototype	socket	node:http2.Http2ServerRequest.prototype.socket.<get>
+accessor	node:http2.Http2ServerRequest.prototype	stream	node:http2.Http2ServerRequest.prototype.stream.<get>
+accessor	node:http2.Http2ServerRequest.prototype	trailers	node:http2.Http2ServerRequest.prototype.trailers.<get>
+accessor	node:http2.Http2ServerRequest.prototype	url	node:http2.Http2ServerRequest.prototype.url.<get>	node:http2.Http2ServerRequest.prototype.url.<set>
+accessor	node:http2.Http2ServerResponse.prototype	_header	node:http2.Http2ServerResponse.prototype._header.<get>
+accessor	node:http2.Http2ServerResponse.prototype	connection	node:http2.Http2ServerResponse.prototype.connection.<get>
+accessor	node:http2.Http2ServerResponse.prototype	finished	node:http2.Http2ServerResponse.prototype.finished.<get>
+accessor	node:http2.Http2ServerResponse.prototype	headersSent	node:http2.Http2ServerResponse.prototype.headersSent.<get>
+accessor	node:http2.Http2ServerResponse.prototype	sendDate	node:http2.Http2ServerResponse.prototype.sendDate.<get>	node:http2.Http2ServerResponse.prototype.sendDate.<set>
+accessor	node:http2.Http2ServerResponse.prototype	socket	node:http2.Http2ServerResponse.prototype.socket.<get>
+accessor	node:http2.Http2ServerResponse.prototype	statusCode	node:http2.Http2ServerResponse.prototype.statusCode.<get>	node:http2.Http2ServerResponse.prototype.statusCode.<set>
+accessor	node:http2.Http2ServerResponse.prototype	statusMessage	node:http2.Http2ServerResponse.prototype.statusMessage.<get>	node:http2.Http2ServerResponse.prototype.statusMessage.<set>
+accessor	node:http2.Http2ServerResponse.prototype	stream	node:http2.Http2ServerResponse.prototype.stream.<get>
+accessor	node:http2.Http2ServerResponse.prototype	writableCorked	node:http2.Http2ServerResponse.prototype.writableCorked.<get>
+accessor	node:http2.Http2ServerResponse.prototype	writableEnded	node:http2.Http2ServerResponse.prototype.writableEnded.<get>
+accessor	node:http2.Http2ServerResponse.prototype	writableFinished	node:http2.Http2ServerResponse.prototype.writableFinished.<get>
+accessor	node:http2.Http2ServerResponse.prototype	writableHighWaterMark	node:http2.Http2ServerResponse.prototype.writableHighWaterMark.<get>
+accessor	node:http2.Http2ServerResponse.prototype	writableLength	node:http2.Http2ServerResponse.prototype.writableLength.<get>
+accessor	node:http2.Http2ServerResponse.prototype	writableNeedDrain	node:http2.Http2ServerResponse.prototype.writableNeedDrain.<get>
+accessor	node:http2.Http2ServerResponse.prototype	writableObjectMode	node:http2.Http2ServerResponse.prototype.writableObjectMode.<get>
 accessor	node:http2.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:http2.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:http2.default.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
@@ -5562,8 +5594,31 @@ native	node:http2	getDefaultSettings	node:http2.getDefaultSettings
 native	node:http2	getPackedSettings	node:http2.getPackedSettings
 native	node:http2	getUnpackedSettings	node:http2.getUnpackedSettings
 native	node:http2	performServerHandshake	node:http2.performServerHandshake
+native	node:http2.Http2ServerRequest.prototype	_read	node:http2.Http2ServerRequest.prototype._read
 native	node:http2.Http2ServerRequest.prototype	constructor	node:http2.Http2ServerRequest
+native	node:http2.Http2ServerRequest.prototype	setTimeout	node:http2.Http2ServerRequest.prototype.setTimeout
+native	node:http2.Http2ServerResponse.prototype	addTrailers	node:http2.Http2ServerResponse.prototype.addTrailers
+native	node:http2.Http2ServerResponse.prototype	appendHeader	node:http2.Http2ServerResponse.prototype.appendHeader
 native	node:http2.Http2ServerResponse.prototype	constructor	node:http2.Http2ServerResponse
+native	node:http2.Http2ServerResponse.prototype	cork	node:http2.Http2ServerResponse.prototype.cork
+native	node:http2.Http2ServerResponse.prototype	createPushResponse	node:http2.Http2ServerResponse.prototype.createPushResponse
+native	node:http2.Http2ServerResponse.prototype	destroy	node:http2.Http2ServerResponse.prototype.destroy
+native	node:http2.Http2ServerResponse.prototype	end	node:http2.Http2ServerResponse.prototype.end
+native	node:http2.Http2ServerResponse.prototype	flushHeaders	node:http2.Http2ServerResponse.prototype.flushHeaders
+native	node:http2.Http2ServerResponse.prototype	getHeader	node:http2.Http2ServerResponse.prototype.getHeader
+native	node:http2.Http2ServerResponse.prototype	getHeaderNames	node:http2.Http2ServerResponse.prototype.getHeaderNames
+native	node:http2.Http2ServerResponse.prototype	getHeaders	node:http2.Http2ServerResponse.prototype.getHeaders
+native	node:http2.Http2ServerResponse.prototype	hasHeader	node:http2.Http2ServerResponse.prototype.hasHeader
+native	node:http2.Http2ServerResponse.prototype	removeHeader	node:http2.Http2ServerResponse.prototype.removeHeader
+native	node:http2.Http2ServerResponse.prototype	setHeader	node:http2.Http2ServerResponse.prototype.setHeader
+native	node:http2.Http2ServerResponse.prototype	setTimeout	node:http2.Http2ServerResponse.prototype.setTimeout
+native	node:http2.Http2ServerResponse.prototype	setTrailer	node:http2.Http2ServerResponse.prototype.setTrailer
+native	node:http2.Http2ServerResponse.prototype	uncork	node:http2.Http2ServerResponse.prototype.uncork
+native	node:http2.Http2ServerResponse.prototype	write	node:http2.Http2ServerResponse.prototype.write
+native	node:http2.Http2ServerResponse.prototype	writeContinue	node:http2.Http2ServerResponse.prototype.writeContinue
+native	node:http2.Http2ServerResponse.prototype	writeEarlyHints	node:http2.Http2ServerResponse.prototype.writeEarlyHints
+native	node:http2.Http2ServerResponse.prototype	writeHead	node:http2.Http2ServerResponse.prototype.writeHead
+native	node:http2.Http2ServerResponse.prototype	writeInformation	node:http2.Http2ServerResponse.prototype.writeInformation
 native	node:http2.constants	__defineGetter__	Object.prototype.__defineGetter__
 native	node:http2.constants	__defineSetter__	Object.prototype.__defineSetter__
 native	node:http2.constants	__lookupGetter__	Object.prototype.__lookupGetter__

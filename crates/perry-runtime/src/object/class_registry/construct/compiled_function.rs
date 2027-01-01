@@ -230,6 +230,7 @@ pub(super) unsafe fn construct_ordinary_compiled_function(
                 serial,
                 &proto_handle,
                 LayoutWord(recorded),
+                0,
             )
         {
             let shape = crate::object::shapes::object_shape_stamp(obj);

@@ -175,6 +175,8 @@ pub(crate) fn is_classic_stream_instance_of(value: f64, constructor_name: &str) 
             super::proto_methods::chain_reaches_stream_prototype(value, "Writable")
                 || (is_classic_stream_instance_value(value)
                     && get_hidden_value(value, hidden_writable_flag_key()).is_some())
+                || (crate::object::node_http2::native_handle(value).is_some()
+                    && super::proto_methods::chain_reaches_stream_prototype(value, "Duplex"))
         }
         _ => false,
     }

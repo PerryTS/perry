@@ -1238,6 +1238,9 @@ pub(crate) unsafe fn apply_property_descriptor(
             && super::super::nm_namespace_hooks::nm_is_fs_accessor(obj, member_key);
         let becomes_data =
             !has_accessor && (descriptor.has(DESC_VALUE) || descriptor.has(DESC_WRITABLE));
+        if is_namespace {
+            super::super::nm_namespace_hooks::nm_note_defined(obj, member_key);
+        }
         if is_namespace && becomes_data {
             super::super::nm_namespace_hooks::nm_replace_fs_accessor(obj, member_key);
         }
