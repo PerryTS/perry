@@ -241,15 +241,17 @@ unsafe fn pair_answer(pair_bits: u64) -> f64 {
 
 /// The accessor pair `obj` stores where the index's [`ACCESSOR_ENTRY`] word
 /// `word` names it: one inline load, or with [`PAIR_SPILLED`] the spill's
-/// word at that field index (`None` when this receiver's spill holds none,
-/// as [`accessor_slot_bits`] answers).
+/// word at that field index. `None` for a word this receiver does not hold
+/// there: a hole is a pair that moved to the overflow table.
 #[inline(always)]
 unsafe fn index_pair_bits(obj: *const ObjectHeader, word: u64) -> Option<u64> {
     let slot = word as u32 as usize;
     if word & PAIR_SPILLED != 0 {
         return crate::object::spill::spill_get_present(obj as usize, slot);
     }
-    Some(*((obj as *const u8).add(std::mem::size_of::<ObjectHeader>() + slot * 8) as *const u64))
+    let bits =
+        *((obj as *const u8).add(std::mem::size_of::<ObjectHeader>() + slot * 8) as *const u64);
+    (bits != TAG_HOLE).then_some(bits)
 }
 
 /// [`pair_answer`] for the public accessor whose pair the index's
