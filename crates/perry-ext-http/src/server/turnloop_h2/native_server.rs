@@ -299,6 +299,7 @@ unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64
                 last_peer: 0,
                 last_own: 0,
                 said_goodbye: false,
+                leaving: Default::default(),
                 goaway_last: u32::MAX,
                 allow_http1,
                 settings,
@@ -571,7 +572,11 @@ extern "C" fn sink(event: *const tl::NetCompletion) {
                 net::dispatch_common(event);
             }
             match session.map(Target::Session) {
-                Some(target) if socket.is_current() => target.fail(false),
+                Some(target) if socket.is_current() => {
+                    if with_codec(&socket, |codec| conn::has_left(codec, false)).unwrap_or(true) {
+                        target.fail(false);
+                    }
+                }
                 None if socket.is_current() => net::destroy(socket.value()),
                 _ => {}
             }

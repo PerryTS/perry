@@ -42,3 +42,29 @@ for (const body of ["text", "", "pieces"]) {
   await new Promise<void>((done) => server.close(() => done()));
   console.log(log.join(", "));
 }
+
+// The server waits for the end of a client that still sends after its own end.
+const server = http2.createServer();
+server.on("sessionError", (error: any) => console.log("sessionError", error.code));
+server.on("session", (session) => session.on("close", () => console.log("session close")));
+server.on("stream", (stream: any) => {
+  stream.respond();
+  stream.end("last");
+  stream.session.close();
+});
+await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+const peer = net.connect({ port: (server.address() as net.AddressInfo).port, host: "127.0.0.1", allowHalfOpen: true });
+peer.on("error", (error: any) => console.log("peer error", error.code));
+peer.resume();
+const hello = [Buffer.from("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"), frame(4, 0, 0), frame(4, 1, 0)];
+peer.write(Buffer.concat([...hello, frame(1, 5, 1, request)]));
+await new Promise<void>((done) => peer.on("end", () => done()));
+console.log("peer end");
+for (let i = 0; i < 3; i++) {
+  await new Promise((done) => setTimeout(done, 20));
+  peer.write(frame(6, 0, 0, Buffer.alloc(8)));
+}
+console.log("peer ends");
+peer.end();
+await new Promise<void>((done) => peer.on("close", () => done()));
+await new Promise<void>((done) => server.close(() => done()));

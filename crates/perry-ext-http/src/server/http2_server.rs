@@ -594,6 +594,8 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
     unsafe {
         ensure_gc_scanner_registered();
 
+        // A program that imports neither `tls` nor `https` has them from here.
+        perry_ext_net::enable_socket_tls_members();
         let scope = perry_ffi::TransientRootScope::enter();
         let handler = scope.root_addr(handler);
         server_stream::assert_object("options", opts_f64);

@@ -137,7 +137,7 @@ pub(crate) fn socket(options: f64) -> SocketOptions {
             continue;
         }
         let number = boxed(value).to_number();
-        if !boxed(value).is_number() || number.fract() != 0.0 || !(number >= 0.0) {
+        if !boxed(value).is_number() || number.fract() != 0.0 || number.is_nan() || number < 0.0 {
             refuse_value(name, "is invalid", value);
         }
         if key == "writableHighWaterMark" {

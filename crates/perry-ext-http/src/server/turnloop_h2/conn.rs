@@ -256,6 +256,7 @@ pub(crate) struct H2Conn {
     pub(crate) last_own: u32,
     /// The GOAWAY of a `session.close()` is sent.
     pub(crate) said_goodbye: bool,
+    pub(crate) leaving: Leaving,
     /// The last stream that a GOAWAY of the program named: a later one names
     /// no higher.
     pub(crate) goaway_last: u32,
@@ -298,6 +299,19 @@ pub(crate) struct H2Conn {
     /// here, and the connection ends with this error.
     pub(crate) broken: Option<Broken>,
     pub(super) file_reads: super::file_body::FileReads,
+}
+
+/// How far a server is with the socket of a closed session. As in Node it waits
+/// for the end of the client: to close while the client still sends would reset
+/// the connection, and lose what the client has not read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Leaving {
+    #[default]
+    No,
+    /// The last bytes and the end are on their way.
+    Sending,
+    /// They left.
+    Sent,
 }
 
 /// A GOAWAY code, its name and the debug data that tells the peer why.
@@ -651,6 +665,7 @@ pub(crate) fn connect_client(
         last_peer: 0,
         last_own: 0,
         said_goodbye: false,
+        leaving: Default::default(),
         goaway_last: u32::MAX,
         allow_http1: false,
         // What this connection's core will actually advertise, so
@@ -927,6 +942,9 @@ enum Handshake {
 pub(super) fn feed(id: impl Into<Target>, bytes: &[u8]) {
     let id = id.into();
     let ready = with_owned(id, |conn| {
+        if conn.leaving != Leaving::No {
+            return false;
+        }
         conn.input.extend_from_slice(bytes);
         conn.core.is_some() && !conn.destroyed
     });
@@ -1422,8 +1440,25 @@ pub(crate) fn graceful_close(id: impl Into<Target>) {
             super::control::write_goaway(conn, 0, 0, &[]);
         }
         crate::server::http2_server::mark_turnloop_session_closed(conn.session_handle);
+        if conn.role == Role::Server {
+            conn.leaving = Leaving::Sending;
+        }
     });
     finish_and_close(id);
+}
+
+/// The end of a server's socket left, or the client sent its own (`is_eof`):
+/// whether the socket can close.
+pub(super) fn has_left(conn: &mut H2Conn, is_eof: bool) -> bool {
+    match conn.leaving {
+        Leaving::No => !is_eof,
+        Leaving::Sending if !is_eof => {
+            conn.leaving = Leaving::Sent;
+            conn.read_eof
+        }
+        Leaving::Sending => false,
+        Leaving::Sent => conn.read_eof,
+    }
 }
 
 /// `session.destroy()`: no GOAWAY, no drain.
@@ -1509,6 +1544,9 @@ pub(super) fn on_eof(id: impl Into<Target>) {
     let already = with_owned(id, |conn| {
         std::mem::replace(&mut conn.read_eof, true) || conn.closing
     });
+    if with_owned(id, |conn| has_left(conn, true)) == Some(true) {
+        return id.fail(false);
+    }
     if already != Some(false) {
         return;
     }
@@ -1680,6 +1718,10 @@ pub(super) fn on_error(id: impl Into<Target>, code: Option<&str>, syscall: Optio
         // The peer closed first, and there is nothing left to end.
         return id.destroy();
     }
+    if peek(id, |conn| conn.leaving).is_some_and(|leaving| leaving != Leaving::No) {
+        // The session is over and has no error to tell.
+        return id.fail(false);
+    }
     let session = peek(id, |conn| conn.session_handle).unwrap_or(0);
     if session != 0 {
         let code = code.unwrap_or("ECONNRESET");
@@ -1768,6 +1810,7 @@ mod prescan_tests {
             last_peer: 0,
             last_own: 0,
             said_goodbye: false,
+            leaving: Default::default(),
             goaway_last: u32::MAX,
             allow_http1: false,
             settings: Http2SettingsState::default(),

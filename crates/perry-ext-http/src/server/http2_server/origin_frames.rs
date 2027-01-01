@@ -162,7 +162,7 @@ pub(super) fn most_origins(options: f64) -> Option<f64> {
         server_stream::throw_invalid_type(name, "of type number", f64::from_bits(value.bits()));
     }
     let most = value.to_number();
-    if !(most >= 0.0) {
+    if most.is_nan() || most < 0.0 {
         crate::agent::throw_out_of_range(name, ">= 0", most);
     }
     Some(most)

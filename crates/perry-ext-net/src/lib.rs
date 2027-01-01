@@ -37,6 +37,7 @@ mod payload_lookup;
 mod payload_options;
 pub use payload_io::{listen_error_value, socket_error_message, socket_error_value};
 pub use payload_options::format_received_number;
+pub use payload_prototype::enable_socket_tls_members;
 mod payload_pipe;
 mod payload_prototype;
 mod payload_provider;

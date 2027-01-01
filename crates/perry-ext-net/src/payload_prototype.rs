@@ -530,13 +530,13 @@ pub(crate) unsafe extern "C" fn install_socket(raw: *mut c_void) {
 }
 
 /// The TLS members of a socket, which only a program that reaches TLS links:
-/// the `tls` install (`js_ext_net_tls_install`) sets this before any
-/// socket prototype exists, so a `net` or `child_process` program keeps
+/// the `tls` install (`js_ext_net_tls_install`) and a secure `http2` server
+/// set this before any socket prototype exists, so a `net` or `child_process` program keeps
 /// `net.Socket.prototype` as Node has it and links no TLS code through it.
 static SOCKET_TLS_MEMBERS: std::sync::OnceLock<unsafe fn(&mut PayloadPrototype)> =
     std::sync::OnceLock::new();
 
-pub(crate) fn enable_socket_tls_members() {
+pub fn enable_socket_tls_members() {
     let _ = SOCKET_TLS_MEMBERS.set(install_socket_tls);
 }
 
