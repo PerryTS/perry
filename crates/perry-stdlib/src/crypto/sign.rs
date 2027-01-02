@@ -1,3 +1,4 @@
+use super::dhkem::{self, Dhkem};
 use super::rsa_cipher::{self, RsaOptions, rsa_arguments};
 use super::*;
 
@@ -391,6 +392,7 @@ unsafe fn rsa_private_arguments(
     key: f64,
     buffer: f64,
     padding: i32,
+    refuse_public: fn(&RsaPublicKey, &[u8], &RsaOptions) -> KeyRefusal,
 ) -> Result<(RsaPrivateKey, Zeroizing<Vec<u8>>, RsaOptions), KeyRefusal> {
     let arg = KeyArg::PRIVATE.named("privateKey");
     let (pem, buffer, options) = rsa_arguments(key, buffer, arg, true, padding);
@@ -398,7 +400,12 @@ unsafe fn rsa_private_arguments(
     match PrivateKeyMaterial::parse(&pem) {
         Some(PrivateKeyMaterial::Rsa(key)) => Ok((key, buffer, options)),
         Some(_) => Err(NOT_FOR_THIS_KEY),
-        None => Err(key_refusal(&pem)),
+        // OpenSSL reads a public key here, and misses the private part in use.
+        None => match public_pem_from_text(&pem).and_then(|pem| PublicKeyMaterial::parse(&pem)) {
+            Some(PublicKeyMaterial::Rsa(key)) => Err(refuse_public(&key, &buffer, &options)),
+            Some(_) => Err(NOT_FOR_THIS_KEY),
+            None => Err(key_refusal(&pem)),
+        },
     }
 }
 
@@ -431,9 +438,13 @@ pub(crate) unsafe extern "C-unwind" fn js_crypto_private_decrypt(
     buffer: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
     transform_result(
-        rsa_private_arguments(key, buffer, rsa_cipher::OAEP).and_then(|(key, buffer, options)| {
-            rsa_cipher::private_decrypt(&key, &buffer, &options)
-        }),
+        rsa_private_arguments(
+            key,
+            buffer,
+            rsa_cipher::OAEP,
+            rsa_cipher::refuse_public_decrypting,
+        )
+        .and_then(|(key, buffer, options)| rsa_cipher::private_decrypt(&key, &buffer, &options)),
     )
 }
 
@@ -444,9 +455,13 @@ pub(crate) unsafe extern "C-unwind" fn js_crypto_private_encrypt(
     buffer: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
     transform_result(
-        rsa_private_arguments(key, buffer, rsa_cipher::PKCS1).and_then(|(key, buffer, options)| {
-            rsa_cipher::private_encrypt(&key, &buffer, &options)
-        }),
+        rsa_private_arguments(
+            key,
+            buffer,
+            rsa_cipher::PKCS1,
+            rsa_cipher::refuse_public_encrypting,
+        )
+        .and_then(|(key, buffer, options)| rsa_cipher::private_encrypt(&key, &buffer, &options)),
     )
 }
 
@@ -663,29 +678,6 @@ unsafe fn nanbox_buffer_from_slice(bytes: &[u8]) -> f64 {
     }
 }
 
-/// RFC 9180 §4.1 `ExtractAndExpand` for DHKEM(X25519, HKDF-SHA256): the
-/// shared secret node's `encapsulate` / `decapsulate` return, derived from the
-/// raw X25519 output `dh`, the ephemeral public key `enc` and the recipient's
-/// public key.
-fn x25519_dhkem_shared_secret(dh: &[u8; 32], enc: &[u8; 32], recipient: &[u8; 32]) -> [u8; 32] {
-    const SUITE_ID: &[u8] = b"KEM\x00\x20";
-    let labeled_ikm = [b"HPKE-v1".as_slice(), SUITE_ID, b"eae_prk", dh].concat();
-    let labeled_info = [
-        32u16.to_be_bytes().as_slice(),
-        b"HPKE-v1",
-        SUITE_ID,
-        b"shared_secret",
-        enc,
-        recipient,
-    ]
-    .concat();
-    let mut shared = [0u8; 32];
-    Hkdf::<Sha256>::new(Some(&[]), &labeled_ikm)
-        .expand(&labeled_info, &mut shared)
-        .expect("32 bytes is a valid HKDF-SHA256 output length");
-    shared
-}
-
 /// Why a KEM call failed.
 enum KemError {
     /// The argument holds no key that Perry can use: thrown by both forms.
@@ -734,41 +726,38 @@ unsafe fn schedule_kem_callback(
     schedule_node_style_callback2(callback_bits, err, value, "DERIVEBITSREQUEST");
 }
 
-/// `crypto.encapsulate(publicKey)` for Perry's X25519 KeyObject surrogate.
-///
-/// Node returns `{ sharedKey, ciphertext }` where the ciphertext is the
-/// ephemeral public key and `sharedKey` is the RFC 9180 DHKEM shared secret.
+/// `crypto.encapsulate(publicKey)`: `{ sharedKey, ciphertext }` for an ML-KEM,
+/// X25519, EC or RSA key.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C-unwind" fn js_crypto_encapsulate(key_val: f64) -> *mut ObjectHeader {
     encapsulate(key_val).unwrap_or_else(|error| throw_kem_error(error, "Encapsulation"))
 }
 
 unsafe fn encapsulate(key_val: f64) -> Result<*mut ObjectHeader, KemError> {
-    let public_value = crypto_key_input_to_public_pem(key_val, KeyArg::PUBLIC);
-    if let Some((algorithm, public_der)) = pq_public_key_from_pem(&public_value) {
-        // ML-KEM.Encaps (FIPS 203). An ML-DSA key cannot encapsulate.
-        let encapsulated = if algorithm.is_signature() {
-            None
-        } else {
-            pq_encapsulate(algorithm, &public_der)
-        };
-        let (ciphertext, shared) = encapsulated.ok_or(KemError::Failed)?;
-        return Ok(encapsulation_object(&shared, &ciphertext));
-    }
-    let public = parse_x25519_public_surrogate(&public_value).ok_or(KemError::Failed)?;
-    let mut seed = [0u8; 32];
-    rand::rng().fill_bytes(&mut seed);
-    let private = x25519_dalek::StaticSecret::from(seed);
-    let ephemeral_public = x25519_dalek::PublicKey::from(&private);
-    let peer_public = x25519_dalek::PublicKey::from(public);
-    let shared = private.diffie_hellman(&peer_public);
-    if !shared.was_contributory() {
-        return Err(KemError::Failed);
-    }
-    let shared =
-        x25519_dhkem_shared_secret(shared.as_bytes(), ephemeral_public.as_bytes(), &public);
+    let public = crypto_key_input_to_public_pem(key_val, KeyArg::PUBLIC);
+    let encapsulated = match PublicKeyMaterial::parse(&public) {
+        Some(PublicKeyMaterial::Pq(algorithm, der)) if !algorithm.is_signature() => {
+            pq_encapsulate(algorithm, &der)
+        }
+        Some(PublicKeyMaterial::X25519(public)) => x25519_encapsulate(&public),
+        Some(PublicKeyMaterial::Ec(key)) => dhkem::ec_encapsulate(&key),
+        Some(PublicKeyMaterial::Rsa(key)) => Some(dhkem::rsa_encapsulate(&key)),
+        _ => None,
+    };
+    let (ciphertext, shared) = encapsulated.ok_or(KemError::Failed)?;
+    Ok(encapsulation_object(&shared, &ciphertext))
+}
 
-    Ok(encapsulation_object(&shared, ephemeral_public.as_bytes()))
+fn x25519_encapsulate(public: &[u8; 32]) -> Option<dhkem::Encapsulated> {
+    let mut seed = Zeroizing::new([0u8; 32]);
+    rand::rng().fill_bytes(&mut *seed);
+    let private = x25519_dalek::StaticSecret::from(*seed);
+    let ephemeral = x25519_dalek::PublicKey::from(&private).to_bytes();
+    let dh = private.diffie_hellman(&x25519_dalek::PublicKey::from(*public));
+    dh.was_contributory().then(|| {
+        let shared = Dhkem::X25519.shared_secret(dh.as_bytes(), &ephemeral, public);
+        (ephemeral.to_vec(), shared)
+    })
 }
 
 unsafe fn encapsulation_object(shared: &[u8], ciphertext: &[u8]) -> *mut ObjectHeader {
@@ -793,7 +782,7 @@ pub(crate) unsafe extern "C-unwind" fn js_crypto_encapsulate_async(
     f64::from_bits(JSValue::undefined().bits())
 }
 
-/// `crypto.decapsulate(privateKey, ciphertext)` for X25519 ciphertexts.
+/// `crypto.decapsulate(privateKey, ciphertext)`, of [`js_crypto_encapsulate`]'s keys.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C-unwind" fn js_crypto_decapsulate(
     key_val: f64,
@@ -809,13 +798,10 @@ unsafe fn decapsulate(
 ) -> Result<*mut perry_runtime::buffer::BufferHeader, KemError> {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let ciphertext = scope.root_nanbox_f64(ciphertext_val);
-    let private_value = crypto_key_input_to_private_pem(key_val, KeyArg::PRIVATE);
-    let ciphertext = ciphertext.get_nanbox_f64();
-    if !is_byte_source(ciphertext) {
-        drop(private_value);
-        throw_not_bytes(ciphertext, "ciphertext");
-    }
-    let ciphertext = argument_bytes(ciphertext);
+    let check = || check_bytes_argument(ciphertext.get_nanbox_f64(), "ciphertext");
+    let private_value = key_input_pem_after(key_val, KeyArg::PRIVATE, true, check);
+    let private_value = private_pem_or_surrogate(private_value);
+    let ciphertext = argument_bytes(ciphertext.get_nanbox_f64());
     let private = match PrivateKeyMaterial::parse(&private_value) {
         Some(PrivateKeyMaterial::X25519(private)) => private,
         Some(PrivateKeyMaterial::Pq(algorithm, der)) if !algorithm.is_signature() => {
@@ -823,7 +809,16 @@ unsafe fn decapsulate(
                 .map(|shared| alloc_buffer_from_slice(&shared))
                 .ok_or(KemError::Failed);
         }
-        Some(_) => return Err(KemError::Failed),
+        Some(key) => {
+            let shared = match key {
+                PrivateKeyMaterial::Ec(key) => dhkem::ec_decapsulate(&key, &ciphertext),
+                PrivateKeyMaterial::Rsa(key) => dhkem::rsa_decapsulate(&key, &ciphertext),
+                _ => None,
+            };
+            return shared
+                .map(|shared| alloc_buffer_from_slice(&shared))
+                .ok_or(KemError::Failed);
+        }
         None => return Err(KemError::NoKey(key_refusal(&private_value))),
     };
     let ciphertext: [u8; 32] = ciphertext
@@ -836,7 +831,7 @@ unsafe fn decapsulate(
     if !secret.was_contributory() {
         return Err(KemError::Failed);
     }
-    Ok(alloc_buffer_from_slice(&x25519_dhkem_shared_secret(
+    Ok(alloc_buffer_from_slice(&Dhkem::X25519.shared_secret(
         secret.as_bytes(),
         &ciphertext,
         recipient.as_bytes(),

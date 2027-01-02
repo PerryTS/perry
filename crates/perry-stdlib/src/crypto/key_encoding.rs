@@ -225,6 +225,98 @@ pub(super) unsafe fn der_labels(
     }
 }
 
+/// How much of its first element some DER holds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FirstElement {
+    Whole,
+    /// It ends in the tag or the length.
+    NoHeader,
+    /// It ends in the content.
+    Cut,
+    /// The length has more than eight bytes.
+    TooManyLengthBytes,
+    /// The length is no `i32`.
+    TooLong,
+}
+
+fn first_element(der: &[u8]) -> FirstElement {
+    let mut bytes = der.iter().copied();
+    let Some(tag) = bytes.next() else {
+        return FirstElement::NoHeader;
+    };
+    if tag & 0x1f == 0x1f && !bytes.any(|byte| byte & 0x80 == 0) {
+        return FirstElement::NoHeader;
+    }
+    let length = match bytes.next() {
+        None => return FirstElement::NoHeader,
+        // Indefinite: only its content says where it ends.
+        Some(0x80) => return FirstElement::Whole,
+        Some(length @ 0..0x80) => u64::from(length),
+        Some(count) => {
+            let count = usize::from(count & 0x7f);
+            if count > 8 {
+                return FirstElement::TooManyLengthBytes;
+            }
+            if bytes.len() < count {
+                return FirstElement::NoHeader;
+            }
+            let digits = bytes.by_ref().take(count);
+            digits.fold(0, |length, byte| length << 8 | u64::from(byte))
+        }
+    };
+    if length > i32::MAX as u64 {
+        FirstElement::TooLong
+    } else if length > bytes.len() as u64 {
+        FirstElement::Cut
+    } else {
+        FirstElement::Whole
+    }
+}
+
+/// Whether `der` starts as a PKCS#1 private key: a SEQUENCE whose first number,
+/// the version, is 0 or 1.
+fn starts_as_private_key(der: &[u8]) -> bool {
+    let [0x30, length, rest @ ..] = der else {
+        return false;
+    };
+    let more = if *length > 0x80 { length & 0x7f } else { 0 };
+    let version = rest.get(usize::from(more)..).unwrap_or_default();
+    matches!(version, [2, 1, 0 | 1, ..])
+}
+
+/// Why no key was read from `der`, by the first of the [`der_labels`]. The code
+/// is empty when Node's error has none.
+fn der_refusal(der: &[u8], label: &str) -> KeyRefusal {
+    const PUBLIC: &str = "Failed to read asymmetric key";
+    let element = first_element(der);
+    match label {
+        "PUBLIC KEY" => {
+            let code = match element {
+                _ if der.is_empty() => "ERR_OSSL_ASN1_TOO_SMALL",
+                FirstElement::NoHeader | FirstElement::TooManyLengthBytes => {
+                    "ERR_OSSL_ASN1_HEADER_TOO_LONG"
+                }
+                FirstElement::Cut | FirstElement::TooLong => "ERR_OSSL_ASN1_TOO_LONG",
+                FirstElement::Whole => "ERR_OSSL_UNSUPPORTED",
+            };
+            (PUBLIC, code)
+        }
+        "RSA PUBLIC KEY" if !starts_as_private_key(der) => (PUBLIC, "ERR_OSSL_UNSUPPORTED"),
+        _ if der.is_empty() => ("Failed to read private key", ""),
+        _ => match element {
+            FirstElement::NoHeader | FirstElement::Cut => (
+                "error:0680008E:asn1 encoding routines::not enough data",
+                "ERR_OSSL_ASN1_NOT_ENOUGH_DATA",
+            ),
+            FirstElement::TooManyLengthBytes | FirstElement::TooLong => (
+                "error:0680009B:asn1 encoding routines::too long",
+                "ERR_OSSL_ASN1_TOO_LONG",
+            ),
+            FirstElement::Whole => UNSUPPORTED_KEY,
+        },
+    }
+}
+
 /// The key in `der` as PEM text or a surrogate. Bytes that are no key of the
 /// [`der_labels`] throw.
 pub(super) unsafe fn der_input_pem(
@@ -267,11 +359,20 @@ pub(super) unsafe fn der_input_pem(
                 None => unsupported_public_key(&pem).map(Zeroizing::new),
             }
         });
-        known.ok_or(UNSUPPORTED_KEY)
+        known.ok_or_else(|| der_refusal(&der, labels[0]))
     };
     drop(der);
     match pem {
+        // OpenSSL has no error for an empty input.
+        Err((message, "")) => {
+            let message = js_string_from_bytes(message.as_ptr(), message.len() as u32);
+            perry_runtime::exception::throw_core(perry_runtime::error::CoreError::error(message))
+        }
         Ok(pem) => Some(private_pem_or_surrogate(pem)),
         Err(refusal) => throw_key_refusal(refusal),
     }
 }
+
+#[cfg(test)]
+#[path = "key_encoding_tests.rs"]
+mod key_encoding_tests;
