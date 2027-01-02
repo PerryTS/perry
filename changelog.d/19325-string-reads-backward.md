@@ -1,0 +1,1 @@
+Reading a string with characters outside ASCII from its end with `charCodeAt` walked it from the start for every character. A read now walks from the nearest of the two places read last, the start and the end, and asks the index of the string only if all of them are more than 128 characters away. `codePointAt`, `charAt`, `at` and `s[i]` walk back from the character read last too.

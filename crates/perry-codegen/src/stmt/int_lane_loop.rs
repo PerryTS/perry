@@ -27,8 +27,8 @@
 //! every value is an integer below 2^53, so 64-bit integer arithmetic gives
 //! the exact Number, and the low 32 bits are its `ToInt32`. The clone makes no
 //! allocation, and its one call, for the rare reads that [`unit_read`] does
-//! not do inline, makes none either: nothing can move a receiver or replace a
-//! method.
+//! not do inline, makes none in the JavaScript heap: nothing can move a
+//! receiver or replace a method.
 
 mod ranges;
 mod unit_read;

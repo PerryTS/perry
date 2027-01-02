@@ -3,11 +3,7 @@ use super::*;
 fn units_through_cursor(text: &str, order: &[usize]) -> Vec<i32> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let s = scope.root_string_ptr(js_string_from_str(text));
-    let mut cursor = Utf16Cursor {
-        byte_len: 0,
-        byte: 0,
-        utf16: 0,
-    };
+    let mut cursor = Utf16Cursor::default();
     s.with_const_ptr(|s_ptr: *const StringHeader| {
         order
             .iter()
@@ -37,15 +33,14 @@ fn a_sequential_read_resumes_at_the_previous_code_point() {
     let text = "é".repeat(64);
     let scope = crate::gc::RuntimeHandleScope::new();
     let s = scope.root_string_ptr(js_string_from_str(&text));
-    let mut cursor = Utf16Cursor {
-        byte_len: 0,
-        byte: 0,
-        utf16: 0,
-    };
+    let mut cursor = Utf16Cursor::default();
     s.with_const_ptr(|s_ptr: *const StringHeader| {
         for i in 0..64 {
             assert_eq!(js_string_utf16_unit_at_cursor(s_ptr, i, &mut cursor), 0xe9);
-            assert_eq!((cursor.byte, cursor.utf16), (2 * i as u32, i as u32));
+            assert_eq!(
+                (cursor.last.byte, cursor.last.unit),
+                (2 * i as u32, i as u32)
+            );
         }
     });
 }
@@ -56,12 +51,15 @@ fn a_changed_payload_length_or_a_missing_unit_restarts_or_declines() {
     let s = scope.root_string_ptr(js_string_from_str("ééé"));
     let mut cursor = Utf16Cursor {
         byte_len: 99,
-        byte: 40,
-        utf16: 1,
+        last: Place { byte: 40, unit: 1 },
+        ..Utf16Cursor::default()
     };
     s.with_const_ptr(|s_ptr: *const StringHeader| {
         assert_eq!(js_string_utf16_unit_at_cursor(s_ptr, 2, &mut cursor), 0xe9);
-        assert_eq!((cursor.byte_len, cursor.byte, cursor.utf16), (6, 4, 2));
+        assert_eq!(
+            (cursor.byte_len, cursor.last.byte, cursor.last.unit),
+            (6, 4, 2)
+        );
         assert_eq!(js_string_utf16_unit_at_cursor(s_ptr, 3, &mut cursor), -1);
         assert_eq!(js_string_utf16_unit_at_cursor(s_ptr, -1, &mut cursor), -1);
     });
@@ -146,5 +144,86 @@ fn a_place_past_64_kib_keeps_all_its_bits() {
             (unit, byte) = (i + 1, both >> 16);
         }
         assert_eq!(byte, text.len() as i64);
+    });
+}
+
+/// Characters of one to four bytes and lone halves, `repeats` times, and the
+/// units. A pair of halves must not meet, or they would be one character.
+fn wide_text(repeats: usize) -> (Vec<u8>, Vec<i32>) {
+    let (mut bytes, mut units) = (Vec::new(), Vec::new());
+    for _ in 0..repeats {
+        let text = "ab\u{e9}\u{8fb2}\u{1f600}z\u{1f601}\u{7ff}\u{800}\u{10ffff}";
+        bytes.extend_from_slice(text.as_bytes());
+        units.extend(text.encode_utf16().map(i32::from));
+        bytes.extend_from_slice(b"\xed\xa0\xbdb\xed\xb8\x80");
+        units.extend([0xd83d, 0x62, 0xde00]);
+    }
+    (bytes, units)
+}
+
+/// The orders of the loops that walked from the start for every read, over a
+/// short string, which has no index, and one of several checkpoints.
+#[test]
+fn reads_in_any_order_find_their_unit() {
+    for repeats in [1, 3, 60] {
+        let (text, units) = wide_text(repeats);
+        let n = units.len();
+        let orders: [Vec<usize>; 6] = [
+            (0..n).rev().collect(),
+            (0..n).flat_map(|i| [i, n - 1 - i]).collect(),
+            (0..n).flat_map(|i| [i, (i + 50) % n]).collect(),
+            (0..n)
+                .flat_map(|i| [i, (i + n / 3) % n, (i + n / 2) % n])
+                .collect(),
+            (0..4 * n).map(|i| i * 7919 % n).collect(),
+            (0..n).step_by(20).flat_map(|i| [i, n - 1 - i, i]).collect(),
+        ];
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let s = scope.root_string_ptr(js_string_from_wtf8_bytes(text.as_ptr(), text.len() as u32));
+        s.with_const_ptr(|s: *const StringHeader| {
+            for (which, order) in orders.iter().enumerate() {
+                let mut cursor = Utf16Cursor::default();
+                let (mut unit, mut byte) = (0, 0);
+                for &i in order {
+                    let read = js_string_utf16_unit_at_cursor(s, i as i32, &mut cursor);
+                    assert_eq!(read, units[i], "order {which}, unit {i} of {n}");
+                    let both = js_string_utf16_unit_from_place(s, i as i64, unit, byte);
+                    assert_eq!(
+                        both & 0xffff,
+                        i64::from(units[i]),
+                        "order {which}, unit {i}"
+                    );
+                    (unit, byte) = (i as i64 + 1, both >> 16);
+                }
+            }
+        });
+    }
+}
+
+/// A scan from the end and one from both ends need no index, whatever the
+/// length; a read far from everything makes one.
+#[test]
+fn only_a_far_read_makes_an_index() {
+    let (text, units) = wide_text(60);
+    let n = units.len();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let s = scope.root_string_ptr(js_string_from_wtf8_bytes(text.as_ptr(), text.len() as u32));
+    s.with_const_ptr(|s: *const StringHeader| {
+        let indexed = || {
+            let entries = test_utf16_index_entries();
+            entries.iter().any(|&(owner, _)| owner == s as usize)
+        };
+        for order in [
+            (0..n).rev().collect::<Vec<_>>(),
+            (0..n).flat_map(|i| [i, n - 1 - i]).collect(),
+        ] {
+            let mut cursor = Utf16Cursor::default();
+            for i in order {
+                js_string_utf16_unit_at_cursor(s, i as i32, &mut cursor);
+            }
+            assert!(!indexed());
+        }
+        js_string_utf16_unit_at_cursor(s, n as i32 / 2, &mut Utf16Cursor::default());
+        assert!(indexed());
     });
 }

@@ -7,6 +7,7 @@
 //! can trigger a Perry collection. Header length changes invalidate an entry
 //! (uniquely owned strings may be appended to in place).
 
+use super::utf16_cursor::{Place, walk_back};
 use super::*;
 use std::cell::RefCell;
 
@@ -23,6 +24,8 @@ struct Index {
     owner: usize,
     byte_len: u32,
     utf16_len: u32,
+    /// The payload is proven canonical: it reads the same from both sides.
+    canonical: bool,
     cursor: Position,
     checkpoints: Vec<Position>,
 }
@@ -43,6 +46,22 @@ impl Index {
             pos = end
                 .checked_sub(1)
                 .map_or(Position::default(), |i| self.checkpoints[i]);
+            // A scan towards the start asks for the character before the last.
+            let last = self.cursor;
+            if self.canonical
+                && (idx..idx + CHECKPOINT_BYTES).contains(&(last.utf16 as usize))
+                && last.utf16 as usize - idx < idx - pos.utf16 as usize
+            {
+                let from = Place {
+                    byte: last.byte,
+                    unit: last.utf16,
+                };
+                let place = walk_back(bytes, from, idx);
+                pos = Position {
+                    byte: place.byte,
+                    utf16: place.unit,
+                };
+            }
         }
         while (pos.byte as usize) < bytes.len() {
             let last = self.checkpoints.last().copied().unwrap_or_default();
@@ -117,6 +136,42 @@ crate::perry_thread_local! {
         RefCell::new(crate::fast_hash::new_ptr_hash_map());
 }
 
+/// Run `read` on the index of `s`, a new one if there is none for its lengths.
+fn with_index<T>(s: *const StringHeader, read: impl FnOnce(&mut Index, &[u8]) -> T) -> T {
+    let (byte_len, utf16_len, flags) = unsafe { ((*s).byte_len, (*s).utf16_len, (*s).flags) };
+    let bytes = unsafe { slice::from_raw_parts(string_data(s), byte_len as usize) };
+    UTF16_INDEX_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let owner = s as usize;
+        let new = || Index {
+            owner,
+            byte_len,
+            utf16_len,
+            canonical: flags & STRING_FLAG_WTF8_VALIDATED != 0,
+            ..Index::default()
+        };
+        let entry = cache.entry(owner).or_insert_with(new);
+        // A uniquely owned string can be appended to in place, which
+        // invalidates every recorded offset.
+        if entry.byte_len != byte_len || entry.utf16_len != utf16_len {
+            *entry = new();
+        }
+        read(entry, bytes)
+    })
+}
+
+/// The start of the character that holds unit `idx`, for a read that no
+/// cursor is near to.
+pub(super) fn place_at(s: *const StringHeader, idx: usize) -> Option<Place> {
+    with_index(s, |index, bytes| {
+        let (pos, _, _) = index.seek(bytes, idx)?;
+        Some(Place {
+            byte: pos.byte,
+            unit: pos.utf16,
+        })
+    })
+}
+
 /// Caller has validated the header and UTF-16 index. Small strings bypass the
 /// cache: in particular, consuming a character returned by `s[i]` must not evict
 /// the source string. ASCII callers retain their existing direct byte access.
@@ -134,28 +189,7 @@ pub(super) fn boundary_at(s: *const StringHeader, idx: usize) -> Option<(usize, 
         // the source string from a four-entry cache.
         return None;
     }
-    UTF16_INDEX_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        let owner = s as usize;
-        let utf16_len = unsafe { (*s).utf16_len };
-        let entry = cache.entry(owner).or_insert_with(|| Index {
-            owner,
-            byte_len,
-            utf16_len,
-            ..Index::default()
-        });
-        // A uniquely owned string can be appended to in place, which
-        // invalidates every recorded offset.
-        if entry.byte_len != byte_len || entry.utf16_len != utf16_len {
-            *entry = Index {
-                owner,
-                byte_len,
-                utf16_len,
-                ..Index::default()
-            };
-        }
-        entry.boundary_at(bytes, idx)
-    })
+    with_index(s, |index, bytes| index.boundary_at(bytes, idx))
 }
 
 pub(super) fn unit_at(s: *const StringHeader, idx: usize) -> Option<u16> {
@@ -174,28 +208,7 @@ pub(super) fn unit_at(s: *const StringHeader, idx: usize) -> Option<u16> {
         }
         return None;
     }
-    UTF16_INDEX_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        let owner = s as usize;
-        let utf16_len = unsafe { (*s).utf16_len };
-        let entry = cache.entry(owner).or_insert_with(|| Index {
-            owner,
-            byte_len,
-            utf16_len,
-            ..Index::default()
-        });
-        // A uniquely owned string can be appended to in place, which
-        // invalidates every recorded offset.
-        if entry.byte_len != byte_len || entry.utf16_len != utf16_len {
-            *entry = Index {
-                owner,
-                byte_len,
-                utf16_len,
-                ..Index::default()
-            };
-        }
-        entry.unit_at(bytes, idx)
-    })
+    with_index(s, |index, bytes| index.unit_at(bytes, idx))
 }
 
 pub(crate) fn scan_utf16_index_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
