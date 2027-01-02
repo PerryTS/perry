@@ -610,7 +610,7 @@ fn utf16_cursor(ctx: &mut FnCtx<'_>, object: &Expr) -> Option<String> {
     if let Some(slot) = ctx.utf16_cursors.get(id)?.clone() {
         return Some(slot);
     }
-    let slot = ctx.func.alloca_entry_zeroed("[3 x i32]");
+    let slot = ctx.func.alloca_entry_zeroed("[5 x i32]");
     ctx.utf16_cursors.insert(*id, Some(slot.clone()));
     Some(slot)
 }
@@ -627,12 +627,12 @@ pub(crate) fn reset_utf16_cursor(ctx: &mut FnCtx<'_>, id: u32) {
         None => return,
         Some(Some(slot)) => slot.clone(),
         Some(None) => {
-            let slot = ctx.func.alloca_entry_zeroed("[3 x i32]");
+            let slot = ctx.func.alloca_entry_zeroed("[5 x i32]");
             ctx.utf16_cursors.insert(id, Some(slot.clone()));
             slot
         }
     };
-    ctx.block().store("[3 x i32]", "zeroinitializer", &slot);
+    ctx.block().store("[5 x i32]", "zeroinitializer", &slot);
 }
 
 #[cfg(test)]

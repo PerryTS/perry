@@ -137,7 +137,7 @@ fn declared_and_untyped_scanners_share_one_character_emitter() {
 fn a_parameter_scan_reads_unicode_through_one_zeroed_cursor() {
     let ir = scanner_ir(Type::String);
     assert!(
-        ir.contains("store [3 x i32] zeroinitializer"),
+        ir.contains("store [5 x i32] zeroinitializer"),
         "the cursor must read zero before its first use"
     );
     assert!(ir.contains("call i32 @js_string_utf16_unit_at_cursor"));
@@ -281,7 +281,7 @@ fn a_loop_const_scan_uses_a_cursor_that_restarts_at_its_let() {
     assert!(ir.contains("call i32 @js_string_utf16_unit_at_cursor"));
     // One zeroing at entry, one at the `Let` each iteration runs.
     assert!(
-        ir.matches("store [3 x i32] zeroinitializer").count() >= 2,
+        ir.matches("store [5 x i32] zeroinitializer").count() >= 2,
         "the local's cursor must restart where its Let binds a new string"
     );
 }
