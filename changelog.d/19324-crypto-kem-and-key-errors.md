@@ -1,0 +1,1 @@
+- **`node:crypto`:** `encapsulate()` and `decapsulate()` take RSA keys and EC keys on P-256, P-384 and P-521, and refuse a KeyObject as the ciphertext. An empty or cut-short DER key, and a public key given to `privateDecrypt()` or `privateEncrypt()`, have the error codes of Node (#17656).

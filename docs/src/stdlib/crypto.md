@@ -46,6 +46,7 @@ Install `ethers` from npm:
 | Ed25519 JWK | A public key that is no point of the curve is refused when you import it; Node.js refuses it when you use it. |
 | `crypto.argon2` | `associatedData` may have 32 bytes at most. |
 | `diffieHellman` | Takes X25519 and EC keys, no X448 or `dh` keys. |
+| `encapsulate`, `decapsulate` | Take ML-KEM, X25519, RSA and EC keys on `P-256`, `P-384` and `P-521`, no X448 keys. |
 | `createDiffieHellman(size)` | Looks for a new prime on the calling thread, which takes seconds for large sizes, as in Node.js. Use a named group with `getDiffieHellman`. On WASI it is slower still. |
 
 For certificates and encrypted connections, see [TLS and certificates](tls.md).

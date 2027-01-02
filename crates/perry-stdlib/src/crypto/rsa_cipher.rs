@@ -38,6 +38,10 @@ const TOO_LARGE_FOR_MODULUS: KeyRefusal = (
     "error:02000084:rsa routines::data too large for modulus",
     "ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_MODULUS",
 );
+const MISSING_PRIVATE_KEY: KeyRefusal = (
+    "error:020000B3:rsa routines::missing private key",
+    "ERR_OSSL_RSA_MISSING_PRIVATE_KEY",
+);
 const OAEP_DECODING: KeyRefusal = (
     "error:02000079:rsa routines::oaep decoding error",
     "ERR_OSSL_RSA_OAEP_DECODING_ERROR",
@@ -244,12 +248,12 @@ fn check_unpadded(key: &impl PublicKeyParts, data: &[u8]) -> Result<(), KeyRefus
     }
 }
 
-fn public_operation(key: &RsaPublicKey, data: &[u8]) -> Zeroizing<Vec<u8>> {
+pub(super) fn public_operation(key: &RsaPublicKey, data: &[u8]) -> Zeroizing<Vec<u8>> {
     let result = RsaBigUint::from_bytes_be(data).modpow(&rsa_e(key), &rsa_n(key));
     left_padded(&result.to_bytes_be(), key.size())
 }
 
-fn private_operation(key: &RsaPrivateKey, data: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+pub(super) fn private_operation(key: &RsaPrivateKey, data: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     let data = BoxedUint::from_be_slice(data, key.n_bits_precision()).ok()?;
     let mut rng = rand::rngs::SysRng;
     let result = rsa::hazmat::rsa_decrypt_and_check(key, Some(&mut rng), &data).ok()?;
@@ -277,6 +281,43 @@ pub(super) fn public_encrypt(
     encrypted.map_err(|_| TOO_LARGE_FOR_KEY)
 }
 
+/// Refuses data that no padding of `privateDecrypt` takes.
+fn check_ciphertext(key: &impl PublicKeyParts, data: &[u8]) -> Result<(), KeyRefusal> {
+    if data.is_empty() {
+        return Err(TOO_SMALL);
+    }
+    if data.len() > key.size() {
+        return Err(LONGER_THAN_MODULUS);
+    }
+    check_modulus(key, data)
+}
+
+/// Why `privateDecrypt` fails with a public key: as OpenSSL, it finds the
+/// faults of the options and of the data first.
+pub(super) fn refuse_public_decrypting(
+    key: &RsaPublicKey,
+    data: &[u8],
+    options: &RsaOptions,
+) -> KeyRefusal {
+    let checked = options.digests().and_then(|_| check_ciphertext(key, data));
+    checked.err().unwrap_or(MISSING_PRIVATE_KEY)
+}
+
+/// [`refuse_public_decrypting`] of `privateEncrypt`.
+pub(super) fn refuse_public_encrypting(
+    key: &RsaPublicKey,
+    data: &[u8],
+    options: &RsaOptions,
+) -> KeyRefusal {
+    let checked = options.digests().and_then(|_| match options.padding {
+        PKCS1 if data.len() + 11 > key.size() => Err(TOO_LARGE_FOR_KEY),
+        PKCS1 => Ok(()),
+        NO_PADDING => check_unpadded(key, data),
+        _ => Err(ILLEGAL_PADDING),
+    });
+    checked.err().unwrap_or(MISSING_PRIVATE_KEY)
+}
+
 pub(super) fn private_decrypt(
     key: &RsaPrivateKey,
     data: &[u8],
@@ -286,13 +327,7 @@ pub(super) fn private_decrypt(
     if !matches!(options.padding, PKCS1 | NO_PADDING | OAEP) {
         return Err(UNKNOWN_PADDING);
     }
-    if data.is_empty() {
-        return Err(TOO_SMALL);
-    }
-    if data.len() > key.size() {
-        return Err(LONGER_THAN_MODULUS);
-    }
-    check_modulus(key, data)?;
+    check_ciphertext(key, data)?;
     let data = left_padded(data, key.size());
     match options.padding {
         // Wrong padding gives a message made from the key and the data, not an

@@ -28,8 +28,8 @@ unsafe fn buffer_value(bytes: &[u8]) -> f64 {
 fn dhkem_derivation_matches_rfc_9180_vector() {
     let secret = x25519_dalek::StaticSecret::from(hex32(SK_E));
     let dh = secret.diffie_hellman(&x25519_dalek::PublicKey::from(hex32(PK_R)));
-    let shared = x25519_dhkem_shared_secret(dh.as_bytes(), &hex32(ENC), &hex32(PK_R));
-    assert_eq!(shared, hex32(SHARED));
+    let shared = Dhkem::X25519.shared_secret(dh.as_bytes(), &hex32(ENC), &hex32(PK_R));
+    assert_eq!(*shared, hex32(SHARED));
 }
 
 #[test]
